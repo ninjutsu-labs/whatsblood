@@ -16,7 +16,7 @@ Package {
         Dep { name: "wb_store", caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "wb_demo" }
     ]
-    windows: Windows { icon: "icon.ico", product: "Whatsblood", description: "Unofficial desktop client for WhatsApp" }
+    windows: Windows { icon: "icon.ico", product: "Whatsblood", description: "Whatsblood" }
     ffi: Ffi {
         symbols: ["MessageBoxW", "AttachConsole"]
         windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }

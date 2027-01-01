@@ -11,6 +11,8 @@ pub struct Scenery {
     pub pane: ui.authority.Owner
     pub photos: Map<str, Picture> = Map.new<str, Picture>()
     pub logo: ui.ImageId = ui.ImageId.none()
+    /// The bubble that a reaction is being chosen for, as it was last drawn.
+    pub spot: Option<ui.Rect> = .None
     /// The photo of `Over.Photo`, decoded in full.
     pub full: Option<Picture> = .None
 }

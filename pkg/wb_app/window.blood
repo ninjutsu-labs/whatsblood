@@ -17,6 +17,8 @@ pub struct Desk {
     pub errands: Vec<Errand> = []
     /// Errands that are not back yet.
     pub away: u64 = 0
+    /// The message field gets the focus after the next picture.
+    priv to_text: bool = true
     /// Where the chosen look is kept, empty for nowhere.
     pub look_file: str = ""
 }
@@ -46,7 +48,8 @@ pub fn on(mut a: Scenery, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     if a.state.asks.contains(.FocusSearch) {
         a.state.asks.retain({ x => !(x is .FocusSearch) })
         cmds.focus(search_id())
-    }
+    } else if a.state.asks.contains(.FocusText) { cmds.focus(editor_id()) }
+    a.state.asks.retain({ x => !(x is .FocusText) })
     cmds
 }
 
@@ -77,8 +80,33 @@ priv fn settle(scene: ui.Scene<Msg>, id: ui.Id, mut list: ui.VList) -> bool {
     changed
 }
 
+/// The message field has the focus unless the person went somewhere else: into the search, or to a button
+/// with the keyboard. So whoever just starts to write, writes a message.
+priv fn Desk.keep_focus(mut d: Desk) {
+    if d.a.state.model.current.is_empty() || d.a.state.over is .Photo { .. } { return }
+    // In the middle of a click this would take the click away.
+    if !d.scene.pressed().is_none() { return }
+    let at = d.scene.focused()
+    if at == editor_id() { d.to_text = false; return }
+    if !d.to_text && (at == search_id() || (!at.is_none() && d.scene.focus_visible())) { return }
+    d.to_text = false
+    d.scene.input_with(mut d.a, .Focus { id: editor_id() }, draw, on)
+}
+
+/// Where the bubble is that a reaction is being chosen for. The choice is drawn beside it.
+priv fn Desk.find_spot(mut d: Desk) {
+    let now: Option<ui.Rect> = .None
+    if d.a.state.over is .React { id } && d.a.state.model.message_at(id) is .Some(i) {
+        now = d.scene.rect_of(rows_id().index(i).child("line").child("bubble"))
+    }
+    if now == d.a.spot { return }
+    d.a.spot = now
+    d.scene.invalidate()
+}
+
 /// Draws until every height on screen is right, which takes one or two rounds.
 pub fn Desk.step(mut d: Desk, mut sh: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost } {
+    d.find_spot()
     let kind = d.scene.step_host_with(d.a, mut sh, draw)
     for _ in 0..4 {
         let again = settle(d.scene, rows_id(), mut d.a.state.rows)
@@ -89,6 +117,7 @@ pub fn Desk.step(mut d: Desk, mut sh: ui.Window) -> ui.engine.FrameKind needs { 
         let next = d.scene.step_host_with(d.a, mut sh, draw)
         kind = kind.join(next)
     }
+    d.keep_focus()
     kind
 }
 
@@ -234,6 +263,7 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
                 }
             }
             .FocusSearch => {}
+            .FocusText => d.to_text = true
         }
         d.scene.invalidate()
     }

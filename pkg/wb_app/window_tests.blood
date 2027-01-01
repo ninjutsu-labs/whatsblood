@@ -129,3 +129,101 @@ test "every chat of the demo draws inside the window, in all themes" {
         assert seen > 100
     }
 }
+
+priv fn over_panel() -> ui.Id { ui.key("window").child("over").child("panel") }
+
+priv fn Bench.reactions(b: Bench, i: u64) -> Vec<(str, u64, bool)> {
+    [(r.emoji.clone(), r.count, r.mine) for r in wb_model.tally(b.d.a.state.model.messages[i].reactions)]
+}
+
+test "a real click on the smile and on an emoji reacts, and a click on the reaction takes it back" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        // Every message on screen whose bubble is whole, whoever wrote it.
+        let at = b.d.a.state.rows.shown()
+        let tried: u64 = 0
+        for i in at.first..at.end {
+            let m = b.d.a.state.model.messages[i].clone()
+            if m.body is .Deleted || !m.reactions.is_empty() { continue }
+            let row = rows_id().index(i)
+            let .Some(r) = b.d.scene.rect_of(row.child("line").child("tools").child("react")) else { continue }
+            let .Some(talk) = b.d.scene.rect_of(rows_id()) else { assert false; return }
+            if r.y < talk.y || r.y + r.h > talk.y + talk.h { continue }
+            // They show as soon as the pointer is on the row, also in the empty part beside the bubble.
+            let .Some(whole) = b.d.scene.rect_of(row) else { assert false; return }
+            b.put(.Move { x: whole.x + whole.w / 2.0, y: r.y + 3.0 })
+            assert !b.d.scene.hovered().is_none()
+            b.click(row.child("line").child("tools").child("react"))
+            assert b.d.a.state.over == .React { id: m.id.clone() }
+            let .Some(panel) = b.d.scene.rect_of(over_panel()) else { assert false; return }
+            let .Some(talk) = b.d.scene.rect_of(row.child("line").child("bubble")) else { assert false; return }
+            // Near the message, and not on it.
+            assert panel.y + panel.h <= talk.y || panel.y >= talk.y + talk.h || talk.h > 500.0
+            b.click(over_panel().index(0))
+            assert b.d.a.state.over is .None
+            assert b.reactions(i) == [("👍", 1, true)]
+            b.click(row.child("reactions").index(0))
+            assert b.reactions(i).is_empty()
+            // A click anywhere else closes the choice, and does nothing more.
+            b.click(row.child("line").child("tools").child("react"))
+            let chat = b.d.a.state.model.current.clone()
+            b.click(chats_id().index(3))
+            assert b.d.a.state.over is .None && b.d.a.state.model.current == chat && b.reactions(i).is_empty()
+            tried += 1
+        }
+        assert tried > 2
+    }
+}
+
+priv fn Bench.type_only(mut b: Bench, words: str) needs { std.sys.Fs, ui.WindowHost } { b.put(.Commit { text: words.clone() }) }
+
+test "whoever just starts to write, writes a message" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.type_only("at the start ")
+        assert b.d.a.state.draft == "at the start "
+        b.click(chats_id().index(3))
+        b.type_only("after a click ")
+        assert b.d.a.state.draft.contains("after a click ")
+        b.put(.Key { key: .Down, mods: ui.Mods { cmd: true } })
+        b.type_only("after a key ")
+        assert b.d.a.state.draft.contains("after a key ")
+        b.put(.Key { key: .Enter })
+        b.type_only("after sending ")
+        assert b.d.a.state.draft == "after sending "
+        // A panel opens and closes.
+        b.click(ui.key("window").child("parts").child("rail").child("keys"))
+        assert b.d.a.state.over is .Keys
+        b.put(.Key { key: .Escape })
+        assert b.d.a.state.over is .None
+        b.type_only("after a panel ")
+        b.click(ui.key("window").child("parts").child("rail").child("theme"))
+        b.type_only("after a button")
+        assert b.d.a.state.draft == "after sending after a panel after a button"
+    }
+}
+
+test "the search keeps the letters while it is in use, and gives them back" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.click(search_id())
+        b.type_only("grand")
+        b.type_only("ma")
+        assert b.d.a.state.query == "grandma" && b.d.a.state.draft.is_empty()
+        b.put(.Key { key: .Escape })
+        b.type_only("hello")
+        assert b.d.a.state.query.is_empty() && b.d.a.state.draft == "hello"
+        b.put(.Key { key: letter('k'), mods: ui.Mods { cmd: true } })
+        b.type_only("owl")
+        assert b.d.a.state.query == "owl"
+    }
+}
+
+test "the choice of reactions stays inside the window" {
+    let room = ui.Size.new(1280.0, 800.0)
+    assert beside(.Some(ui.Rect { x: 500.0, y: 400.0, w: 200.0, h: 50.0 }), room) == (500.0, 334.0)
+    assert beside(.Some(ui.Rect { x: 500.0, y: 70.0, w: 200.0, h: 50.0 }), room) == (500.0, 126.0)
+    assert beside(.Some(ui.Rect { x: 1250.0, y: 400.0, w: 20.0, h: 50.0 }), room) == (972.0, 334.0)
+    let (_, y) = beside(.Some(ui.Rect { x: 500.0, y: 20.0, w: 200.0, h: 790.0 }), room)
+    assert y + QUICK_H <= 800.0
+}
