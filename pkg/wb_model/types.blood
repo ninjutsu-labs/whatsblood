@@ -1,0 +1,135 @@
+/// The words the window and its backends share. `wb_demo` and the real client send the same events.
+namespace wb_model
+
+/// How far a message of mine got. `Incoming` is for messages of others, which show no ticks.
+@derive(Copy, Eq, Show)
+pub enum Ticks { Incoming, Waiting, Sent, Delivered, Read, Failed }
+
+@derive(Copy, Eq, Show)
+pub enum FileState { Remote, Loading, Ready, Failed }
+
+/// A photo, video, audio file or document. `path` is empty until the file is on this computer.
+@derive(Eq, Show)
+pub struct File {
+    pub name: str
+    pub mime: str
+    pub bytes: u64 = 0
+    pub path: str = ""
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub seconds: u32 = 0
+    pub state: FileState = .Remote
+}
+
+@derive(Eq, Show)
+pub enum Body {
+    Text { text: str }
+    Photo { file: File, caption: str }
+    Video { file: File, caption: str }
+    Audio { file: File }
+    Document { file: File, caption: str }
+    /// Deleted for everyone.
+    Deleted
+    /// Something version 1 cannot show: "Open this on your phone".
+    Unsupported
+}
+
+/// The message a reply points at, copied so it still shows when the original is not loaded.
+@derive(Eq, Show)
+pub struct Quote {
+    pub id: str
+    pub name: str
+    pub text: str
+    pub mine: bool = false
+}
+
+/// One person's reaction. A person has at most one on a message.
+@derive(Eq, Show)
+pub struct Reaction {
+    pub from: str
+    pub emoji: str
+}
+
+/// `from` is the sender's id, or `ME`. `at` is in seconds since 1970, UTC.
+@derive(Eq, Show)
+pub struct Message {
+    pub id: str
+    pub chat: str
+    pub from: str
+    pub name: str
+    pub at: i64
+    pub body: Body
+    pub quote: Option<Quote> = .None
+    pub reactions: Vec<Reaction> = []
+    pub ticks: Ticks = .Incoming
+    pub edited: bool = false
+}
+
+/// One row of the chat list. `last` is the preview line, already made by `preview`.
+@derive(Eq, Show)
+pub struct Chat {
+    pub id: str
+    pub name: str
+    pub group: bool = false
+    pub last: str = ""
+    pub last_at: i64 = 0
+    pub last_ticks: Ticks = .Incoming
+    pub unread: u64 = 0
+    /// Who is writing right now, empty when nobody is.
+    pub typing: str = ""
+}
+
+/// The id every backend uses for messages of this account.
+pub const ME: str = "me"
+
+@derive(Copy, Eq, Show)
+pub enum Link { Connected, Connecting, LoggedOut }
+
+/// One search result. `from` and `to` are the byte range of the first match in `text`.
+@derive(Eq, Show)
+pub struct Hit {
+    pub chat: str
+    pub chat_name: str
+    pub id: str
+    pub name: str
+    pub text: str
+    pub at: i64
+}
+
+/// What a backend tells the window.
+@derive(Eq, Show)
+pub enum Event {
+    /// Chats that are new or changed.
+    Chats { chats: Vec<Chat> }
+    /// A page of older messages, oldest first. `more` is false when nothing older exists.
+    History { chat: str, messages: Vec<Message>, more: bool }
+    Arrived { message: Message }
+    Ticked { chat: str, id: str, ticks: Ticks }
+    /// An empty `emoji` takes the reaction back.
+    Reacted { chat: str, id: str, from: str, emoji: str }
+    /// An empty `name` means that nobody is writing any more.
+    Typing { chat: str, name: str }
+    Unread { chat: str, count: u64 }
+    Linked { link: Link }
+    /// The answer to `Command.Search` with the same `serial`.
+    Found { serial: u64, hits: Vec<Hit> }
+    FileChanged { chat: str, id: str, path: str, state: FileState }
+    Edited { chat: str, id: str, text: str }
+    Deleted { chat: str, id: str }
+}
+
+/// What the window asks a backend for.
+@derive(Eq, Show)
+pub enum Command {
+    Open { chat: str }
+    LoadOlder { chat: str, before: str }
+    /// `id` is made by the window, so the message can show at once as `Waiting`.
+    SendText { chat: str, id: str, text: str, reply: Option<Quote> }
+    SendFiles { chat: str, paths: Vec<str>, caption: str }
+    React { chat: str, id: str, emoji: str }
+    MarkRead { chat: str }
+    Typing { chat: str, on: bool }
+    Search { serial: u64, text: str }
+    /// Bring a file that is still `Remote` to this computer.
+    Fetch { chat: str, id: str }
+}

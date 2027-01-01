@@ -1,0 +1,4 @@
+/// The window of Whatsblood.
+namespace wb_app
+
+pub fn main() -> u8 { 0 }
