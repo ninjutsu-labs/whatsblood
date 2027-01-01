@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Measures the real window on a virtual screen: waiting times, memory and idle work.
 # usage: tools/measure.sh PROGRAM STORE.db [more options for the program]
-# RUNTIME: about 42 s. Needs Xvfb. Make a STORE with: build/bench fill STORE.db huge
+# --grow: only the waiting times, while messages are saved (10 s). --cold: only the waiting times, three times, each with
+# nothing of STORE in the system's memory (30 s).
+# RUNTIME: about 42 s. Needs Xvfb. Make a STORE with: build/bench fill STORE.db real
 set -euo pipefail
 prog=$1; store=$2; shift 2
 screen=":$((80 + RANDOM % 100))"
@@ -15,6 +17,19 @@ if [[ " $* " == *" --grow "* ]]; then
   echo "== waiting times while new messages are saved without a pause"
   timeout 30 "$prog" --store "$store" --pace "$(date +%s%N)" "$@"
   echo "OK: measured, next: the same without --grow for the memory"
+  exit 0
+fi
+
+if [[ " $* " == *" --cold "* ]]; then
+  for run in 1 2 3; do
+    echo "== waiting times, cold, run $run of 3"
+    python3 -I -c 'import os, sys
+f = os.open(sys.argv[1], os.O_RDONLY)
+os.fdatasync(f)
+os.posix_fadvise(f, 0, 0, os.POSIX_FADV_DONTNEED)' "$store"
+    timeout 30 "$prog" --store "$store" --pace "$(date +%s%N)"
+  done
+  echo "OK: measured, next: the same without --cold for the memory"
   exit 0
 fi
 

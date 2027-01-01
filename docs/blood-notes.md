@@ -16,11 +16,11 @@ Seen in the header of the "Cousins" chat. No way round yet.
 
 **3. A full-text search with very many hits fails.**
 `SELECT … WHERE words MATCH '"b"*' ORDER BY rowid DESC LIMIT 50` on 2 million messages ends with "query exceeds resource
-limit" (128 MiB for one query), although only 50 rows are wanted. With 100,000 messages it takes 45 ms.
+limit" (128 MiB for one query), although only 50 rows are wanted.
 Our way: the month in front of each word (`pkg/wb_store/words.blood`).
 
 **4. "The newest rows of one group" reads the whole group.**
-With an index on `(chat, n)`, `WHERE chat = ? AND n < ? ORDER BY n DESC LIMIT 61` takes 7 to 17 ms in a chat of 300,000 messages
+With an index on `(chat, n)`, `WHERE chat = ? AND n < ? ORDER BY n DESC LIMIT 61` takes 10 to 20 ms in a chat of 300,000 messages
 and 0.4 ms in a small one. `SELECT max(n) … WHERE chat = ?` takes 164 ms.
 Our way: ask for one day first, then 16, 256, and then all (`SPANS` in `pkg/wb_store/store.blood`).
 

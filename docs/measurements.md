@@ -20,26 +20,33 @@ build/bench ask build/real.db                               # the database alone
 tools/measure.sh build/whatsblood build/real.db             # the real window, 42 seconds
 cp build/real.db build/busy.db
 tools/measure.sh build/whatsblood build/busy.db --grow      # while new messages are saved without a pause, 10 seconds
+tools/measure.sh build/whatsblood build/real.db --cold      # like the first start of the day, 3 times, 30 seconds
 ```
 
 ## The window, with 2 million messages
 
-"On screen" means from the key or click until the answer was drawn and shown.
+"On screen" means from the key or click until the answer was drawn and shown. Each number is the worst of all runs.
+"Cold" is like the first start after the computer was switched on: nothing of the file is in the system's memory yet (six runs).
 
-| What | Goal | Quiet | While saving without a pause |
-|---|---|---|---|
-| Chat list and newest messages on screen after the start | under 1 s | **0.14 s** | **0.16 s** |
-| Open a chat, slowest of 40 | under 50 ms | **21 ms** | **46 ms** |
-| Open the biggest chat | under 50 ms | **12 ms** | **25 ms** |
-| Search on screen, slowest of 8 words | under 100 ms | **34 ms** | **44 ms** |
-| A frame while scrolling, our own work, slowest of 600 | under 16 ms | **5 ms** | **9 ms** |
-| A frame while scrolling, showing it, 99 of 100 | | 8 ms | 17 ms |
-| A frame while scrolling, showing it, slowest of 600 | | 18 ms | 21 ms |
-| A frame while typing, our own work, slowest of 100 | under 16 ms | **1.4 ms** | **1.0 ms** |
-| Processor time in 10 s of doing nothing | close to 0 | **0 ms** | |
+| What | Goal | Warm | Cold | While saving without a pause |
+|---|---|---|---|---|
+| Chat list and newest messages on screen after the start | under 1 s | **0.15 s** | **0.16 s** | **0.16 s** |
+| Open a chat, slowest of 40 | under 50 ms | **27 ms** | **33 ms** | **46 ms** |
+| Open the biggest chat | under 50 ms | **12 ms** | **20 ms** | **25 ms** |
+| The very first search, one letter | under 100 ms | **34 ms** | 126 ms, **missed** | **31 ms** |
+| The other searches, slowest of 7 | under 100 ms | **39 ms** | **48 ms** | **44 ms** |
+| A frame while scrolling, our own work, slowest of 600 | under 16 ms | **6 ms** | **8 ms** | **9 ms** |
+| A frame while scrolling, showing it, 99 of 100 | | 17 ms | 21 ms | 17 ms |
+| A frame while scrolling, showing it, slowest of 600 | | 24 ms | 43 ms | 21 ms |
+| A frame while typing, our own work, slowest of 100 | under 16 ms | **1.6 ms** | **2.3 ms** | **1.0 ms** |
+| Processor time in 10 s of doing nothing | close to 0 | **0 ms** | | |
 
-**Missed here:** the slowest frames go over 16 ms because of the software drawing. This has to be measured again on a
-computer with a graphics card.
+**Missed:**
+
+- The first one-letter search after the computer was switched on: 106 to 126 ms. In one run of the database alone it
+  took 257 ms. The search has to read its part of the file from the disk first. Every later search is fast.
+- The slowest frames go over 16 ms in showing them, which is software drawing here. This has to be measured again on a
+  computer with a graphics card.
 
 ## Memory
 
@@ -61,12 +68,16 @@ After 30 seconds idle at 1280x800 with a chat open and 2 million messages: **147
 - **The history costs next to nothing:** the heap is 42 MB with 2 million messages and 39 MB in a demo chat without any message.
 - The app keeps at most 860 messages of one chat in memory.
 
-The library `wgpu-native` reserves graphics memory in big blocks by itself. Our setup builds it with small blocks
-(`tools/linux-ui-setup.sh`), which saves about 180 MB.
+**What the graphics library reserves:** on Linux, Blood draws with `wgpu-native`. Its official build, which we use, reserves
+graphics memory in blocks that start at 128 MiB on the card and 64 MiB visible to the processor. Reserved is not used, so here it
+does not count as memory. How a real driver counts it is not known yet. **It cannot be set from outside**: no
+environment variable and no call does it. It takes a build from source with one changed line (Blood's `pkg/ui/README.md`), and
+then the blocks start at 8 and 4 MiB. We have not tried that. On Windows it does not matter, because Blood uses Direct3D 12
+there, without `wgpu-native`.
 
 ## Search in the database alone
 
-`build/bench ask`, slowest of four, 50 results. "First" is when the window shows the first ones.
+`build/bench ask` on a warm file, slowest of four, 50 results. "First" is when the window shows the first ones.
 
 | Search | First | All |
 |---|---|---|

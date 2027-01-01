@@ -41,8 +41,17 @@ Do not publish the folder: its `MANIFEST.txt` holds paths of the computer that m
 | Folders for settings and cache | Uses `XDG_CONFIG_HOME` or `HOME`; should become `%APPDATA%` and `%LOCALAPPDATA%` |
 | Right-to-left lines | The repair in `bidi.blood` is for Linux only. Windows lays them out itself; look at the "Cousins" chat |
 
-## Proposal
+## How to read the memory on Windows
 
-One workflow on GitHub's `windows-2025` runner that follows way 1, runs `blood test`, draws one picture with
-`whatsblood.exe --demo --shot demo.png`, and keeps the program and the picture as files of the run. The runner has Clang
-and the SDK already. No workflow is added until that is decided.
+1. Start `whatsblood.exe --demo`, click a chat, do not touch it for 30 seconds.
+2. Task Manager, "Details", right click on the column titles, "Select columns": "Memory (active private working set)" and
+   "Dedicated GPU memory". Note both for `whatsblood.exe`, and the name of the graphics card.
+3. Optional, with 2 million messages (4 minutes, 1 GB of disk): `blood build wb_store.bench.main --release -o bench.exe`,
+   `bench.exe fill real.db real`, then `whatsblood.exe --store real.db` and the same again.
+
+Windows counts differently from the PSS in [measurements.md](measurements.md): shared system libraries are left out.
+
+## Next
+
+One workflow on GitHub's `windows-2025` runner that follows way 1 and keeps the program and one picture as files of the run.
+It comes as a change of its own.
