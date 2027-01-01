@@ -1,0 +1,9 @@
+/// For the spike branch only. The real workspace file comes with the window.
+Workspace {
+    members: ["libs/wb_signal", "libs/wb_protocol", "libs/wb_qr", "spike/**"]
+    toolchain: "0.0.30"
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}

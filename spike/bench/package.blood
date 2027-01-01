@@ -1,0 +1,6 @@
+/// Speed of the encryption. Throwaway.
+Package {
+    name: "bench"
+    entry: "bench.main"
+    deps: [Dep { name: "wb_signal", caps: [.Random] }]
+}

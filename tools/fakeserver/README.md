@@ -1,0 +1,29 @@
+# fakeserver
+
+A stand-in for WhatsApp, for tests without an account. It plays WhatsApp's server, a phone that links a device, and one contact
+who writes to it and reads the answers. It is a test tool and no part of the app.
+
+It is built on the original [whatsmeow](https://github.com/tulir/whatsmeow) and
+[libsignal-protocol-go](https://github.com/tulir/libsignal-protocol-go), so it judges our client by a working implementation.
+Its own tests use whatsmeow as the client. It listens on 127.0.0.1 only and never contacts WhatsApp.
+
+```sh
+go test ./...
+go run . -fault changed-message   # or wrong-root, repeated-message; without -fault it behaves
+```
+
+It prints one line of JSON: `ws` is the address for the client, `root_key` the key the client must trust in place of WhatsApp's,
+`control` the address for a test script:
+
+| Request | What happens |
+|---|---|
+| `POST /scan-image` | The phone scans the QR code in this PNG picture |
+| `POST /scan` | The same with the text of the QR code |
+| `POST /send` | The contact, Mina, sends this text |
+| `GET /state` | The phase (`waiting`, `qr`, `scanned`, `linked`, `ready`, `closed`), prekeys left, ids sent, delivered and asked for again, texts that Mina received, last error |
+
+A refused request answers 409 with the reason.
+
+## Licence
+
+[GPL-3.0](LICENSE), because it is built on libsignal-protocol-go. `noise.go` is ported from whatsmeow and keeps its MPL-2.0 notice.

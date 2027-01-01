@@ -1,0 +1,35 @@
+/// Measures MB/s of AES-256-CBC and signatures per second.
+namespace bench
+
+priv fn now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() }
+
+priv fn report(name: str, bytes: u64, nanos: u64) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("${name}: ${bytes * 1000 / std.num.max(nanos, 1)} MB/s")
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Stdio } {
+    let key: [u8; 32] = [7; 32]
+    let iv: [u8; 16] = [9; 16]
+    let size: u64 = 32 << 20
+    let plain: Vec<u8> = Vec.filled(size, 0x5a)
+    for _round in 0..3 {
+        let a = now()
+        let secret = wb_signal.aes_cbc_encrypt(key, iv, plain)
+        let b = now()
+        report("encrypt", size, b - a)
+        let back = try { wb_signal.aes_cbc_decrypt(key, iv, secret)? } catch { _ => return 1 }
+        report("decrypt", size, now() - b)
+        if back.len() != size { return 1 }
+    }
+    let random: [u8; 64] = [3; 64]
+    let public = std.crypto.x25519_public(key)
+    let c = now()
+    let signature = wb_signal.xeddsa_sign_with(key, iv, random)
+    for _i in 1..1000 { signature = wb_signal.xeddsa_sign_with(key, iv, signature) }
+    let d = now()
+    let good: u64 = 0
+    for _i in 0..1000 { if wb_signal.xeddsa_verify(public, iv, signature) { good = good + 1 } }
+    let e = now()
+    std.sys.Stdio.eprintln("sign: ${(d - c) / 1000} ns each, verify: ${(e - d) / 1000} ns each, ${good} good")
+    0
+}

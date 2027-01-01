@@ -1,0 +1,12 @@
+/// Links with a WhatsApp server and prints what arrives. Throwaway.
+Package {
+    name: "login"
+    entry: "login.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "link", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "wb_protocol", caps: [.Random] }
+    ]
+}

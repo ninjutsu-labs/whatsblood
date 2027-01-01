@@ -1,0 +1,104 @@
+/// XEdDSA: signatures with the same key pair that X25519 uses, written from Signal's public
+/// specification (https://signal.org/docs/specifications/xeddsa/, section 2, for Curve25519).
+///
+/// EARLY and UNAUDITED. Signing takes no branch and reads no address that depends on the private key.
+/// Checking a signature only sees public values and may take varying time.
+namespace wb_signal
+
+/// The order of the base point, minus one: multiplying by it turns a scalar into its negative.
+priv const ORDER_MINUS_ONE: [u8; 32] = [
+    0xec, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
+]
+
+/// `scalar * B` in Edwards form: the y coordinate, with the sign of x in the top bit.
+priv fn base_point(scalar: [u8; 32]) -> [u8; 32] {
+    let point = EdP2 { x: FE_ZERO, y: FE_ZERO, z: FE_ZERO }
+    ed_scale_base_ct(scalar, mut point)
+    let inverse = fe_invert(point.z)
+    let x = ed_pack(fe_mul(point.x, inverse))
+    let out = ed_pack(fe_mul(point.y, inverse))
+    ed_zero_p2(mut point)
+    std.mem.volatile_zero_slice(mut inverse)
+    out[31] = out[31] | ((x[0] & 1) << 7)
+    std.mem.volatile_zero(mut x)
+    out
+}
+
+/// Signs `message` with an X25519 private key. `random` must be 64 fresh secret random bytes.
+pub fn xeddsa_sign_with(private: [u8; 32], message: [u8], random: [u8; 64]) -> [u8; 64] {
+    let k: [u8; 32] = private
+    defer std.mem.volatile_zero(mut k)
+    k[0] = k[0] & 248
+    k[31] = (k[31] & 127) | 64
+
+    // The key pair with a positive public point: a = k, or a = -k when k * B has the sign set.
+    let public = base_point(k)
+    let sign = public[31] >> 7
+    public[31] = public[31] & 127
+    let factor: [u8; 32] = ORDER_MINUS_ONE
+    defer std.mem.volatile_zero(mut factor)
+    for i in 0..32 {
+        let one: u8 = if i == 0 { 1 } else { 0 }
+        factor[i] = std.crypto.ct_select_u8(sign, factor[i], one)
+    }
+    let zero: [u8; 32] = [0; 32]
+    let a: [u8; 32] = [0; 32]
+    defer std.mem.volatile_zero(mut a)
+    ed_mul_add_mod_l(zero, factor, k, mut a)
+
+    // r = hash1(a || M || Z), where hash1 puts 2^256 - 2 in front.
+    let prefix: [u8; 32] = [0xff; 32]
+    prefix[0] = 0xfe
+    let digest: [u8; 64] = [0; 64]
+    defer std.mem.volatile_zero(mut digest)
+    let first = std.crypto.Sha512.new()
+    first.update(prefix)
+    first.update(a)
+    first.update(message)
+    first.update(random)
+    first.finish_into_wipe(mut digest)
+    let r: [u8; 32] = [0; 32]
+    defer std.mem.volatile_zero(mut r)
+    ed_reduce_64(digest, mut r)
+    let big_r = base_point(r)
+
+    // h = hash(R || A || M), s = r + h * a
+    let second = std.crypto.Sha512.new()
+    second.update(big_r)
+    second.update(public)
+    second.update(message)
+    second.finish_into_wipe(mut digest)
+    let h: [u8; 32] = [0; 32]
+    ed_reduce_64(digest, mut h)
+    let s: [u8; 32] = [0; 32]
+    ed_mul_add_mod_l(r, h, a, mut s)
+
+    let out: [u8; 64] = [0; 64]
+    for i in 0..32 {
+        out[i] = big_r[i]
+        out[32 + i] = s[i]
+    }
+    out
+}
+
+/// Whether `signature` over `message` was made with the private key of this X25519 public key.
+///
+/// The specification fixes the sign of the public point to zero. Older signers, WhatsApp's phones
+/// among them, instead pass it along in the top bit of the signature, so both forms are accepted.
+pub fn xeddsa_verify(public: [u8; 32], message: [u8], signature: [u8]) -> bool {
+    if signature.len() != 64 || !is_plain_key(public) { return false }
+    // y = (u - 1) / (u + 1)
+    let u: [u64; 4] = [
+        std.bytes.load_u64_le(public, 0),
+        std.bytes.load_u64_le(public, 8),
+        std.bytes.load_u64_le(public, 16),
+        std.bytes.load_u64_le(public, 24) & 0x7fffffffffffffff,
+    ]
+    let key = ed_pack(fe_mul(fe_sub(u, FE_ONE), fe_invert(fe_add(u, FE_ONE))))
+    key[31] = key[31] | (signature[63] & 128)
+    let plain: [u8; 64] = [0; 64]
+    for i in 0..64 { plain[i] = signature[i] }
+    plain[63] = plain[63] & 127
+    std.crypto.ed25519_verify_bytes(key, message, plain) == .Valid
+}

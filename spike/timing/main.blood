@@ -1,0 +1,65 @@
+/// Times the encryption with one fixed secret and with random ones, in random order, and compares
+/// the two with Welch's t-test. A leak shows as a large t that points the same way in every run, and
+/// that --control does not show.
+namespace timing
+
+const ROUNDS: u64 = 1_000_000
+
+struct Sums { n: f64, sum: f64, squares: f64 }
+
+fn Sums.add(mut s: Sums, x: f64) { s.n += 1.0; s.sum += x; s.squares += x * x }
+fn Sums.mean(s: Sums) -> f64 { s.sum / s.n }
+fn Sums.var(s: Sums) -> f64 { s.squares / s.n - s.mean() * s.mean() }
+
+fn judge(name: str, times: Vec<(bool, u64)>) needs { std.sys.Stdio } {
+    // The slowest tenth is the computer doing something else.
+    let sorted: Vec<u64> = [t for (_, t) in times]
+    sorted.sort()
+    let limit = sorted[sorted.len() * 9 / 10]
+    let a = Sums { n: 0.0, sum: 0.0, squares: 0.0 }
+    let b = Sums { n: 0.0, sum: 0.0, squares: 0.0 }
+    for (fixed, t) in times {
+        if t > limit { continue }
+        if fixed { a.add(t.to_f64()) } else { b.add(t.to_f64()) }
+    }
+    let t = (a.mean() - b.mean()) / (a.var() / a.n + b.var() / b.n).sqrt()
+    std.sys.Stdio.eprintln("$name: fixed ${a.mean()} ns, random ${b.mean()} ns, t = $t")
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+    // With --control both groups get random keys: shows what the measuring itself makes of nothing.
+    let control = std.os.args().contains("--control")
+    let iv: [u8; 16] = [9; 16]
+    let data: Vec<u8> = Vec.filled(256, 0x5a)
+    let zero: [u8; 32] = [0; 32]
+    for job in 0..4 {
+        let times: Vec<(bool, u64)> = []
+        let count = if job < 2 { ROUNDS } else { ROUNDS / 10 }
+        for _i in 0..count {
+            let coin = wb_signal.random_bytes(33) catch { _ => return 1 }
+            let fixed = coin[32] & 1 == 1
+            // The same steps for both kinds of key, or the steps before the clock show up in the times.
+            let keep = (if control { 0xffu8 } else { 0 }) | (coin[32] & 1).wrapping_sub(1)
+            let key = zero
+            for k in 0..32 { key[k] = coin[k] & keep }
+            let random: [u8; 64] = [3; 64]
+            let from = std.sys.Clock.now()
+            let last: u8 = match job {
+                0 => wb_signal.aes_cbc_encrypt(key, iv, data)[5],
+                // The padding is wrong nearly always, with both kinds of key.
+                1 => if (try wb_signal.aes_cbc_decrypt(key, iv, data)) is .Ok(_) { 1 } else { 0 },
+                2 => wb_signal.xeddsa_sign_with(key, data, random)[5],
+                _ => std.crypto.x25519_public(key)[5],
+            }
+            let _ = last.black_box()
+            let took = std.sys.Clock.now() - from
+            // One random key in 256 gives valid padding by chance, and handing out the text takes longer.
+            // That may show: the caller has checked the MAC before, and the result is no secret.
+            if job == 1 && last == 1 { continue }
+            times.push((fixed, took))
+        }
+        let names: [str; 4] = ["CBC encrypt", "CBC decrypt", "XEdDSA sign", "X25519"]
+        judge(names[job], times)
+    }
+    0
+}

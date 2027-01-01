@@ -1,0 +1,8 @@
+/// Signal's message encryption for any Blood program: X3DH, the Double Ratchet and XEdDSA signatures,
+/// with the primitives they need behind one interface. EARLY and UNAUDITED. No network, no disk.
+Package {
+    name: "wb_signal"
+    caps: [.Random]
+    test_caps: [.Random, .Stdio]
+    deps: [Dep { name: "proto", source: .Blood }]
+}

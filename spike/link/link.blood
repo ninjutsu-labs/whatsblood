@@ -1,0 +1,139 @@
+/// The network side: one connection after the other, events out through a callback.
+namespace link
+
+pub struct Target {
+    pub url: str
+    pub root: [u8; 32]
+}
+
+pub enum LinkFault {
+    Random
+    Socket(http.WsConnError)
+    Untrusted(wb_protocol.ConnError)
+    BadNode
+    Closed
+    Slow
+    Unsent(wb_signal.SignalError)
+}
+
+impl std.Show for LinkFault {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .Random => s.push("no random bytes"),
+            .Socket(e) => e.show(mut s),
+            .Untrusted(e) => e.show(mut s),
+            .BadNode => s.push("the server sent a node that cannot be read"),
+            .Closed => s.push("the server closed the connection"),
+            .Unsent(e) => e.show(mut s),
+            .Slow => s.push("the server did not answer in time"),
+        }
+    }
+}
+
+priv const SECOND: u64 = 1_000_000_000
+/// How long the server may be silent. WhatsApp pings more often than this.
+priv const SILENCE: u64 = 90 * SECOND
+
+pub struct Line {
+    priv ws: http.WsConn
+    priv frames: wb_protocol.Frames
+}
+
+priv fn soon(seconds: u64) -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + seconds * SECOND }
+
+priv fn Line.send(mut l: Line, data: [u8]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { LinkFault } {
+    try { l.ws.send_binary(data, soon(10))? } catch { e => fail LinkFault.Socket(e) }
+}
+
+priv fn Line.receive(mut l: Line, deadline: u64) -> Vec<u8> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { LinkFault } {
+    loop {
+        if l.frames.next() is .Some(f) { return f }
+        let e = try { l.ws.next_event(deadline)? } catch {
+            http.WsConnError.Transport(http.FetchError.Timeout {}) => fail LinkFault.Slow,
+            e => fail LinkFault.Socket(e),
+        }
+        match e {
+            .Some(.Message(.Binary(data))) => l.frames.add(data),
+            .Some(.Closed(_)) => fail LinkFault.Closed,
+            .None => fail LinkFault.Closed,
+            _ => (),
+        }
+    }
+}
+
+/// One connection, from the handshake until it ends. True when the server asked for a new one.
+pub fn talk(
+    t: Target,
+    mut c: wb_protocol.Client,
+    // Answer every text with the same text.
+    echo: bool,
+    on: |wb_protocol.Event| -> bool,
+) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } fails { LinkFault } {
+    let local = t.url.starts_with("ws://127.0.0.1:")
+    let config = http.WsDialConfig { allow_insecure: local, allow_private_ips: local }
+    let ws = try { http.WsConn.connect(t.url, [("Origin", "https://web.whatsapp.com")], .None, config)? } catch { e => fail LinkFault.Socket(e) }
+    let line = Line { ws: move ws, frames: wb_protocol.Frames.new() }
+    defer line.ws.close(http.WsClose.normal(), soon(1))
+
+    let (hand, hello) = try { wb_protocol.Handshake.start()? } catch { e => fail LinkFault.Untrusted(e) }
+    line.send(hello)?
+    let who = try { c.device.payload()? } catch { _ => fail LinkFault.Random }
+    let answer = line.receive(soon(20))?
+    let now = (std.time.wall_ns() / 1_000_000_000).to_u64()
+    let (secure, last) = try { hand.finish(answer, c.device.noise, who, t.root, now)? } catch { e => fail LinkFault.Untrusted(e) }
+    line.send(last)?
+
+    loop {
+        let data = line.receive(std.sys.Clock.now() + SILENCE)?
+        let plain = try { secure.open(data)? } catch { e => fail LinkFault.Untrusted(e) }
+        let node = try { wb_protocol.Node.decode(plain)? } catch { _ => fail LinkFault.BadNode }
+        c.on_node(node)
+        let events = c.take_events()
+        if echo {
+            for e in events { if e is .Text { from, text, .. } { let _ = try { c.send_text(from, "you said: $text")? } catch { e => fail LinkFault.Unsent(e) } } }
+        }
+        for n in c.take_nodes() {
+            let sealed = try { wb_protocol.frame(secure.seal(n.encode())?)? } catch { e => fail LinkFault.Untrusted(e) }
+            line.send(sealed)?
+        }
+        for e in events {
+            if e is .Reconnect { return true }
+            if !on(e) { return false }
+        }
+    }
+}
+
+// --- what both programs need ---
+
+/// The word after `name`, or an empty text.
+pub fn option(args: Vec<str>, name: str) -> str {
+    for i in 0..args.len() { if args[i] == name && i + 1 < args.len() { return args[i + 1].clone() } }
+    ""
+}
+
+pub fn root_key(text: str) -> Option<[u8; 32]> {
+    if text == "" { return .Some(wb_protocol.WHATSAPP_ROOT_KEY) }
+    let b = std.bytes.of_str(text)
+    if b.len() != 64 { return .None }
+    let out: [u8; 32] = [0; 32]
+    for i in 0..32 {
+        out[i] = (std.enc.hex_nibble(b[2 * i]) ?? return .None) << 4 | (std.enc.hex_nibble(b[2 * i + 1]) ?? return .None)
+    }
+    .Some(out)
+}
+
+pub fn event_line(e: wb_protocol.Event) -> str {
+    match e {
+        .Codes(all) => "codes ${all.len()} ${if all.len() > 0 { all[0].clone() } else { "" }}",
+        .Linked => "linked",
+        .Reconnect => "reconnect",
+        .Ready => "ready",
+        .Text { name, text, .. } => "text $name: $text",
+        .Unreadable { id, why } => "unreadable $id $why",
+        .Untrusted { id, .. } => "untrusted $id",
+        .WrongName { id, .. } => "wrong name $id",
+        .Unsupported { id, .. } => "unsupported $id",
+        .Repeated(id) => "repeated $id",
+        .Refused(why) => "refused $why",
+    }
+}

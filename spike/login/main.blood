@@ -1,0 +1,37 @@
+/// login --url ws://… --root HEX [--texts N] [--echo]: links, prints each event as one line, ends after
+/// N texts. With --echo it answers each.
+///
+/// login --probe: goes to the REAL server, without an account: handshake, count the QR references,
+/// hang up. By hand only and rarely, never from a test. Nobody can scan anything: the codes are not shown.
+namespace login
+
+priv const REAL: str = "wss://web.whatsapp.com/ws/chat"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, http.DnsLookup, tls.Unaudited } { run(std.os.args()) }
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, http.HostLookup, tls.Tls } {
+    let root = link.root_key(link.option(args, "--root")) ?? { std.sys.Stdio.eprintln("--root needs 64 hex digits"); return 2 }
+    let probe = args.contains("--probe")
+    let target = link.Target { url: if probe { REAL } else { link.option(args, "--url") }, root }
+    let left = std.text.parse_u64(link.option(args, "--texts")) ?? 1
+    let device = try { wb_protocol.Device.create("Linux")? } catch { _ => return 1 }
+    let client = wb_protocol.Client.new(device)
+    loop {
+        let again = try {
+            link.talk(target, mut client, args.contains("--echo")) { e =>
+                if probe {
+                    if e is .Codes(all) { left = 0; std.sys.Stdio.eprintln("the server sent ${all.len()} QR references") }
+                    else { std.sys.Stdio.eprintln(link.event_line(e)) }
+                    return false
+                }
+                std.sys.Stdio.eprintln(link.event_line(e))
+                if e is .Text { .. } { left -= 1 }
+                left > 0 && !(e is .Refused(_))
+            }?
+        } catch { e => { std.sys.Stdio.eprintln("ended $e"); return 1 } }
+        if !again { return if left == 0 { 0 } else { 1 } }
+        std.sys.Stdio.eprintln("reconnect")
+    }
+}

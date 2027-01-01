@@ -1,0 +1,121 @@
+/// window --url ws://… --root HEX: shows the QR code, and after linking what arrives.
+namespace window
+
+@derive(Copy, Eq) enum Msg { Nothing }
+
+struct State {
+    title: str
+    code: ui.ImageId
+    lines: Vec<str>
+}
+
+/// Squares per point of the picture. Two, so that it stays sharp on a dense screen.
+priv const DOTS: u64 = 8
+priv const SIDE: f32 = 320.0
+
+/// The code as a picture: black on white, with the border that phones need.
+priv fn picture(text: str) -> (Vec<u8>, u64) {
+    let code = wb_qr.Code.encode(text) catch { _ => return ([], 0) }
+    let side = (code.size + 8) * DOTS
+    let out: Vec<u8> = []
+    for y in 0..side {
+        for x in 0..side {
+            let (a, b) = (x / DOTS, y / DOTS)
+            let dark = a >= 4 && b >= 4 && code.is_dark(a - 4, b - 4)
+            let c: u8 = if dark { 0 } else { 255 }
+            out.push(c); out.push(c); out.push(c); out.push(255)
+        }
+    }
+    (out, side)
+}
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 16.0, style: root }) { mut v =>
+        v.text("title", s.title, ui.StyleId.none())
+        if !s.code.is_none() { v.image("code", ui.Size { w: SIDE, h: SIDE }, s.code) }
+        for i in 0..s.lines.len() { v.text("line$i", s.lines[i], ui.StyleId.none()) }
+    }
+}
+
+priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> { let _ = msg; cmds }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, http.DnsLookup, tls.Unaudited, ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } { run(std.os.args()) }
+}
+
+priv fn tell(events: std.sync.Channel<wb_protocol.Event>, bell: std.os.Fd, move e: wb_protocol.Event) needs { std.sys.Net } {
+    let _ = events.try_send(move e)
+    // One byte wakes the window. When the pipe is full it is awake anyway.
+    std.sys.Net.send(bell, b"!") catch { _ => () }
+}
+
+/// The network's thread. Each event goes into the channel, then the window is woken.
+priv fn network(target: link.Target, events: std.sync.Channel<wb_protocol.Event>, bell: std.os.Fd)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let device = try { wb_protocol.Device.create("Spike")? } catch { _ => { tell(events, bell, .Refused("no random bytes")); return } }
+    let client = wb_protocol.Client.new(device)
+    loop {
+        let again = try { link.talk(target, mut client, true) { e => tell(events, bell, e.clone()); !(e is .Refused(_)) }? } catch { e => { tell(events, bell, .Refused("$e")); return } }
+        if !again { return }
+    }
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, std.sys.Unix, http.HostLookup, tls.Tls, ui.WindowHost, std.tasks.Tasks } {
+    let root = link.root_key(link.option(args, "--root")) ?? { std.sys.Stdio.eprintln("--root needs 64 hex digits"); return 2 }
+    let target = link.Target { url: link.option(args, "--url"), root }
+    let sh = ui.Window.open(520.0, 480.0, "Whatsblood spike", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { std.sys.Stdio.eprintln("no window could be opened"); return 1 }
+    defer sh.close()
+    let events = std.sync.Channel.new<wb_protocol.Event>(0)
+    defer std.sync.Channel.release(move events)
+    let (bell, ear) = std.sys.Unix.pair_nonblocking() catch { _ => return 1 }
+    defer { std.sys.Net.close(move bell) catch { _ => () }; std.sys.Net.close(move ear) catch { _ => () } }
+    scope {
+        let net = fork { network(target, events, bell) }
+        live(mut sh, events, ear)
+        std.tasks.Task.cancel(move net)
+    }
+    0
+}
+
+priv fn live(mut sh: ui.Window, events: std.sync.Channel<wb_protocol.Event>, ear: std.os.Fd) needs { std.sys.Net, std.sys.Stdio, ui.WindowHost } {
+    let .Some(wake) = sh.watch_fd(ear.borrow().raw_fd()) else { return }
+    defer wake.close()
+    let heard = std.bytes.Bytes.new()
+    let scene = ui.Scene.open<Msg>(256, 520.0, 480.0)
+    let s = State { title: "Connecting …", code: ui.ImageId.none(), lines: [] }
+    let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let text = ui.OutlineText {}
+    let open = true
+    let shown = ""
+    while open {
+        // Empty the pipe before the channel: an event that comes in between rings again.
+        let _ = std.sys.Net.recv_upto(ear, mut heard, 4096) catch { _ => 0 }
+        heard.clear()
+        let _ = wake.rearm()
+        while events.try_recv() is .Ok(e) {
+            std.sys.Stdio.eprintln(link.event_line(e))
+            match e {
+                .Codes(all) => if all.len() > 0 {
+                    let (dots, side) = picture(all[0])
+                    s.code = sh.replace_image(s.code, dots, side, side)
+                    s.title = "Scan this code with the phone"
+                },
+                .Linked => s.title = "Linked, logging in …",
+                .Ready => { s.title = "Ready"; s.code = ui.ImageId.none() },
+                .Text { name, text: words, .. } => s.lines.push("$name: $words"),
+                .Refused(why) => s.title = "Stopped: $why",
+                _ => (),
+            }
+            scene.invalidate()
+        }
+        let kind = scene.step_host_with(s, mut sh, draw)
+        if !(kind is .Idle) { let _ = sh.present(mut scene, kind, scene.wants_frame()) }
+        if s.title != shown && !scene.wants_frame() { shown = s.title.clone(); std.sys.Stdio.eprintln("drawn $shown") }
+        let wait: u64 = if scene.wants_frame_now() { 8 } else { 60_000 }
+        let into = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
+        open = sh.poll_inputs_with(wait, mut into, mut scene, mut s, text, draw, on)
+    }
+}

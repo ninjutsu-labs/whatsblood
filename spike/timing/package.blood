@@ -1,0 +1,7 @@
+/// Does the time depend on the key? Throwaway.
+Package {
+    name: "timing"
+    entry: "timing.main"
+    caps: [.Clock, .Env, .Random, .Stdio]
+    deps: [Dep { name: "wb_signal", caps: [.Random] }]
+}

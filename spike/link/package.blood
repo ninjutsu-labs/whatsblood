@@ -1,0 +1,11 @@
+/// The network side of the spike: connect, shake hands, pass nodes on. Throwaway.
+Package {
+    name: "link"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "wb_protocol", caps: [.Random] }
+        Dep { name: "wb_signal", caps: [.Random] }
+    ]
+}
