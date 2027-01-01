@@ -394,7 +394,7 @@ pub fn Store.answer(mut s: Store, c: wb_model.Command) -> Option<wb_model.Event>
             s.set_unread(chat, 0)?
             .Some(.Unread { chat: chat.clone(), count: 0 })
         }
-        .SendText { .. } | .SendFiles { .. } | .React { .. } | .Typing { .. } | .Fetch { .. } => .None
+        .SendText { .. } | .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Typing { .. } | .Fetch { .. } => .None
     }
 }
 

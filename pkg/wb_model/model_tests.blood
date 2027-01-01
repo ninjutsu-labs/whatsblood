@@ -278,3 +278,20 @@ test "after a join there is one reaction for each person, and hits show the name
     assert m.messages[0].reactions == [Reaction { from: "new", emoji: "👍" }]
     assert m.hits[0].chat == "new" && m.hits[0].chat_name == "Night Owls"
 }
+
+test "progress goes forward only, ends with the file, and a cancelled message leaves no trace" {
+    let m = opened()
+    let file = File { name: "a.pdf", mime: "application/pdf", bytes: 100, path: "/a.pdf", state: .Loading }
+    let _ = m.apply(.Arrived { message: Message { body: .Document { file, caption: "" }, ticks: .Waiting, ..text_message("owls", "f", ME, 300, "") } })
+    assert m.chats[0].last.contains("a.pdf")
+    assert m.apply(.Progress { chat: "owls", id: "f", done: 40 }) == .Row { index: 2 }
+    assert m.apply(.Progress { chat: "owls", id: "f", done: 30 }) is .Nothing && m.apply(.Progress { chat: "bank", id: "f", done: 50 }) is .Nothing
+    assert m.apply(.Progress { chat: "owls", id: "f", done: 400 }) == .Row { index: 2 }
+    assert file_of(m.messages[2].body) is .Some(f) && f.done == 100
+    let _ = m.apply(.FileChanged { chat: "owls", id: "f", path: "/a.pdf", state: .Failed })
+    assert file_of(m.messages[2].body) is .Some(f) && f.done == 0 && f.path == "/a.pdf"
+    assert m.apply(.Progress { chat: "owls", id: "f", done: 50 }) is .Nothing
+    assert m.apply(.Gone { chat: "owls", id: "f" }) == .Removed { index: 2 }
+    assert m.messages.len() == 2 && m.message_at("f") is .None && m.chats[0].last_at == 200 && !m.chats[0].last.contains("a.pdf")
+    assert m.apply(.Gone { chat: "owls", id: "f" }) is .Nothing
+}

@@ -65,6 +65,9 @@ pub enum Msg {
     React { id: str, emoji: str }
     Expand { id: str }
     Press { id: str }
+    /// Stops sending a file, or gives up one that failed.
+    Cancel { id: str }
+    Retry { id: str }
     Attach
     Paste
     /// Files the person chose. They wait above the text until Send.
@@ -269,6 +272,12 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
             s.insert_row(index)
             s.seen()
         }
+        .Removed { index } => {
+            let anchor = s.rows.anchor
+            s.rebuild_rows()
+            s.rows.anchor = ui.Anchor { row: if index < anchor.row { anchor.row - 1 } else { anchor.row }, within: anchor.within }
+            if s.stick { s.to_end() }
+        }
         .Row { index } => {
             // A changed row is measured again when it is drawn.
             let _ = index
@@ -384,6 +393,8 @@ priv fn State.press(mut s: State, id: str) {
     let .Some(i) = s.model.message_at(id) else { return }
     let .Some(f) = wb_model.file_of(s.model.messages[i].body) else { return }
     let (state, path) = (f.state, f.path.clone())
+    // My own file is here, whatever became of sending it.
+    let state = if s.model.messages[i].unsent() { wb_model.FileState.Ready } else { state }
     match state {
         .Remote | .Failed => s.out.push(.Fetch { chat: s.model.current.clone(), id: id.clone() })
         .Loading => {}
@@ -475,6 +486,8 @@ pub fn State.update(mut s: State, move msg: Msg) {
         }
         .Expand { id } => { let _ = s.expanded.insert(move id) }
         .Press { id } => s.press(id)
+        .Cancel { id } => s.out.push(.Cancel { chat: s.model.current.clone(), id })
+        .Retry { id } => s.out.push(.Retry { chat: s.model.current.clone(), id })
         .Attach => { if !s.model.current.is_empty() { s.asks.push(.PickFiles) } }
         .Paste => { if !s.model.current.is_empty() { s.asks.push(.PasteFiles) } }
         .Chosen { paths } => s.add_files(move paths)

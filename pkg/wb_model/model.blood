@@ -18,6 +18,8 @@ pub enum Changed {
     Extended { count: u64 }
     /// A message was put in between.
     Inserted { index: u64 }
+    /// This message is not there any more.
+    Removed { index: u64 }
     /// One message looks different now.
     Row { index: u64 }
     Results
@@ -241,7 +243,8 @@ priv fn Message.react(mut m: Message, from: str, emoji: str) -> bool {
 /// The chat and the id of the one message that an event changes.
 pub fn about(e: Event) -> Option<(str, str)> {
     match e {
-        .Ticked { chat, id, .. } | .Reacted { chat, id, .. } | .FileChanged { chat, id, .. } | .Edited { chat, id, .. } | .Deleted { chat, id } => .Some((chat.clone(), id.clone()))
+        .Ticked { chat, id, .. } | .Reacted { chat, id, .. } | .FileChanged { chat, id, .. } | .Edited { chat, id, .. } | .Deleted { chat, id }
+            | .Progress { chat, id, .. } | .Gone { chat, id } => .Some((chat.clone(), id.clone()))
         _ => .None
     }
 }
@@ -256,6 +259,13 @@ pub fn Message.change(mut m: Message, e: Event) -> bool {
             true
         }
         .Reacted { from, emoji, .. } => m.react(from, emoji)
+        .Progress { done, .. } => {
+            let .Some(f) = file_of(m.body) else { return false }
+            if !(f.state is .Loading) || done <= f.done { return false }
+            let through = std.num.min<u64>(done, f.bytes)
+            m.body = with_done(std.mem.replace(mut m.body, .Deleted), through)
+            true
+        }
         .FileChanged { path, state, .. } => {
             let .Some(f) = file_of(m.body) else { return false }
             if f.path == path && f.state == state { return false }
@@ -334,19 +344,51 @@ priv fn Model.forget_quotes(mut m: Model, at: u64) {
 /// Changes message `id`, when it is loaded.
 priv fn Model.change(mut m: Model, chat: str, id: str, e: Event) -> Changed {
     let .Some(i) = m.loaded(chat, id) else { return .Nothing }
+    if e is .Gone { .. } { return m.gone(i) }
     if !m.messages[i].change(e) { return .Nothing }
     if e is .Deleted { .. } { m.forget_quotes(i) }
     m.refresh_last(i)
     .Row { index: i }
 }
 
+priv fn Model.gone(mut m: Model, i: u64) -> Changed {
+    m.forget_quotes(i)
+    let _ = m.known.remove(m.messages[i].id)
+    let _ = m.messages.remove(i) catch { NotFound {} => return .Nothing }
+    if i == m.messages.len() && i > 0 {
+        // The one before is the last line of the chat now.
+        if m.chat_at(m.current) is .Some(c) { m.chats[c].last_at = m.messages[i - 1].at }
+        m.refresh_last(i - 1)
+    }
+    .Removed { index: i }
+}
+
+/// My file that is not through yet: on its way, or it failed.
+pub fn Message.unsent(m: Message) -> bool {
+    if m.from != ME { return false }
+    match file_of(m.body) { .Some(f) => f.state is .Loading || f.state is .Failed, .None => false }
+}
+
+/// `body` with so many bytes of its file through.
+priv fn with_done(move body: Body, done: u64) -> Body {
+    match move body {
+        .Photo { file, caption } => .Photo { file: File { done, ..file }, caption }
+        .Video { file, caption } => .Video { file: File { done, ..file }, caption }
+        .Audio { file } => .Audio { file: File { done, ..file } }
+        .Document { file, caption } => .Document { file: File { done, ..file }, caption }
+        .Text { text } => .Text { text }
+        .Deleted => .Deleted
+        .Unsupported => .Unsupported
+    }
+}
+
 /// `body` with its file now at `path`. A body without a file stays as it is.
 pub fn with_file(move body: Body, path: str, state: FileState) -> Body {
     match move body {
-        .Photo { file, caption } => .Photo { file: File { path: path.clone(), state, ..file }, caption }
-        .Video { file, caption } => .Video { file: File { path: path.clone(), state, ..file }, caption }
-        .Audio { file } => .Audio { file: File { path: path.clone(), state, ..file } }
-        .Document { file, caption } => .Document { file: File { path: path.clone(), state, ..file }, caption }
+        .Photo { file, caption } => .Photo { file: File { path: path.clone(), state, done: 0, ..file }, caption }
+        .Video { file, caption } => .Video { file: File { path: path.clone(), state, done: 0, ..file }, caption }
+        .Audio { file } => .Audio { file: File { path: path.clone(), state, done: 0, ..file } }
+        .Document { file, caption } => .Document { file: File { path: path.clone(), state, done: 0, ..file }, caption }
         .Text { text } => .Text { text }
         .Deleted => .Deleted
         .Unsupported => .Unsupported
@@ -460,6 +502,6 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             for h in mut m.hits { if m.chats.find_index({ c => c.id == h.chat }) is .Some(i) { h.chat_name = m.chats[i].name.clone() } }
             .Results
         }
-        .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } => .Nothing
+        .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } | .Progress { .. } | .Gone { .. } => .Nothing
     }
 }

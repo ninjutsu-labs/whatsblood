@@ -448,3 +448,40 @@ test "the page about the app opens, reads, copies and closes with real clicks, a
         }
     }
 }
+
+/// Sends `count` documents to the open chat and returns the row of the first.
+priv fn Bench.send_papers(mut b: Bench, count: u64) -> u64 needs { std.sys.Fs, ui.WindowHost } {
+    let row = b.d.a.state.model.messages.len()
+    let files = [wb_model.Outgoing { id: "up${i}", path: "/${i}.pdf", name: "${i}.pdf", bytes: 2_000_000 } for i in 0..count]
+    b.d.a.state.out.push(.SendFiles { chat: b.d.a.state.model.current.clone(), files, reply: .None })
+    b.settle()
+    row
+}
+
+/// Lets the demo's clock run.
+priv fn Bench.wait(mut b: Bench, ms: i64) needs { std.sys.Fs, ui.WindowHost } {
+    b.d.a.state.now_ms += ms
+    b.settle()
+}
+
+test "a file on its way shows how far it is, and real clicks cancel it and send a failed one again" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = bench()?
+        let row = b.send_papers(4)
+        b.wait(400)
+        let part = bubble_id(row).child("bar").child("part")
+        assert b.d.scene.rect_of(part) is .Some(r) && r.w > 10.0 && r.w < WAY_W
+        b.click(bubble_id(row + 1).child("way").child("stop"))
+        assert b.d.a.state.model.message_at("up1") is .None && b.d.a.state.model.messages.len() == row + 3
+        b.wait(3000)
+        assert b.d.scene.rect_of(bubble_id(row).child("way")) is .None
+        let .Some(broken) = b.d.a.state.model.message_at("up3") else { assert false; return }
+        assert wb_model.file_of(b.d.a.state.model.messages[broken].body) is .Some(f) && f.state is .Failed
+        let _ = b.d.a.state.update(.Newest)
+        b.settle()
+        b.click(bubble_id(broken).child("way").child("again"))
+        assert wb_model.file_of(b.d.a.state.model.messages[broken].body) is .Some(f) && f.state is .Loading
+        b.wait(9000)
+        assert b.d.a.state.model.message_at("up3") is .Some(i) && !b.d.a.state.model.messages[i].unsent()
+    }
+}

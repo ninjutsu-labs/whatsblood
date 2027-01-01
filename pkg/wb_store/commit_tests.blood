@@ -192,3 +192,19 @@ test "a message that comes again as deleted or edited is deleted or edited" {
         assert ids(s.search("password", 9)?) == "" && ids(s.search("typo", 9)?) == "2"
     }
 }
+
+test "a cancelled message is gone from the file, the search, the answers and the chat list" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let quote = wb_model.Quote { id: "2", name: "Anna", text: "secret plan" }
+        s.commit([], [arrive("1", 10, "hello"), arrive("2", 20, "secret plan")])?
+        s.commit([], [.Progress { chat: "a", id: "2", done: 5 }, .Gone { chat: "a", id: "2" }, .Gone { chat: "a", id: "none" }])?
+        assert s.page("a", "", 9)?.0.len() == 1 && s.search("secret", 9)?.is_empty()
+        assert s.chats()?[0].last.contains("hello") && s.chats()?[0].last_at == 10
+        s.commit([], [arrive("2", 20, "secret plan"), .Arrived { message: wb_model.Message { quote: .Some(quote), ..msg("3", 30, "ok") } }, .Gone { chat: "a", id: "2" }])?
+        assert one(mut s, "3")?.quote is .Some(q) && !q.text.contains("secret") && s.chats()?[0].last_at == 30
+        s.commit([], [.Gone { chat: "a", id: "1" }, .Gone { chat: "a", id: "3" }])?
+        assert s.page("a", "", 9)?.0.is_empty() && s.chats()?[0].last.is_empty()
+    }
+}

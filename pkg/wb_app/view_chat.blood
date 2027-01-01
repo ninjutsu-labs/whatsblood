@@ -50,7 +50,7 @@ priv fn file_tile(which: Icon, file: wb_model.File, sub: str, mine: bool, t: The
         })
         v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
             v.text_box("name", shown(wb_model.safe_name(file.name)), .Fill, .Fixed(19.0), st_name)
-            v.text("sub", if file.state is .Loading { words.LOADING } else { sub.clone() }, st_sub)
+            v.text("sub", if file.state is .Loading && !mine { words.LOADING } else { sub.clone() }, st_sub)
         })
     })
 }
@@ -59,7 +59,7 @@ priv fn photo_tile(a: Scenery, id: str, file: wb_model.File, mine: bool, t: Them
     let box = fit(file.width.to_f32(), file.height.to_f32(), TILE_W, TILE_H)
     let ground = v.style(ui.Style { bg: .Some(if mine { ui.Color.from_rgb(0x000000, 0.22) } else { t.quote }), radius: 8.0 })
     let st_text = ink(mut v, 13.0, if mine { t.mine_muted } else { t.muted }, false)
-    let broken = file.state is .Failed
+    let broken = file.state is .Failed && !mine
     if a.photo(id) is .Some(p) {
         if !p.image.is_none() {
             let st = v.style(ui.Style { radius: 8.0 })
@@ -150,6 +150,7 @@ priv fn bubble(a: Scenery, m: wb_model.Message, group: bool, t: Theme, mut v: ui
         if group && !mine { words_line(a, mut v, "name", wb_model.one_line(m.name), .Hug, TEXT_W, 18.0, 13.0, t.accent_text, true) }
         if m.quote is .Some(q) { quoted(a, q, mine, t, mut v) }
         body(a, m, mine, t, mut v)
+        if m.unsent() { on_its_way(m, t, mut v) }
         v.row("foot", ui.Box { w: .Fill, h: .Fixed(15.0), gap: 4.0, align: .Center, justify: .End }, |mut v| {
             if m.edited { v.text("edited", words.EDITED, st_time) }
             v.text("time", wb_model.clock(m.at, a.state.zone), st_time)
@@ -157,6 +158,28 @@ priv fn bubble(a: Scenery, m: wb_model.Message, group: bool, t: Theme, mut v: ui
         })
     })
     if wb_model.file_of(m.body) is .Some(_) { v.on_click(.Press { id: m.id.clone() }) }
+}
+
+priv const WAY_W: f32 = 290.0
+
+/// How far my file is, and how to stop it. When it failed, how to send it once more.
+priv fn on_its_way(m: wb_model.Message, t: Theme, mut v: ui.View<Msg>) {
+    let .Some(f) = wb_model.file_of(m.body) else { return }
+    let failed = f.state is .Failed
+    let st_text = ink(mut v, 12.5, t.mine_muted, false)
+    if !failed {
+        let part = if f.bytes == 0 { 0.0f32 } else { std.num.min<f32>(f.done.to_f32() / f.bytes.to_f32(), 1.0) }
+        let st_all = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.3)), radius: 2.0 })
+        let st_part = v.style(ui.Style { bg: .Some(t.text), radius: 2.0 })
+        v.row("bar", ui.Box { style: st_all, w: .Fixed(WAY_W), h: .Fixed(4.0) }, |mut v| {
+            if part > 0.0 { v.rect("part", ui.Box { style: st_part, w: .Fixed(WAY_W * part), h: .Fixed(4.0) }) }
+        })
+    }
+    v.row("way", ui.Box { w: .Fixed(WAY_W), h: .Fixed(32.0), gap: 4.0, align: .Center }, |mut v| {
+        v.text_box("t", if failed { words.NOT_SENT } else { words.through(wb_model.size_label(f.done), wb_model.size_label(f.bytes)) }, .Fill, .Fixed(18.0), st_text)
+        if failed { icon_button(mut v, "again", words.TRY_AGAIN, .Again, 30.0, t, t.text, .Retry { id: m.id.clone() }) }
+        icon_button(mut v, "stop", words.CANCEL, .Close, 30.0, t, t.text, .Cancel { id: m.id.clone() })
+    })
 }
 
 /// The day above the first message of that day.
