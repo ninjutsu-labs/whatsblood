@@ -83,17 +83,17 @@ pub fn Store.open(path: str) -> Store;  Store.save(messages);  Store.page(chat, 
 
 ## Tasks
 
-- [ ] **1. Ground.** Workspace, lock file, setup script, Makefile. Proof: `make check` and `make run-demo`.
-- [ ] **2. `wb_model`.** Tests first in `model_tests.blood` and `format_tests.blood`.
-- [ ] **3. `wb_demo`.** Same start gives the same chats; typing comes before the message; `next_due` is `.None` when nothing
+- [x] **1. Ground.** Workspace, lock file, setup script, Makefile. Proof: `make check` and `make run-demo`.
+- [x] **2. `wb_model`.** Tests first in `model_tests.blood` and `format_tests.blood`.
+- [x] **3. `wb_demo`.** Same start gives the same chats; typing comes before the message; `next_due` is `.None` when nothing
   waits, so the idle window sleeps; `bulk(100_000)` is repeatable.
-- [ ] **4. Window.** Themes, rail, chat list, conversation, bubbles, composer, emoji picker, reply, reactions, keyboard. Tests
+- [x] **4. Window.** Themes, rail, chat list, conversation, bubbles, composer, emoji picker, reply, reactions, keyboard. Tests
   run `draw` and `on` against `ui.FakeShell`; contrast of every text colour is at least 4.5 to 1 in all three themes.
-- [ ] **5. Media.** Photo tile and viewer, video, audio and document tiles, picker over D-Bus (desktop portal), open with the
+- [x] **5. Media.** Photo tile and viewer, video, audio and document tiles, picker over D-Bus (desktop portal), open with the
   system's program, paste of images. Drop: Blood refuses drops on Linux, see `docs/blood-notes.md`.
-- [ ] **6. `wb_store` and search.** FTS5 with words found by their start; measured with 100,000 messages in a release build.
-- [ ] **7. Numbers and pictures.** `tools/measure.sh`; results in `docs/measurements.md`; artifact `whatsblood-demo`.
-- [ ] **8. Windows build.** Findings in `docs/windows-build.md`. No workflow file before the coordinator agrees.
+- [x] **6. `wb_store` and search.** FTS5 with words found by their start; measured with 100,000 messages in a release build.
+- [x] **7. Numbers and pictures.** `tools/measure.sh`; results in `docs/measurements.md`; artifact `whatsblood-demo`.
+- [x] **8. Windows build.** Findings in `docs/windows-build.md`. No workflow file before the coordinator agrees.
 - [ ] **9. Review and READY.** One independent review, answers in `docs/reviews/`.
 
 Keys: Ctrl+K or Ctrl+F search, Ctrl+Up/Down or Ctrl+Tab change chat, Ctrl+1/2/3 theme, Ctrl+E emoji, Ctrl+O attach, Esc closes
