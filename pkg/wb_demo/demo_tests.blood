@@ -134,11 +134,18 @@ test "every made-up file can be built, and the photos decode" {
     }
 }
 
-test "the big set is repeatable and spread over many chats" {
-    let a = bulk_message(77_777, NOW / 1000)
-    assert a == bulk_message(77_777, NOW / 1000)
-    assert a.id != bulk_message(77_778, NOW / 1000).id
-    let chats: Set<str> = Set.new<str>()
-    for i in 0..5000u64 { let _ = chats.insert(bulk_message(i, NOW / 1000).chat.clone()) }
-    assert chats.len() == BULK_CHATS
+test "the big sets are always the same, and have the chats they promise" {
+    for b in [SMALL, HUGE] {
+        let step = b.count / 2000
+        let chats = Set.new<str>()
+        let biggest: u64 = 0
+        for k in 0..2000 {
+            let m = b.message(k * step, NOW / 1000)
+            assert m == b.message(k * step, NOW / 1000)
+            if m.chat == "bulk-0" { biggest += 1 }
+            let _ = chats.insert(m.chat.clone())
+        }
+        assert biggest > 240 && biggest < 360
+        assert chats.len() > b.chats / 3
+    }
 }

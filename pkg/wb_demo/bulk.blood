@@ -1,7 +1,14 @@
 /// Many messages for speed tests. Message number `i` is always the same, so nothing has to be stored.
 namespace wb_demo
 
-pub const BULK_CHATS: u64 = 200
+/// How many messages a set has, in how many chats, and how many of them are in the biggest chat.
+@derive(Copy)
+pub struct Bulk { pub count: u64, pub chats: u64, pub biggest: u64 }
+
+/// For quick runs.
+pub const SMALL: Bulk = Bulk { count: 100_000, chats: 200, biggest: 15_000 }
+/// A very long and heavily used history, which is what we have to be fast with.
+pub const HUGE: Bulk = Bulk { count: 2_000_000, chats: 3000, biggest: 300_000 }
 
 /// A number that looks random but always belongs to `i` (splitmix64).
 @overflow(wrap)
@@ -19,18 +26,22 @@ priv const WORDS: [str; 64] = [
     "market", "bread", "horse", "carriage", "rain", "thunder", "quiet", "loud", "music", "dance", "Käse", "Grüße", "später", "Nacht", "blood", "bank"
 ]
 
-pub fn bulk_message(i: u64, now: i64) -> wb_model.Message {
+/// Message `i` of the set, `i` rising with time. Chat 0 is the biggest.
+pub fn Bulk.message(b: Bulk, i: u64, now: i64) -> wb_model.Message {
     let r = mix(i)
-    let chat = r % BULK_CHATS
+    let chat = if r % b.count < b.biggest { 0 } else { 1 + r / 11 % (b.chats - 1) }
     let text = ""
     for w in 0..3 + r / 1000 % 14 {
         if w > 0 { text.push(" ") }
-        text.push(WORDS[mix(i * 64 + w) % 64])
+        // One word in eight is rare, as in real talk.
+        let pick = mix(i * 64 + w)
+        text.push(WORDS[pick % 64])
+        if pick / 64 % 8 == 0 { text.push("${pick / 512 % 40_000}") }
     }
     let mine = r / 7 % 3 == 0
     wb_model.Message {
         id: "bulk-${i}", chat: "bulk-${chat}", from: if mine { wb_model.ME.clone() } else { "p${chat}" }
-        name: if mine { "You" } else { "Person ${chat}" }, at: now - (100_000 - (i % 100_000).to_i64()) * 300
+        name: if mine { "You" } else { "Person ${chat}" }, at: now - (b.count - i).to_i64() * 60
         body: .Text { text }, ticks: if mine { .Read } else { .Incoming }
     }
 }

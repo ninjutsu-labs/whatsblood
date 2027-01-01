@@ -1,36 +1,57 @@
 namespace wb_store.bench
 
-priv fn ms(from: i64, to: i64) -> str { "${(to - from) / 1_000_000}.${(to - from) / 100_000 % 10} ms" }
+priv const NOW: i64 = 1_798_800_000
 
-/// `bench FILE COUNT`: fills a new file, then asks each question ten times and shows the slowest.
+priv fn ms(took: i64) -> str { "${took / 1_000_000}.${took / 100_000 % 10} ms" }
+
+/// `bench fill FILE [huge]` writes a set of messages into a new file. `bench ask FILE` measures
+/// opening, pages and searches in it, each question ten times, and shows the first and the slowest.
 pub fn main() fails { bsqlite.Error, std.sys.IoError } {
     provide { std.sys.Host } {
         let args = std.os.args()
-        let count: u64 = 100_000
-        let path = if args.is_empty() { "bench.db" } else { args[0].clone() }
-        let s = wb_store.Store.open(path)?
-        defer s.close()
-        let start = std.time.wall_ns()
-        let i: u64 = 0
-        while i < count {
-            let batch: Vec<wb_model.Message> = [wb_demo.bulk_message(k, 1_798_800_000) for k in i..i + 1000]
-            s.save(batch.view_of())?
-            i += 1000
+        if args.len() < 2 { std.sys.Stdio.eprintln("bench fill FILE [huge] | bench ask FILE"); return }
+        if args[0] == "fill" { fill(args[1], if args.contains("huge") { wb_demo.HUGE } else { wb_demo.SMALL })? } else { ask(args[1])? }
+    }
+}
+
+priv fn fill(path: str, b: wb_demo.Bulk) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { bsqlite.Error } {
+    let s = wb_store.Store.open(path)?
+    defer s.close()
+    let start = std.time.wall_ns()
+    let i: u64 = 0
+    while i < b.count {
+        let batch: Vec<wb_model.Message> = [b.message(k, NOW) for k in i..i + 1000]
+        s.save(batch.view_of())?
+        i += 1000
+        if i % 100_000 == 0 { std.sys.Stdio.eprintln("${i} messages after ${ms(std.time.wall_ns() - start)}") }
+    }
+}
+
+priv fn ask(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { bsqlite.Error } {
+    let a = std.time.wall_ns()
+    let s = wb_store.Store.open(path)?
+    defer s.close()
+    std.sys.Stdio.eprintln("open the file: ${ms(std.time.wall_ns() - a)}")
+    for chat in ["bulk-0", "bulk-7", "bulk-2999"] {
+        let before = ""
+        for turn in ["newest page", "next page"] {
+            let a = std.time.wall_ns()
+            let (page, _) = s.page(chat, before, 60)?
+            std.sys.Stdio.eprintln("${chat}, ${turn}: ${page.len()} messages in ${ms(std.time.wall_ns() - a)}")
+            if !page.is_empty() { before = page[0].id.clone() }
         }
-        std.sys.Stdio.eprintln("saved ${count} messages in ${ms(start, std.time.wall_ns())}")
-        for q in ["bat", "b", "the", "midnight castle", "kase spa", "blood bank garlic", "zzz", "t", "the and we you", "coffin tomorrow snacks fog"] {
-            let worst: i64 = 0
-            let found: u64 = 0
-            for _ in 0..10 {
-                let a = std.time.wall_ns()
-                found = s.search(q, 50)?.len()
-                let took = std.time.wall_ns() - a
-                if took > worst { worst = took }
-            }
-            std.sys.Stdio.eprintln("search \"${q}\": ${found} shown, slowest of 10: ${ms(0, worst)}")
+    }
+    for q in ["b", "t", "1", "the", "the and we you", "ba", "bat", "bat123", "midnight castle", "kase spa", "zzz"] {
+        let first: i64 = 0
+        let worst: i64 = 0
+        let found: u64 = 0
+        for k in 0..10 {
+            let a = std.time.wall_ns()
+            found = s.search(q, 50)?.len()
+            let took = std.time.wall_ns() - a
+            if k == 0 { first = took }
+            if took > worst { worst = took }
         }
-        let a = std.time.wall_ns()
-        let (page, _) = s.page("bulk-7", "", 60)?
-        std.sys.Stdio.eprintln("a page of ${page.len()} messages: ${ms(a, std.time.wall_ns())}")
+        std.sys.Stdio.eprintln("search \"${q}\": ${found} shown, first ${ms(first)}, slowest ${ms(worst)}")
     }
 }
