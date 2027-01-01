@@ -46,23 +46,37 @@ test "the pauses grow, and longer when the server does not want us" {
 test "a message that is never confirmed is given up before the client gives up itself" {
     let p = Patience {}
     for i in 1u64..5 {
-        p.count(false, true, .Some("A"))
-        assert p.hopeless() is .None && p.tries == i && p.refused == i
-        // Without a network nobody can say anything about the message.
-        p.count(false, false, .None)
-        p.refused = i
-        p.tries = i
+        p.count(0, true, .Some("A"))
+        assert p.hopeless() is .None && p.refused == i
+        // Without a network nobody can say anything about the message, or has let us in.
+        p.count(0, false, .None)
+        assert p.hopeless() is .None && p.refused == i && p.tries == 2 * i
     }
-    p.count(false, true, .Some("A"))
+    p.count(0, true, .Some("A"))
     assert p.hopeless() == .Some("A") && p.hopeless() is .None && p.refused < MAX_REFUSED
     // Another message begins at one, and a connection that held begins all anew.
-    for _ in 0..4 { p.count(false, true, .Some("B")) }
-    p.count(false, true, .Some("C"))
+    for _ in 0..4 { p.count(0, true, .Some("B")) }
+    p.count(0, true, .Some("C"))
     assert p.hopeless() is .None
-    p.count(true, true, .None)
-    assert p.tries == 0 && p.refused == 0
-    for _ in 0..4 { p.count(false, true, .Some("C")) }
+    p.count(STEADY, true, .None)
+    assert p.tries == 0 && p.refused == 0 && p.pause() == 0
+    for _ in 0..4 { p.count(0, true, .Some("C")) }
     assert p.hopeless() is .None
+}
+
+test "a server that ends each connection after a minute does not get one every minute" {
+    let p = Patience {}
+    let pauses: Vec<u64> = []
+    for _ in 0..12 {
+        p.count(HELD, true, .None)
+        pauses.push(p.pause())
+    }
+    assert pauses == [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300, 300] && p.refused == 0
+    // Refused is worse. And without a network it looks again sooner.
+    p.count(0, true, .None)
+    assert p.pause() == LONGEST_REFUSED
+    p.count(0, false, .None)
+    assert p.pause() == LONGEST_PAUSE
 }
 
 test "a chat's name is read back as it was written" {

@@ -33,7 +33,7 @@ pub enum News {
     /// The chat `number` is now the chat `lid`.
     Same(SamePerson)
     /// The client has ended and does not connect again by itself. An event before this says why. Only a
-    /// person may start it again, with `run`.
+    /// person may start it again, with `run_sealed`.
     Stopped
     /// What came while we were away: so much of it is saved. `Link.Connected` follows when all is here.
     /// The messages before that are old, and worth one notification together.
@@ -111,14 +111,18 @@ struct Live {
 
 /// The longest pause in seconds while the server cannot be reached at all, and when it answers but does
 /// not keep us.
-priv const LONGEST_PAUSE: u64 = 60
-priv const LONGEST_REFUSED: u64 = 900
+const LONGEST_PAUSE: u64 = 60
+const LONGEST_REFUSED: u64 = 900
+/// And when it lets us in and ends the connection after a few minutes, again and again.
+const LONGEST_SHORT: u64 = 300
 /// After so many connections in a row that the server has ended early, only a person may try again.
 const MAX_REFUSED: u64 = 15
 /// So often a message goes out without an answer.
 priv const MAX_SILENT: u64 = 5
-/// A connection that held for so long was a good one.
-priv const STEADY: u64 = 60 * SECOND
+/// A connection that held for so long was not refused.
+const HELD: u64 = 60 * SECOND
+/// And after so long the next one comes at once.
+const STEADY: u64 = 600 * SECOND
 /// The server has so long for an answer.
 priv const LATE: u64 = 60 * SECOND
 priv const LATER: u64 = 600 * SECOND
@@ -128,18 +132,23 @@ priv const STEP: u64 = 500
 
 /// How the last connections went.
 struct Patience {
-    /// Connections in a row that did not hold, and those among them on which the server has answered.
+    /// Connections in a row that did not last, and those among them that the server has refused.
     tries: u64 = 0
     refused: u64 = 0
+    /// The server has said something on the last one.
+    priv answered: bool = false
     /// The message that the server has not confirmed, and on how many connections in a row.
     priv silent: str = ""
     priv times: u64 = 0
 }
 
-/// `open` is the message that had no answer when the connection broke.
-fn Patience.count(mut p: Patience, steady: bool, answered: bool, open: Option<str>) {
-    p.tries = if steady { 0 } else { p.tries + 1 }
-    p.refused = if answered && !steady { p.refused + 1 } else { 0 }
+/// `held` is how long we were logged in, in nanoseconds. `open` is the message that had no answer when the
+/// connection broke.
+fn Patience.count(mut p: Patience, held: u64, answered: bool, open: Option<str>) {
+    p.answered = answered
+    p.tries = if held >= STEADY { 0 } else { p.tries + 1 }
+    // Without an answer nobody has refused anything, and nobody has accepted it either.
+    if held >= HELD { p.refused = 0 } else if answered { p.refused += 1 }
     match open {
         .Some(id) => {
             p.times = if id == p.silent { p.times + 1 } else { 1 }
@@ -147,6 +156,11 @@ fn Patience.count(mut p: Patience, steady: bool, answered: bool, open: Option<st
         },
         .None => if answered { p.times = 0 },
     }
+}
+
+/// Seconds until the next try, without the part that is left to chance.
+fn Patience.pause(p: Patience) -> u64 {
+    pause_after(p.tries, if !p.answered { LONGEST_PAUSE } else if p.refused > 0 { LONGEST_REFUSED } else { LONGEST_SHORT })
 }
 
 /// The message to give up, once. It may be what the server ends the connection for, and then nothing else
@@ -168,13 +182,6 @@ priv fn trouble(e: wb_protocol.VaultError) -> str {
         .Unreadable => "The chats cannot be saved or read. Is the disk full?",
         .Damaged => "The saved keys are damaged. Whatsblood cannot connect with them.",
     }
-}
-
-/// Runs until `Wire.hang_up`, or until only a person can help: `News.Stopped` comes then. Without a
-/// linked device it shows QR codes once. It never begins to link by itself after that.
-pub fn run(w: Wire, t: Target)
-    needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
-    if w.work(t) { let _ = w.news.try_send(.Stopped) }
 }
 
 /// True when it has given up, false when the window has hung up.
@@ -201,11 +208,11 @@ priv fn Wire.connect(w: Wire, t: Target) -> bool
                 let l = Live { client }
                 end = provide { Wakeful(w.bell.ring) } { l.talk(w, t) }
                 coded = l.coded && !l.linked
-                let steady = l.ready && std.sys.Clock.now() - l.since >= STEADY
+                let held = if l.ready { std.sys.Clock.now() - l.since } else { 0 }
                 // Also when the server breaks the line because of the message.
                 let open: Option<str> = .None
                 if l.ready && end is .Broken(_) { if l.client.owed() is .Some(.Confirmation(id)) { open = .Some(id.clone()) } }
-                p.count(steady, l.answered, open)
+                p.count(held, l.answered, open)
             },
             .Err(why) => {
                 end = why
@@ -246,7 +253,7 @@ priv fn Wire.connect(w: Wire, t: Target) -> bool
             w.tell(.Trouble { text: "WhatsApp has ended the connection ${p.refused} times in a row. Whatsblood does not try again by itself." })
             return true
         }
-        if !w.rest(pause_after(p.tries, if p.refused > 0 { LONGEST_REFUSED } else { LONGEST_PAUSE })) { return false }
+        if !w.rest(p.pause()) { return false }
     }
 }
 

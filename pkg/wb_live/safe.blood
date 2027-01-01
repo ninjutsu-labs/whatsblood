@@ -22,7 +22,10 @@ pub enum SafeFault {
     Gone
     /// A file cannot be read or written now.
     Disk
-    NoRandom
+    /// No random numbers, or nothing can be encrypted.
+    NoCipher
+    /// Another window works with these keys already.
+    Busy
 }
 
 /// Names the key file that counts, and proves that it is the right one. This entry is not a secret.
@@ -34,11 +37,11 @@ const DAY: i64 = 86_400
 priv fn file_of(dir: str, number: u64) -> str { std.path.join(dir, "key-$number") }
 
 priv fn seal(k: SafeKey, name: str, plain: [u8]) -> Vec<u8> needs { std.sys.Random } fails { SafeFault } {
-    let random = try { wb_signal.random_bytes(12)? } catch { _ => fail SafeFault.NoRandom }
+    let random = try { wb_signal.random_bytes(12)? } catch { _ => fail SafeFault.NoCipher }
     let nonce: [u8; 12] = [0; 12]
     for i in 0..12 { nonce[i] = random[i] }
     let out = std.bytes.Bytes.new()
-    try { std.crypto.chacha20_poly1305_seal(k.key, nonce, std.bytes.of_str(name), plain, mut out)? } catch { _ => fail SafeFault.Disk }
+    try { std.crypto.chacha20_poly1305_seal(k.key, nonce, std.bytes.of_str(name), plain, mut out)? } catch { _ => fail SafeFault.NoCipher }
     random.push_bytes(out.view_of())
     random
 }
@@ -60,17 +63,33 @@ priv fn number_from(b: [u8]) -> u64 {
     n
 }
 
+priv fn make_folder(dir: str) needs { std.sys.Fs } fails { SafeFault } {
+    try {
+        if std.sys.Fs.exists(dir)? { return }
+        let above = std.path.parent(dir) ?? "."
+        std.sys.Fs.make_dir_all(above)?
+        std.sys.Fs.create_dir_mode(dir, 0o700)?
+        // The name of the folder has to last too. Not every system can do this to a folder.
+        let opened = try std.sys.Fs.open(above, .Read)
+        match move opened {
+            .Ok(fd) => {
+                std.sys.Fs.sync(fd, .Stable) ?? ()
+                std.sys.Fs.close(move fd) ?? ()
+            },
+            .Err(_) => (),
+        }
+    } catch { _ => fail SafeFault.Disk }
+}
+
 /// Writes a new key, and returns when it is on the disk. Nothing is sealed with it before.
 priv fn make(dir: str, number: u64, now: i64) -> SafeKey needs { std.sys.Fs, std.sys.Random } fails { SafeFault } {
-    let random = try { wb_signal.random_bytes(32)? } catch { _ => fail SafeFault.NoRandom }
-    let key = wb_signal.key32(random) ?? fail SafeFault.NoRandom
+    let random = try { wb_signal.random_bytes(32)? } catch { _ => fail SafeFault.NoCipher }
+    let key = wb_signal.key32(random) ?? fail SafeFault.NoCipher
     random.append_cloned(number_bytes(now.to_u64()))
+    make_folder(dir)?
     try {
-        if !std.sys.Fs.exists(dir)? {
-            std.sys.Fs.make_dir_all(std.path.parent(dir) ?? "")?
-            std.sys.Fs.create_dir_mode(dir, 0o700)?
-        }
-        // A new file is for its owner only. What is left of an older try goes first, with its rights.
+        // `write` returns when the file and its name are on the disk. A new file is for its owner only.
+        // What is left of an older try goes first, with its rights.
         let path = file_of(dir, number)
         if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
         std.sys.Fs.write(path, random)?
@@ -175,25 +194,40 @@ pub layer SealedKeep(k: SafeKey): Keep needs { Keep, std.sys.Random } {
     }
 }
 
-/// `run` with sealed secrets. `dir` is a folder for the key alone, not the one of the database, and one
-/// that only the user can read: on Windows below the user's own AppData.
+/// Runs until `Wire.hang_up`, or until only a person can help: `News.Stopped` comes then. Without a
+/// linked device it shows QR codes once. It never begins to link by itself after that.
+///
+/// `dir` is a folder for the key alone, not the one of the database, and one that only the user can
+/// read: on Windows below the user's own AppData.
 pub fn run_sealed(w: Wire, t: Target, dir: str)
     needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
-    let k = SafeKey.open(dir, std.time.wall_ns() / 1_000_000_000) catch {
+    let over = try { w.work_sealed(t, dir)? } catch {
         e => {
             let text = match e {
                 .Gone => "The key for the link with your phone is missing or broken. Your messages are still here, but this device has to be linked again.",
                 .Disk => "The chats cannot be saved or read. Is the disk full?",
-                .NoRandom => "The system gives no random numbers, so nothing can be encrypted.",
+                .NoCipher => "Nothing can be encrypted on this computer now, so Whatsblood does not connect.",
+                .Busy => "Whatsblood is open already, with the same chats. Use that window.",
             }
             w.tell(.Trouble { text })
             if e is .Gone { w.tell(.Linked { link: .LoggedOut }) }
-            let _ = w.news.try_send(.Stopped)
-            return
+            true
         },
     }
+    if over { let _ = w.news.try_send(.Stopped) }
+}
+
+/// True when it has given up, false when the window has hung up.
+priv fn Wire.work_sealed(w: Wire, t: Target, dir: str) -> bool
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } fails { SafeFault } {
+    // Two of them would change the key under each other, and use the same message keys twice.
+    make_folder(dir)?
+    let fd = std.sys.Fs.open(std.path.join(dir, "lock"), .ReadWriteCreate) catch { _ => fail SafeFault.Disk }
+    defer std.sys.Fs.close(move fd) ?? ()
+    try { std.sys.Fs.lock(fd, .ExclusiveNonBlocking)? } catch { e => fail if e.kind == .WouldBlock { SafeFault.Busy } else { SafeFault.Disk } }
+    let k = SafeKey.open(dir, std.time.wall_ns() / 1_000_000_000)?
     let over = provide { SealedKeep(k) } { w.work(t) }
     // When the link has ended, nothing may be left that opens the old pages. If this fails, `open` does it.
     if (names() ?? ["?"]).is_empty() { start_over(dir) ?? () }
-    if over { let _ = w.news.try_send(.Stopped) }
+    over
 }

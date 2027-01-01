@@ -255,6 +255,9 @@ func TestPhoneUnlinksOurClient(t *testing.T) {
 	if strings.Contains(string(data), "key ") || !slices.Equal(saved(t, file), []string{"before"}) {
 		t.Errorf("the file holds %q", data)
 	}
+	if left, err := filepath.Glob(filepath.Join(keysOf(file), "key-*")); err != nil || len(left) != 0 {
+		t.Errorf("the key is still there: %q, %v", left, err)
+	}
 }
 
 func TestOurClientUploadsNewKeys(t *testing.T) {
@@ -414,11 +417,11 @@ func TestOurClientSealsItsKeys(t *testing.T) {
 	}
 	second.wait("message " + minaLID.String())
 	second.kill()
-	all, err := os.ReadDir(keysOf(file))
-	if err != nil || len(all) != 1 || all[0].Name() != "key-2" {
-		t.Fatalf("the key did not change: %v, %v", all, err)
+	all, err := filepath.Glob(filepath.Join(keysOf(file), "key-*"))
+	if err != nil || len(all) != 1 || filepath.Base(all[0]) != "key-2" {
+		t.Fatalf("the key did not change: %q, %v", all, err)
 	}
-	if info, err := all[0].Info(); err != nil || runtime.GOOS != "windows" && info.Mode() != 0o600 {
+	if info, err := os.Stat(all[0]); err != nil || runtime.GOOS != "windows" && info.Mode() != 0o600 {
 		t.Errorf("others can read the key: %v, %v", info, err)
 	}
 
@@ -457,6 +460,20 @@ func TestOurClientSealsItsKeys(t *testing.T) {
 	if s.State().Phase != "closed" {
 		t.Errorf("it has connected without its keys: %+v", s.State())
 	}
+}
+
+// A second window with the same chats does not touch them.
+func TestOurClientRunsOnce(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	first := linkProbe(t, s, file)
+	second := startProbe(t, s, file)
+	second.wait("trouble Whatsblood is open already")
+	second.wait("stopped")
+	if err := s.SendText("still here"); err != nil {
+		t.Fatal(err)
+	}
+	first.wait("message " + minaLID.String())
 }
 
 // What is written without a connection survives a crash, and goes out later.
