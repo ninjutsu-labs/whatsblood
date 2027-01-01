@@ -16,7 +16,10 @@ status, channels and communities are missing.
 
 **Media**
 - Photos, videos, GIFs, stickers, audio, voice notes, documents, contacts and places, each with its own look in the chat
-- Paste, choose and drag in, one or many, with a look and a caption before sending (dragging in not on Linux yet: Blood cannot do it)
+- Any file, not only media: PDF, Office, ZIP and whatever else, with its name, kind and size
+- Paste, choose and drag in, one or many at once, also mixed, with a look and a caption before sending (dragging in not on Linux yet:
+  Blood cannot do it)
+- Progress for each file while it is sent, with cancel and try again
 - Picture viewer: left and right, small pictures below, zoom, save
 - Videos and sound open in the system's own player where Blood cannot play them
 
