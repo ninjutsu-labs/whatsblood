@@ -11,7 +11,9 @@ import (
 	"go.mau.fi/libsignal/keys/prekey"
 	"go.mau.fi/libsignal/protocol"
 	"go.mau.fi/libsignal/util/optional"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/util/cbcutil"
+	"go.mau.fi/whatsmeow/util/keys"
 )
 
 // stream gives the same made-up bytes on every run.
@@ -70,7 +72,7 @@ func writeSessionVector(ctx context.Context, w io.Writer) error {
 	signature := ecc.CalculateSignature(ecc.NewDjbECPrivateKey(identityPrivate), signedKey.Serialize())
 	bundle := prekey.NewBundle(1, 1, optional.NewOptionalUint32(77), 5, ecc.NewDjbECPublicKey(oncePublic), signedKey,
 		signature, identity.NewKey(ecc.NewDjbECPublicKey(identityPublic)))
-	sender, to := newContact(), protocol.NewSignalAddress("device", 1)
+	sender, to := newContact(minaLID, minaPN, "Mina", keys.NewKeyPair()), protocol.NewSignalAddress("device", 1)
 	if err := sender.startSession(ctx, to, bundle); err != nil {
 		return err
 	}
@@ -80,7 +82,7 @@ func writeSessionVector(ctx context.Context, w io.Writer) error {
 		fmt.Fprintf(w, "    \"%x\",\n", key)
 	}
 	for _, text := range []string{"one", "two", "three"} {
-		message, _, err := sender.encryptText(ctx, to, text)
+		message, _, err := sender.encrypt(ctx, to, &waE2E.Message{Conversation: &text})
 		if err != nil {
 			return err
 		}

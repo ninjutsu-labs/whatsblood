@@ -25,7 +25,13 @@ layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs
             out
         })
     }
-    fn commit(secrets: [wb_protocol.Change], events: [wb_model.Event]) fails { wb_protocol.VaultError } {
+    fn author(chat: str, id: str) -> Option<str> {
+        std.sync.Shared.with_mutex<Box, Option<str>>(shared, |mut box: Box| {
+            for l in box.lines { if l.starts_with("message $chat ") { let parts = l.split(" "); if parts[3] == id { return .Some(parts[2].clone()) } } }
+            .None
+        })
+    }
+    fn commit(secrets: [wb_protocol.Change], same: [wb_live.SamePerson], events: [wb_model.Event]) fails { wb_protocol.VaultError } {
         let (path, text) = std.sync.Shared.with_mutex<Box, (str, str)>(shared, |mut box: Box| {
             for c in secrets {
                 match c.value {
@@ -33,7 +39,8 @@ layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs
                     .None => { let _ = box.secrets.remove(c.key) },
                 }
             }
-            for e in events { if e is .Arrived { message } { box.lines.push(line_of(message)) } }
+            for s in same { for i in 0..box.lines.len() { box.lines[i] = box.lines[i].replace(" ${s.number} ", " ${s.lid} ").replace(" ${s.number} ", " ${s.lid} ") } }
+            for e in events { if e is .Trouble { .. } || e is .Linked { .. } { continue }; box.lines.push(event_line(e)) }
             (box.path.clone(), box.text())
         })
         try {
@@ -55,7 +62,8 @@ priv fn Box.text(b: Box) -> str {
 }
 
 priv fn line_of(m: wb_model.Message) -> str {
-    let body = match m.body { .Text { text } => text.clone(), other => "$other" }
+    let body = match m.body { .Text { text } => text.clone(), _ => "<unsupported>" }
+    if m.quote is .Some(q) { body.push(" (to ${q.id} of ${q.name}: ${q.text})") }
     "message ${m.chat} ${m.from} ${m.id} ${m.ticks} $body"
 }
 
@@ -92,14 +100,24 @@ priv fn from_hex(text: str) -> Option<Vec<u8>> {
     .Some(out)
 }
 
+priv fn event_line(e: wb_model.Event) -> str {
+    match e {
+        .Arrived { message } => line_of(message),
+        .Linked { link } => "link $link",
+        .Trouble { text } => "trouble $text",
+        .Edited { id, text, .. } => "edited $id $text",
+        .Deleted { id, .. } => "deleted $id",
+        .Reacted { id, from, emoji, .. } => "reacted $id $from $emoji",
+        other => "$other",
+    }
+}
+
 priv fn news_line(n: wb_live.News) -> str {
     match n {
         .Codes(all) => "codes ${if all.len() > 0 { all[0].clone() } else { "" }}",
         .Replaced => "replaced",
-        .Event(.Arrived { message }) => line_of(message),
-        .Event(.Linked { link }) => "link $link",
-        .Event(.Trouble { text }) => "trouble $text",
-        .Event(e) => "$e",
+        .Same(s) => "same ${s.lid} ${s.number}",
+        .Event(e) => event_line(e),
     }
 }
 

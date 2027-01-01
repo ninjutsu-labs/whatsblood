@@ -35,8 +35,8 @@ pub struct Step {
     pub nodes: Vec<Node>
 }
 
-priv fn session_key(name: str) -> str { "session/$name" }
+fn session_key(name: str) -> str { "session/$name" }
 /// Which device has this identity key.
-priv fn owner_key(identity: [u8; 32]) -> str { "owner/${base64(identity)}" }
-priv fn prekey_key(id: u32) -> str { "prekey/$id" }
-priv const DEVICE_KEY: str = "device"
+fn owner_key(identity: [u8; 32]) -> str { "owner/${base64(identity)}" }
+fn prekey_key(id: u32) -> str { "prekey/$id" }
+const DEVICE_KEY: str = "device"

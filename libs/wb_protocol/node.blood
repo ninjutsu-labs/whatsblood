@@ -32,6 +32,8 @@ pub fn Jid.from_chat(text: str) -> Option<Jid> {
 
 pub const USER_SERVER: str = "s.whatsapp.net"
 pub const LID_SERVER: str = "lid"
+pub const GROUP_SERVER: str = "g.us"
+pub const BROADCAST_SERVER: str = "broadcast"
 
 @derive(std.Eq, std.Show)
 pub enum Value {

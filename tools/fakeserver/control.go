@@ -11,6 +11,8 @@ import (
 	"strconv"
 
 	"github.com/liyue201/goqr"
+
+	"go.mau.fi/whatsmeow/proto/waE2E"
 )
 
 const maxControlBody = 32 << 20
@@ -64,6 +66,10 @@ func controlHandler(s *Server) http.Handler {
 			return err
 		}
 		return s.UsePreKeys(left)
+	})
+	post("/send-from-phone", func(body []byte) error {
+		text := string(body)
+		return s.SendFromPhone(&waE2E.Message{Conversation: &text})
 	})
 	post("/send", func(body []byte) error { return s.SendText(string(body)) })
 	mux.HandleFunc("GET /state", func(w http.ResponseWriter, _ *http.Request) {

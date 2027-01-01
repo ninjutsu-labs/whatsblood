@@ -22,6 +22,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waAdv"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/util/keys"
 )
 
@@ -98,23 +99,36 @@ func (p *phone) checkDevice(encoded, details []byte, device [32]byte) error {
 	return nil
 }
 
-// contact is somebody who writes to the linked device and reads its answers.
-type contact struct{ store *memStore }
+// contact is somebody who writes to the linked device and reads its answers:
+// another person, or the phone of the same account.
+type contact struct {
+	lid, pn types.JID
+	name    string
+	store   *memStore
+	session bool // with the linked device
+}
 
-func newContact() *contact {
-	pair := keys.NewKeyPair()
+func newContact(lid, pn types.JID, name string, pair *keys.KeyPair) *contact {
 	own := identity.NewKeyPair(identity.NewKey(ecc.NewDjbECPublicKey(*pair.Pub)), ecc.NewDjbECPrivateKey(*pair.Priv))
-	return &contact{store: newMemStore(own, 4711)}
+	return &contact{lid: lid, pn: pn, name: name, store: newMemStore(own, 4711)}
 }
 
 // startSession uses one of the device's prekeys. Later messages need no more.
 func (c *contact) startSession(ctx context.Context, to *protocol.SignalAddress, bundle *prekey.Bundle) error {
-	return session.NewBuilderFromSignal(c.store, to, signalSerializer).ProcessBundle(ctx, bundle)
+	err := session.NewBuilderFromSignal(c.store, to, signalSerializer).ProcessBundle(ctx, bundle)
+	c.session = err == nil
+	return err
 }
 
-// encryptText returns the encrypted message and its type, "pkmsg" or "msg".
-func (c *contact) encryptText(ctx context.Context, to *protocol.SignalAddress, text string) ([]byte, string, error) {
-	plain, err := proto.Marshal(&waE2E.Message{Conversation: &text})
+// forget drops all that is known about a device.
+func (c *contact) forget(device *protocol.SignalAddress) {
+	delete(c.store.known, device.String())
+	c.session = false
+}
+
+// encrypt returns the encrypted message and its type, "pkmsg" or "msg".
+func (c *contact) encrypt(ctx context.Context, to *protocol.SignalAddress, message *waE2E.Message) ([]byte, string, error) {
+	plain, err := proto.Marshal(message)
 	if err != nil {
 		return nil, "", err
 	}

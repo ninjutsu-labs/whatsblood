@@ -11,12 +11,25 @@ way every step can be tested without a server.
 | `node.blood` | The binary format of WhatsApp's nodes |
 | `noise.blood` | Frames, the Noise handshake and the check of the server's certificate |
 | `device.blood` | This device's keys, its QR code, and the check of the phone's answer |
-| `client.blood` | What to do with each node: link, log in, upload prekeys, decrypt, confirm |
+| `client.blood` | What to do with each node: link, log in, upload prekeys, keep enough one-time keys |
+| `receive.blood` | Decrypt, confirm, ask again |
+| `people.blood` | Who wrote it and in which chat; a person's phone number and hidden number (LID) are one |
+| `message.blood` | What a message says: text, quote, edit, delete, reaction |
 | `vault.blood` | What the app must save, and in which order |
 | `tokens.blood`, `vectors_tests.blood` | Made from whatsmeow by `go run . -print tokens` and `-print nodes` in `tools/fakeserver` |
 | `schema/` | The message types we use. `tools/fakeserver` picks them from whatsmeow (`wanted.txt`) into `whatsapp.proto`, and Blood's `bproto` makes the code |
 
 The encryption of messages is in [`wb_signal`](../wb_signal).
+
+## What the app must check
+
+- **Edit and delete** count only from the person who wrote the message. The library says who sent them, and only the app knows
+  who wrote the old message.
+- **A quote** is a copy made by its sender, and can be wrong on purpose.
+- **Messages in your own name** are checked here: the account on the phone must have signed the device that wrote them. The chat
+  they belong to is taken from inside the encryption, not from the server.
+- **Phone number and LID** come from the server, and nothing proves that they belong together. The first answer stays: when the
+  server later names somebody else, the app gets `Moved`, and the chats stay apart.
 
 ## Keeping the keys
 

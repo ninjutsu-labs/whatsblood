@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"go.mau.fi/libsignal/keys/prekey"
 	"go.mau.fi/libsignal/util/optional"
 	waBinary "go.mau.fi/whatsmeow/binary"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waWa6"
 	"go.mau.fi/whatsmeow/socket"
 	"go.mau.fi/whatsmeow/types"
@@ -72,17 +74,19 @@ type State struct {
 
 // Server plays WhatsApp's server, one phone and one contact.
 type Server struct {
-	opts   Options
-	root   *Root
-	static *keys.KeyPair
-	chain  []byte
-	phone  *phone
-	mina   *contact
-	listen net.Listener
-	http   *http.Server
-	ctx    context.Context // ends when the server closes
-	stop   context.CancelFunc
-	busy   sync.WaitGroup
+	opts     Options
+	root     *Root
+	static   *keys.KeyPair
+	chain    []byte
+	phone    *phone
+	mina     *contact
+	me       *contact // the phone as a sender of messages
+	byNumber bool
+	listen   net.Listener
+	http     *http.Server
+	ctx      context.Context // ends when the server closes
+	stop     context.CancelFunc
+	busy     sync.WaitGroup
 
 	lock    sync.Mutex
 	state   State
@@ -106,7 +110,6 @@ type linkedDevice struct {
 	registration    uint32
 	signed          *keys.PreKey
 	once            []*keys.PreKey
-	session         bool
 }
 
 // NewServer starts listening on 127.0.0.1.
@@ -122,9 +125,11 @@ func NewServer(opts Options) (*Server, error) {
 	}
 	s := &Server{
 		opts: opts, root: opts.Root, static: keys.NewKeyPair(),
-		phone: &phone{account: keys.NewKeyPair()}, mina: newContact(),
+		phone: &phone{account: keys.NewKeyPair()}, mina: newContact(minaLID, minaPN, "Mina", keys.NewKeyPair()),
 		state: State{Phase: "waiting"},
 	}
+	// The phone's identity key is the one of the account.
+	s.me = newContact(deviceLID.ToNonAD(), devicePN.ToNonAD(), "Me", s.phone.account)
 	s.ctx, s.stop = context.WithCancel(context.Background())
 	signer := s.root
 	if opts.Fault == WrongRoot {
@@ -444,6 +449,10 @@ func (s *Server) login(ctx context.Context, conn *noiseConn, payload *waWa6.Clie
 	if device == nil || device.noise != noise ||
 		strconv.FormatUint(payload.GetUsername(), 10) != devicePN.User || payload.GetDevice() != uint32(devicePN.Device) {
 		_ = conn.WriteNode(ctx, waBinary.Node{Tag: "failure", Attrs: waBinary.Attrs{"reason": "401"}})
+		// Let the client hang up: whatsmeow forgets what it has not handled yet when the line goes dead.
+		wait, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		_, _ = conn.ReadNode(wait)
 		return errors.New("login refused: this is not the linked device")
 	}
 	s.lock.Lock()
@@ -564,7 +573,8 @@ func (s *Server) forget() {
 	s.linked, s.online, s.waiting = nil, nil, nil
 	s.state.Phase, s.state.PreKeys = "waiting", 0
 	// The next linked device has the same address and another identity key.
-	delete(s.mina.store.known, deviceLID.SignalAddress().String())
+	s.mina.forget(deviceLID.SignalAddress())
+	s.me.forget(deviceLID.SignalAddress())
 }
 
 // Unlink has the phone remove the linked device.
@@ -677,7 +687,7 @@ func (s *Server) takeMessage(ctx context.Context, device *linkedDevice, node *wa
 	kind, _ := enc.Attrs["type"].(string)
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	if !device.session {
+	if !s.mina.session {
 		return errors.New("a message to Mina before she wrote one")
 	}
 	text, err := s.mina.decryptText(ctx, deviceLID.SignalAddress(), body, kind)
@@ -690,7 +700,28 @@ func (s *Server) takeMessage(ctx context.Context, device *linkedDevice, node *wa
 
 // SendText has Mina write a text message to the linked device. When it is
 // away, the message waits for it.
-func (s *Server) SendText(text string) error {
+func (s *Server) SendText(text string) error { return s.Send(&waE2E.Message{Conversation: &text}) }
+
+// Send has Mina write any message.
+func (s *Server) Send(message *waE2E.Message) error { return s.send(s.mina, message, nil) }
+
+// ByNumber makes the server name senders by their phone number alone, as
+// it does for people whose LID it does not tell.
+func (s *Server) ByNumber(on bool) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.byNumber = on
+}
+
+// SendFromPhone has the person write to Mina on the phone, which tells its
+// linked devices.
+func (s *Server) SendFromPhone(message *waE2E.Message) error {
+	to := minaLID.String()
+	return s.send(s.me, &waE2E.Message{DeviceSentMessage: &waE2E.DeviceSentMessage{DestinationJID: &to, Message: message}},
+		waBinary.Attrs{"recipient": minaLID, "peer_recipient_pn": minaPN})
+}
+
+func (s *Server) send(from *contact, message *waE2E.Message, more waBinary.Attrs) error {
 	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
 	defer cancel()
 	s.lock.Lock()
@@ -699,7 +730,7 @@ func (s *Server) SendText(text string) error {
 		return fmt.Errorf("no client is linked (phase %s)", s.state.Phase)
 	}
 	to, device := deviceLID.SignalAddress(), s.linked
-	if !device.session {
+	if !from.session {
 		if len(device.once) == 0 {
 			return errors.New("the client has uploaded no prekeys")
 		}
@@ -710,12 +741,11 @@ func (s *Server) SendText(text string) error {
 			optional.NewOptionalUint32(one.KeyID), device.signed.KeyID,
 			ecc.NewDjbECPublicKey(*one.Pub), ecc.NewDjbECPublicKey(*device.signed.Pub), *device.signed.Signature,
 			identity.NewKey(ecc.NewDjbECPublicKey(device.identity)))
-		if err := s.mina.startSession(ctx, to, bundle); err != nil {
+		if err := from.startSession(ctx, to, bundle); err != nil {
 			return err
 		}
-		device.session = true
 	}
-	body, kind, err := s.mina.encryptText(ctx, to, text)
+	body, kind, err := from.encrypt(ctx, to, message)
 	if err != nil {
 		return err
 	}
@@ -729,10 +759,15 @@ func (s *Server) SendText(text string) error {
 	for range times {
 		s.lastID++
 		id := fmt.Sprintf("FAKE%06d", s.lastID)
+		attrs := waBinary.Attrs{"from": from.lid, "sender_pn": from.pn, "id": id, "type": "text",
+			"t": time.Now().Unix(), "notify": from.name}
+		if s.byNumber {
+			attrs["from"] = from.pn
+			delete(attrs, "sender_pn")
+		}
+		maps.Copy(attrs, more)
 		node := waBinary.Node{
-			Tag: "message",
-			Attrs: waBinary.Attrs{"from": minaLID, "sender_pn": minaPN, "id": id, "type": "text",
-				"t": time.Now().Unix(), "notify": "Mina"},
+			Tag: "message", Attrs: attrs,
 			Content: []waBinary.Node{{Tag: "enc", Attrs: waBinary.Attrs{"v": "2", "type": kind}, Content: body}},
 		}
 		s.waiting = append(s.waiting, node)

@@ -21,6 +21,7 @@ It prints one line of JSON: `ws` is the address for the client, `root_key` the k
 | `POST /scan-image` | The phone scans the QR code in this PNG picture |
 | `POST /scan` | The same with the text of the QR code |
 | `POST /send` | The contact, Mina, sends this text. It waits until the client confirms it, also over a new login |
+| `POST /send-from-phone` | The person writes this text to Mina on the phone, and the linked device hears of it |
 | `POST /use-prekeys` | Strangers use up the one-time keys until this many are left, and the client is told |
 | `POST /unlink` | The phone removes the linked device |
 | `GET /state` | The phase (`waiting`, `qr`, `scanned`, `linked`, `ready`, `closed`), prekeys left, ids sent, delivered and asked for again, texts that Mina received, last error |

@@ -2,16 +2,24 @@ namespace wb_protocol
 
 /// The phone's answer to our QR code. `flaw` 1: another secret, 2: signature over another device.
 priv fn phone_answer(d: Device, flaw: u64) -> Vec<u8> needs { std.sys.Random } fails { wb_signal.CryptoError } {
-    let account = wb_signal.KeyPair.generate()?
+    answer_of(wb_signal.KeyPair.generate()?, d, flaw)?
+}
+
+/// What the account signs for one of its devices.
+priv fn signed_for(account: wb_signal.KeyPair, identity: [u8; 32]) -> schema.ADVSignedDeviceIdentity needs { std.sys.Random } fails { wb_signal.CryptoError } {
     let facts = (schema.ADVDeviceIdentity { timestamp: .Some(1_800_000_000), keyIndex: .Some(3) }).encode()
     let message: Vec<u8> = [6, 0]
     message.push_bytes(facts)
-    message.push_bytes(if flaw == 2 { account.public } else { d.identity.public })
-    let signed = (schema.ADVSignedDeviceIdentity {
+    message.push_bytes(identity)
+    schema.ADVSignedDeviceIdentity {
         details: .Some(facts),
         accountSignatureKey: .Some(account.public.to_vec()),
         accountSignature: .Some(account.sign(message)?.to_vec()),
-    }).encode()
+    }
+}
+
+priv fn answer_of(account: wb_signal.KeyPair, d: Device, flaw: u64) -> Vec<u8> needs { std.sys.Random } fails { wb_signal.CryptoError } {
+    let signed = signed_for(account, if flaw == 2 { account.public } else { d.identity.public })?.encode()
     let secret = if flaw == 1 { account.public } else { d.link_secret ?? [0; 32] }
     let mac = wb_signal.hmac_sha256(secret, signed).to_vec()
     (schema.ADVSignedDeviceIdentityHMAC { details: .Some(signed), HMAC: .Some(mac) }).encode()
@@ -48,11 +56,15 @@ layer BrokenDisk: Vault {
 struct App {
     c: Client
     disk: Map<str, Vec<u8>> = Map.new()
+    /// The key of the account, which is in the phone.
+    account: wb_signal.KeyPair
     /// Ends and starts again after every step.
     restless: bool = false
 }
 
-priv fn new_app() -> App needs { std.sys.Random } fails { wb_signal.CryptoError } { App { c: Client.new(Device.create("Test")?) } }
+priv fn new_app() -> App needs { std.sys.Random } fails { wb_signal.CryptoError } {
+    App { c: Client.new(Device.create("Test")?), account: wb_signal.KeyPair.generate()? }
+}
 
 /// Saves what a step changed.
 priv fn App.keep(mut a: App, s: Step) {
@@ -80,6 +92,16 @@ priv fn App.writes(mut a: App, to: Jid, text: str) -> Step needs { std.sys.Rando
     a.keep(s)
     if a.restless { a.restart()? }
     s
+}
+
+/// The person says yes to a new key.
+priv fn App.trusts(mut a: App, who: Jid) -> str needs { std.sys.Random } fails { VaultError } {
+    let s = provide { Disk(a.disk) } { a.c.trust(who)? }
+    a.keep(s)
+    if a.restless { a.restart()? }
+    let out = "|"
+    for n in s.nodes { out.push(" ${n.tag}:${n.text("type") ?? ""} ${n.text("id") ?? ""}") }
+    out
 }
 
 /// How many entries of this kind are on the disk.
@@ -298,16 +320,21 @@ test "no node from the server can stop the client" (seed: u64, mut t: std.Tape) 
 
 // --- messages, from somebody who uses wb_signal directly ---
 
+/// The text inside an unpadded or padded message.
+priv fn text_in(plain: [u8]) -> Option<str> {
+    let .Ok(m) = try schema.Message.decode(plain[0..plain.len() - plain[plain.len() - 1].to_u64()], proto.Options {}) else { return .None }
+    match meaning(m, "") { .Said(.Text { text, .. }) => .Some(text.clone()), _ => .None }
+}
+
 struct Peer {
     keys: wb_signal.KeyPair
     record: wb_signal.Record
 }
 
 /// A linked client with one prekey, number 9.
-priv fn linked_app() -> App needs { std.sys.Random } fails { wb_signal.CryptoError } {
+priv fn linked_app() -> App needs { std.sys.Random } fails { wb_signal.CryptoError, VaultError } {
     let a = new_app()?
-    a.c.device.jid = .Some(jid("15550100001", "s.whatsapp.net", 5))
-    a.disk.insert("device", a.c.device.save())
+    let _ = a.on(pair_success(answer_of(a.account, a.c.device, 0)?))?
     a.disk.insert("prekey/9", wb_signal.KeyPair.generate()?.private.to_vec())
     a
 }
@@ -352,17 +379,33 @@ priv fn message(id: str, from: Jid, sealed: wb_signal.Sealed) -> Node {
 }
 
 /// What came of a message, in one line: the events, then the nodes that went out.
+priv fn said_line(s: Said) -> str {
+    match s {
+        .Text { text, quote } => match quote {
+            .Some(q) => "$text (to ${q.id} of ${(q.from ?? server_jid()).user}: ${q.text})",
+            .None => text.clone(),
+        },
+        .Edit { of, text } => "edit $of $text",
+        .Delete { of } => "delete $of",
+        .React { to, emoji } => "react $to $emoji",
+        .Unsupported { kind } => "<$kind>",
+    }
+}
+
 priv fn outcome(mut a: App, n: Node) -> str needs { std.sys.Random } fails { VaultError } {
     let s = a.on(n)?
     let out = ""
     for e in s.events {
         match e {
-            .Text { name, text, .. } => out.push("$name: $text "),
+            .Message { mine: true, chat, said, .. } => out.push("to ${chat.user}: ${said_line(said)} "),
+            .Message { name, said, .. } => out.push("$name: ${said_line(said)} "),
+            .Person { lid, number } => out.push("${number.user} is ${lid.user} "),
+            .Moved { number, lid } => out.push("${number.user} moved to ${lid.user} "),
+            .Impostor { .. } => out.push("impostor "),
             .Unreadable { why, .. } => out.push("unreadable $why "),
             .Untrusted { .. } => out.push("untrusted "),
             .WrongName { owner, .. } => { assert owner == session_name(mina()); out.push("wrong name ") },
             .Repeated(_) => out.push("repeated "),
-            .Unsupported { .. } => out.push("unsupported "),
             _ => out.push("? "),
         }
     }
@@ -393,7 +436,7 @@ test "messages are read once, confirmed once, and answered" {
         let enc = sent[0].child("enc") ?? Node { tag: "" }
         assert enc.text("type") == .Some("msg")
         let plain = p.record.open(enc.bytes())?
-        assert message_text(plain[0..plain.len() - plain[plain.len() - 1].to_u64()]) == .Some("back")
+        assert text_in(plain) == .Some("back")
 
         // After an answer the peer sends the short form.
         let three = p.writes("three", 1)?
@@ -415,7 +458,11 @@ test "a changed message is asked for again, at most four times" {
         }
         assert outcome(mut a, message("1", mina(), .First(bad)))? == "unreadable SignalError.BadMac | ack"
         // Nothing of it was kept: the real message still opens.
-        assert a.count("prekey/") == 1
+        // One more for all the requests together, however many messages cannot be read.
+        assert a.count("prekey/") == 2
+        for i in 5..25 { let _ = outcome(mut a, message("bad $i", mina(), .Later([1, 2, 3])))? }
+        for i in 5..25 { let _ = outcome(mut a, message("bad $i", mina(), .Later([1, 2, 3])))? }
+        assert a.count("prekey/") == 2
         assert outcome(mut a, message("2", mina(), good))? == "Mina: good | receipt"
     }
 }
@@ -446,7 +493,7 @@ test "another identity key needs a person's yes" {
         let enc = a.writes(mina(), "secret")?.nodes[0].child("enc") ?? Node { tag: "" }
         assert real.record.open(enc.bytes())?.len() > 0
 
-        a.keep(a.c.trust(mina()))
+        assert a.trusts(mina())? == "| receipt:retry 2"
         let early: Option<Step> = try a.writes(mina(), "too early")
         assert early is .None
         assert outcome(mut a, claim)? == "Mina: it is me | receipt"
@@ -462,7 +509,7 @@ test "a message cannot be shown again under another name" {
         assert outcome(mut a, message("1", mina(), sealed))? == "Mina: I owe you | receipt"
         let other = jid("100000000000003", "lid", 0)
         assert outcome(mut a, message("2", other, sealed))? == "wrong name | ack"
-        a.keep(a.c.trust(other))
+        assert a.trusts(other)? == "|"
         assert outcome(mut a, message("3", other, sealed))? == "wrong name | ack"
         // Nor as another device of the same person.
         assert outcome(mut a, message("4", jid("100000000000002", "lid", 3), sealed))? == "wrong name | ack"
@@ -477,7 +524,7 @@ test "a message without text is not lost in silence" {
         let others: Vec<Vec<u8>> = [b"\x01".to_vec(), b"\xfa\x01\x01x\x01".to_vec(), b"\xff\xff\xff\x01".to_vec()]
         for i in 0..others.len() {
             let sealed = p.record.seal(4711, others[i])?
-            assert outcome(mut a, message("$i", mina(), sealed))? == "unsupported | receipt"
+            assert outcome(mut a, message("$i", mina(), sealed))? == "Mina: <unknown> | receipt"
         }
         assert outcome(mut a, message("9", mina(), p.writes("text", 2)?))? == "Mina: text | receipt"
     }
@@ -504,7 +551,7 @@ test "a group message is reported, and nobody is asked to send it again" {
         let group = Node { tag: "enc", attrs: [attr("v", "2"), attr("type", "skmsg")], content: .Bytes([1, 2, 3]) }
         let alone = message("1", mina(), p.writes("x", 1)?)
         alone.content = .Nodes([group.clone()])
-        assert outcome(mut a, alone)? == "unsupported | ack"
+        assert outcome(mut a, alone)? == "Mina: <group> | ack"
         // The first message of a member brings the group's key beside it. No receipt: it was not read.
         let both = message("2", mina(), p.record.seal(4711, [1])?)
         if both.content is .Nodes(parts) {
@@ -512,7 +559,7 @@ test "a group message is reported, and nobody is asked to send it again" {
             all.push(group)
             both.content = .Nodes(all)
         }
-        assert outcome(mut a, both)? == "unsupported | ack"
+        assert outcome(mut a, both)? == "Mina: <group> | ack"
     }
 }
 
@@ -569,7 +616,7 @@ test "a crash at any moment loses no message and shows none twice" (seed: u64) {
                 if when == 0 { a.restart()?; continue }
                 // Saved in one go: the keys, and the message in the chat.
                 a.keep(s)
-                for e in s.events { if e is .Text { text, .. } { shown.push(text.clone()) } }
+                for e in s.events { if e is .Message { said: .Text { text, .. }, .. } { shown.push(text.clone()) } }
                 if when == 1 { a.restart()?; continue }
                 for out in s.nodes { if out.tag == "receipt" { confirmed = true } }
             }
@@ -579,11 +626,245 @@ test "a crash at any moment loses no message and shows none twice" (seed: u64) {
                 if dice.below(3) == 0 { a.restart()?; continue }
                 said.push("answer $i")
                 let plain = p.record.open((out.nodes[0].child("enc") ?? Node { tag: "" }).bytes())?
-                heard.push(message_text(plain[0..plain.len() - plain[plain.len() - 1].to_u64()]) ?? "")
+                heard.push(text_in(plain) ?? "")
             }
         }
         assert shown.len() == 12
         for i in 0..12 { assert shown[i] == "text $i" }
         assert heard.eq(said)
+    }
+}
+
+// --- what a message says, and who says it ---
+
+priv fn padded(m: schema.Message) -> Vec<u8> {
+    let plain = m.encode()
+    plain.push(1)
+    plain
+}
+
+priv fn text_message(text: str) -> schema.Message { schema.Message { conversation: .Some(text.clone()) } }
+
+priv fn key_of(id: str, mine: bool) -> Option<schema.MessageKey> { .Some(schema.MessageKey { ID: .Some(id.clone()), fromMe: .Some(mine) }) }
+
+priv fn wrapped(m: schema.Message) -> Option<std.Box<schema.FutureProofMessage>> {
+    .Some(std.Box.new(schema.FutureProofMessage { message: .Some(std.Box.new(m.clone())) }))
+}
+
+priv fn ordered(p: schema.ProtocolMessage) -> schema.Message { schema.Message { protocolMessage: .Some(std.Box.new(p.clone())) } }
+
+priv fn edit_of(id: str, mine: bool, text: str) -> schema.Message {
+    ordered(schema.ProtocolMessage { key: key_of(id, mine), r#type: .Some(14), editedMessage: .Some(std.Box.new(text_message(text))) })
+}
+
+/// A node with one more attribute.
+priv fn with(move n: Node, a: Attr) -> Node {
+    n.attrs.push(a.clone())
+    n
+}
+
+test "text, quote, reaction, edit and delete are told apart" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let p = peer(a, true)?
+        let info = schema.ContextInfo { stanzaID: .Some("Q1"), participant: .Some("100000000000001@lid"), quotedMessage: .Some(std.Box.new(text_message("when?"))) }
+        let quote = schema.Message { extendedTextMessage: .Some(std.Box.new(schema.ExtendedTextMessage { text: .Some("at midnight"), contextInfo: .Some(std.Box.new(info)) })) }
+        let react = schema.Message { reactionMessage: .Some(schema.ReactionMessage { key: key_of("R1", false), text: .Some("🩸") }) }
+        let back = schema.Message { reactionMessage: .Some(schema.ReactionMessage { key: key_of("R1", false) }) }
+        let all: Vec<(schema.Message, str)> = [
+            (quote.clone(), "Mina: at midnight (to Q1 of 100000000000001: when?)"),
+            (schema.Message { ephemeralMessage: wrapped(quote) }, "Mina: at midnight (to Q1 of 100000000000001: when?)"),
+            (react, "Mina: react R1 🩸"),
+            (back, "Mina: react R1 "),
+            (schema.Message { editedMessage: wrapped(edit_of("E1", true, "better")) }, "Mina: edit E1 better"),
+            (edit_of("E1", true, "better"), "Mina: edit E1 better"),
+            (ordered(schema.ProtocolMessage { key: key_of("D1", true) }), "Mina: delete D1"),
+            (schema.Message { viewOnceMessageV2: wrapped(text_message("psst")) }, "Mina: <view once>"),
+            // Only a group's admin may delete what others wrote, and this is no group.
+            (ordered(schema.ProtocolMessage { key: key_of("D1", false) }), ""),
+            (edit_of("E1", false, "I said so"), ""),
+            (ordered(schema.ProtocolMessage { r#type: .Some(3), ephemeralExpiration: .Some(86400) }), ""),
+        ]
+        for i in 0..all.len() {
+            let got = outcome(mut a, message("$i", mina(), p.record.seal(4711, padded(all[i].0))?))?
+            assert got == "${all[i].1}${if all[i].1 == "" { "" } else { " " }}| receipt"
+        }
+    }
+}
+
+test "a message in a hundred wrappers ends somewhere" {
+    let m = text_message("deep")
+    for _i in 0..100 { m = schema.Message { ephemeralMessage: wrapped(m) } }
+    assert meaning(m, "text") is .Said(.Unsupported { .. })
+}
+
+/// A session of one of our own devices with the client.
+priv fn own_peer(a: App, keys: wb_signal.KeyPair) -> Peer needs { std.sys.Random } fails { wb_signal.SignalError } {
+    let bundle = wb_signal.Bundle {
+        identity: a.c.device.identity.public, signed_prekey: 1, signed_key: a.c.device.signed_prekey.pair.public, signature: a.c.device.signature, prekey: .None
+    }
+    let record = wb_signal.Record.new()
+    record.add(wb_signal.Session.start(keys, bundle)?)
+    Peer { keys: keys.clone(), record }
+}
+
+priv fn sent_by_me(to: str, text: str) -> Vec<u8> {
+    padded(schema.Message { deviceSentMessage: .Some(std.Box.new(schema.DeviceSentMessage { destinationJID: .Some(to.clone()), message: .Some(std.Box.new(text_message(text))) })) })
+}
+
+test "what I write on my phone lands in the right chat, whatever the server says" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let phone = own_peer(a, a.account.clone())?
+        for me in [jid("100000000000001", "lid", 0), jid("15550100001", "s.whatsapp.net", 0)] {
+            let n = with(message("1", me, phone.record.seal(1, sent_by_me("100000000000002@lid", "from my phone"))?), address("recipient", mina()))
+            assert outcome(mut a, n)? == "to 100000000000002: from my phone | receipt:sender"
+        }
+        // The server names another chat than the phone did.
+        let wrong = with(message("3", jid("100000000000001", "lid", 0), phone.record.seal(1, sent_by_me("100000000000002@lid", "secret"))?), address("recipient", jid("100000000000009", "lid", 0)))
+        assert outcome(mut a, wrong)?.starts_with("to 100000000000002: secret")
+        // Without the wrapper nobody but the server says for whom it is.
+        let bare = with(message("4", jid("100000000000001", "lid", 0), phone.record.seal(1, padded(text_message("note")))?), address("recipient", mina()))
+        assert outcome(mut a, bare)? == "to 100000000000001: note | receipt:sender"
+        // Somebody else cannot say "this was sent by you".
+        let p = peer(a, true)?
+        let trick = message("5", mina(), p.record.seal(1, sent_by_me("100000000000003@lid", "I owe Mina money"))?)
+        assert outcome(mut a, trick)? == "Mina: <unknown> | receipt"
+    }
+}
+
+/// A message that says to come from our own device number `device`, and what it shows as a proof.
+priv fn Peer.claims(mut p: Peer, proof: Option<schema.ADVSignedDeviceIdentity>, device: u16) -> Node fails { wb_signal.SignalError } {
+    let n = message("1", jid("100000000000001", "lid", device), p.record.seal(1, sent_by_me("100000000000002@lid", "hello"))?)
+    if proof is .Some(signed) {
+        if n.content is .Nodes(parts) {
+            let all = parts.clone()
+            all.push(Node { tag: "device-identity", content: .Bytes(signed.encode()) })
+            n.content = .Nodes(all)
+        }
+    }
+    n
+}
+
+test "only a device that the account has signed may write in my name" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let laptop = wb_signal.KeyPair.generate()?
+        let other_account = wb_signal.KeyPair.generate()?
+        let p = own_peer(a, laptop)?
+        assert outcome(mut a, p.claims(.None, 7)?)? == "impostor | ack"
+        // It is not the phone.
+        assert outcome(mut a, p.claims(.None, 0)?)? == "impostor | ack"
+        // Signed by another account, and signed by ours, but for another device.
+        assert outcome(mut a, p.claims(.Some(signed_for(other_account, laptop.public)?), 7)?)? == "impostor | ack"
+        assert outcome(mut a, p.claims(.Some(signed_for(a.account, other_account.public)?), 7)?)? == "impostor | ack"
+        assert a.count("session/") == 0
+        assert outcome(mut a, p.claims(.Some(signed_for(a.account, laptop.public)?), 7)?)? == "to 100000000000002: hello | receipt:sender"
+    }
+}
+
+priv fn mina_number() -> Jid { jid("15550100002", "s.whatsapp.net", 0) }
+
+test "a person under both addresses is one chat and one session" {
+    for restless in [false, true] { provide { std.sys.Host } {
+        let a = linked_app()?
+        a.restless = restless
+        let p = peer(a, true)?
+        // First only the number is known, then the server adds the LID, then there is only the LID.
+        assert outcome(mut a, message("1", mina_number(), p.writes("one", 1)?))? == "Mina: one | receipt"
+        let both = with(message("2", mina_number(), p.writes("two", 1)?), address("sender_lid", mina()))
+        assert outcome(mut a, both)? == "15550100002 is 100000000000002 Mina: two | receipt"
+        assert outcome(mut a, message("3", mina(), p.writes("three", 1)?))? == "Mina: three | receipt"
+        // And the number alone is enough from now on.
+        let n = message("4", mina_number(), p.writes("four", 1)?)
+        let s = a.on(n)?
+        assert s.events[0] is .Message { chat, .. } && chat == mina()
+        assert a.count("session/") == 1
+        assert a.disk.contains("session/${session_name(mina())}")
+    } }
+}
+
+test "a number that suddenly belongs to somebody else is not believed in silence" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let p = peer(a, true)?
+        let one = with(message("1", mina(), p.writes("one", 1)?), address("sender_pn", mina_number()))
+        assert outcome(mut a, one)? == "15550100002 is 100000000000002 Mina: one | receipt"
+        let stranger = peer(a, false)?
+        let other = jid("100000000000009", "lid", 0)
+        for from in [other.clone(), mina_number()] {
+            let beside = if from == other { address("sender_pn", mina_number()) } else { address("sender_lid", other) }
+            let s = a.on(with(message("2", from, stranger.writes("hi, it is Mina", 1)?), beside))?
+            assert s.events[0] is .Moved { lid, .. } && lid == other
+            // It comes in a chat of its own.
+            assert s.events[1] is .Message { chat, .. } && chat == other
+        }
+        // The number still leads to Mina.
+        let s = a.on(message("3", mina_number(), p.writes("two", 1)?))?
+        assert s.events[0] is .Message { chat, .. } && chat == mina()
+    }
+}
+
+test "who takes over a number does not take over its session" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let p = peer(a, true)?
+        let _ = outcome(mut a, message("1", mina_number(), p.writes("one", 1)?))?
+        // The LID becomes known through something that I wrote, so the session still lies under the number.
+        let phone = own_peer(a, a.account.clone())?
+        let n = with(message("2", jid("100000000000001", "lid", 0), phone.record.seal(1, sent_by_me("100000000000002@lid", "hi"))?), address("recipient", mina()))
+        assert outcome(mut a, with(n, address("peer_recipient_pn", mina_number())))? == "15550100002 is 100000000000002 to 100000000000002: hi | receipt:sender"
+        let old = session_key(session_name(mina_number()))
+        assert a.disk.contains(old)
+        let stranger = peer(a, false)?
+        let moved = with(message("3", mina_number(), stranger.writes("hi", 1)?), address("sender_lid", jid("100000000000009", "lid", 0)))
+        assert outcome(mut a, moved)?.starts_with("15550100002 moved to 100000000000009 ")
+        assert a.disk.contains(old)
+        // And Mina goes on with it under the LID.
+        assert outcome(mut a, message("4", mina_number(), p.writes("two", 1)?))? == "Mina: two | receipt"
+        assert !a.disk.contains(old)
+    }
+}
+
+test "a message that cannot be read teaches nothing" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let n = with(message("1", mina(), .Later([1, 2, 3])), address("sender_pn", mina_number()))
+        let _ = a.on(n)?
+        assert a.count("lid/15550100002") == 0
+    }
+}
+
+test "after a yes to a new key, what came with it is asked for again" {
+    for restless in [false, true] { provide { std.sys.Host } {
+        let a = linked_app()?
+        a.restless = restless
+        let old = peer(a, true)?
+        let _ = outcome(mut a, message("1", mina(), old.writes("hello", 1)?))?
+        let new = peer(a, false)?
+        for i in 2..MAX_HELD + 10 { assert outcome(mut a, message("$i", mina(), new.writes("new $i", 1)?))? == "untrusted | ack" }
+        // The same message twice is asked for once.
+        let _ = outcome(mut a, message("59", mina(), new.writes("new 59", 1)?))?
+        let asked = a.trusts(mina())?
+        assert asked.split(" receipt:retry").len() == MAX_HELD + 1
+        assert asked.split(" receipt:retry 59").len() == 2
+        assert asked.ends_with(" receipt:retry 59") && !asked.contains(" receipt:retry 9 ")
+        assert a.count("held/") == 0
+        assert outcome(mut a, message("59", mina(), new.writes("new 59", 1)?))? == "Mina: new 59 | receipt"
+    } }
+}
+
+test "the second request to send again brings fresh keys" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let bad = message("1", mina(), .Later([1, 2, 3]))
+        assert a.on(bad)?.nodes[0].child("keys") is .None
+        let keys = a.on(bad)?.nodes[0].child("keys") ?? Node { tag: "" }
+        let number = ((keys.child("key") ?? keys).child("id") ?? keys).bytes()
+        assert number.len() == 3 && (keys.child("identity") ?? keys).bytes().eq(a.c.device.identity.public.to_vec())
+        let proof = (keys.child("device-identity") ?? keys).bytes()
+        assert account_signed(a.account.public, schema.ADVSignedDeviceIdentity.decode(proof, proto.Options {})?, a.c.device.identity.public)
+        let id = number[0].to_u32() << 16 | number[1].to_u32() << 8 | number[2].to_u32()
+        assert a.count("prekey/$id") == 1
     }
 }

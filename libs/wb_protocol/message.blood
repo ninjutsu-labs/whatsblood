@@ -1,0 +1,114 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// The wrappers and the kinds of protocol message follow whatsmeow, types/events/events.go and message.go at commit 64f7de68a738.
+
+/// What a message says, after it was decrypted.
+namespace wb_protocol
+
+/// The message that an answer points at, as its sender has copied it. Nobody checks the copy.
+@derive(std.Eq, std.Show)
+pub struct Quoted {
+    pub id: str
+    /// Who wrote it.
+    pub from: Option<Jid> = .None
+    /// Empty when it was not a text.
+    pub text: str = ""
+}
+
+@derive(std.Eq, std.Show)
+pub enum Said {
+    Text { text: str, quote: Option<Quoted> }
+    /// The message `of` has a new text. It counts only when the same person wrote that message, and
+    /// only the app can know this.
+    Edit { of: str, text: str }
+    /// The message `of` is deleted for everybody. The same rule as for `Edit`.
+    Delete { of: str }
+    /// An empty `emoji` takes the reaction back.
+    React { to: str, emoji: str }
+    /// A kind that we do not show yet, in WhatsApp's words: "image", "ptt", "view once".
+    Unsupported { kind: str }
+}
+
+/// What to do with the inside of a message.
+enum Meaning {
+    Said(Said)
+    /// WhatsApp talks to itself: settings, keys. Nobody has to see it.
+    Silent
+}
+
+priv const REVOKE: i32 = 0
+priv const MESSAGE_EDIT: i32 = 14
+/// Real messages have two or three wrappers.
+priv const MAX_WRAPPERS: u64 = 6
+
+/// For messages of our own devices: the chat which the sending device names, and the message itself.
+/// The name inside is encrypted. The one beside the message could be changed by the server.
+fn sent_to(m: schema.Message) -> Option<(Jid, schema.Message)> {
+    let sent = m.deviceSentMessage ?? return .None
+    let inner = sent.view().message ?? return .None
+    let chat = Jid.from_chat(sent.view().destinationJID ?? "") ?? return .None
+    let copy: schema.Message = inner.view().to_owned()
+    .Some((chat, copy))
+}
+
+/// `kind` is what the message says about itself from outside, for kinds that we cannot read.
+fn meaning(m: schema.Message, kind: str) -> Meaning { inside(m, kind, 0) }
+
+priv fn inside(m: schema.Message, kind: str, depth: u64) -> Meaning {
+    let strange: Meaning = .Said(.Unsupported { kind: if kind == "" { "unknown" } else { kind.clone() } })
+    if depth > MAX_WRAPPERS { return strange }
+    if m.viewOnceMessage is .Some(_) || m.viewOnceMessageV2 is .Some(_) || m.viewOnceMessageV2Extension is .Some(_) {
+        return .Said(.Unsupported { kind: "view once" })
+    }
+    if m.ephemeralMessage is .Some(w) { return unwrapped(w.view(), kind, depth) }
+    if m.editedMessage is .Some(w) { return unwrapped(w.view(), kind, depth) }
+    if m.documentWithCaptionMessage is .Some(w) { return unwrapped(w.view(), kind, depth) }
+    if m.protocolMessage is .Some(p) { return order(p.view()) }
+    if m.reactionMessage is .Some(r) {
+        let to = (r.key ?? return .Silent).ID ?? return .Silent
+        return .Said(.React { to: to.clone(), emoji: (r.text ?? "").clone() })
+    }
+    if m.conversation is .Some(text) { return .Said(.Text { text: text.clone(), quote: .None }) }
+    if m.extendedTextMessage is .Some(long) {
+        if long.view().text is .Some(text) { return .Said(.Text { text: text.clone(), quote: quoted(long.view().contextInfo) }) }
+    }
+    strange
+}
+
+priv fn unwrapped(w: schema.FutureProofMessage, kind: str, depth: u64) -> Meaning {
+    let inner = w.message ?? return .Said(.Unsupported { kind: if kind == "" { "unknown" } else { kind.clone() } })
+    inside(inner.view(), kind, depth + 1)
+}
+
+/// A protocol message changes another message, or is for the program only.
+priv fn order(p: schema.ProtocolMessage) -> Meaning {
+    let key = p.key ?? return .Silent
+    let of = key.ID ?? return .Silent
+    // Said from the sender's side. False means that an admin of a group deletes what others wrote.
+    if !(key.fromMe ?? false) { return .Silent }
+    let kind = p.r#type ?? REVOKE
+    if kind == REVOKE { return .Said(.Delete { of: of.clone() }) }
+    if kind != MESSAGE_EDIT { return .Silent }
+    let next = p.editedMessage ?? return .Silent
+    match plain_text(next.view()) {
+        .Some(text) => .Said(.Edit { of: of.clone(), text }),
+        .None => .Silent,
+    }
+}
+
+priv fn plain_text(m: schema.Message) -> Option<str> {
+    if m.conversation is .Some(text) { return .Some(text.clone()) }
+    let long = m.extendedTextMessage ?? return .None
+    long.view().text.clone()
+}
+
+priv fn quoted(info: Option<std.Box<schema.ContextInfo>>) -> Option<Quoted> {
+    let box = info ?? return .None
+    let c = box.view()
+    let id = c.stanzaID ?? return .None
+    let text = ""
+    if c.quotedMessage is .Some(m) { text = plain_text(m.view()) ?? "" }
+    .Some(Quoted { id: id.clone(), from: Jid.from_chat(c.participant ?? ""), text })
+}

@@ -2,15 +2,61 @@
 namespace wb_live
 
 /// What the window shows for an event, if anything.
-fn event_of(e: wb_protocol.Event) -> Option<wb_model.Event> {
+/// `same` is what this step has found out and the store does not know yet.
+fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson]) -> Option<wb_model.Event> needs { Keep } fails { wb_protocol.VaultError } {
     match e {
-        .Text { id, from, name, text, at } => .Some(.Arrived { message: wb_model.Message {
-            id: id.clone(), chat: from.chat(), from: from.chat(), name: name.clone(), at, body: .Text { text: text.clone() }
+        .Message { id, chat, from, mine, name, at, said } => {
+            // Status updates are no chat.
+            if chat.server == wb_protocol.BROADCAST_SERVER { return .None }
+            let who = if mine { wb_model.ME.clone() } else { from.chat() }
+            let m = wb_model.Message {
+                id: id.clone(), chat: chat.chat(), from: who.clone(), name: if mine { "You" } else { name.clone() }, at, body: .Unsupported
+                ticks: if mine { .Sent } else { .Incoming }
+            }
+            match said {
+                .Text { text, quote } => {
+                    m.body = .Text { text: text.clone() }
+                    if quote is .Some(q) { m.quote = .Some(l.quote_of(q, from, name)) }
+                },
+                .Unsupported { .. } => (),
+                .React { to, emoji } => return .Some(.Reacted { chat: chat.chat(), id: to.clone(), from: who, emoji: emoji.clone() }),
+                // Only who wrote a message may change it. The others get no answer, and nothing happens.
+                .Edit { of, text } => {
+                    if !wrote(who, chat.chat(), of, same)? { return .None }
+                    return .Some(.Edited { chat: chat.chat(), id: of.clone(), text: text.clone() })
+                },
+                .Delete { of } => {
+                    if !wrote(who, chat.chat(), of, same)? { return .None }
+                    return .Some(.Deleted { chat: chat.chat(), id: of.clone() })
+                },
+            }
+            .Some(.Arrived { message: m })
+        },
+        // Something was written here, and it will not come any more.
+        .Unreadable { id, chat, from, mine, name, at, more: false, .. } => .Some(.Arrived { message: wb_model.Message {
+            id: id.clone(), chat: chat.chat(), from: if mine { wb_model.ME.clone() } else { from.chat() }, name: name.clone(), at, body: .Unsupported
         } }),
         .Untrusted { from, .. } => .Some(.Trouble { text: "${from.user} writes with a new security key, so the message is not shown. Did this contact get a new phone?" }),
+        .Impostor { .. } => .Some(.Trouble { text: "Somebody tried to write in your name. Look at the linked devices on your phone." }),
+        .Moved { number, .. } => .Some(.Trouble { text: "The phone number +${number.user} belongs to another person now. Their messages come in a chat of their own." }),
         .Refused(why) => .Some(.Trouble { text: "WhatsApp refused: $why" }),
         _ => .None,
     }
+}
+
+priv fn wrote(who: str, chat: str, id: str, same: [SamePerson]) -> bool needs { Keep } fails { wb_protocol.VaultError } {
+    if Keep.author(chat, id)? is .Some(author) { return author == who }
+    for s in same {
+        if s.lid != chat { continue }
+        if Keep.author(s.number, id)? is .Some(author) { return author == (if who == s.lid { s.number.clone() } else { who.clone() }) }
+    }
+    false
+}
+
+priv fn Live.quote_of(l: Live, q: wb_protocol.Quoted, from: wb_protocol.Jid, name: str) -> wb_model.Quote {
+    let mine = match q.from { .Some(j) => l.client.is_me(j), .None => false }
+    let who = if mine { "You" } else if q.from is .Some(j) { if j.user == from.user { name.clone() } else { j.user.clone() } } else { "" }
+    wb_model.Quote { id: q.id.clone(), name: who, text: q.text.clone(), mine }
 }
 
 /// Does what the window asks for. `.Some` when the connection is over.

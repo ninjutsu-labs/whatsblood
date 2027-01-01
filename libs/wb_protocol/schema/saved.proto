@@ -25,4 +25,6 @@ message SavedDevice {
   uint32 next_prekey = 8;
   optional SavedJid jid = 9;
   optional SavedJid lid = 10;
+  // An ADVSignedDeviceIdentity with the key of the account.
+  bytes signed_identity = 11;
 }

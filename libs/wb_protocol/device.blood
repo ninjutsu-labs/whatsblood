@@ -29,6 +29,8 @@ pub struct Device {
     pub registration: u32
     /// The number of the next one-time key.
     pub next_prekey: u32 = 1
+    /// What the phone signed when it was linked, and our own signature. Others want to see it.
+    signed_identity: Vec<u8> = []
     /// Shared with the phone through the QR code, proves that the phone answers. Only there until the
     /// device is linked: a linked device can never be linked to another account.
     link_secret: Option<[u8; 32]>
@@ -81,6 +83,7 @@ fn Device.save(d: Device) -> Vec<u8> {
         next_prekey: d.next_prekey,
         jid: saved_jid(d.jid),
         lid: saved_jid(d.lid),
+        signed_identity: d.signed_identity.clone(),
     }).encode()
 }
 
@@ -93,7 +96,7 @@ fn Device.load(data: [u8]) -> Device fails { VaultError } {
     if s.signature.len() != 64 || s.next_prekey == 0 || s.jid is .None { fail VaultError.Damaged }
     let signature: [u8; 64] = [0; 64]
     for i in 0..64 { signature[i] = s.signature[i] }
-    Device {
+    let device = Device {
         name: s.name.clone(),
         noise: saved_pair(s.noise)?,
         identity: saved_pair(s.identity)?,
@@ -104,7 +107,26 @@ fn Device.load(data: [u8]) -> Device fails { VaultError } {
         link_secret: .None,
         jid: loaded_jid(s.jid),
         lid: loaded_jid(s.lid),
+        signed_identity: s.signed_identity.clone(),
     }
+    if device.account() is .None { fail VaultError.Damaged }
+    device
+}
+
+/// The identity key of our account, which is the one of the phone. `.None` before linking.
+fn Device.account(d: Device) -> Option<[u8; 32]> {
+    let .Ok(signed) = try schema.ADVSignedDeviceIdentity.decode(d.signed_identity, proto.Options {}) else { return .None }
+    wb_signal.key32(signed.accountSignatureKey ?? [])
+}
+
+/// Did the account sign this identity key as one of its devices?
+fn account_signed(account: [u8; 32], signed: schema.ADVSignedDeviceIdentity, identity: [u8; 32]) -> bool {
+    let details: Vec<u8> = signed.details ?? []
+    let .Ok(facts) = try schema.ADVDeviceIdentity.decode(details, proto.Options {}) else { return false }
+    let message: Vec<u8> = [6, if (facts.deviceType ?? 0) == 1 { 5 } else { 0 }]
+    message.push_bytes(details)
+    message.push_bytes(identity)
+    wb_signal.xeddsa_verify(account, message, signed.accountSignature ?? [])
 }
 
 /// `n` in the last `size` bytes of four, the largest first.
@@ -198,9 +220,9 @@ pub enum LinkError {
     NoRandom
 }
 
-/// Checks the phone's answer and adds our own signature. Gives the number of our key, and the signed
-/// identity for the server.
-pub fn Device.accept(d: Device, answer: [u8]) -> (u32, Vec<u8>) needs { std.sys.Random } fails { LinkError } {
+/// Checks the phone's answer and adds our own signature. Gives the number of our key, the signed
+/// identity for the server, and the same with the account's key, to keep.
+pub fn Device.accept(d: Device, answer: [u8]) -> (u32, Vec<u8>, Vec<u8>) needs { std.sys.Random } fails { LinkError } {
     let secret = d.link_secret ?? fail LinkError.AlreadyLinked
     let options = proto.Options {}
     let outer = try { schema.ADVSignedDeviceIdentityHMAC.decode(answer, options)? } catch { _ => fail LinkError.Malformed }
@@ -216,17 +238,15 @@ pub fn Device.accept(d: Device, answer: [u8]) -> (u32, Vec<u8>) needs { std.sys.
     let details: Vec<u8> = signed.details ?? []
     let facts = try { schema.ADVDeviceIdentity.decode(details, options)? } catch { _ => fail LinkError.Malformed }
     let account = wb_signal.key32(signed.accountSignatureKey ?? []) ?? fail LinkError.Malformed
-    let message: Vec<u8> = [6, if (facts.deviceType ?? 0) == 1 { 5 } else { 0 }]
-    message.push_bytes(details)
-    message.push_bytes(d.identity.public)
-    if !wb_signal.xeddsa_verify(account, message, signed.accountSignature ?? []) { fail LinkError.WrongSignature }
+    if !account_signed(account, signed, d.identity.public) { fail LinkError.WrongSignature }
 
     let ours: Vec<u8> = [6, 1]
     ours.push_bytes(details)
     ours.push_bytes(d.identity.public)
     ours.push_bytes(account)
     signed.deviceSignature = .Some(try { d.identity.sign(ours)?.to_vec() } catch { _ => fail LinkError.NoRandom })
+    let whole = signed.encode()
     // The server knows the account's key, so it is left out.
     signed.accountSignatureKey = .None
-    (facts.keyIndex ?? 0, signed.encode())
+    (facts.keyIndex ?? 0, signed.encode(), whole)
 }

@@ -13,6 +13,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"go.mau.fi/whatsmeow/proto/waCommon"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 )
 
 // buildProbe builds pkg/wb_live/probe, our own client without a window, once
@@ -234,4 +237,96 @@ func TestOurClientUploadsNewKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.wait("message")
+}
+
+// edit changes a message of the sender.
+func edit(id, text string) *waE2E.Message {
+	chat := minaLID.String()
+	return &waE2E.Message{EditedMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+		Key:  &waCommon.MessageKey{RemoteJID: &chat, FromMe: new(true), ID: &id},
+		Type: waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(), EditedMessage: &waE2E.Message{Conversation: &text}}}}}
+}
+
+// A chat that began under the phone number goes on under the LID, also when
+// the first thing under the LID changes an old message.
+func TestOurClientJoinsNumberAndLID(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep")
+	p := linkProbe(t, s, file)
+	s.ByNumber(true)
+	if err := s.SendText("Who is there?"); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("message " + minaPN.String() + " " + minaPN.String())
+	s.ByNumber(false)
+	first := s.State().Sent[0]
+	if err := s.Send(edit(first, "It is me")); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("same " + minaLID.String() + " " + minaPN.String())
+	p.wait("edited " + first + " It is me")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "message " + minaLID.String() + " " + minaLID.String() + " " + first; !strings.Contains(string(data), want) {
+		t.Errorf("%q is not in the file", want)
+	}
+}
+
+// Every kind of message that a chat can hold, made by the original code.
+func TestOurClientReadsAllKinds(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep")
+	p := linkProbe(t, s, file)
+	send := func(how func(*waE2E.Message) error, m *waE2E.Message) string {
+		t.Helper()
+		if err := how(m); err != nil {
+			t.Fatal(err)
+		}
+		sent := s.State().Sent
+		return sent[len(sent)-1]
+	}
+	key := func(id string, mine bool) *waCommon.MessageKey {
+		chat := minaLID.String()
+		return &waCommon.MessageKey{RemoteJID: &chat, FromMe: &mine, ID: &id}
+	}
+	first := send(s.Send, &waE2E.Message{Conversation: new("Are you there?")})
+	mine := send(s.SendFromPhone, &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: new("Only at night"),
+		ContextInfo: &waE2E.ContextInfo{StanzaID: &first, Participant: new(minaLID.String()), QuotedMessage: &waE2E.Message{Conversation: new("Are you there?")}}}})
+	send(s.Send, &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Key: key(mine, false), Text: new("🦇"), SenderTimestampMS: new(int64(1))}})
+	send(s.Send, edit(first, "Are you awake?"))
+	// Mina may not change or delete what I wrote.
+	send(s.Send, edit(mine, "Never"))
+	send(s.Send, &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Key: key(mine, true), Type: waE2E.ProtocolMessage_REVOKE.Enum()}})
+	send(s.Send, &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: new("my cellar")}})
+	send(s.SendFromPhone, &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Key: key(mine, true), Type: waE2E.ProtocolMessage_REVOKE.Enum()}})
+	p.wait("deleted " + mine)
+
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for line := range strings.Lines(string(data)) {
+		if line = strings.TrimSpace(line); !strings.HasPrefix(line, "key ") {
+			got = append(got, line)
+		}
+	}
+	chat := minaLID.String()
+	want := []string{
+		"message " + chat + " " + chat + " " + first + " Ticks.Incoming Are you there?",
+		"message " + chat + " me " + mine + " Ticks.Sent Only at night (to " + first + " of " + minaLID.User + ": Are you there?)",
+		"reacted " + mine + " " + chat + " 🦇",
+		"edited " + first + " Are you awake?",
+		"message " + chat + " " + chat + " FAKE" + got[len(got)-2][strings.Index(got[len(got)-2], "FAKE")+4:][:6] + " Ticks.Incoming <unsupported>",
+		"deleted " + mine,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	waitFor(t, s, "all receipts", func(st State) bool { return len(st.Delivered) == 8 })
+	if st := s.State(); len(st.Retried) != 0 {
+		t.Errorf("the client could not read %q", st.Retried)
+	}
 }

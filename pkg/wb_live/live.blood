@@ -6,8 +6,19 @@ pub service Keep {
     fn secret(key: str) -> Option<Vec<u8>> fails { wb_protocol.VaultError };
     /// The names of all secrets that begin with `prefix`.
     fn secret_keys(prefix: str) -> Vec<str> fails { wb_protocol.VaultError };
-    /// Saves both in one transaction, and returns when they are safe on the disk.
-    fn commit(secrets: [wb_protocol.Change], events: [wb_model.Event]) fails { wb_protocol.VaultError };
+    /// Who wrote this message, in the words of `wb_model.Message.from`. `.None` when it is not there.
+    fn author(chat: str, id: str) -> Option<str> fails { wb_protocol.VaultError };
+    /// Saves all of it in one transaction, and returns when it is safe on the disk. First the chats of
+    /// `same` are joined, then come the events.
+    fn commit(secrets: [wb_protocol.Change], same: [SamePerson], events: [wb_model.Event]) fails { wb_protocol.VaultError };
+}
+
+/// One person under two names, as in `wb_model.Message.chat` and `.from`. What was kept under `number`
+/// belongs to `lid` from now on: the chat, its messages and who wrote them. Often there is nothing yet.
+@derive(Eq, Show)
+pub struct SamePerson {
+    pub lid: str
+    pub number: str
 }
 
 layer KeepVault: wb_protocol.Vault needs { Keep } {
@@ -18,6 +29,8 @@ layer KeepVault: wb_protocol.Vault needs { Keep } {
 @derive(Eq, Show)
 pub enum News {
     Event(wb_model.Event)
+    /// The chat `number` is now the chat `lid`.
+    Same(SamePerson)
     /// Show these as a QR code, one after the other: the first for 60 seconds, the others for 20.
     /// An empty list takes the code away.
     Codes(Vec<str>)
@@ -203,6 +216,7 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire) -> End
 fn Live.perform(mut l: Live, mut line: Line, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_model.Event>) -> Option<End>
     needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let end: Option<End> = .None
+    let same: Vec<SamePerson> = []
     for e in step.events {
         match e {
             .Codes(all) => { let _ = w.news.try_send(.Codes(all.clone())) },
@@ -219,12 +233,17 @@ fn Live.perform(mut l: Live, mut line: Line, w: Wire, step: wb_protocol.Step, mu
             .LoggedOut => end = .Some(.LoggedOut),
             .Replaced => end = .Some(.Replaced),
             .Outdated => end = .Some(.Outdated),
-            _ => if event_of(e) is .Some(shown) { events.push(shown) },
+            .Person { lid, number } => same.push(SamePerson { lid: lid.chat(), number: number.chat() }),
+            _ => {
+                let shown = try { l.event_of(e, same)? } catch { why => return .Some(.Disk(why)) }
+                if shown is .Some(it) { events.push(it) }
+            },
         }
     }
-    if step.changes.len() > 0 || events.len() > 0 {
-        if (try Keep.commit(step.changes, events)) is .Err(why) { return .Some(.Disk(why)) }
+    if step.changes.len() > 0 || same.len() > 0 || events.len() > 0 {
+        if (try Keep.commit(step.changes, same, events)) is .Err(why) { return .Some(.Disk(why)) }
     }
+    for s in same { let _ = w.news.try_send(.Same(s.clone())) }
     for e in std.mem.replace(mut events, []) { w.tell(e.clone()) }
     for n in step.nodes { if (try line.send(n)) is .Err(why) { return if end is .None { .Some(.Broken(why)) } else { end } } }
     end
