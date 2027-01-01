@@ -49,7 +49,7 @@ not, and we would rather show them than hide them:
 | Part | Blood? |
 |---|---|
 | Window, chats, search, WhatsApp protocol | 🩸 Yes |
-| Database: [`bsqlite`](https://github.com/anomalyco/blood/tree/main/pkg/bsqlite), a SQLite written in Blood | 🩸 Yes |
+| Database: [`bsqlite`](https://github.com/anomalyco/blood/tree/HEAD/pkg/bsqlite), a SQLite written in Blood | 🩸 Yes |
 | Encryption and secure connection | 🩸 Yes |
 | Blood's window library | Mostly. It contains C and Objective-C code to talk to each system's graphics |
 | `wgpu-native`, the graphics library on Linux | No, it is written in Rust |
