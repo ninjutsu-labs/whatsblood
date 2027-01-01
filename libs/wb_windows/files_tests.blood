@@ -43,55 +43,75 @@ priv fn copy(window: u64, format: u32, bytes: Vec<u8>) needs { Win, Try } {
     assert Win.open_clipboard(window) != 0 && Try.empty() != 0 && Try.put(format, memory) != 0 && Win.close_clipboard() != 0
 }
 
-/// Waits for the dialog, writes a name into it and presses its button, or closes it.
-priv fn answer_dialog(title: str, name: Option<str>) -> bool needs { Win, Try } {
-    for _ in 0..200 {
+/// Waits for the dialog, writes a name into it and presses its button, or closes it. It never leaves the
+/// dialog open, and tells what happened.
+priv fn answer_dialog(title: str, name: Option<str>) -> str needs { Win, Try } {
+    let d: u64 = 0
+    for _ in 0..160 {
         Try.sleep(50)
-        let d = window_called(title)
-        if d == 0 { continue }
-        Try.sleep(700)
-        if name is .Some(text) {
+        d = window_called(title)
+        if d != 0 { break }
+    }
+    if d == 0 { return "no dialog" }
+    let out = "closed"
+    if name is .Some(text) {
+        out = "no field for the name"
+        for _ in 0..40 {
+            Try.sleep(100)
             // The field for the name is an Edit in a ComboBox in a ComboBoxEx32.
             let at = d
-            for class in ["ComboBoxEx32", "ComboBox", "Edit"] { at = Try.child(at, 0, wide(class).view_of(), .None) }
-            if at == 0 { let _ = Win.post(d, 0x10, 0, 0); return false }
+            for class in ["ComboBoxEx32", "ComboBox", "Edit"] { if at != 0 { at = Try.child(at, 0, wide(class).view_of(), .None) } }
+            if at == 0 { continue }
+            Try.sleep(500)
             let _ = Try.send(at, 0xC, 0, wide(text).view_of())
             let _ = Win.post(d, 0x111, 1, 0)
-        } else { let _ = Win.post(d, 0x10, 0, 0) }
-        return true
+            out = "answered"
+            break
+        }
+        for _ in 0..40 { if window_called(title) != 0 { Try.sleep(100) } }
+        if window_called(title) != 0 { out = "${out}, but it stayed open" }
     }
-    false
+    for _ in 0..100 {
+        if window_called(title) == 0 { return out }
+        let _ = Win.post(d, 0x10, 0, 0)
+        Try.sleep(100)
+    }
+    "${out}, and it could not be closed"
 }
 
-priv fn ask_person() needs { Win, Try, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { Trouble, std.sys.IoError } {
-    let folder = std.sys.temp_dir()
-    let path = std.path.join(folder, "wb windows שלום.txt")
-    std.sys.Fs.write(path, std.bytes.of_str("x"))?
-    scope {
-        let hand = fork { answer_dialog("wb choose", .Some(path.clone())) }
-        let got = try pick_files(0, "wb choose")
-        assert std.tasks.Task.join(move hand) is .Ok(true)
-        // The folder can come back under its longer name.
-        assert got is .Ok(paths) && paths.len() == 1 && paths[0].ends_with("wb windows שלום.txt")
-    }
-    scope {
-        let hand = fork { answer_dialog("wb never mind", .None) }
-        let got = try pick_files(0, "wb never mind")
-        assert std.tasks.Task.join(move hand) is .Ok(true)
-        assert got is .Ok(paths) && paths.is_empty()
+test "the dialog of Windows gives the chosen file, or none" {
+    provide { std.Unsafe, Win, Try, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        if !(std.os.target() is .Windows) { assert (try pick_files(0, "x")) is .Err(_); return }
+        let path = std.path.join(std.sys.temp_dir(), "wb windows שלום.txt")
+        std.sys.Fs.write(path, std.bytes.of_str("x"))?
+        scope {
+            let hand = fork { answer_dialog("wb never mind", .None) }
+            let got = try pick_files(0, "wb never mind")
+            let how = std.tasks.Task.join(move hand)
+            std.sys.Stdio.eprintln("dialog 1: ${how} ${got}")
+            assert got is .Ok(paths) && paths.is_empty()
+        }
+        scope {
+            let hand = fork { answer_dialog("wb choose", .Some(path.clone())) }
+            let got = try pick_files(0, "wb choose")
+            let how = std.tasks.Task.join(move hand)
+            std.sys.Stdio.eprintln("dialog 2: ${how} ${got}")
+            // The folder can come back under its longer name.
+            assert got is .Ok(paths) && paths.len() == 1 && paths[0].ends_with("wb windows שלום.txt")
+        }
     }
 }
 
-test "Windows gives files and pictures from the clipboard, and its dialog gives the chosen file" {
+test "Windows gives files and pictures from the clipboard" {
     provide { std.Unsafe, Win, Try, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         if !(std.os.target() is .Windows) {
-            assert copied() is .Nothing && (try pick_files(0, "x")) is .Err(_) && (try open_file("x")) is .Err(_) && (try show_file("x")) is .Err(_)
+            assert copied() is .Nothing && (try open_file("x")) is .Err(_) && (try show_file("x")) is .Err(_)
             return
         }
         let window = Try.window(0, wide("STATIC").view_of(), wide("wb clipboard").view_of(), 0, 0, 0, 10, 10, 0, 0, 0, 0)
         let bitmap = head(1, 1, 24, 0)
         bitmap.append_move([1, 2, 3, 0])
-        copy(window, 8, bitmap)
+        copy(window, 8, bitmap.clone())
         assert copied() == .Picture { w: 1, h: 1, pixels: [3, 2, 1, 255] }
         let png: Vec<u8> = [0x89, 'P', 'N', 'G', 13, 10, 26, 10, 1]
         copy(window, Win.format_named(wide("PNG").view_of()), png)
@@ -100,7 +120,17 @@ test "Windows gives files and pictures from the clipboard, and its dialog gives 
         assert copied() == .Files { paths: ["C:\\a b.txt"] }
         copy(window, 1, [65, 0])
         assert copied() is .Nothing
+        // Text with a picture beside it, as Word copies it, is text.
+        assert Win.open_clipboard(window) != 0 && Try.empty() != 0
+        let text: Vec<u8> = [65, 0, 0, 0]
+        for (format, bytes) in [(13u32, text), (8, bitmap.clone())] {
+            let memory = Try.global(2, bytes.len())
+            let _ = Win.write(Win.lock_memory(memory), bytes.view_of(), bytes.len())
+            let _ = Win.unlock_memory(memory)
+            let _ = Try.put(format, memory)
+        }
+        let _ = Win.close_clipboard()
+        assert copied() is .Nothing
         let _ = Try.destroy(window)
-        ask_person()?
     }
 }

@@ -93,6 +93,8 @@ pub fn copied() -> Copied needs { Win } {
         let paths = names_in(files)
         if !paths.is_empty() { return .Files { paths } }
     }
+    // Who copies words in Word gets a picture of them too, but means the words.
+    if Win.clipboard(13) != 0 { return .Nothing }
     let png = memory_of(Win.clipboard(Win.format_named(wide("PNG").view_of())))
     if png.len() > 8 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G' { return .Png { bytes: png } }
     // What the Print key makes.
