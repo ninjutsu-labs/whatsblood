@@ -69,6 +69,10 @@ type State struct {
 	Delivered []string `json:"delivered"` // ids the client confirmed
 	Retried   []string `json:"retried"`   // ids the client could not read and asked for again
 	Received  []string `json:"received"`  // texts the client wrote to the contact
+	Reached   []string `json:"reached"`   // each device and what it read
+	Unread    []string `json:"unread"`    // each device and the id it could not read
+	Twice     []string `json:"twice"`     // each device and the id that came again
+	Asked     int      `json:"asked"`     // questions for the devices of somebody
 	LastError string   `json:"last_error"`
 }
 
@@ -80,6 +84,7 @@ type Server struct {
 	chain    []byte
 	phone    *phone
 	mina     *contact
+	laptop   *contact // Mina's second device
 	me       *contact // the phone as a sender of messages
 	byNumber bool
 	listen   net.Listener
@@ -95,6 +100,10 @@ type Server struct {
 	online  *noiseConn
 	waiting []waBinary.Node // messages the client has not confirmed, the oldest first
 	lastID  int
+
+	contacts    []*contact // all devices but the linked one
+	refuse      int        // the error for the next message
+	loseAnswers int
 }
 
 type scan struct {
@@ -125,17 +134,22 @@ func NewServer(opts Options) (*Server, error) {
 	}
 	s := &Server{
 		opts: opts, root: opts.Root, static: keys.NewKeyPair(),
-		phone: &phone{account: keys.NewKeyPair()}, mina: newContact(minaLID, minaPN, "Mina", keys.NewKeyPair()),
-		state: State{Phase: "waiting"},
+		phone: &phone{account: keys.NewKeyPair()}, state: State{Phase: "waiting"},
 	}
+	minaPair := keys.NewKeyPair()
+	s.mina = newContact(minaLID, minaPN, "Mina", minaPair)
 	// The phone's identity key is the one of the account.
 	s.me = newContact(deviceLID.ToNonAD(), devicePN.ToNonAD(), "Me", s.phone.account)
+	var err error
+	if s.laptop, err = s.mina.companion(laptopDevice, minaPair); err != nil {
+		return nil, err
+	}
+	s.contacts = []*contact{s.mina, s.laptop, s.me}
 	s.ctx, s.stop = context.WithCancel(context.Background())
 	signer := s.root
 	if opts.Fault == WrongRoot {
 		signer = NewRoot()
 	}
-	var err error
 	if s.chain, err = signer.Chain(*s.static.Pub, time.Now()); err != nil {
 		return nil, err
 	}
@@ -174,7 +188,8 @@ func (s *Server) State() State {
 	defer s.lock.Unlock()
 	out := s.state
 	out.Sent, out.Delivered, out.Retried = slices.Clone(out.Sent), slices.Clone(out.Delivered), slices.Clone(out.Retried)
-	out.Received = slices.Clone(out.Received)
+	out.Received, out.Reached = slices.Clone(out.Received), slices.Clone(out.Reached)
+	out.Unread, out.Twice = slices.Clone(out.Unread), slices.Clone(out.Twice)
 	return out
 }
 
@@ -491,6 +506,14 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 	case "iq":
 		space, _ := node.Attrs["xmlns"].(string)
 		switch {
+		case space == "usync":
+			return conn.WriteNode(ctx, result(id, s.listDevices(node)))
+		case space == "encrypt" && kind == "get" && node.GetChildByTag("key").Tag == "key":
+			list, err := s.giveKeys(node.GetChildByTag("key"))
+			if err != nil {
+				return err
+			}
+			return conn.WriteNode(ctx, result(id, list))
 		case space == "encrypt" && kind == "get":
 			return conn.WriteNode(ctx, result(id, waBinary.Node{Tag: "count", Attrs: waBinary.Attrs{"value": s.State().PreKeys}}))
 		case space == "encrypt" && kind == "set":
@@ -509,11 +532,7 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 			return s.answerPing(ctx, conn, node)
 		}
 	case "message":
-		if err := s.takeMessage(ctx, device, node); err != nil {
-			return err
-		}
-		return conn.WriteNode(ctx, waBinary.Node{Tag: "ack", Attrs: waBinary.Attrs{
-			"class": "message", "id": id, "from": node.Attrs["to"], "t": time.Now().Unix()}})
+		return s.takeMessage(ctx, conn, node)
 	case "receipt":
 		s.confirmed(id)
 		s.update(func(st *State) {
@@ -573,8 +592,9 @@ func (s *Server) forget() {
 	s.linked, s.online, s.waiting = nil, nil, nil
 	s.state.Phase, s.state.PreKeys = "waiting", 0
 	// The next linked device has the same address and another identity key.
-	s.mina.forget(deviceLID.SignalAddress())
-	s.me.forget(deviceLID.SignalAddress())
+	for _, c := range s.contacts {
+		c.forget(deviceLID.SignalAddress())
+	}
 }
 
 // Unlink has the phone remove the linked device.
@@ -677,27 +697,6 @@ func (s *Server) takePreKeys(device *linkedDevice, node *waBinary.Node) error {
 	return nil
 }
 
-// takeMessage has Mina read a message from the linked device.
-func (s *Server) takeMessage(ctx context.Context, device *linkedDevice, node *waBinary.Node) error {
-	if to, _ := node.Attrs["to"].(types.JID); to != minaLID {
-		return fmt.Errorf("a message to %v, and there is only Mina", node.Attrs["to"])
-	}
-	enc := node.GetChildByTag("enc")
-	body, _ := enc.Content.([]byte)
-	kind, _ := enc.Attrs["type"].(string)
-	s.lock.Lock()
-	defer s.lock.Unlock()
-	if !s.mina.session {
-		return errors.New("a message to Mina before she wrote one")
-	}
-	text, err := s.mina.decryptText(ctx, deviceLID.SignalAddress(), body, kind)
-	if err != nil {
-		return fmt.Errorf("Mina cannot read the message: %w", err)
-	}
-	s.state.Received = append(s.state.Received, text)
-	return nil
-}
-
 // SendText has Mina write a text message to the linked device. When it is
 // away, the message waits for it.
 func (s *Server) SendText(text string) error { return s.Send(&waE2E.Message{Conversation: &text}) }
@@ -766,10 +765,15 @@ func (s *Server) send(from *contact, message *waE2E.Message, more waBinary.Attrs
 			delete(attrs, "sender_pn")
 		}
 		maps.Copy(attrs, more)
-		node := waBinary.Node{
-			Tag: "message", Attrs: attrs,
-			Content: []waBinary.Node{{Tag: "enc", Attrs: waBinary.Attrs{"v": "2", "type": kind}, Content: body}},
+		parts := []waBinary.Node{{Tag: "enc", Attrs: waBinary.Attrs{"v": "2", "type": kind}, Content: body}}
+		if from.proof != nil && kind == "pkmsg" {
+			proof, err := from.proofNode(true)
+			if err != nil {
+				return err
+			}
+			parts = append(parts, proof)
 		}
+		node := waBinary.Node{Tag: "message", Attrs: attrs, Content: parts}
 		s.waiting = append(s.waiting, node)
 		s.state.Sent = append(s.state.Sent, id)
 		if s.online == nil || s.state.Phase != "ready" {
