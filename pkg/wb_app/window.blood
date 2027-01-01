@@ -158,7 +158,7 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
 }
 
 /// Carries out the wishes only the computer can fulfil.
-priv fn Desk.serve(mut d: Desk) {
+pub fn Desk.serve(mut d: Desk) {
     for ask in std.mem.replace(mut d.a.state.asks, []) {
         match ask {
             .SetText { text } => d.write(text, true)
