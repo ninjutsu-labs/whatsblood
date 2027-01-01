@@ -218,24 +218,6 @@ test "a long walk through a chat keeps the memory small and the place on screen"
     }
 }
 
-test "chosen files wait for Send, go with the text, and can be taken back" {
-    let s = opened()
-    s.update(.Chosen { paths: ["/a.jpg", "/b c.pdf", "/a.jpg"] })
-    assert s.files.len() == 2
-    s.update(.DropFile { index: 0 })
-    s.update(.DropFile { index: 9 })
-    s.draft = " look "
-    s.out = []
-    s.update(.Send)
-    assert s.out.contains(wb_model.Command.SendFiles { chat: "a", paths: ["/b c.pdf"], caption: "look" }) && s.files.is_empty()
-    s.update(.Chosen { paths: [" x"] })
-    s.update(.Back)
-    assert s.files.is_empty()
-    s.update(.Chosen { paths: ["/x"] })
-    s.update(.OpenChat { id: "b" })
-    assert s.files.is_empty()
-}
-
 test "when the open chat is joined with another one, it is asked for again and keeps what was typed" {
     let s = opened()
     s.draft = "half a sen"

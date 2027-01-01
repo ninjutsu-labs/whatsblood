@@ -19,7 +19,7 @@ pub enum Brought {
 }
 
 /// Runs errands until the window hangs up. Waiting for a dialog ends when the scope is cancelled.
-pub fn run_errands(l: Line, s: wb_desktop.Session) needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process } {
+pub fn run_errands(l: Line, s: wb_desktop.Session) needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, wb_windows.Win } {
     loop {
         let errand = l.errands.recv() catch { std.sync.ChannelClosed => return }
         let got = try { one_errand(errand, s)? }
@@ -27,7 +27,37 @@ pub fn run_errands(l: Line, s: wb_desktop.Session) needs { std.sys.Fs, std.sys.U
     }
 }
 
-priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process } fails { wb_desktop.Trouble } {
+priv fn save_pasted(into: str, stamp: i64, png: Vec<u8>) -> Brought needs { std.sys.Fs } {
+    let path = std.path.join(into, "pasted-${stamp}.png")
+    std.sys.Fs.write(path, png) catch { std.sys.IoError { .. } => return .Sorry { text: words.NO_ROOM } }
+    .Files { paths: [path] }
+}
+
+priv fn sorry(t: wb_windows.Trouble) -> Brought { .Sorry { text: t.text.clone() } }
+
+/// The same through Windows' own functions.
+priv fn on_windows(e: Errand) -> Brought needs { std.sys.Fs, wb_windows.Win } {
+    match e {
+        .Pick => match (try wb_windows.pick_files(wb_windows.window_called(words.APP), words.PICK)) { .Ok(paths) => .Files { paths }, .Err(t) => sorry(t) }
+        .Open { path } => {
+            // What is or could be a program is never started, only shown.
+            let done = if wb_desktop.may_open(path) { try wb_windows.open_file(path) } else { try wb_windows.show_file(path) }
+            match done { .Ok(_) => .Nothing, .Err(t) => sorry(t) }
+        }
+        .Paste { into, stamp } => match wb_windows.copied() {
+            .Nothing => .Text
+            .Files { paths } => .Files { paths }
+            .Png { bytes } => save_pasted(into, stamp, bytes)
+            .Picture { w, h, pixels } => match (try image.png_encode(image.Image { w, h, pixels })) {
+                .Ok(png) => save_pasted(into, stamp, png)
+                .Err(_) => .Sorry { text: words.NO_ROOM }
+            }
+        }
+    }
+}
+
+priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, wb_windows.Win } fails { wb_desktop.Trouble } {
+    if std.os.target() is .Windows { return on_windows(e) }
     match e {
         .Pick => {
             let b = wb_desktop.Bus.of(s)?
@@ -38,11 +68,7 @@ priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { std.sys.
         .Paste { into, stamp } => match wb_desktop.paste(s) {
             .Nothing => .Text
             .Files { paths } => .Files { paths }
-            .Picture { png } => {
-                let path = std.path.join(into, "pasted-${stamp}.png")
-                std.sys.Fs.write(path, png) catch { std.sys.IoError { .. } => return .Sorry { text: words.NO_ROOM } }
-                .Files { paths: [path] }
-            }
+            .Picture { png } => save_pasted(into, stamp, png)
         }
     }
 }

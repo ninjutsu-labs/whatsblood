@@ -29,32 +29,24 @@ priv fn person(people: [str], ix: u64) -> (str, str) {
     (p[0..at].clone(), p[at + 1..p.len()].clone())
 }
 
-priv fn media_kind(name: str) -> str {
-    let low = std.text.ascii_lower_str(name)
-    for e in [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"] { if low.ends_with(e) { return "photo" } }
-    for e in [".mp4", ".avi", ".mov", ".mkv", ".webm"] { if low.ends_with(e) { return "video" } }
-    for e in [".mp3", ".ogg", ".opus", ".wav", ".m4a", ".flac"] { if low.ends_with(e) { return "audio" } }
-    "doc"
-}
-
-priv fn media_body(kind: str, move file: wb_model.File, move caption: str) -> wb_model.Body {
+priv fn media_body(kind: wb_model.Kind, move file: wb_model.File, move caption: str) -> wb_model.Body {
     match kind {
-        "photo" => .Photo { file, caption }
-        "video" => .Video { file, caption }
-        "audio" => .Audio { file }
-        _ => .Document { file, caption }
+        .Photo => .Photo { file, caption }
+        .Video => .Video { file, caption }
+        .Audio => .Audio { file }
+        .Document => .Document { file, caption }
     }
 }
 
 priv fn mime_of(name: str) -> str { std.mime.from_path(name) ?? "application/octet-stream" }
 
-priv fn demo_file(name: str, kind: str) -> wb_model.File {
-    let pic = kind == "photo" || kind == "video"
+priv fn demo_file(name: str, kind: wb_model.Kind) -> wb_model.File {
+    let pic = kind is .Photo || kind is .Video
     wb_model.File {
         name: name.clone(), mime: mime_of(name)
-        bytes: match kind { "photo" => 84_000, "video" => 3_200_000, "audio" => 353_000, _ => 48_200 }
+        bytes: match kind { .Photo => 84_000, .Video => 3_200_000, .Audio => 353_000, .Document => 48_200 }
         width: if pic { PHOTO_W } else { 0 }, height: if pic { PHOTO_H } else { 0 }
-        seconds: match kind { "video" => 4, "audio" => 8, _ => 0 }
+        seconds: match kind { .Video => 4, .Audio => 8, _ => 0 }
     }
 }
 
@@ -62,8 +54,8 @@ priv fn demo_file(name: str, kind: str) -> wb_model.File {
 priv fn body_of(line: str) -> wb_model.Body {
     if line == "[gone]" { return .Deleted }
     if line == "[poll]" { return .Unsupported }
-    for kind in ["photo", "video", "audio", "doc"] {
-        let head = "[${kind} "
+    for (word, kind) in [("photo", wb_model.Kind.Photo), ("video", .Video), ("audio", .Audio), ("doc", .Document)] {
+        let head = "[${word} "
         if line.starts_with(head) {
             let end = line.find("]") catch { NotFound {} => continue }
             let name = line[head.len()..end].clone()
@@ -268,19 +260,17 @@ priv fn Demo.react_to_me(mut d: Demo, chat: str, id: str, now_ms: i64) {
     d.say(chat, now_ms + 2600, 2400)
 }
 
-priv fn Demo.send_files(mut d: Demo, chat: str, paths: [str], caption: str, now_ms: i64, mut out: Vec<wb_model.Event>) {
-    for i in 0..paths.len() {
-        let kind = media_kind(paths[i])
-        let name = wb_model.safe_name(paths[i])
-        let file = wb_model.File { name, mime: mime_of(paths[i]), path: paths[i].clone(), state: .Ready }
-        d.made += 1
-        let id = "sent-${d.made}"
-        let words = if i + 1 == paths.len() { caption.clone() } else { "" }
+priv fn Demo.send_files(mut d: Demo, chat: str, files: [wb_model.Outgoing], reply: Option<wb_model.Quote>, now_ms: i64, mut out: Vec<wb_model.Event>) {
+    for i in 0..files.len() {
+        let f = files[i]
+        let file = wb_model.File {
+            name: f.name.clone(), mime: mime_of(f.name), path: f.path.clone(), bytes: f.bytes, width: f.width, height: f.height, state: .Ready
+        }
         d.emit(.Arrived { message: wb_model.Message {
-            id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: now_ms / 1000
-            body: media_body(kind, file, words), ticks: .Waiting
+            id: f.id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: now_ms / 1000
+            body: media_body(f.kind, file, f.caption.clone()), ticks: .Waiting, quote: if i == 0 { reply.clone() } else { .None }
         } }, mut out)
-        d.react_to_me(chat, id, now_ms + i.to_i64() * 100)
+        d.react_to_me(chat, f.id, now_ms + i.to_i64() * 100)
     }
 }
 
@@ -314,8 +304,8 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
             } }, mut out)
             d.react_to_me(chat, id, now_ms)
         }
-        .SendFiles { chat, paths, caption } => {
-            if d.at(chat) is .Some { d.send_files(chat, paths, caption, now_ms, mut out) }
+        .SendFiles { chat, files, reply } => {
+            if d.at(chat) is .Some(_) { d.send_files(chat, files, reply, now_ms, mut out) }
         }
         .React { chat, id, emoji } => {
             if d.find(chat, id) is .None { return }

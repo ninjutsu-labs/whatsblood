@@ -12,6 +12,8 @@ pub enum Over {
     Keys
     /// The full photo of this message.
     Photo { id: str }
+    /// Really throw all the chosen files away?
+    Discard
 }
 
 /// What only the host can do.
@@ -19,6 +21,8 @@ pub enum Over {
 pub enum Ask {
     PickFiles
     PasteFiles
+    /// Look at a file that was chosen: whether it can be sent, and how large it is.
+    Look { id: u64, path: str }
     /// Open a file with the program the system uses for it.
     OpenFile { path: str }
     SaveLook { look: Look }
@@ -61,6 +65,14 @@ pub enum Msg {
     /// Files the person chose. They wait above the text until Send.
     Chosen { paths: Vec<str> }
     DropFile { index: u64 }
+    /// Shows one of the files that wait, with its words.
+    Choose { index: u64 }
+    /// The file before (-1) or after (1).
+    StepFile { by: i64 }
+    MoveFile { by: i64 }
+    /// A photo goes as a file, in full quality, or as a photo again.
+    AsFile
+    Discard
     SetLook { look: Look }
 }
 
@@ -83,8 +95,12 @@ pub struct State {
     pub drafts: Map<str, str> = Map.new<str, str>()
     pub reply: Option<wb_model.Quote> = .None
     pub over: Over = .None
-    /// Files to be sent with the next Send.
-    pub files: Vec<str> = []
+    /// Files to be sent with the next Send, and those that wait in other chats.
+    pub tray: Tray = Tray {}
+    pub trays: Map<str, Tray> = Map.new<str, Tray>()
+    /// Files of another program hang over the window.
+    pub hanging: bool = false
+    priv parcels: u64 = 0
     /// Something that did not work, shown until `notice_until`.
     pub notice: str = ""
     pub notice_until: i64 = 0
@@ -104,8 +120,6 @@ pub const CHAT_ROW: f32 = 68.0
 /// Longer messages are cut until the person asks for the rest.
 pub const LONG: u64 = 1200
 priv const ROOM: u64 = 4096
-/// At most this many files at once, as WhatsApp does.
-priv const FILES: u64 = 30
 /// More messages than this are not kept; those far away are loaded again when somebody goes there.
 priv const KEEP: u64 = 800
 priv const CUT: u64 = 300
@@ -198,6 +212,12 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     let joined = false
     if e is .Joined { chat, was } && chat != was && !chat.is_empty() && !was.is_empty() {
         joined = true
+        let tray = s.tray_of(was)
+        let _ = s.trays.remove(was)
+        if !tray.files.is_empty() {
+            if s.model.current == chat && s.tray.files.is_empty() { s.tray = move tray }
+            else if s.model.current != chat && s.tray_of(chat).files.is_empty() { let _ = s.trays.insert(chat.clone(), move tray) }
+        }
         let left = s.draft_of(was)
         let _ = s.drafts.insert(was.clone(), "")
         if !left.is_empty() && s.model.current == chat && s.draft.is_empty() {
@@ -270,7 +290,14 @@ priv fn State.draft_of(s: State, id: str) -> str {
 priv fn State.open(mut s: State, id: str) {
     if id == s.model.current || s.model.chat_at(id) is .None { return }
     s.stop_typing()
-    if !s.model.current.is_empty() { let _ = s.drafts.insert(s.model.current.clone(), s.draft.clone()) }
+    if !s.model.current.is_empty() {
+        s.keep_words()
+        s.tray.go = false
+        let _ = s.trays.insert(s.model.current.clone(), std.mem.replace(mut s.tray, Tray {}))
+        let _ = s.drafts.insert(s.model.current.clone(), s.draft.clone())
+    }
+    s.tray = s.tray_of(id)
+    let _ = s.trays.remove(id)
     s.draft = s.draft_of(id)
     s.asks.push(.SetText { text: s.draft.clone() })
     s.model.open(id)
@@ -278,7 +305,6 @@ priv fn State.open(mut s: State, id: str) {
     s.stick = true
     s.goal = ""
     s.reply = .None
-    s.files = []
     s.over = .None
     s.expanded = Set.new<str>()
     s.out.push(.Open { chat: id.clone() })
@@ -307,7 +333,7 @@ pub fn State.fill(mut s: State) {
 }
 
 /// Shows the end of the chat, and loads it when the chat was opened in the middle.
-priv fn State.newest(mut s: State) {
+pub fn State.newest(mut s: State) {
     if s.model.newer {
         let chat = s.model.current.clone()
         s.model.open(chat)
@@ -318,17 +344,18 @@ priv fn State.newest(mut s: State) {
 }
 
 priv fn State.send(mut s: State) {
+    // Enter is no answer to "throw all away?".
+    if s.over is .Discard { s.over = .None; return }
     let text = s.draft.trim().clone()
-    if (text.is_empty() && s.files.is_empty()) || s.model.current.is_empty() { return }
+    if s.model.current.is_empty() { return }
+    if !s.tray.files.is_empty() { s.stop_typing(); s.send_files(); return }
+    if text.is_empty() { return }
     s.stop_typing()
     s.sent += 1
-    if !s.files.is_empty() {
-        s.out.push(.SendFiles { chat: s.model.current.clone(), paths: std.mem.replace(mut s.files, []), caption: move text })
-        s.reply = .None
-    } else { s.out.push(.SendText {
+    s.out.push(.SendText {
         chat: s.model.current.clone(), id: "out-${s.now_ms}-${s.sent}", text: move text
         reply: std.mem.replace(mut s.reply, .None)
-    }) }
+    })
     s.draft = ""
     s.asks.push(.SetText { text: "" })
     s.over = .None
@@ -420,7 +447,8 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Show { over } => s.over = if s.over == over { .None } else { move over }
         .Back => {
             if !(s.over is .None) { s.over = .None }
-            else if !s.files.is_empty() { s.files = [] }
+            else if s.tray.files.len() > 1 { s.over = .Discard }
+            else if !s.tray.files.is_empty() { s.throw_away() }
             else if s.reply is .Some(_) { s.reply = .None }
             else if !s.query.is_empty() { s.query = ""; s.model.hits = [] }
             s.asks.push(.FocusText)
@@ -437,12 +465,19 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Press { id } => s.press(id)
         .Attach => { if !s.model.current.is_empty() { s.asks.push(.PickFiles) } }
         .Paste => { if !s.model.current.is_empty() { s.asks.push(.PasteFiles) } }
-        .Chosen { paths } => {
-            if s.model.current.is_empty() { return }
-            for p in move paths { if !s.files.contains(p) && s.files.len() < FILES { s.files.push(move p) } }
-            s.asks.push(.FocusText)
+        .Chosen { paths } => s.add_files(move paths)
+        .DropFile { index } => s.drop_file(index)
+        .Choose { index } => s.choose_file(index)
+        .StepFile { by } => {
+            let to = s.tray.at.to_i64() + by
+            if to >= 0 { s.choose_file(to.to_u64()) }
         }
-        .DropFile { index } => { let _ = s.files.remove(index) catch { NotFound {} => return } }
+        .MoveFile { by } => s.move_file(by)
+        .AsFile => {
+            if s.tray.at >= s.tray.files.len() || !s.tray.files[s.tray.at].has_choice() { return }
+            s.tray.files[s.tray.at].plain = !s.tray.files[s.tray.at].plain
+        }
+        .Discard => s.throw_away()
         .SetLook { look } => { s.look = look; s.asks.push(.SaveLook { look }) }
     }
 }

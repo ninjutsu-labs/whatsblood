@@ -1,0 +1,131 @@
+/// Draws the look before sending, in the place of the conversation.
+namespace wb_app
+
+priv const SLOT: f32 = 72.0
+
+/// Which files of the strip are on screen: as many as fit, with the chosen one in the middle if it can be.
+pub fn strip(files: u64, at: u64, room: f32) -> (u64, u64) {
+    let fits = std.num.max<f32>((room / SLOT).floor(), 1.0).to_u64()
+    if files <= fits { return (0, files) }
+    let from = std.num.min<u64>(at.saturating_sub(fits / 2), files - fits)
+    (from, from + fits)
+}
+
+priv fn icon_of(k: wb_model.Kind) -> Icon { match k { .Photo => .Photo, .Document => .File, .Video => .Play, .Audio => .Sound } }
+
+/// A button with words on it.
+priv fn word_button(mut v: ui.View<Msg>, key: str, label: str, strong: bool, t: Theme, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(if strong { t.accent } else { t.hover }), hover_bg: .Some(if strong { t.accent } else { t.line }), radius: 17.0, pad: ui.Insets.xy(14.0, 0.0)
+    })
+    let st_text = ink(mut v, 13.5, if strong { t.on_accent } else { t.text }, true)
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed(34.0), align: .Center }, |mut v| { v.text("t", label, st_text) })
+    v.on_click(move msg)
+    v.describe_label(label)
+}
+
+priv fn tray_head(a: Scenery, name: str, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let n = s.tray.files.len()
+    v.row("top", ui.Box { w: .Fill, h: .Fixed(40.0), gap: 8.0, align: .Center }, |mut v| {
+        icon_button(mut v, "close", words.PUT_AWAY, .Close, 36.0, t, t.muted, .Back)
+        words_line(a, mut v, "title", words.to_whom(n, wb_model.one_line(name)), .Fill, 0.0, 22.0, 15.0, t.text, true)
+        if s.tray.files[s.tray.at].has_choice() {
+            let on = s.tray.files[s.tray.at].plain
+            word_button(mut v, "plain", if on { words.AS_FILE_ON } else { words.AS_FILE }, on, t, .AsFile)
+        }
+        if n > 1 {
+            icon_button(mut v, "earlier", words.EARLIER, .Left, 36.0, t, if s.tray.at == 0 { t.line } else { t.text }, .MoveFile { by: -1 })
+            icon_button(mut v, "later", words.LATER, .Right, 36.0, t, if s.tray.at + 1 == n { t.line } else { t.text }, .MoveFile { by: 1 })
+        }
+        word_button(mut v, "out", words.DROP_SHORT, false, t, .DropFile { index: s.tray.at })
+    })
+}
+
+/// The chosen file, as large as there is room.
+priv fn tray_file(a: Scenery, f: Parcel, t: Theme, mut v: ui.View<Msg>) {
+    let st_name = ink(mut v, 17.0, t.text, true)
+    let st_sub = ink(mut v, 14.0, t.muted, false)
+    let room = v.vp()
+    v.col("file", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, justify: .Center }, |mut v| {
+        let seen = false
+        if !f.plain && a.big is .Some((id, p)) {
+            if id == f.id && !p.image.is_none() {
+                seen = true
+                let st = v.style(ui.Style { radius: 10.0 })
+                v.image_styled("photo", fit(p.w, p.h, room.w - RAIL_W - SIDE_W - 60.0, std.num.max<f32>(room.h - 400.0, 80.0)), p.image, st)
+            }
+        }
+        if !seen {
+            let st_round = fill(mut v, t.hover, 44.0, ui.Insets.zero())
+            v.row("round", ui.Box { style: st_round, w: .Fixed(88.0), h: .Fixed(88.0), align: .Center, justify: .Center }, |mut v| {
+                icon(mut v, "i", if f.check is .Bad { .. } { Icon.Alert } else if f.plain { .File } else { icon_of(f.kind) }, 42.0, t.accent_text)
+            })
+        }
+        v.text("name", shown(start_of(f.name, 70)), st_name)
+        match f.check {
+            .Waiting => v.text("sub", words.LOADING, st_sub)
+            .Good => v.text("sub", wb_model.size_label(f.bytes), st_sub)
+            .Bad { why } => {
+                let st_warn = fill(mut v, t.warn, 8.0, ui.Insets.xy(12.0, 6.0))
+                let st_say = ink(mut v, 13.5, t.on_warn, false)
+                v.row("bad", ui.Box { style: st_warn, w: .Hug, h: .Hug }, |mut v| { v.text("why", why, st_say) })
+            }
+        }
+    })
+}
+
+priv fn tray_strip(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let tray = a.state.tray
+    let (from, to) = strip(tray.files.len(), tray.at, v.vp().w - RAIL_W - SIDE_W - 48.0 - SLOT)
+    v.row("strip", ui.Box { w: .Fill, h: .Fixed(68.0), gap: 8.0, align: .Center, justify: .Center }, |mut v| {
+        for i in from..to {
+            let f = tray.files[i]
+            let bad = f.check is .Bad { .. }
+            let st = v.style(ui.Style {
+                bg: .Some(t.hover), hover_bg: .Some(t.line), radius: 10.0, border_w: if i == tray.at { 2.5 } else { 1.0 }
+                border: .Some(if i == tray.at { t.accent_text } else { t.line })
+            })
+            v.row_ix(i, ui.Box { style: st, w: .Fixed(SLOT - 8.0), h: .Fixed(SLOT - 8.0), align: .Center, justify: .Center }, |mut v| {
+                let p = if bad || f.plain { Option<Picture>.None } else { a.thumb(f.id) }
+                if p is .Some(x) && !x.image.is_none() {
+                    let st_pic = v.style(ui.Style { radius: 7.0 })
+                    v.image_styled("pic", fit(x.w, x.h, SLOT - 16.0, SLOT - 16.0), x.image, st_pic)
+                } else { icon(mut v, "i", if bad { Icon.Alert } else if f.plain { .File } else { icon_of(f.kind) }, 26.0, if bad { t.text } else { t.accent_text }) }
+            })
+            v.on_click(.Choose { index: i })
+            v.describe_label(shown(f.name))
+        }
+        let st_add = v.style(ui.Style { hover_bg: .Some(t.hover), radius: 10.0, border_w: 1.0, border: .Some(t.line) })
+        v.row("add", ui.Box { style: st_add, w: .Fixed(SLOT - 8.0), h: .Fixed(SLOT - 8.0), align: .Center, justify: .Center }, |mut v| { icon(mut v, "i", .Plus, 28.0, t.muted) })
+        v.on_click(.Attach)
+        v.describe_label(words.ADD_FILES)
+    })
+}
+
+priv fn tray(a: Scenery, name: str, t: Theme, mut v: ui.View<Msg>) {
+    v.col("tray", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets { left: 16.0, top: 12.0, right: 16.0, bottom: 8.0 } }, |mut v| {
+        tray_head(a, name, t, mut v)
+        tray_file(a, a.state.tray.files[a.state.tray.at], t, mut v)
+        tray_strip(a, t, mut v)
+    })
+}
+
+/// Over the whole window while files of another program hang above it: where they will go.
+priv fn hanging(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let st = fill(mut v, t.veil, 0.0, ui.Insets.all(28.0))
+    let st_box = v.style(ui.Style { bg: .Some(t.side), radius: 18.0, border_w: 2.5, border: .Some(t.accent_text), pad: ui.Insets.all(34.0) })
+    let st_sub = ink(mut v, 14.0, t.muted, false)
+    let (title, sub) = match s.model.chat_at(s.model.current) {
+        .Some(i) => (words.let_go(wb_model.one_line(s.model.chats[i].name)), words.LET_GO_MORE)
+        .None => (words.LET_GO_NOWHERE, "")
+    }
+    v.col("hanging", ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+        v.col("box", ui.Box { style: st_box, w: .Hug, h: .Hug, gap: 12.0, align: .Center }, |mut v| {
+            icon(mut v, "i", .File, 52.0, t.accent_text)
+            words_line(a, mut v, "title", title, .Hug, 560.0, 26.0, 19.0, t.text, true)
+            if !sub.is_empty() { v.text("sub", sub, st_sub) }
+        })
+    })
+}

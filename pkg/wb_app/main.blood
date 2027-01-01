@@ -7,7 +7,7 @@
 ///   --quiet           the same chats, but nobody writes
 ///   --look NAME       blood, dark or light
 ///   --chat ID         open this chat
-///   --over NAME       emoji, keys, photo or trouble on top
+///   --over NAME       emoji, keys, photo, files, throw, hanging or trouble on top
 ///   --shot FILE.png   draw once without a window, write the picture, and end
 namespace wb_app
 
@@ -37,6 +37,7 @@ pub fn main() -> u8 {
             let history = fork { keep_history(option(args, "--store"), line, now) }
             let health = fork { keep_health(option(args, "--store"), line) }
             let errands = fork { run_errands(line, session) }
+            let looks = fork { run_glances(line) }
             let busy = fork { if args.contains("--grow") { keep_busy(line, now) } }
             let code = run(args, line)
             line.hang_up()
@@ -44,6 +45,7 @@ pub fn main() -> u8 {
             std.tasks.Task.cancel(move errands)
             let _ = std.tasks.Task.join(move history)
             let _ = std.tasks.Task.join(move health)
+            let _ = std.tasks.Task.join(move looks)
             let _ = std.tasks.Task.join(move busy)
             code
         }
@@ -93,6 +95,7 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     d.a.glyphs.on = std.os.target() is .Windows
     let start: Option<i64> = try std.num.parse_i64(option(args, "--pace"))
     if start is .Some(at) { d.pace(mut sh, line, at); return 0 }
+    if shot.is_empty() { d.target = wb_windows.Target.new(wb_windows.window_called(words.APP)) }
     if shot.is_empty() { d.live(mut sh, line); 0 } else { d.picture(mut sh, line, option(args, "--over"), shot) }
 }
 
@@ -115,8 +118,11 @@ priv fn Desk.first_chat(mut d: Desk, chat: str, line: Line) {
 /// How long the window may sleep: until the demo's next event, or the next minute for the clock.
 priv fn Desk.rest(d: Desk) -> u64 {
     if d.scene.wants_frame_now() { return 8 }
+    // A wish that came up while others were carried out.
+    if !d.a.state.asks.is_empty() || !d.errands.is_empty() || !d.glances.is_empty() || !d.a.state.out.is_empty() { return 1 }
     // An answer of the database is a matter of milliseconds.
     if d.owed > 0 { return 2 }
+    if d.looking > 0 { return 8 }
     if d.away > 0 { return 60 }
     let now = d.a.state.now_ms
     let wake = now - now % 60_000 + 60_000
@@ -152,6 +158,20 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
         "emoji" => d.a.state.update(.Show { over: .Emoji })
         "trouble" => d.a.state.take(.Trouble { text: words.damaged("corrupt page, cell, or record") })
         "keys" => d.a.state.update(.Show { over: .Keys })
+        "hanging" => d.a.state.hanging = true
+        "files" | "throw" => {
+            let paths: Vec<str> = []
+            for name in wb_demo.FILES {
+                let path = std.path.join(d.files, name)
+                if (try wb_demo.build_file(name)) is .Ok(bytes) { let _ = try std.sys.Fs.write(path, bytes) }
+                paths.push(path)
+            }
+            d.a.state.update(.Chosen { paths })
+            d.a.state.asks.push(.SetText { text: "The castle, before the rain" })
+            let _ = d.turn(mut sh, line)
+            while d.looking > 0 { std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 }); let _ = d.turn(mut sh, line) }
+            if over == "throw" { d.a.state.update(.Back) }
+        }
         "photo" => {
             let id = ""
             for m in d.a.state.model.messages { if m.body is .Photo { .. } { id = m.id.clone() } }

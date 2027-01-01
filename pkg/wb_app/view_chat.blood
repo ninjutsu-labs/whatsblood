@@ -253,30 +253,17 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             let st_say = ink(mut v, 13.0, t.on_warn, false)
             v.row("notice", ui.Box { style: st_warn, w: .Hug, h: .Hug }, |mut v| { v.text("text", s.notice, st_say) })
         }
-        if !s.files.is_empty() {
-            let st_chip = fill(mut v, t.hover, 10.0, ui.Insets { left: 12.0, top: 3.0, right: 4.0, bottom: 3.0 })
-            let st_name = ink(mut v, 13.5, t.text, false)
-            v.scroll("files", ui.Box { w: .Fill, h: .Hug, max_h: 132.0, gap: 4.0 }, |mut v| {
-                for i in 0..s.files.len() {
-                    v.row_ix(i, ui.Box { style: st_chip, w: .Hug, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-                        icon(mut v, "file", .File, 16.0, t.accent_text)
-                        v.text("name", shown(start_of(wb_model.safe_name(s.files[i]), 60)), st_name)
-                        icon_button(mut v, "drop", words.DROP_FILE, .Close, 26.0, t, t.muted, .DropFile { index: i })
-                    })
-                }
-            })
-        }
         v.row("bar", ui.Box { style: st, w: .Fill, h: .Hug, gap: 4.0, align: .End }, |mut v| {
             icon_button(mut v, "attach", words.ATTACH, .Plus, 36.0, t, t.muted, .Attach)
             icon_button(mut v, "emoji", words.EMOJI, .Smile, 36.0, t, t.muted, .Show { over: .Emoji })
             v.stack("write", ui.Box { w: .Fill, h: .Hug, min_h: 36.0, max_h: 160.0 }, |mut v| {
-                v.editor("text", words.TYPE_HERE, a.doc, a.pane, ui.EditorSpec { style: st_text }) { move change => .Edit { change } }
+                v.editor("text", if s.tray.files.is_empty() { words.TYPE_HERE } else { words.WORDS_HERE }, a.doc, a.pane, ui.EditorSpec { style: st_text }) { move change => .Edit { change } }
                 v.on_key(.Enter, ui.Mods {}, .Send)
                 // With words in it, this key goes to the end of the text as everywhere.
                 if s.draft.is_empty() { v.on_key(.End, ui.Mods { cmd: true }, .Newest) }
                 v.on_key(letter('v'), ui.Mods { cmd: true }, .Paste)
             })
-            icon_button(mut v, "send", words.SEND, .Send, 36.0, t, if s.draft.is_empty() && s.files.is_empty() { t.muted } else { t.accent_text }, .Send)
+            icon_button(mut v, "send", words.SEND, .Send, 36.0, t, if s.draft.is_empty() && s.tray.files.is_empty() { t.muted } else { t.accent_text }, .Send)
         })
     })
 }
@@ -296,9 +283,10 @@ priv fn panel(mut v: ui.View<Msg>, t: Theme, w: f32, low: bool, inside: |mut ui.
     })
 }
 
-priv const SHORTCUTS: [(str, str); 10] = [
+priv const SHORTCUTS: [(str, str); 12] = [
     ("Ctrl+K", "Search"), ("Ctrl+Up / Down", "Previous or next chat"), ("Ctrl+1 / 2 / 3", "Blood, Dark or Light")
     ("Ctrl+E", "Emoji"), ("Ctrl+O", "Attach files"), ("Ctrl+V", "Paste text, files or a picture"), ("Enter", "Send"), ("Shift+Enter", "New line")
+    ("Page up / down", "With files: the one before or after"), ("Shift+Page up / down", "With files: change the order")
     ("Ctrl+End", "Newest message"), ("Esc", "Close or cancel")
 ]
 
@@ -348,6 +336,19 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                         v.text("w", what, st_what)
                     })
                 }
+            }
+        }
+        .Discard => {
+            let st = ink(mut v, 16.0, t.text, true)
+            let st_veil = fill(mut v, t.veil, 0.0, ui.Insets.zero())
+            v.rect("veil", ui.Box { style: st_veil, w: .Fill, h: .Fill })
+            v.on_click(.Back)
+            panel(mut v, t, 320.0, false) { mut v =>
+                v.text("ask", words.throw_all(a.state.tray.files.len()), st)
+                v.row("answers", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+                    word_button(mut v, "keep", words.KEEP_FILES, false, t, .Back)
+                    word_button(mut v, "throw", words.THROW_AWAY, true, t, .Discard)
+                })
             }
         }
         .Photo { .. } => {

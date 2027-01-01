@@ -86,12 +86,20 @@ priv fn head_of(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.s
     head
 }
 
+/// The name and the first bytes say that the system would show this file and not run it. False for a file
+/// that cannot be read. For a desktop that looks at the name only, ask this before opening.
+pub fn may_open(path: str) -> bool needs { std.sys.Fs } {
+    let head = head_of(path) catch { std.sys.IoError { .. } => return false }
+    // After a zero some systems do not see the rest of a name, so another kind would be opened.
+    !path.contains("\0") && is_harmless(path) && !begins_like_program(head.view_of())
+}
+
 /// Opens a file with the program the person chose for its kind. Somebody sent it, so only a harmless
 /// kind is opened; for everything else its folder opens instead. `path` has to be absolute.
 pub fn open_file(path: str) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
     if !path.starts_with("/") { fail bad("This file cannot be opened.") }
-    let head = head_of(path) catch { std.sys.IoError { .. } => fail bad("This file cannot be read.") }
-    let target = if is_harmless(path) && !begins_like_program(head.view_of()) { path.clone() } else { std.path.parent(path) ?? "/" }
+    let _ = head_of(path) catch { std.sys.IoError { .. } => fail bad("This file cannot be read.") }
+    let target = if may_open(path) { path.clone() } else { std.path.parent(path) ?? "/" }
     let cmd = std.sys.command("xdg-open")
     std.sys.arg(mut cmd, target)
     // On its own: the program may stay open longer than ours.

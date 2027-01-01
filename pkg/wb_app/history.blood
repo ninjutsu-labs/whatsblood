@@ -23,11 +23,14 @@ pub struct Line {
     doubts: std.sync.Channel<i64>
     errands: std.sync.Channel<Errand>
     brought: std.sync.Channel<Brought>
+    glances: std.sync.Channel<Glance>
+    sights: std.sync.Channel<Sight>
 }
 
 pub fn Line.new() -> Line {
     Line { asks: std.sync.Channel.new<Job>(0), answers: std.sync.Channel.new<Answer>(0), doubts: std.sync.Channel.new<i64>(0)
-        errands: std.sync.Channel.new<Errand>(0), brought: std.sync.Channel.new<Brought>(0) }
+        errands: std.sync.Channel.new<Errand>(0), brought: std.sync.Channel.new<Brought>(0)
+        glances: std.sync.Channel.new<Glance>(0), sights: std.sync.Channel.new<Sight>(0) }
 }
 
 /// Ends the threads after the job they are at.
@@ -35,15 +38,18 @@ pub fn Line.hang_up(l: Line) {
     std.sync.Channel.close(l.asks)
     std.sync.Channel.close(l.doubts)
     std.sync.Channel.close(l.errands)
+    std.sync.Channel.close(l.glances)
 }
 
 pub fn Line.release(move l: Line) {
-    let Line { asks, answers, doubts, errands, brought } = move l
+    let Line { asks, answers, doubts, errands, brought, glances, sights } = move l
     std.sync.Channel.release(move asks)
     std.sync.Channel.release(move answers)
     std.sync.Channel.release(move doubts)
     std.sync.Channel.release(move errands)
     std.sync.Channel.release(move brought)
+    std.sync.Channel.release(move glances)
+    std.sync.Channel.release(move sights)
 }
 
 priv fn Line.say(l: Line, move events: Vec<wb_model.Event>, last: bool) { let _ = l.answers.try_send(Answer { events: move events, last }) }

@@ -17,6 +17,14 @@ pub struct Desk {
     pub errands: Vec<Errand> = []
     /// Errands that are not back yet.
     pub away: u64 = 0
+    /// Files to look at, and how many of these looks are not back yet.
+    pub glances: Vec<Glance> = []
+    pub looking: u64 = 0
+    /// The files of the tray whose pictures were asked for.
+    priv asked: Set<u64> = Set.new<u64>()
+    priv asked_big: u64 = 0
+    /// Takes the files that somebody drags onto the window. Only on Windows.
+    pub target: Option<wb_windows.Target> = .None
     /// What paints the emoji, one for each size in pixels.
     pub painters: Map<u32, wb_windows.Painter> = Map.new<u32, wb_windows.Painter>()
     priv no_painter: bool = false
@@ -182,18 +190,10 @@ priv fn Desk.fetch(d: Desk, chat: str, id: str) -> wb_model.Event needs { std.sy
     .FileChanged { chat: chat.clone(), id: id.clone(), path, state: .Ready }
 }
 
-/// Reads a photo and makes it fit `w` by `h` pixels. A broken one gives a picture without an image.
+/// A photo that fits `w` by `h` pixels. A broken one gives a picture without an image.
 priv fn load_photo(mut sh: ui.Window, path: str, w: f32, h: f32) -> Picture needs { std.sys.Fs, ui.WindowHost } {
-    let none = Picture { image: ui.ImageId.none(), w: 0.0, h: 0.0 }
-    let bytes = std.sys.Fs.read_regular_bounded(path, 64 * 1024 * 1024) catch { std.sys.IoError { .. } => return none }
-    let .Ok(photo) = (try image.decode(bytes.view_of(), image.Caps { max_pixels: 60_000_000 })) else { return none }
-    let size = fit(photo.w.to_f32(), photo.h.to_f32(), w, h)
-    let (pw, ph) = (size.w.to_u32(), size.h.to_u32())
-    if pw != photo.w || ph != photo.h {
-        let .Ok(smaller) = (try image.resize(photo, pw, ph)) else { return none }
-        photo = move smaller
-    }
-    Picture { image: sh.upload_image(photo.pixels.view_of(), photo.w.to_u64(), photo.h.to_u64()), w: size.w / 2.0, h: size.h / 2.0 }
+    let .Some(p) = small_photo(path, w, h) else { return Picture { image: ui.ImageId.none(), w: 0.0, h: 0.0 } }
+    Picture { image: sh.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()), w: p.w.to_f32() / 2.0, h: p.h.to_f32() / 2.0 }
 }
 
 /// Fetches and decodes the photos on screen, and lets go of those of other chats.
@@ -259,6 +259,7 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .Insert { text } => d.write(text, false)
             .PickFiles => d.errands.push(.Pick)
             .PasteFiles => d.errands.push(.Paste { into: d.files.clone(), stamp: d.a.state.now_ms })
+            .Look { id, path } => d.glances.push(.Check { id, path: path.clone() })
             .OpenFile { path } => d.errands.push(.Open { path: path.clone() })
             .SaveLook { look } => {
                 if !d.look_file.is_empty() {
@@ -272,11 +273,34 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
     }
 }
 
+/// Sends files to be looked at, and takes in what was found.
+pub fn Desk.exchange_looks(mut d: Desk, mut sh: ui.Window, l: Line) needs { ui.WindowHost } {
+    while l.sights.try_recv() is .Ok(s) {
+        d.looking = d.looking.saturating_sub(1)
+        d.saw(move s, mut sh)
+    }
+    // After the answers, because they say which files have a picture, and the window may sleep after this.
+    d.tray_pictures(mut sh)
+    let glances = std.mem.replace(mut d.glances, [])
+    for g in move glances { if l.glances.try_send(move g) is .Ok(_) { d.looking += 1 } }
+}
+
+/// Files that are dragged over the window, or let go on it.
+priv fn Desk.dragged(mut d: Desk) needs { wb_windows.Win } {
+    let .Some(t) = d.target else { return }
+    let now = t.hover()
+    let over = now is .Files { .. }
+    if now is .Dropped { .. } { d.a.state.update(.Chosen { paths: t.take() }); d.scene.invalidate() }
+    if over != d.a.state.hanging { d.a.state.hanging = over; d.scene.invalidate() }
+}
+
 /// Everything between two looks at the keyboard.
 pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
     d.a.state.now_ms = std.time.wall_ns() / 1_000_000
+    d.dragged()
     d.serve()
     d.errands_(sh, l)
+    d.exchange_looks(mut sh, l)
     d.talk()
     d.exchange(l)
     d.photos(mut sh)

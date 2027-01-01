@@ -32,7 +32,25 @@ pub const ATTACH: str = "Attach files"
 pub const PICK: str = "Choose files to send"
 pub const NO_ROOM: str = "The picture could not be saved."
 pub const NO_LOOK: str = "The chosen theme could not be saved."
-pub const DROP_FILE: str = "Do not send this file"
+pub const DROP_FILE: str = "Take this file out"
+pub const DROP_SHORT: str = "Take out"
+pub const ADD_FILES: str = "Add more files"
+pub const WORDS_HERE: str = "Add a caption"
+pub const AS_FILE: str = "Send as a file"
+pub const AS_FILE_ON: str = "Goes as a file, unchanged"
+pub const EARLIER: str = "Move towards the front"
+pub const LATER: str = "Move towards the end"
+pub const PUT_AWAY: str = "Send none of these files"
+pub const KEEP_FILES: str = "Keep them"
+pub const THROW_AWAY: str = "Throw away"
+pub const LET_GO_MORE: str = "You can look at everything once more before it is sent."
+pub const LET_GO_NOWHERE: str = "Open a chat first"
+pub const IS_FOLDER: str = "This is a folder. Only files can be sent."
+pub const IS_EMPTY: str = "This file is empty."
+pub const IS_GONE: str = "This file is not there any more."
+pub const IS_CLOSED: str = "This file cannot be read."
+pub const IS_ODD: str = "This is not a file."
+pub const IS_LARGE: str = "This file is too large. WhatsApp takes up to 2 GB."
 pub const EMOJI: str = "Emoji"
 pub const SEND: str = "Send"
 pub const CLOSE: str = "Close"
@@ -58,3 +76,9 @@ pub fn of_link(link: wb_model.Link) -> str {
 }
 
 pub fn others_can_read(path: str) -> str { "Other users of this computer may be able to read ${path}: its rights could not be changed." }
+
+pub fn to_whom(files: u64, name: str) -> str { "${files} ${if files == 1 { "file" } else { "files" }} for ${name}" }
+pub fn let_go(name: str) -> str { "Let go to send to ${name}" }
+pub fn throw_all(files: u64) -> str { "Throw away ${files} files?" }
+pub fn too_many(most: u64, left: u64) -> str { "At most ${most} files at once. ${left} ${if left == 1 { "was" } else { "were" }} left out." }
+pub fn cannot_send(files: u64) -> str { if files == 1 { "One file cannot be sent and is still here." } else { "${files} files cannot be sent and are still here." } }

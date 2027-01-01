@@ -1,0 +1,189 @@
+/// The look before sending: files wait here, in an order, each with its words, until Send. The composer
+/// below writes the words of the chosen file.
+namespace wb_app
+
+/// What is known about a file so far.
+@derive(Eq, Show)
+pub enum Check {
+    Waiting
+    Good
+    /// Why it cannot be sent, for a person.
+    Bad { why: str }
+}
+
+@derive(Eq, Show)
+pub struct Parcel {
+    /// Different for every file that was ever chosen.
+    pub id: u64
+    pub path: str
+    pub name: str
+    pub kind: wb_model.Kind
+    pub check: Check = .Waiting
+    pub bytes: u64 = 0
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub caption: str = ""
+    /// A photo or video that goes as a file, unchanged.
+    pub plain: bool = false
+}
+
+@derive(Eq, Show)
+pub struct Tray {
+    pub files: Vec<Parcel> = []
+    /// The chosen one. Its words are in the composer.
+    pub at: u64 = 0
+    /// Send was pressed before every file was looked at.
+    pub go: bool = false
+}
+
+/// What a look at a file brought.
+@derive(Eq, Show)
+pub struct Facts {
+    pub check: Check
+    pub kind: wb_model.Kind = .Document
+    pub bytes: u64 = 0
+    pub width: u32 = 0
+    pub height: u32 = 0
+}
+
+/// At most this many files at once.
+pub const FILES: u64 = 30
+/// What WhatsApp takes.
+pub const LARGEST: u64 = 2_000_000_000
+
+/// A photo or a video, which can also go as a plain file.
+pub fn Parcel.has_choice(p: Parcel) -> bool { p.check is .Good && (p.kind is .Photo || p.kind is .Video) }
+
+pub fn Tray.any_waiting(t: Tray) -> bool {
+    for f in t.files { if f.check is .Waiting { return true } }
+    false
+}
+
+/// Where the file with this number is.
+pub fn Tray.place_of(t: Tray, id: u64) -> Option<u64> {
+    for i in 0..t.files.len() { if t.files[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Puts the composer's text where it belongs, before another file is chosen or the tray is put away.
+pub fn State.keep_words(mut s: State) {
+    if s.tray.at < s.tray.files.len() { s.tray.files[s.tray.at].caption = s.draft.clone() }
+}
+
+priv fn State.show_words(mut s: State) {
+    s.draft = if s.tray.at < s.tray.files.len() { s.tray.files[s.tray.at].caption.clone() } else { "" }
+    s.asks.push(.SetText { text: s.draft.clone() })
+    s.asks.push(.FocusText)
+}
+
+/// Takes files in, from wherever they came. What was typed so far becomes the words of the first.
+pub fn State.add_files(mut s: State, move paths: Vec<str>) {
+    if s.model.current.is_empty() || paths.is_empty() { return }
+    let first = s.tray.files.is_empty()
+    let left: u64 = 0
+    for path in move paths {
+        let there = false
+        for f in s.tray.files { if f.path == path { there = true } }
+        if there { continue }
+        if s.tray.files.len() >= FILES { left += 1; continue }
+        s.parcels += 1
+        let name = wb_model.safe_name(path)
+        s.asks.push(.Look { id: s.parcels, path: path.clone() })
+        s.tray.files.push(Parcel { id: s.parcels, kind: wb_model.kind_of(name), name, path })
+    }
+    if left > 0 { s.say(words.too_many(FILES, left)) }
+    if first { s.tray.at = 0; s.keep_words() }
+    s.over = .None
+    s.asks.push(.FocusText)
+}
+
+pub fn State.choose_file(mut s: State, index: u64) {
+    if index >= s.tray.files.len() || index == s.tray.at { return }
+    s.keep_words()
+    s.tray.at = index
+    s.show_words()
+}
+
+/// Takes one file out. The words of the last one stay in the composer.
+pub fn State.drop_file(mut s: State, index: u64) {
+    if index >= s.tray.files.len() { return }
+    s.keep_words()
+    let _ = s.tray.files.remove(index) catch { NotFound {} => return }
+    if s.tray.files.is_empty() { s.tray = Tray {}; return }
+    if index < s.tray.at || s.tray.at >= s.tray.files.len() { s.tray.at -= 1 }
+    s.show_words()
+    s.go_on()
+}
+
+/// Moves the chosen file towards the front (-1) or the end (1).
+pub fn State.move_file(mut s: State, by: i64) {
+    let to = s.tray.at.to_i64() + by
+    if to < 0 || to >= s.tray.files.len().to_i64() { return }
+    s.tray.files.swap(s.tray.at, to.to_u64())
+    s.tray.at = to.to_u64()
+}
+
+pub fn State.looked(mut s: State, id: u64, facts: Facts) {
+    take_facts(mut s.tray, id, facts)
+    // The answer can come after the person went to another chat.
+    for chat in s.trays.keys() {
+        let t = s.tray_of(chat)
+        take_facts(mut t, id, facts)
+        let _ = s.trays.insert(chat.clone(), t)
+    }
+    s.go_on()
+}
+
+priv fn take_facts(mut t: Tray, id: u64, facts: Facts) {
+    for i in 0..t.files.len() {
+        if t.files[i].id != id { continue }
+        t.files[i].check = facts.check.clone()
+        t.files[i].kind = facts.kind
+        t.files[i].bytes = facts.bytes
+        t.files[i].width = facts.width
+        t.files[i].height = facts.height
+    }
+}
+
+/// Sends now if Send was pressed while files were still being looked at.
+priv fn State.go_on(mut s: State) { if s.tray.go && !s.tray.any_waiting() { s.send_files() } }
+
+pub fn State.tray_of(s: State, chat: str) -> Tray {
+    let t = s.trays.get(chat) catch { NotFound {} => return Tray {} }
+    t.clone()
+}
+
+/// Sends what can be sent. Files that cannot stay, with the reason beside them.
+pub fn State.send_files(mut s: State) {
+    s.keep_words()
+    if s.tray.any_waiting() { s.tray.go = true; return }
+    s.tray.go = false
+    let out: Vec<wb_model.Outgoing> = []
+    let stay: Vec<Parcel> = []
+    for f in s.tray.files {
+        if f.check is .Bad { .. } { stay.push(f.clone()); continue }
+        s.sent += 1
+        let caption = f.caption.trim().clone()
+        // Sound cannot carry words, a document can.
+        let kind = if f.plain || (f.kind is .Audio && !caption.is_empty()) { wb_model.Kind.Document } else { f.kind }
+        out.push(wb_model.Outgoing {
+            id: "out-${s.now_ms}-${s.sent}", path: f.path.clone(), name: f.name.clone(), kind
+            bytes: f.bytes, width: f.width, height: f.height, caption
+        })
+    }
+    let none = out.is_empty()
+    if !none { s.out.push(.SendFiles { chat: s.model.current.clone(), files: move out, reply: std.mem.replace(mut s.reply, .None) }) }
+    if !stay.is_empty() { s.say(words.cannot_send(stay.len())) }
+    s.tray = Tray { files: move stay }
+    if none { return }
+    s.show_words()
+    s.over = .None
+    s.newest()
+}
+
+/// Puts all files away. What is written stays.
+pub fn State.throw_away(mut s: State) {
+    s.tray = Tray {}
+    s.over = .None
+    s.asks.push(.FocusText)
+}

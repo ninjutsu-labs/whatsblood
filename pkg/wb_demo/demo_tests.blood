@@ -109,18 +109,23 @@ test "commands for unknown chats and messages do nothing" {
     assert out.is_empty()
 }
 
-test "sent files take their kind from the name" {
+test "each sent file is a message of its own, in order, with its words" {
     let out: Vec<wb_model.Event> = []
     let d = Demo.quiet(NOW, mut out)
     out.clear()
-    d.command(.SendFiles { chat: "helsing", paths: ["/a/b.JPG", "/a/c.mp4", "/a/d.ogg", "/a/e.xyz"], caption: "look" }, NOW, mut out)
-    let kinds = ""
-    for e in out {
-        if e is .Arrived { message } {
-            kinds.push(match message.body { .Photo { .. } => "p", .Video { .. } => "v", .Audio { .. } => "a", .Document { .. } => "d", _ => "?" })
-        }
-    }
-    assert kinds == "pvad"
+    let quote = wb_model.Quote { id: "q", name: "Mina", text: "send it" }
+    d.command(.SendFiles { chat: "helsing", reply: .Some(quote.clone()), files: [
+        wb_model.Outgoing { id: "1", path: "/a/b.JPG", name: "b.JPG", kind: .Photo, bytes: 7, width: 3, height: 2, caption: "look" }
+        wb_model.Outgoing { id: "2", path: "/a/c.jpg", name: "c.jpg", kind: .Document, caption: "the whole one" }
+        wb_model.Outgoing { id: "3", path: "/a/d.ogg", name: "d.ogg", kind: .Audio }
+    ] }, NOW, mut out)
+    let sent: Vec<wb_model.Message> = []
+    for e in out { if e is .Arrived { message } { sent.push(message.clone()) } }
+    assert sent.len() == 3 && sent[0].id == "1" && sent[1].id == "2" && sent[2].id == "3"
+    assert sent[0].body is .Photo { file, caption } && caption == "look" && file.bytes == 7 && file.width == 3 && file.path == "/a/b.JPG"
+    assert sent[1].body is .Document { caption, .. } && caption == "the whole one"
+    assert sent[2].body is .Audio { .. }
+    assert sent[0].quote == .Some(quote) && sent[1].quote is .None
 }
 
 test "every made-up file can be built, and the photos decode" {
