@@ -106,6 +106,7 @@ priv fn event_line(e: wb_model.Event) -> str {
         .Arrived { message } => line_of(message),
         .Linked { link } => "link $link",
         .Trouble { text } => "trouble $text",
+        .Ticked { id, ticks, .. } => "ticked $id $ticks",
         .Edited { id, text, .. } => "edited $id $text",
         .Deleted { id, .. } => "deleted $id",
         .Reacted { id, from, emoji, .. } => "reacted $id $from $emoji",

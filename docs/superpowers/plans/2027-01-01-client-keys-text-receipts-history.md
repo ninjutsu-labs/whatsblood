@@ -94,11 +94,13 @@ Files: `message.blood` (what a message says), `people.blood` (LID and phone numb
 
 Files: `send.blood`; fake server: several devices for each contact, device lists, key bundles, a lost answer.
 
-- [ ] Ask for the devices, fetch keys for those without a session, encrypt once for each device and for my own other devices.
-- [ ] Ticks: `Waiting` until the server confirms, then `Sent`. `Failed` with the reason when it refuses.
-- [ ] `outbox`: what was not confirmed goes out again after a restart **with the same id**, so nobody sees it twice.
-- [ ] A device asks for a repeat: encrypt again for that device only, at most four times.
-- [ ] A contact's new identity key: do not send, give `Untrusted`, go on after `trust`.
+- [x] Ask for the devices, fetch keys for those without a session, encrypt once for each device and for my own other devices.
+- [x] Ticks: `Waiting` until the server confirms, then `Sent`. `Failed` with the reason when it refuses.
+- [x] `outbox`: what was not confirmed goes out again after a restart **with the same id**, so nobody sees it twice.
+- [x] A device asks for a repeat: encrypt again for that device only, at most four times.
+- [x] A contact's new identity key: do not send, give `Untrusted`, go on after `trust`.
+- [x] A device that its person's account has not signed gets no message, and may not write one.
+- [x] Written without a connection: saved at once.
 
 ### 5. Receipts
 
@@ -108,7 +110,18 @@ Files: `receipt.blood`.
 - [ ] Outgoing: read, grouped by sender. Read on my phone clears the count here.
 - [ ] The app can switch read receipts off, and then none goes out.
 
+### 5b. Catching up after a pause
+
+Files: `pkg/wb_live`, fake server: thousands of waiting messages, in many chats, mixed with receipts and not in order.
+
+- [ ] All of them are saved once, in big steps, and the window learns how far it is.
+- [ ] A crash in the middle: nothing is missing, nothing is there twice.
+- [ ] Connecting again with growing pauses, and what was written meanwhile goes out.
+- [ ] Measured with 20,000 messages: time and memory.
+
 ### 6. History
+
+We ask for the fullest history that whatsmeow knows how to ask for. The docs say what the phone is told.
 
 Files: `unpack.blood` (zlib in pieces), `history.blood`; fake server: a file server on the same port and made-up history of any size.
 

@@ -31,6 +31,8 @@ pub struct Device {
     pub next_prekey: u32 = 1
     /// What the phone signed when it was linked, and our own signature. Others want to see it.
     signed_identity: Vec<u8> = []
+    /// How many messages the server has taken from us.
+    sent: u64 = 0
     /// Shared with the phone through the QR code, proves that the phone answers. Only there until the
     /// device is linked: a linked device can never be linked to another account.
     link_secret: Option<[u8; 32]>
@@ -84,6 +86,7 @@ fn Device.save(d: Device) -> Vec<u8> {
         jid: saved_jid(d.jid),
         lid: saved_jid(d.lid),
         signed_identity: d.signed_identity.clone(),
+        sent: d.sent,
     }).encode()
 }
 
@@ -108,6 +111,7 @@ fn Device.load(data: [u8]) -> Device fails { VaultError } {
         jid: loaded_jid(s.jid),
         lid: loaded_jid(s.lid),
         signed_identity: s.signed_identity.clone(),
+        sent: s.sent,
     }
     if device.account() is .None { fail VaultError.Damaged }
     device

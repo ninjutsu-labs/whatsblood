@@ -26,7 +26,7 @@ struct Source {
 priv fn lid_key(number: str) -> str { "lid/$number" }
 
 /// Accounts that run on WhatsApp's own servers have servers of their own, and are people all the same.
-priv fn person(j: Jid) -> Jid {
+fn person(j: Jid) -> Jid {
     let server = match j.server { "hosted" => USER_SERVER, "hosted.lid" => LID_SERVER, _ => j.server.clone() }
     Jid { user: j.user.clone(), server, device: j.device }
 }
@@ -43,6 +43,9 @@ priv fn same_person(own: Option<Jid>, j: Jid) -> bool { match own { .Some(o) => 
 pub fn Client.is_me(c: Client, j: Jid) -> bool {
     same_person(c.device.jid, j) || same_person(c.device.lid, j)
 }
+
+/// Our own address, without the device. The LID, when we have one.
+pub fn Client.address(c: Client) -> Option<Jid> { .Some(without_device(c.device.lid ?? c.device.jid ?? return .None)) }
 
 /// The LID for a phone number, if it is known. Every other address stays as it is.
 fn Client.canonical(c: Client, j: Jid) -> Jid needs { Vault } fails { VaultError } {
@@ -76,11 +79,17 @@ priv fn Client.both(c: Client, j: Jid, beside: Option<Jid>) -> Both needs { Vaul
     }
 }
 
+/// From now on this phone number and this LID are one person.
+fn Client.pair_up(mut c: Client, number: str, lid: str) {
+    c.put(lid_key(number), .Some(std.bytes.of_str(lid).clone()))
+    c.put("number/$lid", .Some(std.bytes.of_str(number).clone()))
+    c.events.push(.Person { lid: Jid { user: lid.clone(), server: LID_SERVER }, number: Jid { user: number.clone(), server: USER_SERVER } })
+}
+
 /// Keeps what a genuine message has taught us.
 fn Client.learn(mut c: Client, s: Source) {
     if s.learned is .Some((number, lid)) {
-        c.put(lid_key(number), .Some(std.bytes.of_str(lid).clone()))
-        c.events.push(.Person { lid: Jid { user: lid.clone(), server: LID_SERVER }, number: Jid { user: number.clone(), server: USER_SERVER } })
+        c.pair_up(number, lid)
     }
     if s.moved is .Some((number, lid)) { c.events.push(.Moved { number: number.clone(), lid: lid.clone() }) }
 }

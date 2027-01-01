@@ -27,4 +27,16 @@ message SavedDevice {
   optional SavedJid lid = 10;
   // An ADVSignedDeviceIdentity with the key of the account.
   bytes signed_identity = 11;
+  // How many messages the server has taken from us.
+  uint64 sent = 12;
+}
+
+// A message of ours, as long as a device may ask for it again.
+message SavedMessage {
+  // The smallest goes out first.
+  uint64 order = 1;
+  // The chat, for example 15550100002@s.whatsapp.net.
+  string to = 2;
+  // A Message, without padding.
+  bytes message = 3;
 }

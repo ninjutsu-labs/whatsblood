@@ -1,7 +1,7 @@
 # wb_protocol
 
-WhatsApp's web protocol in Blood: the encrypted connection, linking a device, logging in, and reading text messages.
-**Early and not audited.** Groups, media and history are still missing.
+WhatsApp's web protocol in Blood: the encrypted connection, linking a device, logging in, reading and writing text
+messages. **Early and not audited.** Groups, media and history are still missing.
 
 It has no network, no disk and no clock: bytes and nodes go in; what to save, what happened and what to send come out. That
 way every step can be tested without a server.
@@ -14,6 +14,8 @@ way every step can be tested without a server.
 | `client.blood` | What to do with each node: link, log in, upload prekeys, keep enough one-time keys |
 | `receive.blood` | Decrypt, confirm, ask again |
 | `people.blood` | Who wrote it and in which chat; a person's phone number and hidden number (LID) are one |
+| `send.blood` | Ask for devices and keys, encrypt for each device, wait for the answer, send again |
+| `trust.blood` | Which devices belong to a person, and what happens when their key changes |
 | `message.blood` | What a message says: text, quote, edit, delete, reaction |
 | `vault.blood` | What the app must save, and in which order |
 | `tokens.blood`, `vectors_tests.blood` | Made from whatsmeow by `go run . -print tokens` and `-print nodes` in `tools/fakeserver` |
@@ -30,6 +32,20 @@ The encryption of messages is in [`wb_signal`](../wb_signal).
   they belong to is taken from inside the encryption, not from the server.
 - **Phone number and LID** come from the server, and nothing proves that they belong together. The first answer stays: when the
   server later names somebody else, the app gets `Moved`, and the chats stay apart.
+
+## Who can read along
+
+A message is encrypted once for each device of both people. The server lists these devices, so a bad server could add one of its
+own. Therefore a device gets a message only when the account on its person's phone has signed it. We remember the key of an
+account from the first time we see it. When it changes, messages in both directions wait until somebody has said yes
+(`Untrusted`, `trust`). The very first key has to be believed: only comparing security codes would prove it, and we have no
+screen for that yet.
+
+## Messages on their way
+
+`send` saves a message before anything goes out. What the server has not confirmed goes out again after the next login, with the
+same id, so nobody sees it twice. The newest 500 are kept after that, because a device may ask for one again: it gets it at
+most four times, and only when it belongs to that chat.
 
 ## Keeping the keys
 

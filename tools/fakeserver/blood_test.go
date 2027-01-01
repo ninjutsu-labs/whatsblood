@@ -274,6 +274,80 @@ func TestOurClientJoinsNumberAndLID(t *testing.T) {
 	}
 }
 
+// Nobody has written before, so our client has to ask for the devices and
+// their keys. The server also lists a device that Mina's account has not signed.
+func TestOurClientWritesToAllDevices(t *testing.T) {
+	s := startServer(t, NoFault)
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep"))
+	if err := s.AddGhost(); err != nil {
+		t.Fatal(err)
+	}
+	p.say("send " + minaLID.String() + " ONE first")
+	p.wait("trouble WhatsApp names a device")
+	p.wait("ticked ONE Ticks.Sent")
+	// Mina's phone forgets everything, asks again, and gets it.
+	s.LoseSession()
+	p.say("send " + minaLID.String() + " TWO second")
+	waitFor(t, s, "both messages on all devices", func(st State) bool { return len(st.Reached) >= 6 })
+	st := s.State()
+	slices.Sort(st.Reached)
+	chat := "to " + minaLID.String() + ": "
+	want := []string{"me:0 " + chat + "first", "me:0 " + chat + "second", "mina:0 first", "mina:0 second", "mina:3 first", "mina:3 second"}
+	if !slices.Equal(st.Reached, want) || len(st.Unread) == 0 {
+		t.Errorf("unexpected state %+v", st)
+	}
+	if err := s.SendFromLaptop("got it"); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("message " + minaLID.String() + " " + minaLID.String())
+	// With a new phone she is somebody else until a person says so.
+	if err := s.NewMinaPhone(); err != nil {
+		t.Fatal(err)
+	}
+	p.say("send " + minaLID.String() + " THREE is it you?")
+	p.wait("trouble " + minaLID.User + " has a new security key")
+	if got := s.State().Received; len(got) != 2 {
+		t.Errorf("the new phone has read %q", got)
+	}
+}
+
+// The line breaks three times before the server's answer.
+func TestOurClientSendsUntilAnswered(t *testing.T) {
+	s := startServer(t, NoFault)
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep"))
+	s.LoseAnswers(3)
+	for i := range 5 {
+		p.say(fmt.Sprintf("send %s M%d text %d", minaLID, i, i))
+	}
+	for i := range 5 {
+		p.wait(fmt.Sprintf("ticked M%d Ticks.Sent", i))
+	}
+	st := s.State()
+	if want := []string{"text 0", "text 1", "text 2", "text 3", "text 4"}; !slices.Equal(st.Received, want) || len(st.Twice) == 0 {
+		t.Errorf("unexpected state %+v", st)
+	}
+}
+
+// What is written without a connection survives a crash, and goes out later.
+func TestOurClientKeepsWhatIsWrittenOffline(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep")
+	linkProbe(t, s, file).kill()
+	gone, err := NewServer(Options{Root: testRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone.Close()
+	offline := startProbe(t, gone, file)
+	offline.say("send " + minaLID.String() + " LATER written in the dark")
+	offline.wait("message " + minaLID.String() + " me LATER Ticks.Waiting")
+	offline.kill()
+	startProbe(t, s, file).wait("ticked LATER Ticks.Sent")
+	if got := s.State().Received; !slices.Equal(got, []string{"written in the dark"}) {
+		t.Errorf("Mina has read %q", got)
+	}
+}
+
 // Every kind of message that a chat can hold, made by the original code.
 func TestOurClientReadsAllKinds(t *testing.T) {
 	s := startServer(t, NoFault)

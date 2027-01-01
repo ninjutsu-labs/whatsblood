@@ -36,10 +36,15 @@ fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson]) -> Option<wb
         .Unreadable { id, chat, from, mine, name, at, more: false, .. } => .Some(.Arrived { message: wb_model.Message {
             id: id.clone(), chat: chat.chat(), from: if mine { wb_model.ME.clone() } else { from.chat() }, name: name.clone(), at, body: .Unsupported
         } }),
-        .Untrusted { from, .. } => .Some(.Trouble { text: "${from.user} writes with a new security key, so the message is not shown. Did this contact get a new phone?" }),
-        .Impostor { .. } => .Some(.Trouble { text: "Somebody tried to write in your name. Look at the linked devices on your phone." }),
+        .Untrusted { from, .. } => .Some(.Trouble { text: "${from.user} has a new security key, so messages from and to this contact wait. Is it a new phone?" }),
+        .Impostor { from, .. } => .Some(.Trouble {
+            text: if l.client.is_me(from) { "Somebody tried to write in your name. Look at the linked devices on your phone." } else { "A message in the name of ${from.user} came from a device that is not theirs. It is not shown." }
+        }),
+        .NotSigned { device } => .Some(.Trouble { text: "WhatsApp names a device of ${device.user} that is not theirs. It gets no messages." }),
         .Moved { number, .. } => .Some(.Trouble { text: "The phone number +${number.user} belongs to another person now. Their messages come in a chat of their own." }),
         .Refused(why) => .Some(.Trouble { text: "WhatsApp refused: $why" }),
+        .Sent { id, chat, .. } => .Some(.Ticked { chat: l.chat_now(chat, same), id: id.clone(), ticks: .Sent }),
+        .NotSent { id, chat, .. } => .Some(.Ticked { chat: l.chat_now(chat, same), id: id.clone(), ticks: .Failed }),
         _ => .None,
     }
 }
@@ -53,36 +58,43 @@ priv fn wrote(who: str, chat: str, id: str, same: [SamePerson]) -> bool needs { 
     false
 }
 
+/// The quoted message with the address of its writer, as WhatsApp wants it.
+priv fn Live.reply_to(l: Live, chat: str, q: wb_model.Quote) -> wb_protocol.Quoted needs { Keep } fails { wb_protocol.VaultError } {
+    let who = Keep.author(chat, q.id)? ?? ""
+    let from = if who == wb_model.ME { l.client.address() } else { wb_protocol.Jid.from_chat(who) }
+    wb_protocol.Quoted { id: q.id.clone(), from, text: q.text.clone() }
+}
+
+/// The name of a chat after this step, when it has just got its LID.
+priv fn Live.chat_now(_l: Live, chat: wb_protocol.Jid, same: [SamePerson]) -> str {
+    for s in same { if s.number == chat.chat() { return s.lid.clone() } }
+    chat.chat()
+}
+
 priv fn Live.quote_of(l: Live, q: wb_protocol.Quoted, from: wb_protocol.Jid, name: str) -> wb_model.Quote {
     let mine = match q.from { .Some(j) => l.client.is_me(j), .None => false }
     let who = if mine { "You" } else if q.from is .Some(j) { if j.user == from.user { name.clone() } else { j.user.clone() } } else { "" }
     wb_model.Quote { id: q.id.clone(), name: who, text: q.text.clone(), mine }
 }
 
-/// Does what the window asks for. `.Some` when the connection is over.
-fn Live.command(mut l: Live, mut line: Line, w: Wire, c: wb_model.Command) -> Option<End>
-    needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+/// What the window asks for, as a step of the client and the events that belong to it.
+fn Live.order(mut l: Live, c: wb_model.Command) -> Result<(wb_protocol.Step, Vec<wb_model.Event>), wb_protocol.VaultError> needs { Keep, std.sys.Clock, std.sys.Random } {
+    let nothing = wb_protocol.Step { changes: [], events: [], nodes: [] }
     match c {
         .SendText { chat, id, text, reply } => {
             let mine = wb_model.Message {
                 id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: std.time.wall_ns() / 1_000_000_000
                 body: .Text { text: text.clone() }, quote: reply.clone(), ticks: .Waiting
             }
-            let to = wb_protocol.Jid.from_chat(chat) ?? return .None
-            let events: Vec<wb_model.Event> = []
-            let step = try { provide { KeepVault } { l.client.send_text(to, id, text)? } } catch {
-                wb_protocol.VaultError.Unreadable => return .Some(.Disk(.Unreadable)),
-                wb_protocol.VaultError.Damaged => return .Some(.Disk(.Damaged)),
-                e => {
-                    mine.ticks = .Failed
-                    events.push(.Trouble { text: "The message could not be sent: $e" })
-                    wb_protocol.Step { changes: [], events: [], nodes: [] }
-                },
-            }
-            events.push(.Arrived { message: mine })
-            l.perform(mut line, w, step, mut events)
+            let to = wb_protocol.Jid.from_chat(chat) ?? return .Ok((nothing, []))
+            let what = wb_protocol.Outgoing { text: text.clone() }
+            try {
+                if reply is .Some(q) { what.reply = .Some(l.reply_to(chat, q)?) }
+                let step = provide { KeepVault } { l.client.send(to, id, what)? }
+                .Ok((step, [.Arrived { message: mine }]))
+            } catch { e => .Err(e) }
         },
         // The store answers the others, or they are still to come.
-        _ => .None,
+        _ => .Ok((nothing, [])),
     }
 }

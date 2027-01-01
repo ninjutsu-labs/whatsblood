@@ -84,8 +84,6 @@ enum End {
 
 struct Live {
     client: wb_protocol.Client
-    /// Commands that wait until we are logged in.
-    later: Vec<wb_model.Command> = []
     ready: bool = false
     /// The phone accepted us just now. The server ends this connection and waits for a new one.
     linked: bool = false
@@ -111,16 +109,14 @@ priv fn trouble(e: wb_protocol.VaultError) -> str {
 /// Runs until `Wire.hang_up`, or until only the person can help.
 pub fn run(w: Wire, t: Target)
     needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
-    let later: Vec<wb_model.Command> = []
     let tries: u64 = 0
     loop {
         w.tell(.Linked { link: .Connecting })
         let end: End = .Broken(.NoRandom)
         match start() {
             .Ok(client) => {
-                let l = Live { client, later: std.mem.replace(mut later, []), tries }
+                let l = Live { client, tries }
                 end = provide { Wakeful(w.bell.ring) } { l.talk(w, t) }
-                later = std.mem.replace(mut l.later, [])
                 tries = l.tries
             },
             .Err(why) => end = why,
@@ -130,7 +126,6 @@ pub fn run(w: Wire, t: Target)
             .HungUp => return,
             .LoggedOut => {
                 w.tell(.Linked { link: .LoggedOut })
-                later = []
                 tries = 0
                 continue
             },
@@ -148,7 +143,7 @@ pub fn run(w: Wire, t: Target)
             },
             .Broken(_) => tries += 1,
         }
-        if !w.rest(pause_after(tries), mut later) { return }
+        if !w.rest(pause_after(tries)) { return }
     }
 }
 
@@ -159,8 +154,9 @@ priv fn start() -> Result<wb_protocol.Client, End> needs { Keep, std.sys.Random 
     .Ok(wb_protocol.Client.new(try { wb_protocol.Device.create("Whatsblood")? } catch { _ => return .Err(.Broken(.NoRandom)) }))
 }
 
-/// Waits before the next try. False when the window has hung up.
-priv fn Wire.rest(w: Wire, seconds: u64, mut later: Vec<wb_model.Command>) -> bool needs { std.sys.Clock, std.sys.Random } {
+/// Waits before the next try. What is written meanwhile is saved at once, and goes out after the next
+/// login. False when the window has hung up.
+priv fn Wire.rest(w: Wire, seconds: u64) -> bool needs { Keep, std.sys.Clock, std.sys.Random } {
     // Not every program in the world shall come back in the same second.
     let chance: u64 = 0
     let bytes: Option<Vec<u8>> = try wb_signal.random_bytes(1)
@@ -171,7 +167,17 @@ priv fn Wire.rest(w: Wire, seconds: u64, mut later: Vec<wb_model.Command>) -> bo
         if now >= until { return !w.asks.is_closed() }
         let got = w.asks.recv_timeout(until - now)
         match move got {
-            .Ok(c) => later.push(move c),
+            .Ok(c) => if start() is .Ok(client) {
+                let l = Live { client }
+                let told: Option<End> = match l.order(c) {
+                    .Ok((step, events)) => {
+                        let shown = events.clone()
+                        l.save(w, step, mut shown)
+                    },
+                    .Err(why) => .Some(.Disk(why)),
+                }
+                if told is .Some(.Disk(why)) { w.tell(.Trouble { text: trouble(why) }) }
+            },
             .Err(why) => if why is .Closed { return false },
         }
     }
@@ -191,11 +197,16 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire) -> End
     loop {
         // First the bell, then the commands: what comes in between rings again.
         w.bell.heard()
-        let _ = w.asks.drain(mut l.later)
+        let asked: Vec<wb_model.Command> = []
+        let _ = w.asks.drain(mut asked)
         if w.asks.is_closed() { return .HungUp }
-        if l.ready {
-            for c in std.mem.replace(mut l.later, []) {
-                if l.command(mut line, w, c) is .Some(end) { return end }
+        for c in asked {
+            match l.order(c) {
+                .Ok((step, events)) => {
+                    let shown = events.clone()
+                    if l.perform(mut line, w, step, mut shown) is .Some(end) { return end }
+                },
+                .Err(why) => return .Disk(why),
             }
         }
         let heard = try { line.listen(w.bell)? } catch { e => return .Broken(e) }
@@ -216,6 +227,14 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire) -> End
 /// Saves, tells the window, sends; in this order. `events` come before those of the step.
 fn Live.perform(mut l: Live, mut line: Line, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_model.Event>) -> Option<End>
     needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    let end = l.save(w, step, mut events)
+    if end is .Some(.Disk(_)) { return end }
+    for n in step.nodes { if (try line.send(n)) is .Err(why) { return if end is .None { .Some(.Broken(why)) } else { end } } }
+    end
+}
+
+/// The part of a step that needs no connection.
+fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_model.Event>) -> Option<End> needs { Keep } {
     let end: Option<End> = .None
     let same: Vec<SamePerson> = []
     for e in step.events {
@@ -246,6 +265,5 @@ fn Live.perform(mut l: Live, mut line: Line, w: Wire, step: wb_protocol.Step, mu
     }
     for s in same { let _ = w.news.try_send(.Same(s.clone())) }
     for e in std.mem.replace(mut events, []) { w.tell(e.clone()) }
-    for n in step.nodes { if (try line.send(n)) is .Err(why) { return if end is .None { .Some(.Broken(why)) } else { end } } }
     end
 }

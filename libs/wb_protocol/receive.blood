@@ -124,7 +124,7 @@ priv fn Client.receipt(mut c: Client, n: Node, mine: bool) {
 
 /// Tells the sender that we could not read a message, at most four times. False when we
 /// have given up.
-priv fn Client.ask_again(mut c: Client, n: Node) -> bool needs { Vault, std.sys.Random } fails { VaultError } {
+fn Client.ask_again(mut c: Client, n: Node) -> bool needs { Vault, std.sys.Random } fails { VaultError } {
     let id = n.text("id") ?? ""
     let count = (c.retries.get(id) ?? 0) + 1
     if count > MAX_RETRIES { return false }
@@ -159,43 +159,18 @@ priv fn Client.hold(mut c: Client, from: Jid, n: Node) needs { Vault } fails { V
     c.put(key, .Some((Node { tag: "held", content: .Nodes(all) }).encode()))
 }
 
-priv fn Client.held(c: Client, key: str) -> Vec<Node> needs { Vault } fails { VaultError } {
+fn Client.held(c: Client, key: str) -> Vec<Node> needs { Vault } fails { VaultError } {
     let data = c.entry(key)? ?? return []
     let node = try { Node.decode(data)? } catch { _ => fail VaultError.Damaged }
     match node.content { .Nodes(all) => all.clone(), _ => [] }
 }
 
-/// Forgets the key and the sessions of this device, so that its next first message is accepted
-/// with the key it brings. What came with that key is asked for again. Only after the person has said so.
-pub fn Client.trust(mut c: Client, from: Jid) -> Step needs { Vault, std.sys.Random } fails { VaultError } {
-    let name = session_name(from)
-    let held = c.held(held_key(name))?
-    c.put(session_key(name), .None)
-    if held.len() > 0 { c.put(held_key(name), .None) }
-    for n in held {
-        // It was no fault of the connection, so it starts with all its tries.
-        let _ = c.retries.remove(n.text("id") ?? "")
-        let _ = c.ask_again(n)?
-    }
-    c.finish()
-}
-
 /// The key of a first message belongs to another device, the one of this name.
 priv struct KnownAs { name: str }
 
-/// Somebody says to be one of our own devices, and the account has not signed the key.
+/// The account of this person has not signed the key of this device.
 @derive(Copy)
 priv struct Impostor {}
-
-/// Did our account sign this key? The phone itself uses the key of the account. Each other device
-/// shows what the phone signed when it was linked.
-priv fn Client.signed_by_us(c: Client, from: Jid, n: Node, identity: [u8; 32]) -> bool {
-    let account = c.device.account() ?? return false
-    if from.device == 0 { return identity == account }
-    let proof = n.child("device-identity") ?? return false
-    let .Ok(signed) = try schema.ADVSignedDeviceIdentity.decode(proof.bytes(), proto.Options {}) else { return false }
-    account_signed(account, signed, identity)
-}
 
 priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u8> needs { Vault, std.sys.Random } fails { wb_signal.SignalError, KnownAs, Impostor, VaultError } {
     let name = session_name(s.from)
@@ -210,6 +185,7 @@ priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u
     let plain: Vec<u8> = []
     let used: Option<u32> = .None
     let owner: Option<[u8; 32]> = .None
+    let account: Option<[u8; 32]> = .None
     if kind == "msg" {
         plain = record.open(sealed.bytes())?
     } else if kind == "pkmsg" {
@@ -219,7 +195,11 @@ priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u
             let holder = std.bytes.to_str(data) ?? fail VaultError.Damaged
             if holder != name && holder != old { fail KnownAs { name: holder.clone() } }
         }
-        if s.mine && !c.signed_by_us(s.from, n, first.identity) { fail Impostor {} }
+        match c.vouch(s.from, s.alias, first.identity, (n.child("device-identity") ?? Node { tag: "" }).bytes())? {
+            .Ok(key) => account = .Some(key),
+            .Err(.NewAccount) => if s.mine { fail Impostor {} } else { fail wb_signal.SignalError.NewIdentity },
+            .Err(.NotSigned) => fail Impostor {},
+        }
         owner = .Some(first.identity)
         used = first.prekey
         let prekey: Option<wb_signal.KeyPair> = .None
@@ -243,6 +223,7 @@ priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u
     if used is .Some(id) { c.put(prekey_key(id), .None) }
     if owner is .Some(key) { c.put(owner_key(key), .Some(std.bytes.of_str(name).clone())) }
     c.put(session_key(name), .Some(record.save()))
-    if old != "" && c.entry(session_key(old))? is .Some(_) { c.put(session_key(old), .None) }
+    if s.alias is .Some(a) { c.adopt(s.from, a)? }
+    if account is .Some(key) { c.remember_account(s.from, key)? }
     plain
 }
