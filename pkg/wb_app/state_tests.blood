@@ -235,3 +235,30 @@ test "chosen files wait for Send, go with the text, and can be taken back" {
     s.update(.OpenChat { id: "b" })
     assert s.files.is_empty()
 }
+
+test "when the open chat is joined with another one, it is asked for again and keeps what was typed" {
+    let s = opened()
+    s.draft = "half a sen"
+    s.out = []
+    s.take(.Joined { chat: "b", was: "a" })
+    assert s.model.current == "b" && s.out.contains(wb_model.Command.Open { chat: "b" }) && s.draft == "half a sen"
+    s.take(.History { chat: "b", messages: page("b", 0, 60), more: false })
+    assert s.rows.len() == 60 && s.stick
+}
+
+test "a draft moves with its chat" {
+    let s = opened()
+    s.draft = "for Anna"
+    s.update(.OpenChat { id: "b" })
+    s.take(.Joined { chat: "a2", was: "a" })
+    s.update(.OpenChat { id: "a2" })
+    assert s.draft == "for Anna"
+}
+
+test "a draft moves into the open chat when nothing is typed there" {
+    let s = opened()
+    s.draft = "for Anna"
+    s.update(.OpenChat { id: "b" })
+    s.take(.Joined { chat: "b", was: "a" })
+    assert s.model.current == "b" && s.draft == "for Anna" && s.asks.contains(Ask.SetText { text: "for Anna" })
+}

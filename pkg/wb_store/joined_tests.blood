@@ -1,0 +1,129 @@
+namespace wb_store
+
+priv fn from_whom(chat: str, id: str, from: str, at: i64, text: str) -> wb_model.Message {
+    wb_model.Message { id: id.clone(), chat: chat.clone(), from: from.clone(), name: "Anna", at, body: .Text { text: text.clone() } }
+}
+
+priv fn all_of(mut s: Store, chat: str) -> Vec<wb_model.Message> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let (all, _) = s.page(chat, "", 5000)?
+    all
+}
+
+test "the writer of a message can be asked for" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([from_whom("group", "1", "anna", 10, "hi")])?
+        assert s.author("group", "1")? == .Some("anna") && s.author("group", "2")? is .None && s.author("other", "1")? is .None
+    }
+}
+
+test "a chat goes on under its other address" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([from_whom("was", "m${i}", "was", 100 + i, "garlic ${i}") for i in 0i64..700])?
+        s.set_unread("was", 3)?
+        let heard = s.commit([], [.Joined { chat: "now", was: "was" }])?
+        assert heard == [wb_model.Event.Joined { chat: "now", was: "was" }, wb_model.Event.Unread { chat: "now", count: 3 }]
+        let chats = s.chats()?
+        assert chats.len() == 1 && chats[0].id == "now" && chats[0].unread == 3 && chats[0].last == "garlic 699"
+        let all = all_of(mut s, "now")?
+        assert all.len() == 700 && all.all({ m => m.chat == "now" && m.from == "now" }) && all_of(mut s, "was")?.is_empty()
+        let hits = s.search("699", 9)?
+        assert hits.len() == 1 && hits[0].chat == "now"
+    }
+}
+
+test "two chats that are one person become one" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([from_whom("was", "1", "was", 10, "first"), from_whom("was", "2", "was", 20, "twice"), from_whom("was", "4", "was", 40, "newest")])?
+        s.save([from_whom("now", "2", "now", 20, "twice"), from_whom("now", "3", "now", 30, "third")])?
+        s.commit([], [.Chats { chats: [
+            wb_model.Chat { id: "was", name: "Old name", unread: 2 }, wb_model.Chat { id: "now", name: "Anna", unread: 1 }
+        ] }])?
+        s.commit([], [.Joined { chat: "now", was: "was" }])?
+        let chats = s.chats()?
+        assert chats.len() == 1 && chats[0].id == "now" && chats[0].name == "Anna" && chats[0].unread == 2
+        assert chats[0].last == "newest" && chats[0].last_at == 40
+        assert [m.id.clone() for m in all_of(mut s, "now")?] == ["1", "2", "3", "4"]
+        assert s.search("twice", 9)?.len() == 1 && s.search("newest", 9)?.len() == 1 && s.search("first", 9)?[0].chat == "now"
+        // The same once more changes nothing.
+        s.commit([], [.Joined { chat: "now", was: "was" }])?
+        assert s.chats()? == chats && all_of(mut s, "now")?.len() == 4
+    }
+}
+
+test "a chat without a name takes the one of the other" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.commit([], [.Chats { chats: [wb_model.Chat { id: "was", name: "Anna" }, wb_model.Chat { id: "now", name: "" }] }, .Joined { chat: "now", was: "was" }])?
+        assert s.chats()?.len() == 1 && s.chats()?[0].name == "Anna"
+    }
+}
+
+test "who wrote and who reacted in a group follows too, also over two steps" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let m = from_whom("group", "1", "was", 10, "hi")
+        m.reactions = [wb_model.Reaction { from: "was", emoji: "👍" }, wb_model.Reaction { from: "bert", emoji: "👍" }]
+        s.save([m])?
+        s.commit([], [.Joined { chat: "now", was: "was" }])?
+        assert s.author("group", "1")? == .Some("now")
+        s.commit([], [.Joined { chat: "later", was: "now" }])?
+        let all = all_of(mut s, "group")?
+        assert all[0].from == "later" && [r.from.clone() for r in all[0].reactions] == ["later", "bert"]
+        assert s.author("group", "1")? == .Some("later") && s.chats()?.len() == 1
+        // A new reaction of the same person takes the place of the old one.
+        s.commit([], [.Reacted { chat: "group", id: "1", from: "later", emoji: "" }])?
+        assert [r.from.clone() for r in all_of(mut s, "group")?[0].reactions] == ["bert"]
+    }
+}
+
+test "joining what nobody knows, nothing, or a chat with itself does no harm" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([from_whom("a", "1", "a", 10, "hi")])?
+        s.commit([], [.Joined { chat: "x", was: "y" }, .Joined { chat: "a", was: "a" }, .Joined { chat: "", was: "a" }, .Joined { chat: "a", was: "" }])?
+        assert s.chats()?.len() == 1 && all_of(mut s, "a")?.len() == 1 && s.author("a", "1")? == .Some("a")
+        // And back again.
+        s.commit([], [.Joined { chat: "b", was: "a" }, .Joined { chat: "a", was: "b" }])?
+        assert s.author("a", "1")? == .Some("a") && s.chats()?[0].id == "a"
+    }
+}
+
+test "what only the copy in the old chat had is not lost" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let file = wb_model.File { name: "a.pdf", mime: "application/pdf" }
+        let old = wb_model.Message { body: .Document { file: wb_model.File { path: "/a.pdf", state: .Ready, ..file.clone() }, caption: "" }, ..from_whom("was", "1", "was", 10, "") }
+        old.reactions = [wb_model.Reaction { from: wb_model.ME, emoji: "👍" }, wb_model.Reaction { from: "was", emoji: "😂" }]
+        let new = wb_model.Message { body: .Document { file, caption: "" }, ..from_whom("now", "1", "now", 10, "") }
+        new.reactions = [wb_model.Reaction { from: "now", emoji: "🦇" }]
+        s.save([old, new])?
+        s.commit([], [.Joined { chat: "now", was: "was" }])?
+        let all = all_of(mut s, "now")?
+        assert all.len() == 1 && all[0].body is .Document { file, .. } && file.state is .Ready && file.path == "/a.pdf"
+        assert [r.emoji.clone() for r in all[0].reactions] == ["🦇", "👍"]
+    }
+}
+
+test "a person who reacted under both addresses has one reaction" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let m = from_whom("group", "1", "x", 10, "hi")
+        m.reactions = [wb_model.Reaction { from: "was", emoji: "👍" }, wb_model.Reaction { from: "now", emoji: "😂" }]
+        s.save([m])?
+        s.commit([], [.Joined { chat: "now", was: "was" }])?
+        assert [r.emoji.clone() for r in all_of(mut s, "group")?[0].reactions] == ["😂"]
+        s.commit([], [.Reacted { chat: "group", id: "1", from: "now", emoji: "" }])?
+        assert all_of(mut s, "group")?[0].reactions.is_empty()
+    }
+}

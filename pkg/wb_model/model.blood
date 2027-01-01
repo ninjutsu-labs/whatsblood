@@ -358,6 +358,65 @@ priv fn Model.loaded(m: Model, chat: str, id: str) -> Option<u64> {
     if chat == m.current { m.message_at(id) } else { .None }
 }
 
+/// One reaction for each person, the later one. Two addresses of one person can bring two.
+pub fn one_each(move reactions: Vec<Reaction>) -> Vec<Reaction> {
+    let out: Vec<Reaction> = []
+    for r in move reactions {
+        if out.find_index({ x => x.from == r.from }) is .Some(i) { out[i] = move r } else { out.push(move r) }
+    }
+    out
+}
+
+/// Takes in what only the other copy of the same message has, before that copy goes.
+pub fn Message.absorb(mut m: Message, other: Message) {
+    let _ = m.again(other)
+    if m.body is .Deleted { return }
+    for r in other.reactions { if m.reactions.find_index({ x => x.from == r.from }) is .None { m.reactions.push(r.clone()) } }
+    let have = if file_of(m.body) is .Some(f) { f.state is .Ready } else { true }
+    if !have && file_of(other.body) is .Some(f) && f.state is .Ready {
+        let (path, body) = (f.path.clone(), m.body.clone())
+        m.body = with_file(move body, path, .Ready)
+    }
+}
+
+/// `.All` means that the open chat has to be asked for again.
+priv fn Model.joined(mut m: Model, chat: str, was: str) -> Changed {
+    if chat == was || chat.is_empty() || was.is_empty() { return .Nothing }
+    for x in mut m.messages {
+        if x.chat == was { x.chat = chat.clone() }
+        if x.from == was { x.from = chat.clone() }
+        for r in mut x.reactions { if r.from == was { r.from = chat.clone() } }
+        x.reactions = one_each(x.reactions.clone())
+    }
+    let .Some(old) = m.chat_at(was) else { return .Nothing }
+    let both = false
+    if m.chat_at(chat) is .Some(i) {
+        both = true
+        let gone = m.chats[old].clone()
+        m.chats[i].unread += gone.unread
+        if m.chats[i].name.is_empty() || m.chats[i].name == chat { m.chats[i].name = gone.name.clone() }
+        if gone.last_at > m.chats[i].last_at {
+            m.chats[i].last = gone.last.clone()
+            m.chats[i].last_at = gone.last_at
+            m.chats[i].last_ticks = gone.last_ticks
+        }
+        m.chats.retain({ c => c.id != was })
+        m.sort_chats()
+    } else {
+        m.chats[old].id = chat.clone()
+        if m.chats[old].name == was { m.chats[old].name = chat.clone() }
+    }
+    if m.chat_at(chat) is .Some(i) {
+        for h in mut m.hits { if h.chat == was || h.chat == chat { h.chat = chat.clone(); h.chat_name = m.chats[i].name.clone() } }
+    }
+    if m.current != was && m.current != chat { return .Chats }
+    m.current = chat.clone()
+    // What was asked for under the old id will not come.
+    if !both && !m.loading { return .Chats }
+    m.open(chat)
+    .All
+}
+
 /// Takes one event in. Events for things nobody knows are dropped, and the same event may come twice.
 pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
     if about(e) is .Some((chat, id)) { return m.change(chat, id, e) }
@@ -390,6 +449,7 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             m.chats[i].unread = count
             .Chats
         }
+        .Joined { chat, was } => m.joined(chat, was)
         .Linked { link } => { m.link = link; .Chats }
         .Codes { codes } => { m.codes = move codes; .Chats }
         .Trouble { text } => { m.trouble = move text; .Chats }
