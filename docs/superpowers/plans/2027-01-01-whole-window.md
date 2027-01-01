@@ -39,6 +39,21 @@ Online, last seen, members and "about" come as events of their own, because they
 | `SearchIn` (one chat) | `FoundIn`: how many, and where |
 | `Trust` (a contact's new security key) | `NewKey` comes before it; messages wait until the person says yes |
 
+**What WhatsApp does differently** (from the protocol side; not all of it checked against the real server):
+
+- Edit: own messages only, for about 20 minutes. Delete for all: own ones for about two days, and those of others for an admin. So a message
+  says until when.
+- Messages that go after a time: only off, 24 hours, 7 days or 90 days.
+- A new chat needs a phone number, and the answer can be "not on WhatsApp". Making a group or adding people is answered for each
+  person: who is in, who is not, and why. What is refused shows at the field.
+- Only admins may change some things of a group, so `Info` says what I may do.
+- A mention is a place in the text and a person. So sending, editing, captions and messages that arrive all carry that list.
+- A vote always sends the whole choice, also an empty one. A poll says how many one may choose; its options all differ.
+- Nobody can be asked who has read a message: we know what came while we were linked. So "read by", "delivered to" and "not known".
+- Three pinned chats at most, and archiving takes the pin away. Pin, mute, archive and star may work only some time after linking.
+- Each file is a message of its own. Cancel works until the upload is over. After weeks a file can be gone from the server.
+- How often a message was forwarded is a number.
+
 **What a backend cannot do yet, it says:** an event `Can` lists what works. The window shows the rest as switched off, with the reason.
 So the first test build that only reads needs no window of its own.
 
