@@ -58,11 +58,12 @@ Each ends with the gate, a commit and a working state.
 
 ### 1. Message types
 
-Files: `tools/fakeserver/protopick.go`, `libs/wb_protocol/schema/wanted.txt`, `schema/whatsapp.proto` (replaces `login.proto`).
+Files: `tools/fakeserver/protopick.go`, `tools/fakeserver/wanted.txt`, `schema/whatsapp.proto` (replaces `login.proto`).
 
-- [ ] Go test: the committed `whatsapp.proto` is exactly what `-print proto` writes. A name in the list that whatsmeow does not have is an error.
-- [ ] Go fills every picked field with a value, also 0 and "not there". Blood reads it, writes it, and the bytes are the same.
-- [ ] Pick: login, text, quote, reaction, edit, delete, `deviceSentMessage`, the wrappers (disappearing, view once, edited), history.
+- [x] Go test: the committed `whatsapp.proto` is exactly what `-print proto` writes. A name in the list that whatsmeow does not have is an error.
+- [x] Go fills every picked field with a value, also 0 and "not there". Blood reads it, writes it, and the bytes are the same.
+  The numbers are compared as well: read and written in the same wrong way, the bytes alone would not show it.
+- [x] Pick: login, text, quote, reaction, edit, delete, `deviceSentMessage`, the wrappers (disappearing, view once, edited), history.
 
 ### 2. Stay linked
 
@@ -72,6 +73,7 @@ Files: `vault.blood`, `schema/saved.proto`, `client.blood`, `device.blood`; fake
 - [ ] `a crash between saving and sending loses nothing and shows nothing twice`, with a seed that picks the moment.
 - [ ] `a vault that fails changes nothing and sends nothing`.
 - [ ] New one-time keys go up when the server says that few are left, and never one that was used.
+- [ ] In the docs: who can read the keys on disk (any program of the same user), and what a key store of the system would change.
 - [ ] Logged out by the phone: event `LoggedOut`, all keys are deleted, chats are not touched.
 
 ### 3. Receive text completely
@@ -111,12 +113,14 @@ Files: `unpack.blood` (zlib in pieces), `history.blood`; fake server: a file ser
 - [ ] `history/<id>` keeps how far we are. Stopped at any point, it goes on and has every message once.
 - [ ] Older messages of one chat on request (`PEER_DATA_OPERATION`, 50 at a time), and "there is nothing older".
 - [ ] Measured: a part with 100,000 messages needs less than 10 MB more memory. The speed goes into `spike-result.md`.
+- [ ] The same with 2 million messages in total: time and highest memory.
 
 ## Where it can go wrong
 
 - **A store that saves changes and messages apart** breaks the promise of decision 2. The app needs one call for both.
 - **LID and phone number:** the newest and least documented part. We follow whatsmeow, and the real account has the last word.
-- **The media server may not speak TLS 1.3**, and Blood speaks nothing else. Worth one look before task 6.
+- ~~The media server may not speak TLS 1.3.~~ It does (one connection on 2027-01-01, no account, no data): X25519 and AES-128-GCM, which
+  Blood has too. Blood's own TLS has not been tried with it yet.
 - **A real phone may send history in another order** than the fake one. The reader must not count on any order.
 
 ## Reviews

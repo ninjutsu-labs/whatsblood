@@ -370,7 +370,7 @@ priv fn Client.decrypt(mut c: Client, from: Jid, sealed: Node) -> Vec<u8> needs 
 priv fn message_text(plain: [u8]) -> Option<str> {
     let .Ok(m) = try schema.Message.decode(plain, proto.Options {}) else { return .None }
     if m.conversation is .Some(text) { return .Some(text.clone()) }
-    if m.extendedTextMessage is .Some(long) { return long.text.clone() }
+    if m.extendedTextMessage is .Some(long) { return long.view().text.clone() }
     .None
 }
 

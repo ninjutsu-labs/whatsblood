@@ -73,7 +73,7 @@ pub fn Device.qr(d: Device, reference: str) -> str {
 /// What the client says about itself at the end of the handshake: a registration when it is not
 /// linked yet, a login when it is.
 pub fn Device.payload(d: Device) -> Vec<u8> fails { LinkError } {
-    let version = schema.AppVersion {
+    let version = schema.ClientPayload_UserAgent_AppVersion {
         primary: .Some(WEB_VERSION[0]),
         secondary: .Some(WEB_VERSION[1]),
         tertiary: .Some(WEB_VERSION[2]),
@@ -107,7 +107,7 @@ pub fn Device.payload(d: Device) -> Vec<u8> fails { LinkError } {
     }
     let props = schema.DeviceProps {
         os: .Some(d.name.clone()),
-        version: .Some(schema.AppVersion { primary: .Some(0), secondary: .Some(1), tertiary: .Some(0) }),
+        version: .Some(schema.DeviceProps_AppVersion { primary: .Some(0), secondary: .Some(1), tertiary: .Some(0) }),
         platformType: .Some(0),
         requireFullSync: .Some(false),
         historySyncConfig: .Some(schema.DeviceProps_HistorySyncConfig {

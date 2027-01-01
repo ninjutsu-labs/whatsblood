@@ -13,7 +13,7 @@ tested without a server.
 | `device.blood` | This device's keys, its QR code, and the check of the phone's answer |
 | `client.blood` | What to do with each node: link, log in, upload prekeys, decrypt, confirm |
 | `tokens.blood`, `vectors_tests.blood` | Made from whatsmeow by `go run . -print tokens` and `-print nodes` in `tools/fakeserver` |
-| `schema/` | The message types, made from `login.proto` by Blood's `bproto` |
+| `schema/` | The message types we use. `tools/fakeserver` picks them from whatsmeow (`wanted.txt`) into `whatsapp.proto`, and Blood's `bproto` makes the code |
 
 The encryption of messages is in [`wb_signal`](../wb_signal).
 
