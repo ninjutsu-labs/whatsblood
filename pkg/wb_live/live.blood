@@ -216,7 +216,7 @@ priv fn Wire.connect(w: Wire, t: Target) -> bool
             },
             .Err(why) => {
                 end = why
-                p.tries += 1
+                p.count(0, false, .None)
             },
         }
         match end {
@@ -312,7 +312,7 @@ fn Wire.keep_for_later(w: Wire, c: wb_model.Command) needs { Keep, std.sys.Clock
 }
 
 /// Shows a message as not sent. It could not even be saved.
-priv fn Wire.failed(w: Wire, c: wb_model.Command) needs { std.sys.Clock } {
+fn Wire.failed(w: Wire, c: wb_model.Command) needs { std.sys.Clock } {
     if my_message(c) is .Some(m) {
         m.ticks = .Failed
         w.tell(.Arrived { message: m })

@@ -137,3 +137,19 @@ test "a missing or broken key is never replaced in silence" {
         }
     } } }
 }
+
+test "without its key the client ends, and what was just written is shown as failed" {
+    provide { std.sys.Host, http.DnsLookup, tls.Unaudited } { provide { std.sys.MemFs } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        provide { ShelfKeep(shared) } {
+            put(SafeKey.open(DIR, NOW)?, "session/a", "one")?
+            std.sys.Fs.remove("$DIR/key-1")?
+            w.ask(.SendText { chat: "1@lid", id: "A", text: "hello", reply: .None })
+            run_sealed(w, Target { url: "ws://127.0.0.1:1", root: [0; 32] }, DIR)
+        }
+        assert heard(w) == "trouble, Link.LoggedOut, 1@lid A Ticks.Failed, ?, "
+    } }
+}

@@ -104,3 +104,13 @@ test "frames come out whole however the bytes arrive" (seed: u64, mut t: std.Tap
     }
     assert got == sent
 }
+
+priv fn read(text: str) -> str { match Jid.from_chat(text) { .Some(j) => "${j.user} ${j.device} ${j.server}", .None => "no" } }
+
+test "addresses inside of messages can name a device, in two ways" {
+    assert read("100000000000002@lid") == "100000000000002 0 lid"
+    assert read("100000000000002:4@lid") == "100000000000002 4 lid"
+    assert read("15550100002.0:4@s.whatsapp.net") == "15550100002 4 s.whatsapp.net"
+    assert read("15550100002-1500000000@g.us") == "15550100002-1500000000 0 g.us"
+    for bad in ["", "x", "@lid", "x@", "x:@lid", "x:y@lid", ":4@lid", "x:70000@lid", "x:1:2@lid"] { assert read(bad) == "no" }
+}

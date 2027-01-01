@@ -211,6 +211,10 @@ pub fn run_sealed(w: Wire, t: Target, dir: str)
             }
             w.tell(.Trouble { text })
             if e is .Gone { w.tell(.Linked { link: .LoggedOut }) }
+            // What was written meanwhile cannot even be saved.
+            let rest: Vec<wb_model.Command> = []
+            let _ = w.asks.drain(mut rest)
+            for c in rest { w.failed(c) }
             true
         },
     }

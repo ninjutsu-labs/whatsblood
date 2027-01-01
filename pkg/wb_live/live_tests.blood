@@ -127,7 +127,7 @@ layer ShelfKeep(shared: std.sync.Shared<std.sync.Mutex<Shelf>>): Keep {
 }
 
 /// All that the window has heard, in a few words each.
-priv fn heard(w: Wire) -> str {
+fn heard(w: Wire) -> str {
     let all: Vec<News> = []
     let _ = w.news.drain(mut all)
     let out = ""

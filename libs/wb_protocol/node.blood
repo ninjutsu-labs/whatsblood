@@ -23,11 +23,21 @@ pub struct Jid {
 /// The person or group without the device, as text: "100000000000002@lid". It names a chat.
 pub fn Jid.chat(j: Jid) -> str { "${j.user}@${j.server}" }
 
-/// Reads what `chat` wrote.
+/// Reads what `chat` wrote, and addresses inside of messages, which can name a device too:
+/// "100000000000002:4@lid", or in an older form "15550100002.0:4@s.whatsapp.net".
 pub fn Jid.from_chat(text: str) -> Option<Jid> {
     let at = text.find("@") catch { std.NotFound {} => return .None }
     if at == 0 || at + 1 == text.len() { return .None }
-    .Some(Jid { user: text[0..at].clone(), server: text[at + 1..text.len()].clone() })
+    let user = text[0..at].clone()
+    let device: u64 = 0
+    if (try user.find(":")) is .Ok(colon) {
+        device = std.text.parse_u64(user[colon + 1..user.len()]) ?? return .None
+        if device > 65_535 { return .None }
+        user = user[0..colon].clone()
+    }
+    if (try user.find(".")) is .Ok(dot) { user = user[0..dot].clone() }
+    if user.is_empty() { return .None }
+    .Some(Jid { user, server: text[at + 1..text.len()].clone(), device: device.to_u16() })
 }
 
 pub const USER_SERVER: str = "s.whatsapp.net"

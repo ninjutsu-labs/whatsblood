@@ -110,5 +110,7 @@ priv fn quoted(info: Option<std.Box<schema.ContextInfo>>) -> Option<Quoted> {
     let id = c.stanzaID ?? return .None
     let text = ""
     if c.quotedMessage is .Some(m) { text = plain_text(m.view()) ?? "" }
-    .Some(Quoted { id: id.clone(), from: Jid.from_chat(c.participant ?? ""), text })
+    let from: Option<Jid> = .None
+    if Jid.from_chat(c.participant ?? "") is .Some(j) { from = .Some(without_device(j)) }
+    .Some(Quoted { id: id.clone(), from, text })
 }
