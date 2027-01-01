@@ -41,11 +41,12 @@ priv extern service WinStart {
 
 /// Takes the rights of everybody else away from a file with messages and keys, and from the files beside
 /// it. The store makes a new one like that by itself.
-pub fn make_private(path: str) needs { std.sys.Fs, WinStart } {
+pub fn make_private(path: str) needs { std.sys.Fs, std.sys.Stdio, WinStart } {
     if std.os.target() is .Windows { return }
     for end in ["", "-wal", "-shm"] {
         let .Ok(there) = (try std.sys.Fs.stat("${path}${end}")) else { continue }
-        if there.mode & 0o077 != 0 { let _ = WinStart.chmod(std.bytes.of_str("${path}${end}\0").view_of(), 0o600) }
+        if there.mode & 0o077 == 0 { continue }
+        if WinStart.chmod(std.bytes.of_str("${path}${end}\0").view_of(), 0o600) != 0 { std.sys.Stdio.eprintln(words.others_can_read("${path}${end}")) }
     }
 }
 

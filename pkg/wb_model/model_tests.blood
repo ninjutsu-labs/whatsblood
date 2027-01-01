@@ -218,8 +218,27 @@ test "a message that was there before is not unread again, and the code to link 
     assert m.apply(.Changed { message: text_message("bank", "x", "bank", 900, "readable") }) == .Chats
     assert m.chats[c].unread == unread && m.chats[c].last == "readable"
     assert m.apply(.Changed { message: text_message("bank", "old", "bank", 1, "old") }) == .Nothing
-    let _ = m.apply(.Codes { codes: ["first", "second"] })
-    assert m.codes.len() == 2
+    let _ = m.apply(.Codes { codes: [Code { text: "first" }, Code { text: "second" }] })
+    assert m.codes.len() == 2 && m.codes[0].text == "first"
+    let printed = "${Event.Codes { codes: m.codes.clone() }}"
+    assert !printed.contains("first") && printed.contains("secret")
     let _ = m.apply(.Codes { codes: [] })
     assert m.codes.is_empty()
+}
+
+priv fn photo(path: str, state: FileState, caption: str, edited: bool) -> Message {
+    Message {
+        body: .Photo { file: File { name: "bat.jpg", mime: "image/jpeg", path: path.clone(), state }, caption: caption.clone() }
+        edited, ..text_message("owls", "p", "mina", 10, "")
+    }
+}
+
+test "an edit that comes again changes the words and keeps the file that is here" {
+    let m = photo("/c/bat.jpg", .Ready, "tpyo", false)
+    assert m.again(photo("", .Remote, "typo", true))
+    assert m == photo("/c/bat.jpg", .Ready, "typo", true)
+    assert !m.again(photo("", .Remote, "typo", true))
+    // A message without a file has nothing that could change.
+    let t = text_message("owls", "t", "mina", 10, "words")
+    assert !t.change(.FileChanged { chat: "owls", id: "t", path: "/x", state: .Ready })
 }

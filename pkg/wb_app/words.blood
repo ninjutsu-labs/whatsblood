@@ -51,3 +51,10 @@ pub fn cannot_save(why: str) -> str {
 }
 pub fn cannot_use(why: str) -> str { "The message file on this computer could not be used (${why}). Your phone still has your messages." }
 pub fn cannot_open(why: str) -> str { "The message file on this computer cannot be opened (${why}). Your phone still has your messages." }
+
+/// Why nothing can be sent now.
+pub fn of_link(link: wb_model.Link) -> str {
+    match link { .LoggedOut => LOGGED_OUT, .Replaced => REPLACED, _ => NO_LINK }
+}
+
+pub fn others_can_read(path: str) -> str { "Other users of this computer may be able to read ${path}: its rights could not be changed." }

@@ -45,3 +45,8 @@ test "only the owner can read the file and the files beside it" {
         for end in ["", "-wal", "-shm"] { assert (std.sys.Fs.stat("${path}${end}")?.mode & 0o777) == 0o600 }
     }
 }
+
+test "the window says why nothing can be sent" {
+    assert words.of_link(.Replaced) == words.REPLACED && words.of_link(.LoggedOut) == words.LOGGED_OUT
+    assert words.of_link(.Connecting) == words.NO_LINK
+}

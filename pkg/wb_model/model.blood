@@ -37,7 +37,7 @@ pub struct Model {
     pub loading: bool = false
     pub link: Link = .Connected
     /// What the code to link this computer says now, the first one first.
-    pub codes: Vec<str> = []
+    pub codes: Vec<Code> = []
     /// A warning that stays on screen, empty when all is well.
     pub trouble: str = ""
     /// The window has the keyboard, so what arrives in the open chat counts as read.
@@ -257,7 +257,8 @@ pub fn Message.change(mut m: Message, e: Event) -> bool {
         }
         .Reacted { from, emoji, .. } => m.react(from, emoji)
         .FileChanged { path, state, .. } => {
-            if file_of(m.body) is .Some(f) && f.path == path && f.state == state { return false }
+            let .Some(f) = file_of(m.body) else { return false }
+            if f.path == path && f.state == state { return false }
             m.body = with_file(std.mem.replace(mut m.body, .Deleted), path, state)
             true
         }
@@ -287,13 +288,25 @@ pub fn Message.again(mut m: Message, other: Message) -> bool {
     if other.body is .Deleted { return m.change(.Deleted { chat: m.chat.clone(), id: m.id.clone() }) }
     let changed = false
     if rank(other.ticks) > rank(m.ticks) { m.ticks = other.ticks; changed = true }
-    if (m.body is .Unsupported || (other.edited && !m.edited)) && !(other.body is .Unsupported) {
+    if m.body is .Unsupported && !(other.body is .Unsupported) {
         m.edited = other.edited
         m.body = other.body.clone()
         m.quote = other.quote.clone()
         changed = true
+    } else if other.edited && !m.edited && words_of(other.body) is .Some(text) {
+        // Only the words: a file that is here already stays here.
+        changed = m.change(.Edited { chat: m.chat.clone(), id: m.id.clone(), text }) || changed
     }
     changed
+}
+
+/// The words that an edit can change: the text, or what stands below a file.
+priv fn words_of(body: Body) -> Option<str> {
+    match body {
+        .Text { text } => .Some(text.clone())
+        .Photo { caption, .. } | .Video { caption, .. } | .Document { caption, .. } => .Some(caption.clone())
+        .Audio { .. } | .Unsupported | .Deleted => .None
+    }
 }
 
 /// `body` with other words: the text, or what stands below a file.

@@ -102,6 +102,14 @@ pub struct Hit {
     pub at: i64
 }
 
+/// The text of a QR code for linking. It holds a secret, so it never prints itself.
+@derive(Eq)
+pub struct Code { pub text: str }
+
+impl std.Show for Code {
+    fn show(_x: Self, mut s: str) { s.push("(secret)") }
+}
+
 /// What a backend tells the window.
 @derive(Eq, Show)
 pub enum Event {
@@ -124,8 +132,7 @@ pub enum Event {
     Unread { chat: str, count: u64 }
     Linked { link: Link }
     /// Texts to show as a QR code: the first for 60 seconds, each later one for 20. None takes the code away.
-    /// They hold a secret, so never print them.
-    Codes { codes: Vec<str> }
+    Codes { codes: Vec<Code> }
     /// Something is wrong that the person has to know. Stays on screen.
     Trouble { text: str }
     /// The answer to `Command.Search` with the same `serial`.
