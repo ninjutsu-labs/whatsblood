@@ -12,11 +12,12 @@ Package {
         Dep { name: "svg", source: .Blood }
         Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "wb_desktop", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio] }
+        Dep { name: "wb_emoji", allow_ffi: true }
         Dep { name: "wb_model" }
         Dep { name: "wb_store", caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "wb_demo" }
     ]
-    windows: Windows { icon: "icon.ico", product: "Whatsblood", description: "Unofficial desktop client for WhatsApp" }
+    windows: Windows { icon: "icon.ico", product: "Whatsblood", description: "Whatsblood" }
     ffi: Ffi {
         symbols: ["chmod", "MessageBoxW", "AttachConsole"]
         windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }

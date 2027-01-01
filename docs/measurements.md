@@ -64,8 +64,8 @@ After 30 seconds idle at 1280x800 with a chat open and 2 million messages: **147
 | The program file with Blood's runtime, SQLite and our code | 7 |
 | `wgpu-native` | 6 |
 
-- Without the software driver and the graphics memory it is about 74 MB. A real driver comes on top; how much is not known yet,
-  so the goal is neither proven nor lost until it is measured on a computer with a graphics card.
+- A real driver comes on top of the rest. **On a Windows computer with a graphics card the Task Manager shows 113.9 MB** (version
+  0.1.0, demo, 0 % processor at rest), so the goal is missed there too. What these are is not looked at yet.
 - **The history costs next to nothing:** the heap is 42 MB with 2 million messages and 39 MB in a demo chat without any message.
 - The app keeps at most 860 messages of one chat in memory.
 

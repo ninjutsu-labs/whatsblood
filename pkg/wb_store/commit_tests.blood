@@ -160,6 +160,8 @@ test "what was saved survives a power cut, also after the file was opened again"
         let s = Store.open("/sync.db")?
         defer s.close()
         assert int(s.db.query_params("PRAGMA synchronous", [])?, 0, 0) == 2
+        // As after a failed write: the file is let go of, and an empty database stands in for it.
+        bsqlite.Database.close(std.mem.replace(mut s.db, move bsqlite.Database.open_memory_rw()?))
         s.lost = true
         s.revive()?
         assert int(s.db.query_params("PRAGMA synchronous", [])?, 0, 0) == 2
