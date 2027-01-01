@@ -20,8 +20,8 @@ It is open source, and contributions are welcome once the first version works.
 - Link to a phone by QR code, stay linked after a restart, and log out.
 - Chat list on the left, conversation on the right, with the shortcuts WhatsApp users know.
 - Receive and send text, emoji, replies and reactions, in direct chats and groups.
-- **Send and receive every kind of media file:** photos, videos, GIFs, audio files and documents. By file picker, drag and
-  drop, or paste. Files are streamed from disk, so a large video does not fill the memory.
+- **Send and receive every kind of media file:** photos, videos, GIFs, audio files and documents. By file picker or
+  paste, and by drag and drop where Blood allows it (not on Linux today). Files are streamed from disk, so a large video does not fill the memory.
 - Photos open in the app. Videos show a preview and play in the system's own player, because Blood has no video decoder.
   Audio files, voice notes and documents open the same way.
 - Delivery and read ticks, typing indicator, unread counts.
