@@ -34,6 +34,11 @@ priv const PEER: str = "peer"
 fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random } fails { VaultError } {
     let id = n.text("id") ?? ""
     let s = c.source(n)?
+    if s.false_name {
+        c.events.push(.Impostor { id, from: s.from.clone() })
+        c.acknowledge(n)
+        return
+    }
     let name = n.text("notify") ?? ""
     let at = std.text.parse_i64(n.text("t") ?? "") ?? 0
     let sealed = n.child("enc") ?? Node { tag: "enc" }
@@ -110,7 +115,9 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], id: str, name: str, a
             m = inner.clone()
         }
     }
-    if meaning(m, kind) is .Said(said) {
+    if meaning(m, kind) is .Said(it) {
+        // Only the server says that this was written in a group, and it could be a private message.
+        let said: Said = if chat.server == GROUP_SERVER || chat.server == BROADCAST_SERVER { if s.mine { it.clone() } else { .Unsupported { kind: "group" } } } else { it.clone() }
         c.events.push(.Message { id: id.clone(), chat, from, mine: s.mine, name: name.clone(), at, said })
     }
 }
@@ -146,12 +153,15 @@ fn Client.ask_again(mut c: Client, n: Node) -> bool needs { Vault, std.sys.Rando
 priv fn held_key(name: str) -> str { "held/$name" }
 /// So many messages with an unknown key are remembered for each device.
 priv const MAX_HELD: u64 = 50
+/// And so many devices. Only a server that makes them up has more.
+priv const MAX_HOLDERS: u64 = 200
 
 /// Remembers a message that came with a new identity key, so that it can be asked for after a yes.
 priv fn Client.hold(mut c: Client, from: Jid, n: Node) needs { Vault } fails { VaultError } {
     let key = held_key(session_name(from))
     let all = c.held(key)?
     for h in all { if h.text("id") == n.text("id") { return } }
+    if all.is_empty() && c.names("held/")?.len() >= MAX_HOLDERS { return }
     if all.len() >= MAX_HELD { all = all[1..all.len()].to_vec() }
     let attrs: Vec<Attr> = []
     for a in n.attrs { if a.key != "notify" { attrs.push(a.clone()) } }
@@ -186,6 +196,7 @@ priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u
     let used: Option<u32> = .None
     let owner: Option<[u8; 32]> = .None
     let account: Option<[u8; 32]> = .None
+    let unproven = false
     if kind == "msg" {
         plain = record.open(sealed.bytes())?
     } else if kind == "pkmsg" {
@@ -199,6 +210,9 @@ priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u
             .Ok(key) => account = .Some(key),
             .Err(.NewAccount) => if s.mine { fail Impostor {} } else { fail wb_signal.SignalError.NewIdentity },
             .Err(.NotSigned) => fail Impostor {},
+            // Losing a message is worse than an open question. But nobody writes in our name this way, and
+            // the device gets nothing from us before its account has vouched for it.
+            .Err(.NoProof) => if s.mine { fail Impostor {} } else { unproven = true },
         }
         owner = .Some(first.identity)
         used = first.prekey
@@ -224,6 +238,13 @@ priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u
     if owner is .Some(key) { c.put(owner_key(key), .Some(std.bytes.of_str(name).clone())) }
     c.put(session_key(name), .Some(record.save()))
     if s.alias is .Some(a) { c.adopt(s.from, a)? }
-    if account is .Some(key) { c.remember_account(s.from, key)? }
+    if account is .Some(key) {
+        c.remember_account(s.from, key)?
+        c.proven(s.from)?
+    }
+    if unproven {
+        if c.entry(unproven_key(s.from))? is .None { c.events.push(.Unproven { id: n.text("id") ?? "", from: s.from.clone() }) }
+        c.put(unproven_key(s.from), .Some([1]))
+    }
     plain
 }

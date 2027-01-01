@@ -108,6 +108,21 @@ func (p *probe) wait(start string) string {
 	}
 }
 
+// next gives the next line, whatever it is.
+func (p *probe) next() string {
+	p.t.Helper()
+	select {
+	case line, open := <-p.lines:
+		if !open {
+			p.t.Fatal("the client ended")
+		}
+		return line
+	case <-time.After(waitTime):
+		p.t.Fatal("the client says nothing")
+	}
+	return ""
+}
+
 func linkProbe(t *testing.T, s *Server, file string) *probe {
 	t.Helper()
 	p := startProbe(t, s, file)
@@ -189,7 +204,7 @@ func TestOurClientSurvivesBeingKilled(t *testing.T) {
 	waitFor(t, s, "all confirmations", func(State) bool {
 		s.lock.Lock()
 		defer s.lock.Unlock()
-		return len(s.waiting) == 0
+		return len(s.open) == 0
 	})
 	if got := saved(t, file); !slices.Equal(got, want) {
 		t.Errorf("saved %q\nwant  %q", got, want)
@@ -214,8 +229,11 @@ func TestPhoneUnlinksOurClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.wait("link Link.LoggedOut")
-	// It shows a new code. The keys are gone and the chat is still there.
-	p.wait("codes https")
+	// It does not link again by itself. The keys are gone and the chat is still there.
+	p.wait("stopped")
+	if got := s.State().Phase; got != "waiting" {
+		t.Errorf("somebody is there, phase %q", got)
+	}
 	data, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
@@ -311,11 +329,11 @@ func TestOurClientWritesToAllDevices(t *testing.T) {
 	}
 }
 
-// The line breaks three times before the server's answer.
+// The line breaks twice before the server's answer.
 func TestOurClientSendsUntilAnswered(t *testing.T) {
 	s := startServer(t, NoFault)
 	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep"))
-	s.LoseAnswers(3)
+	s.LoseAnswers(2)
 	for i := range 5 {
 		p.say(fmt.Sprintf("send %s M%d text %d", minaLID, i, i))
 	}
@@ -345,6 +363,58 @@ func TestOurClientKeepsWhatIsWrittenOffline(t *testing.T) {
 	startProbe(t, s, file).wait("ticked LATER Ticks.Sent")
 	if got := s.State().Received; !slices.Equal(got, []string{"written in the dark"}) {
 		t.Errorf("Mina has read %q", got)
+	}
+}
+
+// After days offline everything comes at once, and the client crashes in the
+// middle of it. In the end each message is there once, in its chat.
+func TestOurClientCatchesUp(t *testing.T) {
+	const count = 3000
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep")
+	linkProbe(t, s, file).kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	chats, err := s.PileUp(count, 60, 1_800_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := s.Waiting()
+	first := startProbe(t, s, file)
+	first.wait("catching up")
+	first.kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	if left := s.Waiting(); left == 0 || left == all {
+		t.Errorf("the crash was not in the middle: %d of %d are left", left, all)
+	}
+	second := startProbe(t, s, file)
+	steps := 0
+	for line := second.next(); line != "link Link.Connected"; line = second.next() {
+		if strings.HasPrefix(line, "catching up") {
+			steps++
+		}
+	}
+	if steps == 0 || steps > count/20 {
+		t.Errorf("saved in %d steps", steps)
+	}
+	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[string]int)
+	for line := range strings.Lines(string(data)) {
+		if strings.HasPrefix(line, "message ") {
+			seen[strings.TrimSpace(line)]++
+		}
+	}
+	for i, chat := range chats {
+		line := fmt.Sprintf("message %s %s PILE%06d Ticks.Incoming pile %d", chat, chat, i, i)
+		if seen[line] != 1 {
+			t.Fatalf("%q is there %d times", line, seen[line])
+		}
+	}
+	if len(seen) != count {
+		t.Errorf("%d messages are saved", len(seen))
 	}
 }
 

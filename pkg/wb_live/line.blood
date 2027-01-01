@@ -40,6 +40,8 @@ const SECOND: u64 = 1_000_000_000
 priv const QUIET: u64 = 25 * SECOND
 /// It is gone when even then nothing comes.
 priv const GONE: u64 = 15 * SECOND
+/// A node that follows the last one within this time is saved together with it.
+priv const MOMENT: u64 = SECOND / 1000
 
 struct Line {
     priv ws: http.WsConn
@@ -115,6 +117,12 @@ fn Line.send(mut l: Line, n: wb_protocol.Node) needs { std.sys.Net, std.sys.Poll
     try { l.ws.send_binary(data, soon(10))? } catch { e => fail LineFault.Socket(e) }
 }
 
+/// A node that is here already, or comes in the next moment.
+fn Line.at_hand(mut l: Line) -> Option<wb_protocol.Node> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { LineFault } {
+    let data = frame_from(mut l.ws, mut l.frames, std.sys.Clock.now() + MOMENT)? ?? return .None
+    .Some(l.read(data)?)
+}
+
 /// Waits for the next node, the bell, or a silence that lasts too long.
 fn Line.listen(mut l: Line, bell: Bell) -> Heard needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { LineFault } {
     bell.set_idle(true)
@@ -126,8 +134,12 @@ fn Line.listen(mut l: Line, bell: Bell) -> Heard needs { std.sys.Net, std.sys.Po
         l.until = std.sys.Clock.now() + GONE
         return .Silence
     }
+    .Node(l.read(data)?)
+}
+
+priv fn Line.read(mut l: Line, data: Vec<u8>) -> wb_protocol.Node needs { std.sys.Clock } fails { LineFault } {
     l.asked = false
     l.until = std.sys.Clock.now() + QUIET
     let plain = try { l.secure.open(data)? } catch { e => fail LineFault.Untrusted(e) }
-    .Node(try { wb_protocol.Node.decode(plain)? } catch { _ => fail LineFault.BadNode })
+    try { wb_protocol.Node.decode(plain)? } catch { _ => fail LineFault.BadNode }
 }

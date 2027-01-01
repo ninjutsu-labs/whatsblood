@@ -13,9 +13,11 @@ enum Doubt {
     NewAccount
     /// The account has not signed this device.
     NotSigned
+    /// Nothing was shown that the account could have signed.
+    NoProof
 }
 
-priv fn account_key(person: str) -> str { "account/$person" }
+fn account_key(person: str) -> str { "account/$person" }
 
 /// The address of the person behind a device, as `account/` and `stale/` name it.
 fn person_name(j: Jid) -> str { without_device(person(j)).chat() }
@@ -31,6 +33,7 @@ fn Client.vouch(c: Client, device: Jid, old: Option<Jid>, identity: [u8; 32], pr
         if data is .Some(d) { known = .Some(wb_signal.key32(d) ?? fail VaultError.Damaged) }
     }
     if device.device == 0 { return if (known ?? identity) == identity { .Ok(identity) } else { .Err(.NewAccount) } }
+    if proof.is_empty() { return .Err(.NoProof) }
     let .Ok(signed) = try schema.ADVSignedDeviceIdentity.decode(proof, proto.Options {}) else { return .Err(.NotSigned) }
     // The server leaves the account's key out. Then we have to know it already.
     let named = wb_signal.key32(signed.accountSignatureKey ?? [])
@@ -46,10 +49,17 @@ fn Client.remember_account(mut c: Client, device: Jid, account: [u8; 32]) needs 
     if c.entry(key)? is .None { c.put(key, .Some(account.to_vec())) }
 }
 
+/// A device that has written to us, and its account has not vouched for it.
+fn unproven_key(device: Jid) -> str { "unproven/${session_name(device)}" }
+
+fn Client.proven(mut c: Client, device: Jid) needs { Vault } fails { VaultError } {
+    if c.entry(unproven_key(device))? is .Some(_) { c.put(unproven_key(device), .None) }
+}
+
 /// Moves what lies under the phone number of a person to the LID: the session of this device, and the
 /// key of the account.
 fn Client.adopt(mut c: Client, device: Jid, old: Jid) needs { Vault } fails { VaultError } {
-    for (from, to) in [(session_key(session_name(old)), session_key(session_name(device))), (account_key(person_name(old)), account_key(person_name(device)))] {
+    for (from, to) in [(session_key(session_name(old)), session_key(session_name(device))), (account_key(person_name(old)), account_key(person_name(device))), (unproven_key(old), unproven_key(device))] {
         if from == to { continue }
         let data = c.entry(from)? ?? continue
         if c.entry(to)? is .None { c.put(to, .Some(data)) }
@@ -61,11 +71,17 @@ fn Client.adopt(mut c: Client, device: Jid, old: Jid) needs { Vault } fails { Va
 /// new key is asked for again, and what waited to be sent goes out. Only after the person in front of
 /// the screen has said so. `from` is any device or the address of the person.
 pub fn Client.trust(mut c: Client, from: Jid) -> Step needs { Vault, std.sys.Random } fails { VaultError } {
+    try { c.accept_account(from)? } catch { e => { c.undo(); fail e } }
+    c.finish()
+}
+
+priv fn Client.accept_account(mut c: Client, from: Jid) needs { Vault, std.sys.Random } fails { VaultError } {
     let who = without_device(person(from))
-    for key in Vault.keys("session/${who.user}:")? { if key.ends_with("@${who.server}") { c.put(key, .None) } }
+    for key in c.names("session/${who.user}:")? { if key.ends_with("@${who.server}") { c.put(key, .None) } }
+    for key in c.names("unproven/${who.user}:")? { if key.ends_with("@${who.server}") { c.put(key, .None) } }
     c.put(account_key(person_name(who)), .None)
     c.put(stale_key(person_name(who)), .None)
-    for key in Vault.keys("held/${who.user}:")? {
+    for key in c.names("held/${who.user}:")? {
         if !key.ends_with("@${who.server}") { continue }
         for n in c.held(key)? {
             // It was no fault of the connection, so it starts with all its tries.
@@ -76,5 +92,4 @@ pub fn Client.trust(mut c: Client, from: Jid) -> Step needs { Vault, std.sys.Ran
     }
     c.release(who)?
     c.pump()?
-    c.finish()
 }

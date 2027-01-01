@@ -98,7 +98,8 @@ type Server struct {
 	pairing *pairing // the client that shows a QR code now
 	linked  *linkedDevice
 	online  *noiseConn
-	waiting []waBinary.Node // messages the client has not confirmed, the oldest first
+	waiting []waBinary.Node // what the client has not confirmed, the oldest first
+	open    map[string]bool // the ids in waiting that are still to be confirmed
 	lastID  int
 
 	contacts    []*contact // all devices but the linked one
@@ -545,7 +546,7 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 		return conn.WriteNode(ctx, waBinary.Node{Tag: "ack", Attrs: waBinary.Attrs{
 			"class": "receipt", "id": id, "from": node.Attrs["to"]}})
 	}
-	if node.Tag == "ack" && node.Attrs["class"] == "message" {
+	if node.Tag == "ack" {
 		s.confirmed(id)
 	}
 	return nil // presence and the like need no answer
@@ -556,22 +557,47 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 func (s *Server) confirmed(id string) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	s.waiting = slices.DeleteFunc(s.waiting, func(n waBinary.Node) bool { return n.Attrs["id"] == id })
+	delete(s.open, id)
+}
+
+// wait keeps a node until the client confirms it. The caller holds the lock.
+func (s *Server) wait(node waBinary.Node) {
+	if s.open == nil {
+		s.open = make(map[string]bool)
+	}
+	s.open[node.Attrs["id"].(string)] = true
+	s.waiting = append(s.waiting, node)
 }
 
 // startSending sends what has come in while the client was away, or what it
-// did not confirm the last time.
+// did not confirm the last time. Meanwhile the client is heard.
 func (s *Server) startSending(ctx context.Context, conn *noiseConn) error {
-	s.setPhase("ready")
 	s.lock.Lock()
-	defer s.lock.Unlock()
+	s.waiting = slices.DeleteFunc(s.waiting, func(n waBinary.Node) bool { return !s.open[n.Attrs["id"].(string)] })
+	nodes := make([]waBinary.Node, 0, len(s.waiting)+2)
+	count := strconv.Itoa(len(s.waiting))
+	nodes = append(nodes, ib("offline_preview", count))
 	for i, node := range s.waiting {
+		node.Attrs = maps.Clone(node.Attrs)
 		node.Attrs["offline"] = strconv.Itoa(i)
-		if err := conn.WriteNode(ctx, node); err != nil {
-			return err
-		}
+		nodes = append(nodes, node)
 	}
+	nodes = append(nodes, ib("offline", count))
+	s.state.Phase = "ready"
+	s.lock.Unlock()
+	s.busy.Go(func() {
+		for _, node := range nodes {
+			if conn.WriteNode(ctx, node) != nil {
+				return // the reader sees the broken line too
+			}
+		}
+	})
 	return nil
+}
+
+func ib(tag, count string) waBinary.Node {
+	return waBinary.Node{Tag: "ib", Attrs: waBinary.Attrs{"from": types.ServerJID},
+		Content: []waBinary.Node{{Tag: tag, Attrs: waBinary.Attrs{"count": count}}}}
 }
 
 // logOut ends the link because the client asks for it.
@@ -774,7 +800,7 @@ func (s *Server) send(from *contact, message *waE2E.Message, more waBinary.Attrs
 			parts = append(parts, proof)
 		}
 		node := waBinary.Node{Tag: "message", Attrs: attrs, Content: parts}
-		s.waiting = append(s.waiting, node)
+		s.wait(node)
 		s.state.Sent = append(s.state.Sent, id)
 		if s.online == nil || s.state.Phase != "ready" {
 			continue

@@ -21,6 +21,8 @@ struct Source {
     learned: Option<(str, str)> = .None
     /// A phone number that the server now gives to another LID than before.
     moved: Option<(Jid, Jid)> = .None
+    /// One of the two addresses is ours and the other is not. The server plays tricks.
+    false_name: bool = false
 }
 
 priv fn lid_key(number: str) -> str { "lid/$number" }
@@ -59,6 +61,7 @@ priv struct Both {
     jid: Jid
     learned: Option<(str, str)> = .None
     moved: Option<(Jid, Jid)> = .None
+    false_name: bool = false
 }
 
 /// Joins an address with the other one that the server puts beside it. What we knew before wins: a
@@ -67,16 +70,32 @@ priv fn Client.both(c: Client, j: Jid, beside: Option<Jid>) -> Both needs { Vaul
     let other = empty_to_none(beside) ?? return Both { jid: c.canonical(j)? }
     let (number, lid) = if j.server == LID_SERVER { (other, j.clone()) } else { (j.clone(), other) }
     if number.server != USER_SERVER || lid.server != LID_SERVER { return Both { jid: c.canonical(j)? } }
+    if c.is_me(number) {
+        // Without our own LID we cannot check theirs, so the number has to do.
+        if c.device.lid is .None { return Both { jid: Jid { user: number.user.clone(), server: USER_SERVER, device: j.device } } }
+    }
+    if c.is_me(number) != c.is_me(lid) { return Both { jid: c.canonical(j)?, false_name: true } }
     // The server names the person; the device is the one of the sender.
     let jid = Jid { user: lid.user.clone(), server: LID_SERVER, device: j.device }
     match c.entry(lid_key(number.user))? {
-        .None => Both { jid, learned: .Some((number.user.clone(), lid.user.clone())) },
+        .None => if c.may_pair(number, lid)? { Both { jid, learned: .Some((number.user.clone(), lid.user.clone())) } } else {
+            Both { jid, moved: .Some((without_device(number), without_device(lid))) }
+        },
         .Some(data) => {
             let known = std.bytes.to_str(data) ?? fail VaultError.Damaged
             if known == lid.user { return Both { jid } }
             Both { jid, moved: .Some((without_device(number), without_device(lid))) }
         },
     }
+}
+
+/// Can these two be one person? Not when only one of them is ours, and not when we know both already, with
+/// different accounts: then the server would hand one person's chat to another.
+fn Client.may_pair(c: Client, number: Jid, lid: Jid) -> bool needs { Vault } fails { VaultError } {
+    if c.is_me(number) != c.is_me(lid) { return false }
+    let a = c.entry(account_key(person_name(number)))? ?? return true
+    let b = c.entry(account_key(person_name(lid)))? ?? return true
+    a == b
 }
 
 /// From now on this phone number and this LID are one person.
@@ -100,7 +119,8 @@ fn Client.source(c: Client, n: Node) -> Source needs { Vault } fails { VaultErro
     let writer = if group { person(n.address("participant") ?? server_jid()) } else { outside.clone() }
     let (number, lid) = if group { ("participant_pn", "participant_lid") } else { ("sender_pn", "sender_lid") }
     let b = c.both(writer, if writer.server == LID_SERVER { n.address(number) } else { n.address(lid) })?
-    let mine = c.is_me(writer)
+    if b.false_name { return Source { chat: without_device(b.jid), from: writer, mine: false, alias: .None, learned: .None, moved: .None, false_name: true } }
+    let mine = c.is_me(b.jid)
     let chat = without_device(if group { outside } else { b.jid })
     let learned = b.learned.clone()
     let moved = b.moved.clone()

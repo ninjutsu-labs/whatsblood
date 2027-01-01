@@ -34,6 +34,10 @@ pub enum Event {
     Outdated
     /// Logged in, messages arrive from here on.
     Ready
+    /// So many messages, receipts and the like have waited at the server and come now.
+    Behind(u64)
+    /// All of them have come. What follows is new.
+    CaughtUp
     /// A genuine message. `chat` and `from` name people or groups, under their LID when it is known.
     /// `mine` means that it was written on another device of this account. `at` is in seconds since
     /// 1970, as the server says.
@@ -49,6 +53,9 @@ pub enum Event {
     /// A message says to come from a device of this person, or of our own account, and the account has
     /// not signed that device. Somebody plays its part, perhaps the server. It is not shown.
     Impostor { id: str, from: Jid }
+    /// This message is shown, but its device came without a proof that it belongs to the person. Until
+    /// there is one, it gets no messages from us.
+    Unproven { id: str, from: Jid }
     /// The server lists this device for somebody we write to, and its account has not signed it. It gets
     /// no message. The others do.
     NotSigned { device: Jid }
@@ -69,6 +76,9 @@ pub enum Event {
     Repeated(str)
     /// The server or the phone does not want us, or we do not trust its answer.
     Refused(str)
+    /// The server does not let us in, and trying again by ourselves makes it worse. Only a person may
+    /// start the next try. `seconds` is how long the account is locked, when the server says so.
+    Stopped { reason: str, seconds: u64 }
 }
 
 /// What we wait for from the server.
@@ -143,8 +153,24 @@ fn Client.record(c: Client, name: str) -> wb_signal.Record needs { Vault } fails
     }
 }
 
+/// The names of all entries that begin with `prefix`, as this step sees them.
+fn Client.names(c: Client, prefix: str) -> Vec<str> needs { Vault } fails { VaultError } {
+    let out: Vec<str> = []
+    for key in Vault.keys(prefix)? { if !c.changes.contains(key) { out.push(key.clone()) } }
+    for (key, value) in c.changes.entries() { if key.starts_with(prefix) && value is .Some(_) { out.push(key.clone()) } }
+    out.sort()
+    out
+}
+
+/// Nothing of this step has happened.
+fn Client.undo(mut c: Client) {
+    c.changes = Map.new()
+    c.events = []
+    c.out = []
+}
+
 /// Ends a step and hands out all that came of it.
-fn Client.finish(mut c: Client) -> Step {
+pub fn Client.finish(mut c: Client) -> Step {
     let changes: Vec<Change> = []
     for (key, value) in c.changes.entries() { changes.push(Change { key: key.clone(), value: value.clone() }) }
     c.changes = Map.new()
@@ -167,18 +193,22 @@ priv fn Client.answer(mut c: Client, question: Node, kind: str, content: Content
     c.out.push(Node { tag: "iq", attrs, content: content.clone() })
 }
 
-/// Handles one node from the server. When it fails, nothing of it has happened: close the connection
-/// and `open` a new client, and the server will send the node again.
+/// Handles one node from the server and ends the step.
 pub fn Client.on_node(mut c: Client, n: Node) -> Step needs { Vault, std.sys.Random } fails { VaultError } {
+    c.take(n)?
+    c.finish()
+}
+
+/// Handles one node and leaves the step open. So many nodes can be saved at once: `take` each of them,
+/// then `finish`. When it fails, nothing of the whole step has happened: close the connection and
+/// `open` a new client, and the server will send all of it again.
+pub fn Client.take(mut c: Client, n: Node) needs { Vault, std.sys.Random } fails { VaultError } {
     try { c.handle(n)? } catch {
         e => {
-            c.changes = Map.new()
-            c.events = []
-            c.out = []
+            c.undo()
             fail e
         },
     }
-    c.finish()
 }
 
 /// A question without a meaning. The server answers it, so we see that the connection still lives.
@@ -225,6 +255,9 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
         c.ask(.Count, "get", "encrypt", [Node { tag: "count" }])
     } else if n.tag == "message" {
         c.on_message(n)?
+    } else if n.tag == "ib" {
+        if n.child("offline_preview") is .Some(p) { c.events.push(.Behind(std.text.parse_u64(p.text("count") ?? "") ?? 0)) }
+        if n.child("offline") is .Some(_) { c.events.push(.CaughtUp) }
     } else if n.tag == "stream:error" {
         // 515 asks for a new connection, and always comes after linking.
         let code = n.text("code") ?? "unknown"
@@ -247,7 +280,7 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
         } else if reason == "500" || reason == "503" {
             c.events.push(.Reconnect)
         } else {
-            c.events.push(.Refused("login refused, reason $reason"))
+            c.events.push(.Stopped { reason, seconds: if n.text("reason") == .Some("402") { std.text.parse_u64(n.text("expire") ?? "") ?? 0 } else { 0 } })
         }
     } else if n.tag == "notification" && n.text("type") == .Some("encrypt") {
         c.acknowledge(n)

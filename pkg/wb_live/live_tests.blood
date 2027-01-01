@@ -36,9 +36,11 @@ test "a bell does not disturb a node that is being sent" {
     }
 }
 
-test "the pauses grow up to a minute" {
-    let all: Vec<u64> = [pause_after(n) for n in 0..10]
-    assert all == [0, 1, 2, 4, 8, 16, 32, 60, 60, 60]
+test "the pauses grow, and longer when the server does not want us" {
+    let away: Vec<u64> = [pause_after(n, 60) for n in 0..10]
+    assert away == [0, 1, 2, 4, 8, 16, 32, 60, 60, 60]
+    let refused: Vec<u64> = [pause_after(n, 900) for n in [1u64, 5, 10, 11, 60]]
+    assert refused == [1, 16, 512, 900, 900]
 }
 
 test "a chat's name is read back as it was written" {
@@ -47,4 +49,107 @@ test "a chat's name is read back as it was written" {
         assert jid.chat() == text
     }
     for bad in ["", "@", "x", "x@", "@lid"] { assert wb_protocol.Jid.from_chat(bad) is .None }
+}
+
+/// What a made-up disk holds.
+struct Shelf {
+    secrets: Map<str, Vec<u8>> = Map.new()
+    events: Vec<wb_model.Event> = []
+    /// How many steps were saved.
+    steps: u64 = 0
+    full: bool = false
+}
+
+layer ShelfKeep(shared: std.sync.Shared<std.sync.Mutex<Shelf>>): Keep {
+    fn secret(key: str) -> Option<Vec<u8>> {
+        std.sync.Shared.with_mutex<Shelf, Option<Vec<u8>>>(shared, |mut s: Shelf| { try { .Some(s.secrets.get(key)?.clone()) } catch { std.NotFound {} => .None } })
+    }
+    fn secret_keys(prefix: str) -> Vec<str> {
+        std.sync.Shared.with_mutex<Shelf, Vec<str>>(shared, |mut s: Shelf| {
+            let out: Vec<str> = []
+            for (key, _) in s.secrets.entries() { if key.starts_with(prefix) { out.push(key.clone()) } }
+            out
+        })
+    }
+    fn author(chat: str, id: str) -> Option<str> {
+        std.sync.Shared.with_mutex<Shelf, Option<str>>(shared, |mut s: Shelf| {
+            for e in s.events { if e is .Arrived { message } { if message.chat == chat && message.id == id { return .Some(message.from.clone()) } } }
+            .None
+        })
+    }
+    fn commit(secrets: [wb_protocol.Change], _same: [SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
+        let full = std.sync.Shared.with_mutex<Shelf, bool>(shared, |mut s: Shelf| {
+            if s.full { return true }
+            s.steps += 1
+            for c in secrets { match c.value { .Some(v) => { s.secrets.insert(c.key.clone(), v.clone()) }, .None => { let _ = s.secrets.remove(c.key) } } }
+            for e in events { s.events.push(e.clone()) }
+            false
+        })
+        if full { fail wb_protocol.VaultError.Unreadable }
+        events.to_vec()
+    }
+}
+
+/// All that the window has heard, in a few words each.
+priv fn heard(w: Wire) -> str {
+    let all: Vec<News> = []
+    let _ = w.news.drain(mut all)
+    let out = ""
+    for n in all {
+        match n {
+            .Event(.Arrived { message }) => out.push("${message.chat} ${message.id} ${message.ticks}, "),
+            .Event(.Deleted { chat, id }) => out.push("$chat $id deleted, "),
+            .Event(.Trouble { .. }) => out.push("trouble, "),
+            .Event(.Linked { link }) => out.push("$link, "),
+            .Same(s) => out.push("${s.number} is ${s.lid}, "),
+            .CatchingUp { done, total } => out.push("$done of $total, "),
+            _ => out.push("?, "),
+        }
+    }
+    out
+}
+
+priv fn said(id: str, chat: wb_protocol.Jid, what: wb_protocol.Said) -> wb_protocol.Event {
+    .Message { id: id.clone(), chat: chat.clone(), from: chat.clone(), mine: false, name: "Mina", at: 1, said: what.clone() }
+}
+
+priv fn step(events: Vec<wb_protocol.Event>) -> wb_protocol.Step { wb_protocol.Step { changes: [], events: events.clone(), nodes: [] } }
+
+test "what belongs together in one step is understood together" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let lid = wb_protocol.Jid { user: "1", server: "lid" }
+        let number = wb_protocol.Jid { user: "155", server: "s.whatsapp.net" }
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        provide { ShelfKeep(shared) } {
+            // The number comes first, then the LID, and then both messages go.
+            let text: wb_protocol.Said = .Text { text: "x", quote: .None }
+            let all = step([.Behind(3), said("A", number, text), .Person { lid: lid.clone(), number: number.clone() }, said("B", lid, text), said("C", lid, .Delete { of: "A" }), said("D", wb_protocol.Jid { user: "2", server: "lid" }, .Delete { of: "B" }), .CaughtUp])
+            l.done = 3
+            let more: Vec<wb_model.Event> = []
+            assert l.save(w, all, mut more) is .None
+        }
+        assert heard(w) == "155@s.whatsapp.net is 1@lid, 1@lid A Ticks.Incoming, 1@lid B Ticks.Incoming, 1@lid A deleted, 3 of 3, Link.Connected, "
+    }
+}
+
+test "what cannot be saved is shown as failed, and nothing else is" {
+    provide { std.sys.Host } {
+        let w = Wire.new()
+        defer Wire.release(move w)
+        for full in [true, false] {
+            let shared = std.sync.Shared.new_mutex<Shelf>(Shelf { full })
+            defer std.sync.Shared.release_mutex<Shelf>(move shared)
+            provide { ShelfKeep(shared) } {
+                // No device is linked here, so without a full disk it fails for another reason, and is kept.
+                w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None })
+            }
+            let told = heard(w)
+            assert told == (if full { "trouble, 1@lid A Ticks.Failed, " } else { "1@lid A Ticks.Waiting, ?, " })
+            assert std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.steps }) == (if full { 0 } else { 1 })
+        }
+    }
 }

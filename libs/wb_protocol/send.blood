@@ -34,8 +34,9 @@ pub enum NotSent {
 
 /// A device that could not read a message, and wants it once more.
 priv struct Again {
-    /// The address as the device has written it.
     device: Jid
+    /// Its address as it has written it, for the answer.
+    wire: Jid
     count: u64
     recipient: Option<Jid>
     /// The session is broken: start a new one, with keys from the server.
@@ -49,6 +50,8 @@ priv enum Stage {
     Flying
     /// The person has a new key, and nobody has said yes to it.
     Held
+    /// The server could not answer what we have to know first. `try_later` goes on.
+    Later
 }
 
 /// A message on its way.
@@ -79,11 +82,15 @@ struct Desk {
     /// How often a device has asked for a message again.
     repeats: Map<str, u64>
     questions: u64 = 0
+    /// Devices whose account has not signed them, by the name of their session. We ask only once.
+    unsigned: Map<str, bool>
 }
 
-fn Desk.new() -> Desk { Desk { devices: Map.new(), doubted: Map.new(), repeats: Map.new() } }
+fn Desk.new() -> Desk { Desk { devices: Map.new(), doubted: Map.new(), repeats: Map.new(), unsigned: Map.new() } }
 
 priv const MAX_REPEATS: u64 = 4
+/// And all devices together, for one message.
+priv const MAX_ALL_REPEATS: u64 = 100
 /// So many sent messages are kept, in case a device cannot read one.
 priv const KEPT: u64 = 500
 
@@ -109,14 +116,19 @@ priv fn Client.saved_message(c: Client, key: str) -> Option<schema.SavedMessage>
 /// the message is in it, and goes out as soon as we are logged in. `Sent` or `NotSent` follows. The same
 /// id a second time does nothing.
 pub fn Client.send(mut c: Client, to: Jid, id: str, what: Outgoing) -> Step needs { Vault, std.sys.Random } fails { VaultError } {
-    if c.entry(outbox_key(id))? is .Some(_) || c.entry(sent_key(id))? is .Some(_) { return c.finish() }
+    try { c.queue(to, id, what)? } catch { e => { c.undo(); fail e } }
+    c.finish()
+}
+
+priv fn Client.queue(mut c: Client, to: Jid, id: str, what: Outgoing) needs { Vault, std.sys.Random } fails { VaultError } {
+    if c.entry(outbox_key(id))? is .Some(_) || c.entry(sent_key(id))? is .Some(_) { return }
     if to.server != USER_SERVER && to.server != LID_SERVER {
         c.events.push(.NotSent { id: id.clone(), chat: without_device(to), why: .Group })
-        return c.finish()
+        return
     }
     if c.device.jid is .None {
         c.events.push(.NotSent { id: id.clone(), chat: without_device(to), why: .LoggedOut })
-        return c.finish()
+        return
     }
     let m = schema.Message {}
     match what.reply {
@@ -136,7 +148,6 @@ pub fn Client.send(mut c: Client, to: Jid, id: str, what: Outgoing) -> Step need
     c.put(outbox_key(id), .Some((schema.SavedMessage { order, to: chat.chat(), message: m.encode() }).encode()))
     c.desk.errands.push(Errand { id: id.clone(), to: chat, order })
     c.pump()?
-    c.finish()
 }
 
 /// Does all that can be done without an answer from the server. One question at a time, so that the
@@ -146,8 +157,63 @@ fn Client.pump(mut c: Client) needs { Vault, std.sys.Random } fails { VaultError
     let i: u64 = 0
     while i < c.desk.errands.len() {
         if c.desk.inquiry is .Some(_) { return }
+        if c.desk.errands[i].stage == .Waiting && c.behind_another(i) { c.desk.errands[i].stage = .Later }
         if c.desk.errands[i].stage != .Waiting || c.advance(i)? { i += 1 }
     }
+}
+
+/// Does an earlier message to the same person wait for later?
+priv fn Client.behind_another(c: Client, at: u64) -> bool {
+    for i in 0..at { if c.desk.errands[i].stage == .Later && c.desk.errands[i].to == c.desk.errands[at].to { return true } }
+    false
+}
+
+/// What the server owes us.
+@derive(std.Eq, std.Show)
+pub enum Owed {
+    /// An answer that our messages wait for. When it does not come, call `give_up`.
+    Answer(str)
+    /// The confirmation of a message. When it does not come, connect again, and it goes out once more.
+    Confirmation(str)
+}
+
+/// What we have been waiting for the longest. The caller has the clock.
+pub fn Client.owed(c: Client) -> Option<Owed> {
+    match c.desk.inquiry {
+        .Some(.Devices { id, .. }) | .Some(.Keys { id, .. }) => return .Some(.Answer(id.clone())),
+        .None => (),
+    }
+    for e in c.desk.errands { if e.stage == .Flying { return .Some(.Confirmation(e.id.clone())) } }
+    .None
+}
+
+/// The server does not answer our question. Messages to other people go on.
+pub fn Client.give_up(mut c: Client) -> Step needs { Vault, std.sys.Random } fails { VaultError } {
+    try { c.postpone()? } catch { e => { c.undo(); fail e } }
+    c.finish()
+}
+
+/// Are there messages for `try_later`?
+pub fn Client.has_later(c: Client) -> bool { c.desk.errands.find_index({ e => e.stage == .Later }) is .Some(_) }
+
+/// Goes on with messages for which the server had no answer. Not too often: once in ten minutes.
+pub fn Client.try_later(mut c: Client) -> Step needs { Vault, std.sys.Random } fails { VaultError } {
+    for i in 0..c.desk.errands.len() { if c.desk.errands[i].stage == .Later { c.desk.errands[i].stage = .Waiting } }
+    try { c.pump()? } catch { e => { c.undo(); fail e } }
+    c.finish()
+}
+
+/// Ends the open question without an answer. The message that needs it stays in the outbox.
+priv fn Client.postpone(mut c: Client) needs { Vault, std.sys.Random } fails { VaultError } {
+    c.desk.inquiry = .None
+    // Questions are asked for the first one that waits.
+    for i in 0..c.desk.errands.len() {
+        if c.desk.errands[i].stage != .Waiting { continue }
+        c.desk.errands[i].stage = .Later
+        c.desk.errands[i].asked = false
+        break
+    }
+    c.pump()?
 }
 
 /// Brings one message a step further. False when the errand is gone, or a question is open.
@@ -198,7 +264,8 @@ priv fn Client.needs_keys(mut c: Client, device: Jid, e: Errand) -> bool needs {
             c.adopt(d, Jid { user: (std.bytes.to_str(data) ?? fail VaultError.Damaged).clone(), server: USER_SERVER, device: d.device })?
         }
     }
-    if c.entry(session_key(session_name(d)))? is .None { return true }
+    if c.desk.unsigned.contains(session_name(d)) { return false }
+    if c.entry(session_key(session_name(d)))? is .None || c.entry(unproven_key(d))? is .Some(_) { return true }
     d.device == 0 && c.entry(stale_key(person_name(d)))? is .Some(_)
 }
 
@@ -241,20 +308,22 @@ priv fn children(n: Option<Node>) -> Vec<Node> {
     match node.content { .Nodes(all) => all.clone(), _ => [] }
 }
 
-/// Takes the answer to one of our questions. False when it answers something else. An error counts as
-/// an empty answer.
+/// Takes the answer to one of our questions. False when it answers something else. An error says nothing
+/// about the person, so the message waits.
 fn Client.on_answer(mut c: Client, n: Node) -> bool needs { Vault, std.sys.Random } fails { VaultError } {
     let id = n.text("id") ?? ""
     match c.desk.inquiry {
         .None => return false,
         .Some(.Devices { id: asked, people }) => {
             if asked != id { return false }
+            if n.text("type") == .Some("error") { c.postpone()?; return true }
             let list = (n.child("usync") ?? Node { tag: "" }).child("list")
             for p in people { c.desk.devices.insert(p.chat(), []) }
             for user in children(list) { c.on_devices(user, people)? }
         },
         .Some(.Keys { id: asked, devices }) => {
             if asked != id { return false }
+            if n.text("type") == .Some("error") { c.postpone()?; return true }
             // The phone first: it has the key of the account, which vouches for the others.
             for first in [true, false] {
                 for user in children(n.child("list")) {
@@ -283,7 +352,9 @@ priv fn Client.on_devices(mut c: Client, user: Node, people: [Jid]) needs { Vaul
     }
     c.desk.devices.insert(who.chat(), found)
     if who.server == USER_SERVER && user.child("lid") is .Some(l) && l.address("val") is .Some(lid) {
-        if c.canonical(who)? == who && lid.server == LID_SERVER { c.pair_up(who.user, lid.user) }
+        if c.canonical(who)? == who && lid.server == LID_SERVER {
+            if c.may_pair(who, lid)? { c.pair_up(who.user, lid.user) } else { c.events.push(.Moved { number: without_device(who), lid: without_device(lid) }) }
+        }
     }
 }
 
@@ -300,11 +371,15 @@ priv fn Client.start_session(mut c: Client, wire: Jid, n: Node) -> bool needs { 
             c.desk.doubted.insert(person_name(d), true)
             return false
         },
-        .Err(.NotSigned) => {
+        .Err(.NotSigned) | .Err(.NoProof) => {
+            c.desk.unsigned.insert(name.clone(), true)
             c.events.push(.NotSigned { device: d })
             return false
         },
-        .Ok(account) => c.remember_account(d, account)?,
+        .Ok(account) => {
+            c.remember_account(d, account)?
+            c.proven(d)?
+        },
     }
     let record = c.record(name)?
     if record.identity() is .Some(known) { if known != bundle.identity { record = wb_signal.Record.new() } }
@@ -358,6 +433,7 @@ priv fn Client.encrypt(mut c: Client, at: u64, to: Jid, targets: Vec<Jid>) -> bo
     let reached = false
     for d in targets {
         let name = session_name(person(d))
+        if c.entry(unproven_key(person(d)))? is .Some(_) { continue }
         let record = c.record(name)?
         let plain = if c.is_me(person(d)) { copy.clone() } else { saved.message.clone() }
         let .Ok(random) = try wb_signal.random_bytes(1) else { return c.fail_errand(at, .NoKeys) }
@@ -380,7 +456,7 @@ priv fn Client.encrypt(mut c: Client, at: u64, to: Jid, targets: Vec<Jid>) -> bo
             let _ = c.desk.errands.remove(at) ?? return true
             return false
         }
-        attrs.push(address("to", a.device))
+        attrs.push(address("to", a.wire))
         attrs.push(attr("device_fanout", "false"))
         if a.recipient is .Some(r) { attrs.push(address("recipient", r)) }
         content = parts.clone()
@@ -478,9 +554,12 @@ fn Client.on_repeat(mut c: Client, n: Node) needs { Vault, std.sys.Random } fail
     let key = "$id ${session_name(device)}"
     let times = (c.desk.repeats.get(key) ?? 0) + 1
     if times > MAX_REPEATS { return }
+    let all = (c.desk.repeats.get(id) ?? 0) + 1
+    if all > MAX_ALL_REPEATS { return }
     c.desk.repeats.insert(key.clone(), times)
+    c.desk.repeats.insert(id.clone(), all)
     let count = std.text.parse_u64((n.child("retry") ?? Node { tag: "" }).text("count") ?? "") ?? times
-    let e = Errand { id: id.clone(), to, order: 0, again: .Some(Again { device: wire, count, recipient: n.address("recipient"), renew: count > 1 }) }
+    let e = Errand { id: id.clone(), to, order: 0, again: .Some(Again { device: device.clone(), wire, count, recipient: n.address("recipient"), renew: count > 1 }) }
     if n.child("keys") is .Some(_) { if c.start_session(device, n)? { e.asked = true } }
     c.desk.errands.push(e)
     c.pump()?
@@ -495,10 +574,14 @@ fn Client.on_new_identity(mut c: Client, n: Node) needs { Vault } fails { VaultE
 
 /// The list of somebody's devices has changed.
 fn Client.on_device_change(mut c: Client, n: Node) needs { Vault } fails { VaultError } {
+    let again: Vec<str> = []
     for name in ["from", "lid"] {
         let who = without_device(person(n.address(name) ?? continue))
-        let _ = c.desk.devices.remove(c.canonical(who)?.chat())
+        let now = c.canonical(who)?
+        let _ = c.desk.devices.remove(now.chat())
+        for (name, _) in c.desk.unsigned.entries() { if name.starts_with("${now.user}:") { again.push(name.clone()) } }
     }
+    for name in again { let _ = c.desk.unsigned.remove(name) }
 }
 
 /// What was held because of a new key may go on.

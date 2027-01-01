@@ -40,7 +40,7 @@ layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs
                 }
             }
             for s in same { for i in 0..box.lines.len() { box.lines[i] = box.lines[i].replace(" ${s.number} ", " ${s.lid} ").replace(" ${s.number} ", " ${s.lid} ") } }
-            for e in events { if e is .Trouble { .. } || e is .Linked { .. } { continue }; box.lines.push(event_line(e)) }
+            for e in events { if e is .Trouble { .. } || e is .Linked { .. } || e is .Codes { .. } { continue }; box.lines.push(event_line(e)) }
             (box.path.clone(), box.text())
         })
         try {
@@ -106,6 +106,7 @@ priv fn event_line(e: wb_model.Event) -> str {
         .Arrived { message } => line_of(message),
         .Linked { link } => "link $link",
         .Trouble { text } => "trouble $text",
+        .Codes { codes } => "codes ${if codes.len() > 0 { codes[0].text.clone() } else { "" }}",
         .Ticked { id, ticks, .. } => "ticked $id $ticks",
         .Edited { id, text, .. } => "edited $id $text",
         .Deleted { id, .. } => "deleted $id",
@@ -116,8 +117,8 @@ priv fn event_line(e: wb_model.Event) -> str {
 
 priv fn news_line(n: wb_live.News) -> str {
     match n {
-        .Codes(all) => "codes ${if all.len() > 0 { all[0].clone() } else { "" }}",
-        .Replaced => "replaced",
+        .Stopped => "stopped",
+        .CatchingUp { done, total } => "catching up $done of $total",
         .Same(s) => "same ${s.lid} ${s.number}",
         .Event(e) => event_line(e),
     }

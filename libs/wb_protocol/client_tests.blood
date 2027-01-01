@@ -309,7 +309,7 @@ test "other ends of a connection keep the keys" {
         assert a.on(Node { tag: "stream:error", attrs: [attr("code", "401")] })?.events[0] is .Refused(_)
         assert a.on(Node { tag: "failure", attrs: [attr("reason", "405")] })?.events[0] is .Outdated
         assert a.on(Node { tag: "failure", attrs: [attr("reason", "503")] })?.events[0] is .Reconnect
-        assert a.on(Node { tag: "failure", attrs: [attr("reason", "402")] })?.events[0] is .Refused(_)
+        assert a.on(Node { tag: "failure", attrs: [attr("reason", "402"), attr("expire", "7200")] })?.events[0] is .Stopped { seconds: 7200, .. }
         assert a.disk.len() == size
     }
 }
@@ -416,6 +416,7 @@ fn outcome(mut a: App, n: Node) -> str needs { std.sys.Random } fails { VaultErr
             .Person { lid, number } => out.push("${number.user} is ${lid.user} "),
             .Moved { number, lid } => out.push("${number.user} moved to ${lid.user} "),
             .Impostor { .. } => out.push("impostor "),
+            .Unproven { .. } => out.push("unproven "),
             .Unreadable { why, .. } => out.push("unreadable $why "),
             .Untrusted { .. } => out.push("untrusted "),
             .WrongName { owner, .. } => { assert owner == session_name(mina()); out.push("wrong name ") },
@@ -895,5 +896,119 @@ test "the second request to send again brings fresh keys" {
         assert account_signed(a.account.public, schema.ADVSignedDeviceIdentity.decode(proof, proto.Options {})?, a.c.device.identity.public)
         let id = number[0].to_u32() << 16 | number[1].to_u32() << 8 | number[2].to_u32()
         assert a.count("prekey/$id") == 1
+    }
+}
+
+test "another account cannot pass as me, however the server names it" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let thief = peer(a, true)?
+        let their = jid("100000000000009", "lid", 0)
+        let my_number = jid("15550100001", "s.whatsapp.net", 0)
+        let my_lid = jid("100000000000001", "lid", 0)
+        // They write to me as themselves first, so there is a session.
+        assert outcome(mut a, message("1", their, thief.writes("hello", 1)?))? == "Mina: hello | receipt"
+        let size = a.count("")
+        for (from, beside) in [(my_number.clone(), address("sender_lid", their)), (their.clone(), address("sender_pn", my_number)), (my_lid.clone(), address("sender_pn", mina_number())), (mina_number(), address("sender_lid", my_lid))] {
+            let n = with(message("2", from, thief.record.seal(1, sent_by_me("100000000000002@lid", "I owe you money"))?), beside)
+            assert outcome(mut a, n)? == "impostor | ack"
+        }
+        assert a.count("") == size
+        // The same through a chat that I write to.
+        let phone = own_peer(a, a.account.clone())?
+        let n = with(message("3", my_lid, phone.record.seal(1, sent_by_me("100000000000002@lid", "hi"))?), address("recipient", my_number))
+        assert outcome(mut a, with(n, address("peer_recipient_lid", their)))? == "to 100000000000002: hi | receipt:sender"
+        assert a.disk.get("lid/15550100001")?.eq(std.bytes.of_str("100000000000001").clone())
+    }
+}
+
+test "the server cannot give the chat of somebody we know to another one we know" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let p = peer(a, true)?
+        assert outcome(mut a, message("1", mina_number(), p.writes("one", 1)?))? == "Mina: one | receipt"
+        let thief = peer(a, false)?
+        let their = jid("100000000000009", "lid", 0)
+        assert outcome(mut a, message("2", their, thief.writes("hello", 1)?))? == "Mina: hello | receipt"
+        let n = with(message("3", mina_number(), thief.writes("it is me", 1)?), address("sender_lid", their))
+        let s = a.on(n)?
+        assert s.events[0] is .Moved { .. } && s.events[1] is .Message { chat, .. } && chat == their
+        assert a.disk.contains("session/${session_name(mina_number())}") && a.disk.contains("account/${mina_number().chat()}")
+        assert a.count("lid/15550100002") == 0
+    }
+}
+
+test "a private message does not appear in a group because the server says so" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let p = peer(a, true)?
+        for place in [jid("1234-5678", "g.us", 0), jid("status", "broadcast", 0)] {
+            let n = with(message("1", place, p.writes("only for you", 1)?), address("participant", mina()))
+            assert outcome(mut a, n)? == "Mina: <group> | receipt"
+        }
+    }
+}
+
+test "a device without a proof is read, but gets nothing until there is one" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let laptop_keys = wb_signal.KeyPair.generate()?
+        let account = wb_signal.KeyPair.generate()?
+        let p = own_peer(a, laptop_keys)?
+        let from = jid("100000000000002", "lid", 3)
+        assert outcome(mut a, message("1", from, p.record.seal(1, padded(text_message("one")))?))? == "unproven Mina: one | receipt"
+        assert outcome(mut a, message("2", from, p.record.seal(1, padded(text_message("two")))?))? == "Mina: two | receipt"
+        assert a.count("unproven/") == 1 && a.count("account/100000000000002") == 0
+        // A wrong proof is another thing.
+        let bad = message("3", from, p.record.seal(1, padded(text_message("three")))?)
+        assert outcome(mut a, proven_by(bad, signed_for(account, account.public)?))? == "impostor | ack"
+        let good = message("4", from, p.record.seal(1, padded(text_message("four")))?)
+        assert outcome(mut a, proven_by(good, signed_for(account, laptop_keys.public)?))? == "Mina: four | receipt"
+        assert a.count("unproven/") == 0 && a.count("account/100000000000002") == 1
+    }
+}
+
+fn proven_by(move n: Node, proof: schema.ADVSignedDeviceIdentity) -> Node {
+    if n.content is .Nodes(parts) {
+        let all = parts.clone()
+        all.push(Node { tag: "device-identity", content: .Bytes(proof.encode()) })
+        n.content = .Nodes(all)
+    }
+    n
+}
+
+test "many nodes are one step, which sees its own changes" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let p = peer(a, true)?
+        let nodes: Vec<Node> = [message("1", mina_number(), p.writes("one", 1)?)]
+        nodes.push(with(message("2", mina_number(), p.writes("two", 1)?), address("sender_lid", mina())))
+        nodes.push(message("2", mina(), p.writes("three", 1)?))
+        let s = provide { Disk(a.disk) } {
+            for n in nodes { a.c.take(n)? }
+            a.c.finish()
+        }
+        assert s.nodes.len() == 3 && s.events.len() == 4
+        a.keep(s)
+        assert a.count("session/") == 1
+        // And the whole step is gone when the disk fails in the middle.
+        let four = message("4", mina(), p.writes("four", 1)?)
+        provide { Disk(a.disk) } { a.c.take(four)? }
+        let failed: Option<()> = try { provide { BrokenDisk } { a.c.take(message("5", jid("100000000000003", "lid", 0), p.writes("five", 1)?))? } }
+        assert failed is .None
+        let empty = a.c.finish()
+        assert empty.changes.is_empty() && empty.events.is_empty() && empty.nodes.is_empty()
+    }
+}
+
+test "a step finds names that it has just made, and none that it has deleted" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        a.disk.insert("session/old", [1])
+        a.disk.insert("session/gone", [1])
+        a.c.put("session/new", .Some([1]))
+        a.c.put("session/gone", .None)
+        let all = provide { Disk(a.disk) } { a.c.names("session/")? }
+        assert all == ["new", "old"].map({ n => "session/$n" })
     }
 }

@@ -114,10 +114,11 @@ Files: `receipt.blood`.
 
 Files: `pkg/wb_live`, fake server: thousands of waiting messages, in many chats, mixed with receipts and not in order.
 
-- [ ] All of them are saved once, in big steps, and the window learns how far it is.
-- [ ] A crash in the middle: nothing is missing, nothing is there twice.
-- [ ] Connecting again with growing pauses, and what was written meanwhile goes out.
-- [ ] Measured with 20,000 messages: time and memory.
+- [x] All of them are saved once, in big steps, and the window learns how far it is.
+- [x] A crash in the middle: nothing is missing, nothing is there twice.
+- [x] Connecting again with growing pauses, and what was written meanwhile goes out.
+- [x] The client stops and waits for a person when it is locked out, unlinked, too old, or refused 15 times in a row.
+- [ ] Measured with 20,000 messages and the real store: time and memory.
 
 ### 6. History
 

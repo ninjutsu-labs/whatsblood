@@ -38,7 +38,9 @@ The encryption of messages is in [`wb_signal`](../wb_signal).
 A message is encrypted once for each device of both people. The server lists these devices, so a bad server could add one of its
 own. Therefore a device gets a message only when the account on its person's phone has signed it. We remember the key of an
 account from the first time we see it. When it changes, messages in both directions wait until somebody has said yes
-(`Untrusted`, `trust`). The very first key has to be believed: only comparing security codes would prove it, and we have no
+(`Untrusted`, `trust`). A message from a device that shows no such
+signature is still shown, with a warning (`Unproven`), because losing it would be worse; that device gets nothing from us. The
+very first key has to be believed: only comparing security codes would prove it, and we have no
 screen for that yet.
 
 ## Messages on their way
@@ -46,6 +48,11 @@ screen for that yet.
 `send` saves a message before anything goes out. What the server has not confirmed goes out again after the next login, with the
 same id, so nobody sees it twice. The newest 500 are kept after that, because a device may ask for one again: it gets it at
 most four times, and only when it belongs to that chat.
+
+## Many nodes in one step
+
+After days offline thousands of messages come at once. `take` handles a node and leaves the step open, `finish` ends it. So
+hundreds of messages wait for the disk only once, and nothing is confirmed before all of it is saved.
 
 ## Keeping the keys
 

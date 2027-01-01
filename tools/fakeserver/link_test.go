@@ -141,11 +141,7 @@ func TestMessagesWaitWhileTheClientIsAway(t *testing.T) {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	}
-	waitFor(t, s, "the confirmations", func(State) bool {
-		s.lock.Lock()
-		defer s.lock.Unlock()
-		return len(s.waiting) == 0
-	})
+	waitFor(t, s, "the confirmations", func(State) bool { return s.Waiting() == 0 })
 	// What is confirmed does not come again.
 	m.Disconnect()
 	waitFor(t, s, "the goodbye", inPhase("closed"))

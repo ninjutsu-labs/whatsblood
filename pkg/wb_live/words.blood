@@ -2,15 +2,16 @@
 namespace wb_live
 
 /// What the window shows for an event, if anything.
-/// `same` is what this step has found out and the store does not know yet.
-fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson]) -> Option<wb_model.Event> needs { Keep } fails { wb_protocol.VaultError } {
+/// `same` and `before` are what this step has found out and the store does not know yet.
+fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson], before: [wb_model.Event]) -> Option<wb_model.Event> needs { Keep } fails { wb_protocol.VaultError } {
     match e {
         .Message { id, chat, from, mine, name, at, said } => {
             // Status updates are no chat.
             if chat.server == wb_protocol.BROADCAST_SERVER { return .None }
-            let who = if mine { wb_model.ME.clone() } else { from.chat() }
+            let place = name_now(chat, same)
+            let who = if mine { wb_model.ME.clone() } else { name_now(from, same) }
             let m = wb_model.Message {
-                id: id.clone(), chat: chat.chat(), from: who.clone(), name: if mine { "You" } else { name.clone() }, at, body: .Unsupported
+                id: id.clone(), chat: place.clone(), from: who.clone(), name: if mine { "You" } else { name.clone() }, at, body: .Unsupported
                 ticks: if mine { .Sent } else { .Incoming }
             }
             match said {
@@ -19,37 +20,40 @@ fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson]) -> Option<wb
                     if quote is .Some(q) { m.quote = .Some(l.quote_of(q, from, name)) }
                 },
                 .Unsupported { .. } => (),
-                .React { to, emoji } => return .Some(.Reacted { chat: chat.chat(), id: to.clone(), from: who, emoji: emoji.clone() }),
+                .React { to, emoji } => return .Some(.Reacted { chat: place, id: to.clone(), from: who, emoji: emoji.clone() }),
                 // Only who wrote a message may change it. The others get no answer, and nothing happens.
                 .Edit { of, text } => {
-                    if !wrote(who, chat.chat(), of, same)? { return .None }
-                    return .Some(.Edited { chat: chat.chat(), id: of.clone(), text: text.clone() })
+                    if !wrote(who, place, of, same, before)? { return .None }
+                    return .Some(.Edited { chat: place, id: of.clone(), text: text.clone() })
                 },
                 .Delete { of } => {
-                    if !wrote(who, chat.chat(), of, same)? { return .None }
-                    return .Some(.Deleted { chat: chat.chat(), id: of.clone() })
+                    if !wrote(who, place, of, same, before)? { return .None }
+                    return .Some(.Deleted { chat: place, id: of.clone() })
                 },
             }
             .Some(.Arrived { message: m })
         },
         // Something was written here, and it will not come any more.
         .Unreadable { id, chat, from, mine, name, at, more: false, .. } => .Some(.Arrived { message: wb_model.Message {
-            id: id.clone(), chat: chat.chat(), from: if mine { wb_model.ME.clone() } else { from.chat() }, name: name.clone(), at, body: .Unsupported
+            id: id.clone(), chat: name_now(chat, same), from: if mine { wb_model.ME.clone() } else { name_now(from, same) }, name: name.clone(), at, body: .Unsupported
         } }),
         .Untrusted { from, .. } => .Some(.Trouble { text: "${from.user} has a new security key, so messages from and to this contact wait. Is it a new phone?" }),
         .Impostor { from, .. } => .Some(.Trouble {
             text: if l.client.is_me(from) { "Somebody tried to write in your name. Look at the linked devices on your phone." } else { "A message in the name of ${from.user} came from a device that is not theirs. It is not shown." }
         }),
+        .Unproven { from, .. } => .Some(.Trouble { text: "A message of ${from.user} came from a device that could not show that it is theirs. It is shown, but be careful with it." }),
         .NotSigned { device } => .Some(.Trouble { text: "WhatsApp names a device of ${device.user} that is not theirs. It gets no messages." }),
         .Moved { number, .. } => .Some(.Trouble { text: "The phone number +${number.user} belongs to another person now. Their messages come in a chat of their own." }),
         .Refused(why) => .Some(.Trouble { text: "WhatsApp refused: $why" }),
-        .Sent { id, chat, .. } => .Some(.Ticked { chat: l.chat_now(chat, same), id: id.clone(), ticks: .Sent }),
-        .NotSent { id, chat, .. } => .Some(.Ticked { chat: l.chat_now(chat, same), id: id.clone(), ticks: .Failed }),
+        .Stopped { reason, seconds } => .Some(.Trouble { text: if reason == "402" { "WhatsApp has locked this account for ${seconds / 3600 + 1} hours. Whatsblood has stopped and does not try again by itself." } else { "WhatsApp does not let Whatsblood in (reason $reason). It has stopped and does not try again by itself." } }),
+        .Sent { id, chat, .. } => .Some(.Ticked { chat: name_now(chat, same), id: id.clone(), ticks: .Sent }),
+        .NotSent { id, chat, .. } => .Some(.Ticked { chat: name_now(chat, same), id: id.clone(), ticks: .Failed }),
         _ => .None,
     }
 }
 
-priv fn wrote(who: str, chat: str, id: str, same: [SamePerson]) -> bool needs { Keep } fails { wb_protocol.VaultError } {
+priv fn wrote(who: str, chat: str, id: str, same: [SamePerson], before: [wb_model.Event]) -> bool needs { Keep } fails { wb_protocol.VaultError } {
+    for e in before { if e is .Arrived { message } { if message.chat == chat && message.id == id { return message.from == who } } }
     if Keep.author(chat, id)? is .Some(author) { return author == who }
     for s in same {
         if s.lid != chat { continue }
@@ -65,8 +69,8 @@ priv fn Live.reply_to(l: Live, chat: str, q: wb_model.Quote) -> wb_protocol.Quot
     wb_protocol.Quoted { id: q.id.clone(), from, text: q.text.clone() }
 }
 
-/// The name of a chat after this step, when it has just got its LID.
-priv fn Live.chat_now(_l: Live, chat: wb_protocol.Jid, same: [SamePerson]) -> str {
+/// The name of a chat or a person after this step, which may have brought the LID.
+priv fn name_now(chat: wb_protocol.Jid, same: [SamePerson]) -> str {
     for s in same { if s.number == chat.chat() { return s.lid.clone() } }
     chat.chat()
 }
@@ -77,15 +81,23 @@ priv fn Live.quote_of(l: Live, q: wb_protocol.Quoted, from: wb_protocol.Jid, nam
     wb_model.Quote { id: q.id.clone(), name: who, text: q.text.clone(), mine }
 }
 
+/// The message that this command writes.
+fn my_message(c: wb_model.Command) -> Option<wb_model.Message> needs { std.sys.Clock } {
+    match c {
+        .SendText { chat, id, text, reply } => .Some(wb_model.Message {
+            id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: std.time.wall_ns() / 1_000_000_000
+            body: .Text { text: text.clone() }, quote: reply.clone(), ticks: .Waiting
+        }),
+        _ => .None,
+    }
+}
+
 /// What the window asks for, as a step of the client and the events that belong to it.
 fn Live.order(mut l: Live, c: wb_model.Command) -> Result<(wb_protocol.Step, Vec<wb_model.Event>), wb_protocol.VaultError> needs { Keep, std.sys.Clock, std.sys.Random } {
     let nothing = wb_protocol.Step { changes: [], events: [], nodes: [] }
     match c {
         .SendText { chat, id, text, reply } => {
-            let mine = wb_model.Message {
-                id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: std.time.wall_ns() / 1_000_000_000
-                body: .Text { text: text.clone() }, quote: reply.clone(), ticks: .Waiting
-            }
+            let mine = my_message(c) ?? return .Ok((nothing, []))
             let to = wb_protocol.Jid.from_chat(chat) ?? return .Ok((nothing, []))
             let what = wb_protocol.Outgoing { text: text.clone() }
             try {
