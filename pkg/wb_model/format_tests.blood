@@ -87,3 +87,9 @@ test "a file name becomes one harmless line" {
     assert safe_name("..") == "file"
     assert safe_name("-rf.txt") == "-rf.txt"
 }
+
+test "an emoji is a picture, and a sign in a text is not" {
+    for e in ["🦇", "👍🏽", "👨‍👩‍👧", "❤️", "🇦🇹", "1️⃣", "☕", "⭐", "✅", "🏴‍☠️"] { assert is_emoji(e) && has_emoji("a ${e}") }
+    for t in ["a", "ä", "→", "✓", "☎", "❤", "€", "ש", "你", "1", "…", "–"] { assert !is_emoji(t) && !has_emoji("words ${t} and more") }
+    assert !has_emoji("") && has_emoji("🦇") && has_emoji("1️⃣")
+}

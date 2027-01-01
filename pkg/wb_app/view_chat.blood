@@ -25,16 +25,14 @@ pub fn start_of(text: str, most: u64) -> str {
     "${text[0..at]}…"
 }
 
-priv fn quoted(q: wb_model.Quote, mine: bool, t: Theme, mut v: ui.View<Msg>) {
+priv fn quoted(a: Scenery, q: wb_model.Quote, mine: bool, t: Theme, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { bg: .Some(if mine { ui.Color.from_rgb(0x000000, 0.22) } else { t.quote }), radius: 6.0 })
     let st_bar = v.style(ui.Style { bg: .Some(if mine { t.mine_muted } else { t.accent }), radius: 2.0 })
-    let st_name = ink(mut v, 13.0, if mine { t.text } else { t.accent_text }, true)
-    let st_text = ink(mut v, 13.0, if mine { t.mine_muted } else { t.muted }, false)
     v.row("quote", ui.Box { style: st, w: .Hug, h: .Hug, max_w: TEXT_W }, |mut v| {
         v.rect("bar", ui.Box { style: st_bar, w: .Fixed(3.0), h: .Fixed(44.0) })
         v.col("q", ui.Box { w: .Hug, h: .Hug, gap: 2.0, pad: ui.Insets.xy(9.0, 4.0) }, |mut v| {
-            v.text("name", if q.mine { words.YOU } else { shown(wb_model.one_line(q.name)) }, st_name)
-            v.text_box("text", shown(start_of(wb_model.one_line(q.text), 70)), .Hug, .Fixed(18.0), st_text)
+            words_line(a, mut v, "name", if q.mine { words.YOU } else { wb_model.one_line(q.name) }, .Hug, TEXT_W - 30.0, 18.0, 13.0, if mine { t.text } else { t.accent_text }, true)
+            words_line(a, mut v, "text", start_of(wb_model.one_line(q.text), 70), .Hug, TEXT_W - 30.0, 18.0, 13.0, if mine { t.mine_muted } else { t.muted }, false)
         })
     })
     v.on_click(.ShowQuoted { id: q.id.clone() })
@@ -97,8 +95,15 @@ priv fn body(a: Scenery, m: wb_model.Message, mine: bool, t: Theme, mut v: ui.Vi
     if caption.is_empty() { return }
     let count = wb_model.emoji_count(caption)
     if count > 0 && count <= 3 && m.body is .Text { .. } {
-        let big = ink(mut v, 44.0, t.text, false)
-        v.text("emoji", caption, big)
+        if a.glyphs.on {
+            v.row("emoji", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }, |mut v| {
+                let each = split(caption)
+                for k in 0..each.len() { emoji(a, mut v, "e${k}", each[k].text, 44.0, t.text) }
+            })
+        } else {
+            let big = ink(mut v, 44.0, t.text, false)
+            v.text("emoji", caption, big)
+        }
         return
     }
     let cut = caption.len() > LONG && !a.state.expanded.contains(m.id)
@@ -107,7 +112,9 @@ priv fn body(a: Scenery, m: wb_model.Message, mine: bool, t: Theme, mut v: ui.Vi
         visible = reorder(visible, TEXT_W - 2.0) { line => v.measure_text(line, font(15.0, ui.FACE_REGULAR)) }
     }
     if runs_left(caption) { st_text = v.style(ui.Style { font: ui.Font { align: .Right, ..font(15.0, ui.FACE_REGULAR) }, color: .Some(t.text) }) }
-    v.col("textbox", ui.Box { w: .Hug, h: .Hug, max_w: TEXT_W }, |mut v| { v.text("text", visible, st_text) })
+    if !words_box(a, mut v, "textbox", visible, TEXT_W - 4.0, 15.0, t.text) {
+        v.col("textbox", ui.Box { w: .Hug, h: .Hug, max_w: TEXT_W }, |mut v| { v.text("text", visible, st_text) })
+    }
     if cut {
         let more = ink(mut v, 14.0, if mine { t.text } else { t.accent_text }, true)
         v.text("more", words.READ_MORE, more)
@@ -115,7 +122,7 @@ priv fn body(a: Scenery, m: wb_model.Message, mine: bool, t: Theme, mut v: ui.Vi
     }
 }
 
-priv fn reactions(m: wb_model.Message, t: Theme, mut v: ui.View<Msg>) {
+priv fn reactions(a: Scenery, m: wb_model.Message, t: Theme, mut v: ui.View<Msg>) {
     v.row("reactions", ui.Box { w: .Hug, h: .Hug, gap: 5.0 }, |mut v| {
         let counted = wb_model.tally(m.reactions)
         for i in 0..counted.len() {
@@ -124,8 +131,9 @@ priv fn reactions(m: wb_model.Message, t: Theme, mut v: ui.View<Msg>) {
                 border: .Some(if counted[i].mine { t.accent } else { t.line }), hover_bg: .Some(t.hover)
             })
             let st_text = ink(mut v, 13.0, t.text, false)
-            v.row_ix(i, ui.Box { style: st, w: .Hug, h: .Fixed(24.0), align: .Center }, |mut v| {
-                v.text("n", "${counted[i].emoji} ${counted[i].count}", st_text)
+            v.row_ix(i, ui.Box { style: st, w: .Hug, h: .Fixed(24.0), gap: 4.0, align: .Center }, |mut v| {
+                emoji(a, mut v, "e", counted[i].emoji, 13.0, t.text)
+                v.text("n", "${counted[i].count}", st_text)
             })
             v.on_click(.React { id: m.id.clone(), emoji: counted[i].emoji.clone() })
         }
@@ -137,11 +145,10 @@ priv fn bubble(a: Scenery, m: wb_model.Message, group: bool, t: Theme, mut v: ui
     let tail = ui.CornerRadii { tl: 12.0, tr: 12.0, br: if mine { 3.0 } else { 12.0 }, bl: if mine { 12.0 } else { 3.0 } }
     let st = v.style(ui.Style { bg: .Some(if mine { t.mine } else { t.theirs }), radii: .Some(tail), pad: ui.Insets.xy(12.0, 8.0) })
     let quiet = if mine { t.mine_muted } else { t.muted }
-    let st_name = ink(mut v, 13.0, t.accent_text, true)
     let st_time = ink(mut v, 11.5, quiet, false)
     v.col("bubble", ui.Box { style: st, w: .Hug, h: .Hug, gap: 4.0 }, |mut v| {
-        if group && !mine { v.text("name", shown(wb_model.one_line(m.name)), st_name) }
-        if m.quote is .Some(q) { quoted(q, mine, t, mut v) }
+        if group && !mine { words_line(a, mut v, "name", wb_model.one_line(m.name), .Hug, TEXT_W, 18.0, 13.0, t.accent_text, true) }
+        if m.quote is .Some(q) { quoted(a, q, mine, t, mut v) }
         body(a, m, mine, t, mut v)
         v.row("foot", ui.Box { w: .Fill, h: .Fixed(15.0), gap: 4.0, align: .Center, justify: .End }, |mut v| {
             if m.edited { v.text("edited", words.EDITED, st_time) }
@@ -150,7 +157,6 @@ priv fn bubble(a: Scenery, m: wb_model.Message, group: bool, t: Theme, mut v: ui
         })
     })
     if wb_model.file_of(m.body) is .Some(_) { v.on_click(.Press { id: m.id.clone() }) }
-    v.on_right_click(.Show { over: .React { id: m.id.clone() } })
 }
 
 /// The day above the first message of that day.
@@ -167,24 +173,31 @@ priv fn day(s: State, i: u64, t: Theme, mut v: ui.View<Msg>) {
 priv fn message(a: Scenery, i: u64, group: bool, t: Theme, mut v: ui.View<Msg>) {
     let m = a.state.model.messages[i]
     let mine = m.from == wb_model.ME
+    let near = v.hover_within(rows_id().index(i)) || a.state.over == .React { id: m.id.clone() }
     v.col_ix(i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 38.0, top: 0.0, right: 38.0, bottom: 9.0 }, gap: 3.0, align: if mine { .End } else { .Start } }, |mut v| {
         day(a.state, i, t, mut v)
         v.row("line", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
-            if mine { tools(m, t, mut v) }
+            if mine { tools(m, near, t, mut v) }
             bubble(a, m, group, t, mut v)
-            if !mine { tools(m, t, mut v) }
+            if !mine { tools(m, near, t, mut v) }
         })
-        if !m.reactions.is_empty() { reactions(m, t, mut v) }
+        if !m.reactions.is_empty() { reactions(a, m, t, mut v) }
     })
+    if m.body is .Deleted { return }
+    v.on_right_click(.Show { over: .React { id: m.id.clone() } })
+    // Only what can be dragged or clicked notices the pointer. So the row takes drags and does nothing with
+    // them: the buttons do not vanish on the way to them, and the Tab key does not stop here.
+    v.on_drag { _ => .None }
 }
 
-/// Reply and react, beside the bubble. They are quiet until the pointer comes.
-priv fn tools(m: wb_model.Message, t: Theme, mut v: ui.View<Msg>) {
+/// Reply and react, beside the bubble. They show when the pointer is anywhere on the message's row. What
+/// is fully transparent takes no clicks, so they have to be seen before they work.
+priv fn tools(m: wb_model.Message, near: bool, t: Theme, mut v: ui.View<Msg>) {
     if m.body is .Deleted { return }
-    let st = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0) })
+    let st = v.style(ui.Style { opacity: if near { 1.0 } else { 0.0 } })
     v.row("tools", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| {
-        icon_button(mut v, "reply", words.REPLY, .Reply, 28.0, t, t.muted, .Reply { id: m.id.clone() })
-        icon_button(mut v, "react", words.REACT, .Smile, 28.0, t, t.muted, .Show { over: .React { id: m.id.clone() } })
+        icon_button(mut v, "reply", words.REPLY, .Reply, 32.0, t, t.text, .Reply { id: m.id.clone() })
+        icon_button(mut v, "react", words.REACT, .Smile, 32.0, t, t.text, .Show { over: .React { id: m.id.clone() } })
     })
 }
 
@@ -231,7 +244,7 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     v.col("compose", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets { left: 16.0, top: 6.0, right: 16.0, bottom: 16.0 } }, |mut v| {
         if s.reply is .Some(q) {
             v.row("replying", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-                quoted(q, false, t, mut v)
+                quoted(a, q, false, t, mut v)
                 icon_button(mut v, "drop", words.CLOSE, .Close, 30.0, t, t.muted, .Back)
             })
         }
@@ -259,6 +272,8 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             v.stack("write", ui.Box { w: .Fill, h: .Hug, min_h: 36.0, max_h: 160.0 }, |mut v| {
                 v.editor("text", words.TYPE_HERE, a.doc, a.pane, ui.EditorSpec { style: st_text }) { move change => .Edit { change } }
                 v.on_key(.Enter, ui.Mods {}, .Send)
+                // With words in it, this key goes to the end of the text as everywhere.
+                if s.draft.is_empty() { v.on_key(.End, ui.Mods { cmd: true }, .Newest) }
                 v.on_key(letter('v'), ui.Mods { cmd: true }, .Paste)
             })
             icon_button(mut v, "send", words.SEND, .Send, 36.0, t, if s.draft.is_empty() && s.files.is_empty() { t.muted } else { t.accent_text }, .Send)
@@ -266,10 +281,9 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     })
 }
 
-priv fn emoji_button(mut v: ui.View<Msg>, ix: u64, emoji: str, size: f32, t: Theme, move msg: Msg) {
+priv fn emoji_button(a: Scenery, mut v: ui.View<Msg>, ix: u64, which: str, size: f32, t: Theme, move msg: Msg) {
     let st = v.style(ui.Style { radius: 8.0, hover_bg: .Some(t.hover) })
-    let st_text = ink(mut v, size * 0.6, t.text, false)
-    v.row_ix(ix, ui.Box { style: st, w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center }, |mut v| { v.text("e", emoji, st_text) })
+    v.row_ix(ix, ui.Box { style: st, w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center }, |mut v| { emoji(a, mut v, "e", which, size * 0.6, t.text) })
     v.on_click(move msg)
 }
 
@@ -288,19 +302,39 @@ priv const SHORTCUTS: [(str, str); 10] = [
     ("Ctrl+End", "Newest message"), ("Esc", "Close or cancel")
 ]
 
+priv const QUICK_W: f32 = 300.0
+priv const QUICK_H: f32 = 60.0
+
+/// Where the choice of reactions goes: above the bubble, or below it when there is no room, and always
+/// inside the window. Without a bubble in the middle.
+pub fn beside(spot: Option<ui.Rect>, room: ui.Size) -> (f32, f32) {
+    let .Some(r) = spot else { return ((room.w - QUICK_W) / 2.0, (room.h - QUICK_H) / 2.0) }
+    let above = r.y - QUICK_H - 6.0
+    let y = if above >= 64.0 { above } else { r.y + r.h + 6.0 }
+    (std.num.clamp<f32>(r.x, 8.0, std.num.max<f32>(room.w - QUICK_W - 8.0, 8.0)), std.num.clamp<f32>(y, 8.0, std.num.max<f32>(room.h - QUICK_H - 8.0, 8.0)))
+}
+
 priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     match a.state.over {
         .None => {}
         .Emoji => panel(mut v, t, 424.0, true) { mut v =>
             for row in 0..8 {
                 v.row_ix(row, ui.Box { w: .Hug, h: .Hug }, |mut v| {
-                    for k in row * 10..row * 10 + 10 { emoji_button(mut v, k, EMOJI[k], 40.0, t, .Pick { emoji: EMOJI[k].clone() }) }
+                    for k in row * 10..row * 10 + 10 { emoji_button(a, mut v, k, EMOJI[k], 40.0, t, .Pick { emoji: EMOJI[k].clone() }) }
                 })
             }
         }
-        .React { id } => panel(mut v, t, 312.0, false) { mut v =>
-            v.row("quick", ui.Box { w: .Hug, h: .Hug }, |mut v| {
-                for k in 0..QUICK.len { emoji_button(mut v, k, QUICK[k], 48.0, t, .React { id: id.clone(), emoji: QUICK[k].clone() }) }
+        .React { id } => {
+            let st = v.style(ui.Style { bg: .Some(t.side), radius: 30.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(5.0) })
+            let (x, y) = beside(a.spot, v.vp())
+            // A click anywhere else closes it. It lies below the choice and not around it, because what lies
+            // around takes the click.
+            v.rect("away", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(.Back)
+            v.col("over", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }, |mut v| {
+                v.row("panel", ui.Box { style: st, w: .Fixed(QUICK_W), h: .Fixed(QUICK_H) }, |mut v| {
+                    for k in 0..QUICK.len { emoji_button(a, mut v, k, QUICK[k], 48.0, t, .React { id: id.clone(), emoji: QUICK[k].clone() }) }
+                })
             })
         }
         .Keys => {

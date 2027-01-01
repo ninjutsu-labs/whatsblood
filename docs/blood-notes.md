@@ -103,3 +103,13 @@ needs only random numbers, take `seed: u64` and make them yourself. It runs nati
 - Blood proves that a thread touches nothing unsafe. Reading the environment counts as unsafe, so do it on the main thread.
 - A database must be closed on every path, also after an error. The compiler insists, which found two places here.
 - `bsqlite.Database.open_rw` reads the whole file; `open_rw_trusted` does not. Only for our own file, with a check beside it.
+
+## Found while repairing clicks and emoji
+
+- **What is fully transparent takes no clicks**, and `hover_opacity` does nothing on a plain box: only what can be clicked or
+  dragged notices the pointer. A button that shows on hover needs `View.hover_within` of a box that takes drags.
+- **A clickable box around clickable things takes their clicks.** Put a closing surface below a panel, not around it.
+- **Setting the focus between press and release cancels the click.** Ask `Scene.pressed` first.
+- **`blood check` and the tests accept a call to a function of another system; only `blood build` refuses it**, when it can be
+  reached. `if !(std.os.target() is .Windows) { return … }` in front of it is enough.
+- **An `@indirect` function needs `std.Unsafe` where the service is provided**, which only `main` and tests can do.

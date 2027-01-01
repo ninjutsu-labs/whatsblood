@@ -23,6 +23,8 @@ pub enum Ask {
     OpenFile { path: str }
     SaveLook { look: Look }
     FocusSearch
+    /// The next letters go into the message field.
+    FocusText
     /// Replace the whole text of the composer.
     SetText { text: str }
     /// Put text at the caret of the composer.
@@ -194,10 +196,14 @@ priv fn State.trim(mut s: State, newest: bool) {
 pub fn State.take(mut s: State, move e: wb_model.Event) {
     let mine = match e { .Arrived { message } => message.from == wb_model.ME, _ => false }
     let joined = false
-    if e is .Joined { chat, was } && chat != was {
+    if e is .Joined { chat, was } && chat != was && !chat.is_empty() && !was.is_empty() {
         joined = true
         let left = s.draft_of(was)
-        if !left.is_empty() && s.draft_of(chat).is_empty() { let _ = s.drafts.insert(chat.clone(), left) }
+        let _ = s.drafts.insert(was.clone(), "")
+        if !left.is_empty() && s.model.current == chat && s.draft.is_empty() {
+            s.draft = left.clone()
+            s.asks.push(.SetText { text: left })
+        } else if !left.is_empty() && s.draft_of(chat).is_empty() { let _ = s.drafts.insert(chat.clone(), left) }
     }
     match s.model.apply(move e) {
         .Nothing | .Chats | .Results => {}
@@ -276,6 +282,7 @@ priv fn State.open(mut s: State, id: str) {
     s.over = .None
     s.expanded = Set.new<str>()
     s.out.push(.Open { chat: id.clone() })
+    s.asks.push(.FocusText)
     s.seen()
 }
 
@@ -403,6 +410,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
                 text: wb_model.preview(s.model.messages[i].body), mine: s.model.messages[i].from == wb_model.ME
             })
             s.over = .None
+            s.asks.push(.FocusText)
         }
         .ShowQuoted { id } => {
             let .Some(i) = s.model.message_at(id) else { return }
@@ -415,13 +423,15 @@ pub fn State.update(mut s: State, move msg: Msg) {
             else if !s.files.is_empty() { s.files = [] }
             else if s.reply is .Some(_) { s.reply = .None }
             else if !s.query.is_empty() { s.query = ""; s.model.hits = [] }
+            s.asks.push(.FocusText)
         }
-        .Pick { emoji } => s.asks.push(.Insert { text: move emoji })
+        .Pick { emoji } => { s.asks.push(.Insert { text: move emoji }); s.asks.push(.FocusText) }
         .React { id, emoji } => {
             let .Some(i) = s.model.message_at(id) else { return }
             let next = if my_reaction(s.model.messages[i]) == emoji { "" } else { move emoji }
             s.out.push(.React { chat: s.model.current.clone(), id: move id, emoji: move next })
             s.over = .None
+            s.asks.push(.FocusText)
         }
         .Expand { id } => { let _ = s.expanded.insert(move id) }
         .Press { id } => s.press(id)
@@ -430,6 +440,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Chosen { paths } => {
             if s.model.current.is_empty() { return }
             for p in move paths { if !s.files.contains(p) && s.files.len() < FILES { s.files.push(move p) } }
+            s.asks.push(.FocusText)
         }
         .DropFile { index } => { let _ = s.files.remove(index) catch { NotFound {} => return } }
         .SetLook { look } => { s.look = look; s.asks.push(.SaveLook { look }) }

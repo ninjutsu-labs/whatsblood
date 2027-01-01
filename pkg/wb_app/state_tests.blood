@@ -81,7 +81,7 @@ test "sending clears the composer and the reply, and blank text is not sent" {
         }
         _ => assert false
     }
-    assert s.draft == "" && s.reply is .None && s.asks == [Ask.SetText { text: "" }]
+    assert s.draft == "" && s.reply is .None && s.asks.contains(.SetText { text: "" })
 }
 
 test "each chat keeps its own draft" {
@@ -253,4 +253,12 @@ test "a draft moves with its chat" {
     s.take(.Joined { chat: "a2", was: "a" })
     s.update(.OpenChat { id: "a2" })
     assert s.draft == "for Anna"
+}
+
+test "a draft moves into the open chat when nothing is typed there" {
+    let s = opened()
+    s.draft = "for Anna"
+    s.update(.OpenChat { id: "b" })
+    s.take(.Joined { chat: "b", was: "a" })
+    assert s.model.current == "b" && s.draft == "for Anna" && s.asks.contains(Ask.SetText { text: "for Anna" })
 }

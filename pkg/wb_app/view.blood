@@ -11,6 +11,9 @@ pub struct Scenery {
     pub pane: ui.authority.Owner
     pub photos: Map<str, Picture> = Map.new<str, Picture>()
     pub logo: ui.ImageId = ui.ImageId.none()
+    pub glyphs: Glyphs = Glyphs {}
+    /// The bubble that a reaction is being chosen for, as it was last drawn.
+    pub spot: Option<ui.Rect> = .None
     /// The photo of `Over.Photo`, decoded in full.
     pub full: Option<Picture> = .None
 }
@@ -107,25 +110,26 @@ priv fn badge(mut v: ui.View<Msg>, count: u64, t: Theme) {
     })
 }
 
-priv fn chat_row(s: State, c: wb_model.Chat, ix: u64, t: Theme, mut v: ui.View<Msg>) {
+priv fn chat_row(a: Scenery, c: wb_model.Chat, ix: u64, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
     let on = c.id == s.model.current
     let st = v.style(ui.Style {
         radius: 10.0, pad: ui.Insets.xy(10.0, 0.0), hover_bg: .Some(t.hover)
         bg: if on { .Some(t.hover) } else { .None }
     })
-    let st_name = ink(mut v, 15.0, t.text, true)
-    let st_line = ink(mut v, 14.0, if c.typing.is_empty() { t.muted } else { t.accent_text }, false)
     let st_time = ink(mut v, 12.0, if c.unread > 0 { t.accent_text } else { t.muted }, false)
     v.row_ix(ix, ui.Box { style: st, w: .Fill, h: .Fixed(CHAT_ROW), gap: 12.0, align: .Center }, |mut v| {
         avatar(mut v, c.id, c.name, 46.0)
         v.col("middle", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
             v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-                v.text_box("name", shown(wb_model.one_line(c.name)), .Fill, .Fixed(20.0), st_name)
+                words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, 180.0, 20.0, 15.0, t.text, true)
                 v.text("time", wb_model.list_time(c.last_at, s.now_ms / 1000, s.zone), st_time)
             })
             v.row("bottom", ui.Box { w: .Fill, h: .Fixed(20.0), gap: 5.0, align: .Center }, |mut v| {
                 if c.typing.is_empty() { tick(mut v, c.last_ticks, t.muted, t) }
-                v.text_box("last", shown(if c.typing.is_empty() { c.last.clone() } else { typing_line(c) }), .Fill, .Fixed(20.0), st_line)
+                let room: f32 = 240.0 - (if c.last_ticks is .Incoming { 0.0 } else { 20.0 }) - (if c.unread > 0 { 40.0 } else { 0.0 })
+                if c.typing.is_empty() { words_line(a, mut v, "last", c.last, .Fill, room, 20.0, 14.0, t.muted, false) }
+                else { words_line(a, mut v, "last", typing_line(c), .Fill, room, 20.0, 14.0, t.accent_text, false) }
                 if c.unread > 0 { badge(mut v, c.unread, t) }
             })
         })
@@ -136,21 +140,22 @@ priv fn chat_row(s: State, c: wb_model.Chat, ix: u64, t: Theme, mut v: ui.View<M
 
 pub fn typing_line(c: wb_model.Chat) -> str { if c.group { "${c.typing} is typing…" } else { "typing…" } }
 
-priv fn hit_row(s: State, h: wb_model.Hit, ix: u64, t: Theme, mut v: ui.View<Msg>) {
+priv fn hit_row(a: Scenery, h: wb_model.Hit, ix: u64, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
     let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(10.0, 8.0), hover_bg: .Some(t.hover) })
-    let st_name = ink(mut v, 14.0, t.text, true)
     let st_line = ink(mut v, 13.0, t.muted, false)
     v.col_ix(ix, ui.Box { style: st, w: .Fill, h: .Fixed(58.0), gap: 2.0 }, |mut v| {
         v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-            v.text_box("name", shown(h.chat_name), .Fill, .Fixed(20.0), st_name)
+            words_line(a, mut v, "name", h.chat_name, .Fill, 220.0, 20.0, 14.0, t.text, true)
             v.text("time", wb_model.list_time(h.at, s.now_ms / 1000, s.zone), st_line)
         })
-        v.text_box("text", shown("${h.name}: ${wb_model.one_line(h.text)}"), .Fill, .Fixed(18.0), st_line)
+        words_line(a, mut v, "text", "${h.name}: ${wb_model.one_line(h.text)}", .Fill, 300.0, 18.0, 13.0, t.muted, false)
     })
     v.on_click(.OpenHit { index: ix })
 }
 
-priv fn found(s: State, t: Theme, mut v: ui.View<Msg>) {
+priv fn found(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
     let st_head = ink(mut v, 13.0, t.accent_text, true)
     let st_none = ink(mut v, 14.0, t.muted, false)
     let wanted = s.query.trim().lower()
@@ -159,19 +164,20 @@ priv fn found(s: State, t: Theme, mut v: ui.View<Msg>) {
         v.text("chats", words.CHATS, st_head)
         for i in 0..s.model.chats.len() {
             if shown < 8 && s.model.chats[i].name.lower().contains(wanted) {
-                chat_row(s, s.model.chats[i], i, t, mut v)
+                chat_row(a, s.model.chats[i], i, t, mut v)
                 shown += 1
             }
         }
         v.text("messages", words.MESSAGES, st_head)
         v.col("hits", ui.Box { w: .Fill, h: .Hug }, |mut v| {
-            for i in 0..s.model.hits.len() { hit_row(s, s.model.hits[i], i, t, mut v) }
+            for i in 0..s.model.hits.len() { hit_row(a, s.model.hits[i], i, t, mut v) }
         })
         if shown == 0 && s.model.hits.is_empty() { v.text("none", words.NO_HITS, st_none) }
     })
 }
 
-priv fn side(s: State, t: Theme, mut v: ui.View<Msg>) {
+priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
     let st = fill(mut v, t.side, 0.0, ui.Insets { left: 10.0, top: 16.0, right: 10.0, bottom: 0.0 })
     let st_title = ink(mut v, 21.0, t.text, true)
     let st_search = v.style(ui.Style {
@@ -189,21 +195,21 @@ priv fn side(s: State, t: Theme, mut v: ui.View<Msg>) {
         if s.query.trim().is_empty() {
             let at = s.chats.shown()
             v.list("chats", ui.Box { w: .Fill, h: .Fill }, at, |mut v| {
-                for i in at.first..at.end { if i < s.model.chats.len() { chat_row(s, s.model.chats[i], i, t, mut v) } }
+                for i in at.first..at.end { if i < s.model.chats.len() { chat_row(a, s.model.chats[i], i, t, mut v) } }
             })
             wheel(mut v, true)
-        } else { found(s, t, mut v) }
+        } else { found(a, t, mut v) }
     })
 }
 
-priv fn head(s: State, c: wb_model.Chat, t: Theme, mut v: ui.View<Msg>) {
+priv fn head(a: Scenery, c: wb_model.Chat, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
     let st = fill(mut v, t.side, 0.0, ui.Insets.xy(20.0, 0.0))
-    let st_name = ink(mut v, 15.5, t.text, true)
     let st_sub = ink(mut v, 13.0, t.muted, false)
     v.row("head", ui.Box { style: st, w: .Fill, h: .Fixed(63.0), gap: 12.0, align: .Center }, |mut v| {
         avatar(mut v, c.id, c.name, 40.0)
         v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
-            v.text_box("name", shown(wb_model.one_line(c.name)), .Fill, .Fixed(20.0), st_name)
+            words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, a.glyphs.width - RAIL_W - SIDE_W - 100.0, 20.0, 15.5, t.text, true)
             if !c.typing.is_empty() { v.text("sub", shown(typing_line(c)), st_sub) }
             else if s.demo { v.text("sub", words.DEMO, st_sub) }
         })
@@ -223,11 +229,11 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
         v.row("parts", ui.Box { w: .Fill, h: .Fill }, |mut v| {
             rail(a.state, a.logo, t, mut v)
             line(mut v, "l1", t, true)
-            side(a.state, t, mut v)
+            side(a, t, mut v)
             line(mut v, "l2", t, true)
             v.col("main", ui.Box { w: .Fill, h: .Fill }, |mut v| {
                 if a.state.model.chat_at(a.state.model.current) is .Some(i) {
-                    head(a.state, a.state.model.chats[i], t, mut v)
+                    head(a, a.state.model.chats[i], t, mut v)
                     line(mut v, "l3", t, false)
                     conversation(a, t, mut v)
                     composer(a, t, mut v)

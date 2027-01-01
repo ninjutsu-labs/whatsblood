@@ -76,6 +76,21 @@ large blocks on Linux.
 
 The phone decides how far back its history goes. We ask for as much as it gives. What it does not give can only come from a backup.
 
+### Sending files
+
+- **Three ways in, one way on:** paste, choose, or drag onto the chat. While files hang over the window, it shows where they will go.
+  All three lead to the same look before sending.
+- **Any kind of file, and many at once, also mixed.** Photos and videos show a picture; everything else shows an icon for its
+  kind, the name and the size. A PDF shows its first page only if the system can make that picture for us.
+- **The look before sending:** a strip with all files; add more, take one out, change the order, a caption for each. A photo can be sent
+  as a file, in its full quality. Enter sends, Esc asks before it throws away more than one file.
+- **After sending:** several photos in a row form one group in the chat. Each file has its own progress, cancel, and try again. One that
+  fails does not stop the others, and the chat can be used all the time.
+- **Said before sending, not after:** too large, empty, a folder, or a file that cannot be read.
+- Files are read in pieces, never whole into memory. Twenty files of 100 MB each must not make the window stutter.
+- A received file opens in the system's own program, can be saved elsewhere or shown in its folder. A program or script never
+  starts with a click on it: it can only be saved or shown in its folder.
+
 ### Search inside one chat
 
 Ctrl+F or the magnifier in the head of a chat opens a field there. It searches **only this chat, and all of it**, also what is not
