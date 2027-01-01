@@ -1,0 +1,179 @@
+/// Runs the window: takes input, lets `State` decide, carries its wishes out, and draws.
+namespace wb_app
+
+pub struct Desk {
+    pub a: Scenery
+    pub scene: ui.Scene<Msg>
+    pub demo: wb_demo.Demo
+    /// Where files of the demo are written when somebody opens them.
+    pub files: str
+}
+
+priv fn rows_id() -> ui.Id { ui.key("window").child("parts").child("main").child("talk").child("rows") }
+priv fn chats_id() -> ui.Id { ui.key("window").child("parts").child("side").child("chats") }
+priv fn search_id() -> ui.Id { ui.key("window").child("parts").child("side").child("search") }
+priv fn editor_id() -> ui.Id {
+    ui.key("window").child("parts").child("main").child("compose").child("bar").child("write").child("text")
+}
+
+pub fn scenery(move state: State) -> Option<Scenery> {
+    let doc = ui.SharedDocument.new(ui.key("draft"), "", ui.doc.HistoryLimit {}, 2)?
+    let pane = doc.mount(editor_id(), 1)?
+    .Some(Scenery { state, doc, pane })
+}
+
+pub fn on(mut a: Scenery, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    a.state.update(move msg)
+    // Typing has to reach the text before the next key does.
+    let edits = std.mem.replace(mut a.state.edits, [])
+    for change in edits {
+        let _ = a.doc.apply_change(change)
+        a.state.draft = a.doc.text().to_owned()
+        a.state.update(.Typed)
+    }
+    if a.state.asks.contains(.FocusSearch) {
+        a.state.asks.retain({ x => !(x is .FocusSearch) })
+        cmds.focus(search_id())
+    }
+    cmds
+}
+
+/// Puts text into the composer: over everything, or at the caret.
+priv fn Desk.write(mut d: Desk, text: str, all: bool) {
+    let n = d.a.doc.len()
+    let at = if all { ui.doc.Selection { anchor: 0, caret: n } }
+        else if d.a.doc.session(d.a.pane) is .Some(p) { p.selection }
+        else { ui.doc.Selection { anchor: n, caret: n } }
+    let rev = d.a.doc.rev()
+    if d.scene.edit_document(mut d.a.doc, editor_id(), rev, .Replace { selection: at, text: text.clone() }) is .Some(_) {
+        let caret = at.start() + text.len()
+        let _ = d.a.doc.position(d.a.pane, d.a.doc.rev(), ui.doc.Selection { anchor: caret, caret }, 0.0)
+    }
+    d.a.state.draft = d.a.doc.text().to_owned()
+}
+
+/// Sets a list's height to the one on screen and its rows to their drawn heights. True when the
+/// picture has to be made again.
+priv fn settle(scene: ui.Scene<Msg>, id: ui.Id, mut list: ui.VList) -> bool {
+    let .Some(r) = scene.rect_of(id) else { return false }
+    let changed = false
+    let view = ui.engine.units(r.h)
+    if list.view != view { list.view = view; changed = true }
+    if scene.slab.v.decl.find(id) is .Some(node) {
+        if list.measured(scene.slab.v.decl, scene.slab.laid, node) { changed = true }
+    }
+    changed
+}
+
+/// Draws until every height on screen is right, which takes one or two rounds.
+pub fn Desk.step(mut d: Desk, mut sh: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost } {
+    let kind = d.scene.step_host_with(d.a, mut sh, draw)
+    for _ in 0..4 {
+        let again = settle(d.scene, rows_id(), mut d.a.state.rows)
+        if again && d.a.state.stick { d.a.state.to_end() }
+        if settle(d.scene, chats_id(), mut d.a.state.chats) { again = true }
+        if !again { break }
+        d.scene.invalidate()
+        let next = d.scene.step_host_with(d.a, mut sh, draw)
+        kind = kind.join(next)
+    }
+    kind
+}
+
+/// Gives the backend what the window asked for and takes its answers in, until both are quiet.
+pub fn Desk.talk(mut d: Desk) needs { std.sys.Fs } {
+    let events: Vec<wb_model.Event> = []
+    d.demo.tick(d.a.state.now_ms, mut events)
+    for _ in 0..50 {
+        let out = std.mem.replace(mut d.a.state.out, [])
+        for c in out {
+            if c is .Fetch { chat, id } { events.push(d.fetch(chat, id)) }
+            else { d.demo.command(c, d.a.state.now_ms, mut events) }
+        }
+        if events.is_empty() { break }
+        let batch = std.mem.replace(mut events, [])
+        for e in move batch { d.a.state.take(move e) }
+        d.scene.invalidate()
+    }
+}
+
+/// Writes a file of the demo to disk, as the real client will do with a download.
+priv fn Desk.fetch(d: Desk, chat: str, id: str) -> wb_model.Event needs { std.sys.Fs } {
+    let failed = wb_model.Event.FileChanged { chat: chat.clone(), id: id.clone(), path: "", state: .Failed }
+    let .Some(i) = d.a.state.model.message_at(id) else { return failed }
+    let .Some(f) = wb_model.file_of(d.a.state.model.messages[i].body) else { return failed }
+    if !wb_demo.knows(f.name) { return failed }
+    let path = std.path.join(d.files, f.name)
+    let bytes = wb_demo.build_file(f.name) catch { _ => return failed }
+    std.sys.Fs.write(path, bytes) catch { _ => return failed }
+    .FileChanged { chat: chat.clone(), id: id.clone(), path, state: .Ready }
+}
+
+/// Reads a photo and makes it fit `w` by `h` pixels. A broken one gives a picture without an image.
+priv fn load_photo(mut sh: ui.Window, path: str, w: f32, h: f32) -> Picture needs { std.sys.Fs, ui.WindowHost } {
+    let none = Picture { image: ui.ImageId.none(), w: 0.0, h: 0.0 }
+    let bytes = std.sys.Fs.read_regular_bounded(path, 64 * 1024 * 1024) catch { _ => return none }
+    let photo = image.decode(bytes.view_of(), image.Caps { max_pixels: 60_000_000 }) catch { _ => return none }
+    let size = fit(photo.w.to_f32(), photo.h.to_f32(), w, h)
+    let (pw, ph) = (size.w.to_u32(), size.h.to_u32())
+    if pw != photo.w || ph != photo.h {
+        photo = image.resize(photo, pw, ph) catch { _ => return none }
+    }
+    Picture { image: sh.upload_image(photo.pixels.view_of(), photo.w.to_u64(), photo.h.to_u64()), w: size.w / 2.0, h: size.h / 2.0 }
+}
+
+/// Fetches and decodes the photos on screen, and lets go of those of other chats.
+pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.WindowHost } {
+    for (id, p) in d.a.photos.entries() {
+        if d.a.state.model.message_at(id) is .None {
+            if !p.image.is_none() { sh.release_image(p.image) }
+            let _ = d.a.photos.remove(id)
+        }
+    }
+    let at = d.a.state.rows.shown()
+    for i in at.first..std.num.min<u64>(at.end, d.a.state.model.messages.len()) {
+        let id = d.a.state.model.messages[i].id.clone()
+        let (state, path) = match d.a.state.model.messages[i].body {
+            .Photo { file, .. } => (file.state, file.path.clone())
+            _ => continue
+        }
+        if state is .Remote { d.a.state.update(.Press { id: id.clone() }) }
+        if state is .Ready && d.a.photo(id) is .None {
+            let p = load_photo(mut sh, path, TILE_W * 2.0, TILE_H * 2.0)
+            let _ = d.a.photos.insert(id.clone(), p)
+            d.scene.invalidate()
+        }
+    }
+    let want = match d.a.state.over { .Photo { id } => id.clone(), _ => "" }
+    if want.is_empty() {
+        if d.a.full is .Some(p) { if !p.image.is_none() { sh.release_image(p.image) } }
+        d.a.full = .None
+    } else if d.a.full is .None {
+        if d.a.state.model.message_at(want) is .Some(i) && wb_model.file_of(d.a.state.model.messages[i].body) is .Some(f) {
+            d.a.full = .Some(load_photo(mut sh, f.path, 3200.0, 2400.0))
+            d.scene.invalidate()
+        }
+    }
+}
+
+/// Carries out the wishes only the computer can fulfil.
+priv fn Desk.serve(mut d: Desk) {
+    for ask in std.mem.replace(mut d.a.state.asks, []) {
+        match ask {
+            .SetText { text } => d.write(text, true)
+            .Insert { text } => d.write(text, false)
+            .PickFiles | .PasteFiles | .OpenFile { .. } | .SaveLook { .. } | .FocusSearch => {}
+        }
+        d.scene.invalidate()
+    }
+}
+
+/// Everything between two looks at the keyboard.
+pub fn Desk.turn(mut d: Desk, mut sh: ui.Window) -> ui.engine.FrameKind needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    d.a.state.now_ms = std.time.wall_ns() / 1_000_000
+    d.serve()
+    d.talk()
+    d.photos(mut sh)
+    d.talk()
+    d.step(mut sh)
+}

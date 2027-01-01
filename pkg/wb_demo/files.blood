@@ -186,6 +186,12 @@ priv fn film() -> Vec<u8> fails { image.Error } {
     std.bytes.Bytes.into_vec(move b)
 }
 
+/// Whether `name` is one of the demo's own files.
+pub fn knows(name: str) -> bool {
+    for f in FILES { if f == name { return true } }
+    false
+}
+
 /// The bytes of a demo file. `broken.jpg` is broken on purpose.
 pub fn build_file(name: str) -> Vec<u8> fails { image.Error } {
     match name {

@@ -22,13 +22,13 @@ pub enum Ask {
     /// Open a file with the program the system uses for it.
     OpenFile { path: str }
     SaveLook { look: Look }
+    FocusSearch
     /// Replace the whole text of the composer.
     SetText { text: str }
     /// Put text at the caret of the composer.
     Insert { text: str }
 }
 
-@derive(Eq, Show)
 pub enum Msg {
     OpenChat { id: str }
     /// One chat up (-1) or down (1) in the list.
@@ -40,7 +40,10 @@ pub enum Msg {
     /// Opens the chat of a search result.
     OpenHit { index: u64 }
     Send
+    /// The editor asks for a change. The window does it, then sends `Typed`.
+    Edit { change: ui.EditorChange }
     Typed
+    FocusSearch
     Reply { id: str }
     /// Shows the message a quote points at, when it is loaded.
     ShowQuoted { id: str }
@@ -79,6 +82,8 @@ pub struct State {
     pub expanded: Set<str> = Set.new<str>()
     pub out: Vec<wb_model.Command> = []
     pub asks: Vec<Ask> = []
+    /// Changes of the composer's text, for the window to carry out.
+    pub edits: Vec<ui.EditorChange> = []
     priv typing: bool = false
     /// A message to go to as soon as it is loaded.
     priv goal: str = ""
@@ -311,6 +316,8 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.seek()
         }
         .Send => s.send()
+        .Edit { change } => s.edits.push(move change)
+        .FocusSearch => s.asks.push(.FocusSearch)
         .Typed => {
             let on = !s.draft.trim().is_empty()
             if on != s.typing && !s.model.current.is_empty() {

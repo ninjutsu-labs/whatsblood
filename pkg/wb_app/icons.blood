@@ -1,0 +1,95 @@
+/// Our own icons, drawn with plain strokes on a grid of 24 by 24.
+namespace wb_app
+
+@derive(Copy, Eq, Show)
+pub enum Icon { Chats, Theme, Keys, Search, Plus, Smile, Send, Close, Reply, File, Play, Sound, Down, Clock, Alert, Tick, Ticks }
+
+priv fn stroke(mut c: ui.canvas.Ctx, k: f32, ink: ui.Color, width: f32, points: [(f32, f32)]) {
+    let st = ui.canvas.StrokeStyle { width, ink }
+    for i in 1..points.len() {
+        let (ax, ay) = points[i - 1]
+        let (bx, by) = points[i]
+        c.line(ui.canvas.Pt { x: ax * k, y: ay * k }, ui.canvas.Pt { x: bx * k, y: by * k }, st)
+    }
+}
+
+priv fn round(mut c: ui.canvas.Ctx, k: f32, ink: ui.Color, width: f32, x: f32, y: f32, r: f32, from: f32, to: f32) {
+    c.arc(ui.canvas.Pt { x: x * k, y: y * k }, r * k, from, to, ui.canvas.StrokeStyle { width, ink })
+}
+
+priv const TURN: f32 = 6.2831853
+
+priv fn paint(mut c: ui.canvas.Ctx, icon: Icon, size: f32, ink: ui.Color) {
+    let k = size / 24.0
+    let w: f32 = std.num.max<f32>(size / 13.0, 1.3)
+    match icon {
+        .Chats => {
+            round(mut c, k, ink, w, 12.0, 11.0, 8.0, 2.2, 2.2 + 5.6)
+            stroke(mut c, k, ink, w, [(7.3, 17.5), (5.0, 21.0), (10.5, 18.9)])
+        }
+        .Theme => {
+            round(mut c, k, ink, w, 12.0, 14.0, 6.0, -0.5, 3.64)
+            stroke(mut c, k, ink, w, [(6.7, 11.1), (12.0, 3.0), (17.3, 11.1)])
+        }
+        .Keys => {
+            stroke(mut c, k, ink, w, [(3.0, 7.0), (21.0, 7.0), (21.0, 17.0), (3.0, 17.0), (3.0, 7.0)])
+            stroke(mut c, k, ink, w, [(8.0, 14.0), (16.0, 14.0)])
+            for x in [7.0f32, 12.0, 17.0] { stroke(mut c, k, ink, w, [(x - 0.8, 10.2), (x + 0.8, 10.2)]) }
+        }
+        .Search => {
+            round(mut c, k, ink, w, 10.5, 10.5, 6.0, 0.0, TURN)
+            stroke(mut c, k, ink, w, [(15.0, 15.0), (20.0, 20.0)])
+        }
+        .Plus => {
+            stroke(mut c, k, ink, w, [(12.0, 5.0), (12.0, 19.0)])
+            stroke(mut c, k, ink, w, [(5.0, 12.0), (19.0, 12.0)])
+        }
+        .Smile => {
+            round(mut c, k, ink, w, 12.0, 12.0, 8.5, 0.0, TURN)
+            round(mut c, k, ink, w, 12.0, 12.5, 4.5, 0.35, 2.8)
+            stroke(mut c, k, ink, w * 1.3, [(9.0, 8.8), (9.0, 10.2)])
+            stroke(mut c, k, ink, w * 1.3, [(15.0, 8.8), (15.0, 10.2)])
+        }
+        .Send => stroke(mut c, k, ink, w, [(4.0, 4.5), (20.5, 12.0), (4.0, 19.5), (7.0, 12.0), (4.0, 4.5)])
+        .Close => {
+            stroke(mut c, k, ink, w, [(6.0, 6.0), (18.0, 18.0)])
+            stroke(mut c, k, ink, w, [(18.0, 6.0), (6.0, 18.0)])
+        }
+        .Reply => {
+            stroke(mut c, k, ink, w, [(9.0, 5.0), (4.0, 10.0), (9.0, 15.0)])
+            stroke(mut c, k, ink, w, [(4.0, 10.0), (15.0, 10.0), (19.0, 13.0), (20.0, 19.0)])
+        }
+        .File => {
+            stroke(mut c, k, ink, w, [(14.0, 3.0), (6.0, 3.0), (6.0, 21.0), (18.0, 21.0), (18.0, 7.0), (14.0, 3.0), (14.0, 7.0), (18.0, 7.0)])
+            stroke(mut c, k, ink, w, [(9.0, 12.0), (15.0, 12.0)])
+            stroke(mut c, k, ink, w, [(9.0, 16.0), (15.0, 16.0)])
+        }
+        .Play => c.tri_solid(ui.canvas.Pt { x: 8.0 * k, y: 5.0 * k }, ui.canvas.Pt { x: 19.0 * k, y: 12.0 * k }, ui.canvas.Pt { x: 8.0 * k, y: 19.0 * k }, ink, 0u32)
+        .Sound => {
+            for (x, h) in [(4.0f32, 3.0f32), (8.0, 7.0), (12.0, 4.5), (16.0, 8.0), (20.0, 3.0)] {
+                stroke(mut c, k, ink, w, [(x, 12.0 - h), (x, 12.0 + h)])
+            }
+        }
+        .Down => stroke(mut c, k, ink, w, [(5.0, 9.0), (12.0, 16.0), (19.0, 9.0)])
+        .Clock => {
+            round(mut c, k, ink, w, 12.0, 12.0, 8.5, 0.0, TURN)
+            stroke(mut c, k, ink, w, [(12.0, 7.0), (12.0, 12.0), (15.5, 14.0)])
+        }
+        .Alert => {
+            round(mut c, k, ink, w, 12.0, 12.0, 8.5, 0.0, TURN)
+            stroke(mut c, k, ink, w, [(12.0, 7.0), (12.0, 13.0)])
+            stroke(mut c, k, ink, w * 1.3, [(12.0, 15.8), (12.0, 17.0)])
+        }
+        .Tick => stroke(mut c, k, ink, w * 1.2, [(5.0, 12.5), (10.0, 17.5), (19.0, 6.5)])
+        .Ticks => {
+            stroke(mut c, k, ink, w * 1.2, [(1.0, 12.5), (6.0, 17.5), (15.0, 6.5)])
+            stroke(mut c, k, ink, w * 1.2, [(11.0, 16.5), (12.0, 17.5), (21.5, 6.5)])
+        }
+    }
+}
+
+/// Draws `icon` in a square of `size` points.
+pub fn icon(mut v: ui.View<Msg>, key: str, which: Icon, size: f32, ink: ui.Color) {
+    v.canvas_static(key, ui.Size.new(size, size)) { mut c => paint(mut c, which, size, ink) }
+    v.decorative()
+}

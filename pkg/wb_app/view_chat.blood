@@ -1,0 +1,307 @@
+/// The open conversation: messages, composer and what lies on top.
+namespace wb_app
+
+pub const TILE_W: f32 = 320.0
+pub const TILE_H: f32 = 240.0
+/// The widest text, which is also where a word without spaces breaks.
+priv const TEXT_W: f32 = 520.0
+
+/// Reactions offered first, in the order most people use them.
+pub const QUICK: [str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
+
+pub const EMOJI: [str; 80] = [
+    "😀", "😁", "😂", "🤣", "😊", "😇", "🙂", "😉", "😍", "😘", "😋", "😜", "🤪", "🤔", "🤨", "😐",
+    "🙄", "😏", "😴", "🤤", "😎", "🤓", "🥳", "😕", "😮", "😳", "🥺", "😢", "😭", "😱", "😡", "🤯",
+    "👍", "👎", "👏", "🙌", "🙏", "💪", "👋", "👌", "✌️", "🤞", "🤝", "👀", "❤️", "💔", "🔥", "✨",
+    "🎉", "🎂", "🎁", "🎵", "☀️", "🌙", "⭐", "⚡", "🌈", "❄️", "🌧️", "🌍", "🐱", "🐶", "🦇", "🐺",
+    "🦉", "🕷️", "🍕", "🍷", "🍺", "☕", "🍎", "🧄", "🧛", "🧟", "👻", "💀", "⚰️", "🩸", "🏰", "🕯️"
+]
+
+/// The start of `text`, at most `most` bytes, cut where a character ends.
+pub fn start_of(text: str, most: u64) -> str {
+    if text.len() <= most { return text.clone() }
+    let at = most
+    while at > 0 && text.byte(at) & 0xc0u8 == 0x80u8 { at -= 1 }
+    "${text[0..at]}…"
+}
+
+priv fn quoted(q: wb_model.Quote, mine: bool, t: Theme, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(if mine { ui.Color.from_rgb(0x000000, 0.22) } else { t.quote }), radius: 6.0 })
+    let st_bar = v.style(ui.Style { bg: .Some(if mine { t.mine_muted } else { t.accent }), radius: 2.0 })
+    let st_name = ink(mut v, 13.0, if mine { t.text } else { t.accent_text }, true)
+    let st_text = ink(mut v, 13.0, if mine { t.mine_muted } else { t.muted }, false)
+    v.row("quote", ui.Box { style: st, w: .Hug, h: .Hug, max_w: TEXT_W }, |mut v| {
+        v.rect("bar", ui.Box { style: st_bar, w: .Fixed(3.0), h: .Fixed(44.0) })
+        v.col("q", ui.Box { w: .Hug, h: .Hug, gap: 2.0, pad: ui.Insets.xy(9.0, 4.0) }, |mut v| {
+            v.text("name", if q.mine { words.YOU } else { wb_model.one_line(q.name) }, st_name)
+            v.text_box("text", start_of(wb_model.one_line(q.text), 70), .Hug, .Fixed(18.0), st_text)
+        })
+    })
+    v.on_click(.ShowQuoted { id: q.id.clone() })
+}
+
+/// A file as a tile: an icon, its name, and one line about it.
+priv fn file_tile(which: Icon, file: wb_model.File, sub: str, mine: bool, t: Theme, mut v: ui.View<Msg>) {
+    let quiet = if mine { t.mine_muted } else { t.muted }
+    let st_round = v.style(ui.Style { bg: .Some(if mine { ui.Color.from_rgb(0x000000, 0.22) } else { t.quote }), radius: 20.0 })
+    let st_name = ink(mut v, 14.5, t.text, true)
+    let st_sub = ink(mut v, 12.5, quiet, false)
+    v.row("file", ui.Box { w: .Fixed(290.0), h: .Fixed(52.0), gap: 11.0, align: .Center }, |mut v| {
+        v.row("round", ui.Box { style: st_round, w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center }, |mut v| {
+            icon(mut v, "i", which, 21.0, if mine { t.text } else { t.accent_text })
+        })
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+            v.text_box("name", wb_model.safe_name(file.name), .Fill, .Fixed(19.0), st_name)
+            v.text("sub", if file.state is .Loading { words.LOADING } else { sub.clone() }, st_sub)
+        })
+    })
+}
+
+priv fn photo_tile(a: Scenery, id: str, file: wb_model.File, mine: bool, t: Theme, mut v: ui.View<Msg>) {
+    let box = fit(file.width.to_f32(), file.height.to_f32(), TILE_W, TILE_H)
+    let ground = v.style(ui.Style { bg: .Some(if mine { ui.Color.from_rgb(0x000000, 0.22) } else { t.quote }), radius: 8.0 })
+    let st_text = ink(mut v, 13.0, if mine { t.mine_muted } else { t.muted }, false)
+    let broken = file.state is .Failed
+    if a.photo(id) is .Some(p) {
+        if !p.image.is_none() {
+            let st = v.style(ui.Style { radius: 8.0 })
+            v.image_styled("photo", fit(p.w, p.h, TILE_W, TILE_H), p.image, st)
+            return
+        }
+        broken = true
+    }
+    v.row("photo", ui.Box { style: ground, w: .Fixed(box.w), h: .Fixed(box.h), align: .Center, justify: .Center }, |mut v| {
+        v.text("state", if broken { words.BROKEN_PHOTO } else { words.LOADING }, st_text)
+    })
+}
+
+priv fn body(a: Scenery, m: wb_model.Message, mine: bool, t: Theme, mut v: ui.View<Msg>) {
+    let st_text = ink(mut v, 15.0, t.text, false)
+    let st_soft = v.style(ui.Style { font: font(14.0, ui.FACE_REGULAR), color: .Some(if mine { t.mine_muted } else { t.muted }) })
+    let caption = ""
+    match m.body {
+        .Text { text } => caption = text.clone()
+        .Photo { file, caption: words_below } => { photo_tile(a, m.id, file, mine, t, mut v); caption = words_below.clone() }
+        .Video { file, caption: words_below } => {
+            file_tile(.Play, file, "${wb_model.length_label(file.seconds)} · ${wb_model.size_label(file.bytes)}", mine, t, mut v)
+            caption = words_below.clone()
+        }
+        .Audio { file } => file_tile(.Sound, file, "${wb_model.length_label(file.seconds)} · ${wb_model.size_label(file.bytes)}", mine, t, mut v)
+        .Document { file, caption: words_below } => {
+            file_tile(.File, file, wb_model.size_label(file.bytes), mine, t, mut v)
+            caption = words_below.clone()
+        }
+        .Deleted => v.text("gone", words.DELETED, st_soft)
+        .Unsupported => v.text("phone", words.UNSUPPORTED, st_soft)
+    }
+    if caption.is_empty() { return }
+    let count = wb_model.emoji_count(caption)
+    if count > 0 && count <= 3 && m.body is .Text { .. } {
+        let big = ink(mut v, 44.0, t.text, false)
+        v.text("emoji", caption, big)
+        return
+    }
+    let cut = caption.len() > LONG && !a.state.expanded.contains(m.id)
+    let shown = if cut { start_of(caption, LONG) } else { caption.clone() }
+    v.col("textbox", ui.Box { w: .Hug, h: .Hug, max_w: TEXT_W }, |mut v| { v.text("text", shown, st_text) })
+    if cut {
+        let more = ink(mut v, 14.0, if mine { t.text } else { t.accent_text }, true)
+        v.text("more", words.READ_MORE, more)
+        v.on_click(.Expand { id: m.id.clone() })
+    }
+}
+
+priv fn reactions(m: wb_model.Message, t: Theme, mut v: ui.View<Msg>) {
+    v.row("reactions", ui.Box { w: .Hug, h: .Hug, gap: 5.0 }, |mut v| {
+        let counted = wb_model.tally(m.reactions)
+        for i in 0..counted.len() {
+            let st = v.style(ui.Style {
+                bg: .Some(t.theirs), radius: 11.0, pad: ui.Insets.xy(8.0, 2.0), border_w: 1.0
+                border: .Some(if counted[i].mine { t.accent } else { t.line }), hover_bg: .Some(t.hover)
+            })
+            let st_text = ink(mut v, 13.0, t.text, false)
+            v.row_ix(i, ui.Box { style: st, w: .Hug, h: .Fixed(24.0), align: .Center }, |mut v| {
+                v.text("n", "${counted[i].emoji} ${counted[i].count}", st_text)
+            })
+            v.on_click(.React { id: m.id.clone(), emoji: counted[i].emoji.clone() })
+        }
+    })
+}
+
+priv fn bubble(a: Scenery, m: wb_model.Message, group: bool, t: Theme, mut v: ui.View<Msg>) {
+    let mine = m.from == wb_model.ME
+    let tail = ui.CornerRadii { tl: 12.0, tr: 12.0, br: if mine { 3.0 } else { 12.0 }, bl: if mine { 12.0 } else { 3.0 } }
+    let st = v.style(ui.Style { bg: .Some(if mine { t.mine } else { t.theirs }), radii: .Some(tail), pad: ui.Insets.xy(12.0, 8.0) })
+    let quiet = if mine { t.mine_muted } else { t.muted }
+    let st_name = ink(mut v, 13.0, t.accent_text, true)
+    let st_time = ink(mut v, 11.5, quiet, false)
+    v.col("bubble", ui.Box { style: st, w: .Hug, h: .Hug, gap: 4.0 }, |mut v| {
+        if group && !mine { v.text("name", wb_model.one_line(m.name), st_name) }
+        if m.quote is .Some(q) { quoted(q, mine, t, mut v) }
+        body(a, m, mine, t, mut v)
+        v.row("foot", ui.Box { w: .Hug, h: .Fixed(15.0), gap: 4.0, align: .Center }, |mut v| {
+            if m.edited { v.text("edited", words.EDITED, st_time) }
+            v.text("time", wb_model.clock(m.at, a.state.zone), st_time)
+            tick(mut v, m.ticks, quiet, t)
+        })
+    })
+    if wb_model.file_of(m.body) is .Some(_) { v.on_click(.Press { id: m.id.clone() }) }
+    v.on_right_click(.Show { over: .React { id: m.id.clone() } })
+}
+
+/// The day above the first message of that day.
+priv fn day(s: State, i: u64, t: Theme, mut v: ui.View<Msg>) {
+    let at = s.model.messages[i].at
+    if i > 0 && wb_model.day_of(s.model.messages[i - 1].at, s.zone) == wb_model.day_of(at, s.zone) { return }
+    let st = fill(mut v, t.hover, 8.0, ui.Insets.xy(12.0, 5.0))
+    let st_text = ink(mut v, 12.5, t.muted, false)
+    v.row("day", ui.Box { w: .Fill, h: .Hug, justify: .Center, pad: ui.Insets.xy(0.0, 8.0) }, |mut v| {
+        v.row("pill", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| { v.text("d", wb_model.day_label(at, s.now_ms / 1000, s.zone), st_text) })
+    })
+}
+
+priv fn message(a: Scenery, i: u64, group: bool, t: Theme, mut v: ui.View<Msg>) {
+    let m = a.state.model.messages[i]
+    let mine = m.from == wb_model.ME
+    v.col_ix(i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 38.0, top: 0.0, right: 38.0, bottom: 9.0 }, gap: 3.0, align: if mine { .End } else { .Start } }, |mut v| {
+        day(a.state, i, t, mut v)
+        v.row("line", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
+            if mine { tools(m, t, mut v) }
+            bubble(a, m, group, t, mut v)
+            if !mine { tools(m, t, mut v) }
+        })
+        if !m.reactions.is_empty() { reactions(m, t, mut v) }
+    })
+}
+
+/// Reply and react, beside the bubble. They are quiet until the pointer comes.
+priv fn tools(m: wb_model.Message, t: Theme, mut v: ui.View<Msg>) {
+    if m.body is .Deleted { return }
+    let st = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0) })
+    v.row("tools", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| {
+        icon_button(mut v, "reply", words.REPLY, .Reply, 28.0, t, t.muted, .Reply { id: m.id.clone() })
+        icon_button(mut v, "react", words.REACT, .Smile, 28.0, t, t.muted, .Show { over: .React { id: m.id.clone() } })
+    })
+}
+
+priv fn conversation(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let group = if s.model.chat_at(s.model.current) is .Some(i) { s.model.chats[i].group } else { false }
+    v.stack("talk", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+        if s.model.messages.is_empty() {
+            let st = ink(mut v, 15.0, t.muted, false)
+            v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+                v.text("t", if s.model.loading { words.LOADING } else { words.EMPTY_CHAT }, st)
+            })
+        } else {
+            let at = s.rows.shown()
+            v.list("rows", ui.Box { w: .Fill, h: .Fill }, at, |mut v| {
+                for i in at.first..at.end { if i < s.model.messages.len() { message(a, i, group, t, mut v) } }
+            })
+            wheel(mut v, false)
+        }
+        if !s.stick && !s.model.messages.is_empty() {
+            v.col("newest", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(16.0) }, |mut v| {
+                let st = fill(mut v, t.hover, 20.0, ui.Insets.zero())
+                v.row("ground", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| {
+                    icon_button(mut v, "go", words.NEWEST, .Down, 40.0, t, t.text, .Newest)
+                })
+            })
+        }
+    })
+    if !(s.model.link is .Connected) {
+        let st = fill(mut v, t.warn, 8.0, ui.Insets.xy(12.0, 5.0))
+        let st_text = ink(mut v, 13.0, t.on_warn, false)
+        v.row("link", ui.Box { w: .Fill, h: .Hug, justify: .Center, pad: ui.Insets.xy(0.0, 6.0) }, |mut v| {
+            v.row("pill", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| {
+                v.text("t", if s.model.link is .LoggedOut { words.LOGGED_OUT } else { words.NO_LINK }, st_text)
+            })
+        })
+    }
+}
+
+priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let st = fill(mut v, t.hover, 23.0, ui.Insets.xy(8.0, 5.0))
+    let st_text = v.style(ui.Style { bg: .Some(t.hover), color: .Some(t.text), caret_ink: .Some(t.accent), font: font(15.0, ui.FACE_REGULAR) })
+    v.col("compose", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets { left: 16.0, top: 6.0, right: 16.0, bottom: 16.0 } }, |mut v| {
+        if s.reply is .Some(q) {
+            v.row("replying", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                quoted(q, false, t, mut v)
+                icon_button(mut v, "drop", words.CLOSE, .Close, 30.0, t, t.muted, .Back)
+            })
+        }
+        v.row("bar", ui.Box { style: st, w: .Fill, h: .Hug, gap: 4.0, align: .End }, |mut v| {
+            icon_button(mut v, "attach", words.ATTACH, .Plus, 36.0, t, t.muted, .Attach)
+            icon_button(mut v, "emoji", words.EMOJI, .Smile, 36.0, t, t.muted, .Show { over: .Emoji })
+            v.stack("write", ui.Box { w: .Fill, h: .Hug, min_h: 36.0, max_h: 160.0 }, |mut v| {
+                v.editor("text", words.TYPE_HERE, a.doc, a.pane, ui.EditorSpec { style: st_text }) { move change => .Edit { change } }
+                v.on_key(.Enter, ui.Mods {}, .Send)
+            })
+            icon_button(mut v, "send", words.SEND, .Send, 36.0, t, if s.draft.is_empty() { t.muted } else { t.accent_text }, .Send)
+        })
+    })
+}
+
+priv fn emoji_button(mut v: ui.View<Msg>, ix: u64, emoji: str, size: f32, t: Theme, move msg: Msg) {
+    let st = v.style(ui.Style { radius: 8.0, hover_bg: .Some(t.hover) })
+    let st_text = ink(mut v, size * 0.6, t.text, false)
+    v.row_ix(ix, ui.Box { style: st, w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center }, |mut v| { v.text("e", emoji, st_text) })
+    v.on_click(move msg)
+}
+
+/// A panel above the composer, or in the middle.
+priv fn panel(mut v: ui.View<Msg>, t: Theme, w: f32, low: bool, inside: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(t.side), radius: 14.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(12.0) })
+    let place = if low { ui.Insets { left: RAIL_W + SIDE_W + 18.0, top: 0.0, right: 0.0, bottom: 78.0 } } else { ui.Insets.zero() }
+    v.col("over", ui.Box { w: .Fill, h: .Fill, align: if low { .Start } else { .Center }, justify: if low { .End } else { .Center }, pad: place }, |mut v| {
+        v.col("panel", ui.Box { style: st, w: .Fixed(w), h: .Hug, gap: 8.0 }, |mut v| { inside(mut v) })
+    })
+}
+
+priv const SHORTCUTS: [(str, str); 9] = [
+    ("Ctrl+K", "Search"), ("Ctrl+Up / Down", "Previous or next chat"), ("Ctrl+1 / 2 / 3", "Blood, Dark or Light")
+    ("Ctrl+E", "Emoji"), ("Ctrl+O", "Attach files"), ("Enter", "Send"), ("Shift+Enter", "New line")
+    ("Ctrl+End", "Newest message"), ("Esc", "Close or cancel")
+]
+
+priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    match a.state.over {
+        .None => {}
+        .Emoji => panel(mut v, t, 424.0, true) { mut v =>
+            for row in 0..8 {
+                v.row_ix(row, ui.Box { w: .Hug, h: .Hug }, |mut v| {
+                    for k in row * 10..row * 10 + 10 { emoji_button(mut v, k, EMOJI[k], 40.0, t, .Pick { emoji: EMOJI[k].clone() }) }
+                })
+            }
+        }
+        .React { id } => panel(mut v, t, 312.0, false) { mut v =>
+            v.row("quick", ui.Box { w: .Hug, h: .Hug }, |mut v| {
+                for k in 0..QUICK.len { emoji_button(mut v, k, QUICK[k], 48.0, t, .React { id: id.clone(), emoji: QUICK[k].clone() }) }
+            })
+        }
+        .Keys => {
+            let st_key = ink(mut v, 14.0, t.accent_text, true)
+            let st_what = ink(mut v, 14.0, t.text, false)
+            panel(mut v, t, 400.0, false) { mut v =>
+                for k in 0..SHORTCUTS.len {
+                    let (key, what) = SHORTCUTS[k]
+                    v.row_ix(k, ui.Box { w: .Fill, h: .Fixed(26.0), align: .Center }, |mut v| {
+                        v.text_box("k", key, .Fixed(150.0), .Hug, st_key)
+                        v.text("w", what, st_what)
+                    })
+                }
+            }
+        }
+        .Photo { .. } => {
+            let st = fill(mut v, t.veil, 0.0, ui.Insets.all(24.0))
+            let st_text = ink(mut v, 15.0, ui.Color.from_rgb(0xffffff, 1.0), false)
+            let room = v.vp()
+            v.col("viewer", ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+                if a.full is .Some(p) && !p.image.is_none() { v.image("full", fit(p.w, p.h, room.w - 48.0, room.h - 48.0), p.image) }
+                else { v.text("t", if a.full is .Some(_) { words.BROKEN_PHOTO } else { words.LOADING }, st_text) }
+            })
+            v.on_click(.Back)
+        }
+    }
+}
