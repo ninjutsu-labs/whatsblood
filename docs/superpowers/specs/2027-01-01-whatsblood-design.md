@@ -63,6 +63,29 @@ Whats4Linux reports 111 to 206 MB for this kind of measurement in its usual sett
 also when we miss them. Graphics memory is reported separately, because Blood's window library reserves it in
 large blocks on Linux.
 
+### Search inside one chat
+
+Ctrl+F or the magnifier in the head of a chat opens a field there. It searches **only this chat, and all of it**, also what is not
+loaded. The hits are marked in the messages, with "3 of 27" and arrows (also Enter and Shift+Enter) to go to the next and the one
+before. Esc closes it, and the chat is where it was. Ctrl+K stays the search in everything. First hits in under 100 ms, also in the
+chat with 300,000 messages.
+
+### Settings
+
+One page, opened by a gear at the bottom left or Ctrl+comma. Every change works at once; there is no button to save.
+
+| Part | What one can set |
+|---|---|
+| Look | Theme, size of the text, motion: full, reduced, off |
+| Notifications | On or off, with or without the text of the message, sound |
+| Chats | Enter sends or makes a new line, read receipts, which media load by themselves and up to which size |
+| Storage | How much space chats and media need, where they are, and a way to remove downloaded media |
+| Start | Start with the computer, keep running when the window is closed |
+| Account | The linked phone, and unlink |
+| About | Version, licences, credits, "unofficial" |
+
+Only what works is shown. In the demo that is the look, the size of the text, Enter, and About.
+
 ### Motion (the owner's wish)
 
 **Using the app should feel great: smooth, clean and alive.** Motion shows where something comes from and where it goes. It is
