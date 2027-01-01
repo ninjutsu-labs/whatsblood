@@ -1,0 +1,7 @@
+/// The logo, a copy of `assets/icon.svg`, because Blood has no way to take a file into the program.
+namespace wb_app
+
+pub const LOGO: str = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><title>Whatsblood</title><defs><linearGradient id="dk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a0d16"/><stop offset="1" stop-color="#14060a"/></linearGradient>
+    <linearGradient id="rd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff4a5f"/><stop offset=".45" stop-color="#dc1f3a"/><stop offset="1" stop-color="#a30d26"/></linearGradient></defs><rect width="512" height="512" rx="116" fill="url(#dk)"/><rect x="5" y="5" width="502" height="502" rx="111" fill="none" stroke="#ff4a5f" stroke-opacity=".28" stroke-width="10"/><g transform="translate(0 -8)"><path fill="url(#rd)" d="M256 70A172 172 0 0 1 428 242C428 282 414 318 391 347V392A17 17 0 0 1 357 392V382C357 374 350 372 344 378C338 384 336 390 336 398V440A20 20 0 0 1 296 440V422C296 412 288 409 278 411Q267 414 256 414C226 414 198 406 173 393L98 414Q82 418 87 402L108 330A172 172 0 0 1 256 70Z"/><path fill="#fff" stroke="#fff" stroke-width="14" stroke-linejoin="round" d="M256 138C276 178 326 232 326 282A70 70 0 0 1 186 282C186 232 236 178 256 138Z"/><path d="M212 284A44 44 0 0 0 240 322" fill="none" stroke="#dc1f3a" stroke-opacity="0.55" stroke-width="13" stroke-linecap="round"/></g></svg>
+    """

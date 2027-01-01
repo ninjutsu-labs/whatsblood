@@ -1,0 +1,237 @@
+namespace wb_app
+
+priv const NOW: i64 = 1_798_800_000_000
+
+priv fn text(id: str, chat: str, from: str, at: i64, words: str) -> wb_model.Message {
+    wb_model.Message { id: id.clone(), chat: chat.clone(), from: from.clone(), name: from.clone(), at, body: .Text { text: words.clone() } }
+}
+
+priv fn page(chat: str, from: u64, count: u64) -> Vec<wb_model.Message> {
+    [text("m${i}", chat, "anna", 1000 + i.to_i64() * 60, "message ${i}") for i in from..from + count]
+}
+
+priv fn hit(chat: str, id: str) -> wb_model.Hit {
+    wb_model.Hit { chat: chat.clone(), chat_name: "Somebody", id: id.clone(), name: "anna", text: "bat", at: 1 }
+}
+
+/// Two chats, the first open with messages 100 to 159 and older ones to come.
+priv fn opened() -> State {
+    let s = State.new(.Blood, true)
+    s.now_ms = NOW
+    s.take(.Chats { chats: [
+        wb_model.Chat { id: "a", name: "Anna", last_at: 20_000, unread: 2 }
+        wb_model.Chat { id: "b", name: "Bert", last_at: 10_000 }
+    ] })
+    s.update(.OpenChat { id: "a" })
+    s.take(.History { chat: "a", messages: page("a", 100, 60), more: true })
+    s.out = []
+    s.asks = []
+    s
+}
+
+test "opening a chat asks for it, marks it read and shows its end" {
+    let s = State.new(.Blood, true)
+    s.take(.Chats { chats: [wb_model.Chat { id: "a", name: "Anna", unread: 2 }] })
+    s.update(.OpenChat { id: "a" })
+    assert s.out == [wb_model.Command.Open { chat: "a" }, wb_model.Command.MarkRead { chat: "a" }]
+    s.take(.History { chat: "a", messages: page("a", 0, 60), more: false })
+    assert s.rows.len() == 60 && s.stick
+    assert s.rows.offset() + s.rows.view == s.rows.rows.total()
+    s.update(.OpenChat { id: "nobody" })
+    assert s.model.current == "a"
+}
+
+test "a message that arrives while reading older ones does not move the view" {
+    let s = opened()
+    s.update(.Scroll { dy: -900.0 })
+    assert !s.stick
+    let before = s.rows.offset()
+    s.take(.Arrived { message: text("new", "a", "anna", 90_000, "hello") })
+    assert s.rows.offset() == before && s.rows.len() == 61
+    s.take(.Arrived { message: text("mine", "a", wb_model.ME, 90_001, "my own pulls the list down") })
+    assert s.stick && s.rows.offset() > before
+}
+
+test "older messages are asked for once and come in above without a jump" {
+    let s = opened()
+    s.update(.Scroll { dy: -100_000.0 })
+    s.update(.Scroll { dy: -10.0 })
+    let asked: Vec<wb_model.Command> = [wb_model.Command.LoadOlder { chat: "a", before: "m100" }]
+    assert s.out == asked
+    let anchor = s.rows.anchor
+    s.take(.History { chat: "a", messages: page("a", 40, 60), more: false })
+    assert s.rows.len() == 120 && s.rows.anchor.row == anchor.row + 60 && s.rows.anchor.within == anchor.within
+    s.update(.Scroll { dy: -100_000.0 })
+    assert s.out.len() == 1
+}
+
+test "sending clears the composer and the reply, and blank text is not sent" {
+    let s = opened()
+    s.draft = "  \n "
+    s.update(.Send)
+    assert s.out.is_empty()
+    s.update(.Reply { id: "m120" })
+    s.draft = " hi there "
+    s.update(.Send)
+    assert s.out.len() == 1
+    match s.out[0] {
+        .SendText { chat, text, reply, .. } => {
+            assert chat == "a" && text == "hi there"
+            assert reply is .Some(q) && q.id == "m120" && q.text == "message 120"
+        }
+        _ => assert false
+    }
+    assert s.draft == "" && s.reply is .None && s.asks == [Ask.SetText { text: "" }]
+}
+
+test "each chat keeps its own draft" {
+    let s = opened()
+    s.draft = "half a thought"
+    s.update(.Step { by: 1 })
+    assert s.model.current == "b" && s.draft == ""
+    s.update(.Step { by: 1 })
+    assert s.model.current == "b"
+    s.update(.Step { by: -1 })
+    assert s.model.current == "a" && s.draft == "half a thought"
+}
+
+test "writing is announced once and taken back" {
+    let s = opened()
+    s.draft = "h"
+    s.update(.Typed)
+    s.draft = "he"
+    s.update(.Typed)
+    s.draft = ""
+    s.update(.Typed)
+    assert s.out == [wb_model.Command.Typing { chat: "a", on: true }, wb_model.Command.Typing { chat: "a", on: false }]
+}
+
+test "the same reaction twice takes it back" {
+    let s = opened()
+    s.update(.React { id: "m101", emoji: "👍" })
+    s.take(.Reacted { chat: "a", id: "m101", from: wb_model.ME.clone(), emoji: "👍" })
+    s.update(.React { id: "m101", emoji: "👍" })
+    assert s.out == [wb_model.Command.React { chat: "a", id: "m101", emoji: "👍" }, wb_model.Command.React { chat: "a", id: "m101", emoji: "" }]
+}
+
+test "escape closes one thing at a time" {
+    let s = opened()
+    s.update(.Search { text: "bat" })
+    s.update(.Reply { id: "m101" })
+    s.update(.Show { over: .Emoji })
+    s.update(.Back)
+    assert s.over is .None && s.reply is .Some(_)
+    s.update(.Back)
+    assert s.reply is .None && s.query == "bat"
+    s.update(.Back)
+    assert s.query == ""
+}
+
+test "a late answer to an old search does not replace the new one" {
+    let s = opened()
+    s.update(.Search { text: "b" })
+    s.update(.Search { text: "ba" })
+    s.take(.Found { serial: 2, hits: [hit("a", "new")] })
+    s.take(.Found { serial: 1, hits: [hit("a", "old")] })
+    assert s.model.hits.len() == 1 && s.model.hits[0].id == "new"
+}
+
+test "a file is fetched first and opened when it is here" {
+    let s = opened()
+    let file = wb_model.File { name: "a.pdf", mime: "application/pdf" }
+    s.take(.Arrived { message: wb_model.Message { id: "f", chat: "a", from: "anna", name: "anna", at: 99_000, body: .Document { file, caption: "" } } })
+    s.out = []
+    s.update(.Press { id: "f" })
+    assert s.out == [wb_model.Command.Fetch { chat: "a", id: "f" }]
+    s.take(.FileChanged { chat: "a", id: "f", path: "/x/a.pdf", state: .Ready })
+    s.update(.Press { id: "f" })
+    assert s.asks == [Ask.OpenFile { path: "/x/a.pdf" }]
+}
+
+test "a late message that belongs above does not move the view" {
+    let s = opened()
+    s.update(.Scroll { dy: -600.0 })
+    let anchor = s.rows.anchor
+    s.take(.Arrived { message: text("late", "a", "anna", 7001, "sent before, came after") })
+    assert s.model.message_at("late") is .Some(at) && at == 1
+    assert s.rows.len() == 61 && s.rows.anchor.row == anchor.row + 1 && s.rows.anchor.within == anchor.within
+}
+
+test "a search result opens its chat around the message, however old it is" {
+    let s = opened()
+    s.update(.Search { text: "bat" })
+    s.take(.Found { serial: 1, hits: [hit("a", "m50"), hit("a", "m120"), hit("b", "m9")] })
+    assert s.model.hits[0].chat_name == "Anna" && s.model.hits[2].chat_name == "Bert"
+    s.out = []
+    s.update(.OpenHit { index: 0 })
+    assert s.out == [wb_model.Command.OpenAt { chat: "a", id: "m50" }]
+    s.take(.Around { chat: "a", messages: page("a", 0, 90), more: false, newer: true })
+    let at = s.rows.rows.top(50) - s.rows.offset()
+    assert s.model.messages.len() == 90 && !s.stick && at >= 0 && at <= ui.engine.units(121.0)
+    // What is loaded already needs no question.
+    s.out = []
+    s.update(.OpenHit { index: 7 })
+    s.take(.Found { serial: 2, hits: [hit("a", "m60")] })
+    s.update(.OpenHit { index: 0 })
+    assert s.out.is_empty() && !s.stick
+}
+
+test "a chat opened in the middle goes on downwards, and Newest jumps to its end" {
+    let s = opened()
+    s.take(.Around { chat: "a", messages: page("a", 0, 90), more: false, newer: true })
+    s.out = []
+    s.update(.Scroll { dy: 9000.0 })
+    assert s.out == [wb_model.Command.LoadNewer { chat: "a", after: "m89" }]
+    // What arrives now belongs far below and must not stand next to old messages.
+    s.take(.Arrived { message: text("now", "a", "anna", 900_000, "new") })
+    assert s.model.messages.len() == 90 && s.model.chats[0].last == "new"
+    let before = s.rows.offset()
+    s.take(.Later { chat: "a", messages: page("a", 90, 60), more: true })
+    assert s.rows.len() == 150 && s.rows.offset() == before && s.model.newer
+    s.out = []
+    s.update(.Newest)
+    assert s.out == [wb_model.Command.Open { chat: "a" }] && !s.model.newer && s.model.messages.is_empty()
+}
+
+test "a long walk through a chat keeps the memory small and the place on screen" {
+    let s = opened()
+    let first: u64 = 100_000
+    s.take(.Around { chat: "a", messages: page("a", first, 60), more: true, newer: false })
+    for _ in 0..40 {
+        let _ = s.rows.scroll_to(0)
+        let top = s.model.messages[0].id.clone()
+        first -= 60
+        s.take(.History { chat: "a", messages: page("a", first, 60), more: true })
+        assert s.model.messages.len() <= 860 && s.rows.len() == s.model.messages.len()
+        assert s.model.messages[s.rows.anchor.row].id == top
+    }
+    assert s.model.newer
+    for _ in 0..40 {
+        s.to_end()
+        let row = s.rows.anchor.row
+        let id = s.model.messages[row].id.clone()
+        let end = s.model.messages.len()
+        let next: u64 = first + (s.model.messages[end - 1].at - 1000).to_u64() / 60 - first + 1
+        s.take(.Later { chat: "a", messages: page("a", next, 60), more: true })
+        assert s.model.messages.len() <= 860 && s.rows.len() == s.model.messages.len()
+        assert s.model.messages[s.rows.anchor.row].id == id
+    }
+}
+
+test "chosen files wait for Send, go with the text, and can be taken back" {
+    let s = opened()
+    s.update(.Chosen { paths: ["/a.jpg", "/b c.pdf", "/a.jpg"] })
+    assert s.files.len() == 2
+    s.update(.DropFile { index: 0 })
+    s.update(.DropFile { index: 9 })
+    s.draft = " look "
+    s.out = []
+    s.update(.Send)
+    assert s.out.contains(wb_model.Command.SendFiles { chat: "a", paths: ["/b c.pdf"], caption: "look" }) && s.files.is_empty()
+    s.update(.Chosen { paths: [" x"] })
+    s.update(.Back)
+    assert s.files.is_empty()
+    s.update(.Chosen { paths: ["/x"] })
+    s.update(.OpenChat { id: "b" })
+    assert s.files.is_empty()
+}

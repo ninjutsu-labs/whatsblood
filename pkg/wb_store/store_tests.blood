@@ -1,0 +1,331 @@
+namespace wb_store
+
+priv fn msg(id: str, at: i64, text: str) -> wb_model.Message {
+    wb_model.Message { id: id.clone(), chat: "a", from: "anna", name: "Anna", at, body: .Text { text: text.clone() } }
+}
+
+priv fn ids(hits: [wb_model.Hit]) -> str {
+    let out = ""
+    for h in hits { out.push("${h.id} ") }
+    out.trim().clone()
+}
+
+test "everything in a message survives saving" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let file = wb_model.File { name: "a \"b\"\n.jpg", mime: "image/jpeg", bytes: 5, path: "/x", width: 7, height: 8, seconds: 9, state: .Ready }
+        let all: Vec<wb_model.Message> = [
+            wb_model.Message { body: .Photo { file: file.clone(), caption: "cat 🐱" }, ticks: .Read, edited: true
+                quote: .Some(wb_model.Quote { id: "q", name: "Bert", text: "what?", mine: true })
+                reactions: [wb_model.Reaction { from: "me", emoji: "👍" }, wb_model.Reaction { from: "b", emoji: "❤️" }], ..msg("1", 10, "") }
+            wb_model.Message { body: .Video { file: file.clone(), caption: "" }, ..msg("2", 11, "") }
+            wb_model.Message { body: .Audio { file: file.clone() }, ..msg("3", 12, "") }
+            wb_model.Message { body: .Document { file, caption: "x" }, ..msg("4", 13, "") }
+            wb_model.Message { body: .Deleted, ..msg("5", 14, "") }
+            wb_model.Message { body: .Unsupported, ..msg("6", 15, "") }
+            msg("7", 16, "plain 'quotes' and שלום")
+        ]
+        s.save(all.view_of())?
+        s.save(all.view_of())?
+        let (back, more) = s.page("a", "", 50)?
+        assert back == all && !more
+    }
+}
+
+test "pages go back in time, also with many messages in one second" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let all: Vec<wb_model.Message> = [msg("m${i}", if i < 1500 { 5 } else { 6 }, "hi") for i in 0..1600]
+        s.save(all.view_of())?
+        let got: u64 = 0
+        let before = ""
+        loop {
+            let (page, more) = s.page("a", before, 200)?
+            assert page[page.len() - 1].id == "m${1599 - got}"
+            got += page.len()
+            before = page[0].id.clone()
+            if !more { break }
+        }
+        assert got == 1600
+    }
+}
+
+test "search finds words by their start, in any case, without accents, newest first" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([msg("1", 10, "The Bat is late"), msg("2", 30, "bats and Käse"), msg("3", 20, "combat")])?
+        assert ids(s.search("bat", 10)?) == "2 1"
+        assert ids(s.search("kase ba", 10)?) == "2" && ids(s.search("kase bat late", 10)?) == ""
+        assert ids(s.search("bats kas", 10)?) == "2"
+        assert ids(s.search("bat", 1)?) == "2"
+        s.save([msg("2", 30, "changed")])?
+        assert ids(s.search("bat", 10)?) == "1" && ids(s.search("changed", 10)?) == "2"
+    }
+}
+
+test "signs in a search are only signs" {
+    assert question("", 3, 0) == "" && question(" \"*()- ", 3, 7) == ""
+    assert question("b", 27, 5) == "\"0aabb5\" \"aabbb\"*"
+    assert question("a\"b", 27, 0) == "\"aabba\" \"aabbb\"*"
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([msg("1", 1, "rock AND roll NOT near C++ 50%")])?
+        for q in ["AND", "NOT", "rock AND", "\"rock", "roll*", "-roll", "text:rock", "near(", "c++", "50%", "^rock", "' OR 1=1 --rock"] {
+            let _ = s.search(q, 5)?
+        }
+        assert s.search("rock and", 5)?.len() == 1 && s.search("text:rock", 5)?.is_empty()
+    }
+}
+
+test "no search text makes an error" {
+    verify.property(seed: 7, trials: 150) { mut t =>
+        provide { std.sys.MemFs } {
+            let signs = ["\"", "*", "(", ")", "-", ":", "^", " ", "a", "é", "א", "🦇", "AND", "OR", "NOT", "NEAR", "\n", "'", ";", "\u{0}"]
+            let typed = ""
+            for _ in 0..t.pick(8) { typed.push(signs[t.pick(20)]) }
+            let done = try {
+                let s = Store.memory()?
+                defer s.close()
+                s.save([msg("1", 1, typed)])?
+                let _ = s.search(typed, 5)?
+            }
+            done is .Ok(_)
+        }
+    }
+}
+
+priv const CUT: str = "/wb.db"
+
+priv fn two(from: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        let s = Store.open(CUT)?
+        defer s.close()
+        s.save([msg("${from}", from, "a bat"), msg("${from + 1}", from + 1, "more bats")])?
+    } catch { _ => fail std.sys.IoError { kind: .NotFound, path: CUT.clone() } }
+}
+
+/// Saves two messages, then two more. After a power cut the first two are there, and the second two
+/// are there together or not at all.
+priv layer PowerCut: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } { two(1)? }
+    fn run() fails { std.sys.IoError } { two(3)? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        let whole = try {
+            let s = Store.open(CUT)?
+            defer s.close()
+            let (page, _) = s.page("a", "", 10)?
+            let found = s.search("bat", 10)?.len()
+            (page.len() == 2 || page.len() == 4) && found == page.len()
+        }
+        whole is .Ok(x) && x
+    }
+}
+
+/// The same cuts, seen by the full check. Apart, so that both run at the same time.
+priv layer PowerCutHealth: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } { two(1)? }
+    fn run() fails { std.sys.IoError } { two(3)? }
+    fn verify() -> bool fails { std.sys.IoError } { check(CUT) is .Fine }
+}
+
+test "a power cut at any moment of saving loses no older message and never half a save" {
+    let sweep: std.sim.CutSweep = provide { std.sim.SimDisk, std.sys.SimFs, PowerCut } { std.sim.sim_fs_cut_sweep()? }
+    assert sweep.baseline()
+    assert sweep.edges() > 3
+    assert sweep.passed()
+}
+
+test "a power cut at any moment of saving leaves a whole file" {
+    let sweep: std.sim.CutSweep = provide { std.sim.SimDisk, std.sys.SimFs, PowerCutHealth } { std.sim.sim_fs_cut_sweep()? }
+    assert sweep.baseline()
+    assert sweep.edges() > 3
+    assert sweep.passed()
+}
+
+test "words are split the same way for the index and the question" {
+    assert words_of("Don't  stop, Käse+日本 e\u{301}t 50%") == ["Don", "t", "stop", "Käse", "日", "本", "et", "50"]
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([msg("1", 1, "Grüße aus 日本, caffe\u{300} שָׁלוֹם")])?
+        assert s.search("本", 5)?.len() == 1 && s.search("caff", 5)?.len() == 1 && s.search("שלום", 5)?.len() == 1
+        assert s.search("GRÜß", 5)?.len() == 1 && s.search("caffè", 5)?.len() == 1 && s.search("日本", 5)?.len() == 1
+    }
+}
+
+test "search goes through the months, newest first, and stops when it has enough" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let day: i64 = 86_400
+        s.save([msg("m${i}", i.to_i64() * 10 * day, if i == 2 { "2bat rare" } else { "bat ${i}" }) for i in 0..40].view_of())?
+        assert ids(s.search("bat", 5)?) == "m39 m38 m37 m36 m35"
+        assert ids(s.search("rare", 5)?) == "m2"
+        assert s.search("bat", 100)?.len() == 39
+        let (first, next) = s.search_month("", "bat", std.i64.MAX, 100)?
+        assert first.len() == 1 && next == .Some(13)
+    }
+}
+
+/// Counts the bytes read from files.
+priv layer Counted(total: std.sync.Shared<std.sync.Mutex<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        total.with_mutex { mut t => t += len }
+        std.sys.Fs.read_at(fd, at, len, mut into)?
+    }
+    ..
+}
+
+/// Kilobytes that each question reads from a freshly opened store with `count` messages, half of
+/// them in one chat.
+priv fn costs(count: u64) -> Vec<(str, u64)> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let path = "/c${count}.db"
+    let hour: i64 = 3600
+    {
+        let s = Store.open(path)?
+        defer s.close()
+        let all = [wb_model.Message { chat: if i % 2 == 0 { "big" } else { "c${i % 40}" }, ..msg("m${i}", i.to_i64() * hour, "the bat number ${i}") } for i in 0..count]
+        s.save(all.view_of())?
+    }
+    let mid = "m${count / 2 / 2 * 2}"
+    let asks: Vec<(str, wb_model.Command)> = [
+        ("open", .Open { chat: "big" }), ("older", .LoadOlder { chat: "big", before: mid.clone() }), ("newer", .LoadNewer { chat: "big", after: mid.clone() })
+        ("around", .OpenAt { chat: "big", id: mid.clone() }), ("common word", .Search { serial: 1, text: "the" }), ("letter", .Search { serial: 1, text: "b" })
+        ("read", .MarkRead { chat: "big" })
+    ]
+    let out: Vec<(str, u64)> = []
+    for (name, ask) in asks {
+        let total = std.sync.Shared.new_mutex<u64>(0)
+        defer std.sync.Shared.release_mutex(move total)
+        provide { Counted(total) } {
+            let s = Store.open(path)?
+            defer s.close()
+            let _ = s.answer(ask)?
+        }
+        out.push((name.clone(), total.with_mutex { mut t => t } / 1024))
+    }
+    out
+}
+
+test "no question reads through all messages" {
+    provide { std.sys.MemFs } {
+        let few = costs(1000)?
+        let many = costs(10_000)?
+        for i in 0..few.len() {
+            let _ = dbg("${few[i].0}: ${few[i].1} kB, with ten times as many messages ${many[i].1} kB")
+            assert many[i].1 <= few[i].1 * 2 + 64
+        }
+    }
+}
+
+test "a chat opens in the middle and goes on in both directions" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([msg("m${i}", i.to_i64(), "hi") for i in 0..500].view_of())?
+        let .Some(.Around { messages, more, newer, .. }) = s.answer(.OpenAt { chat: "a", id: "m250" })? else { assert false; return }
+        assert messages[0].id == "m191" && messages[messages.len() - 1].id == "m310" && more && newer
+        let .Some(.Later { messages: next, more: on, .. }) = s.answer(.LoadNewer { chat: "a", after: "m470" })? else { assert false; return }
+        assert next[0].id == "m471" && next.len() == 29 && !on
+        // A message that is gone opens the end of the chat.
+        let .Some(.Around { messages: end, newer: after, .. }) = s.answer(.OpenAt { chat: "a", id: "gone" })? else { assert false; return }
+        assert end[end.len() - 1].id == "m499" && !after
+    }
+}
+
+test "the chat list follows the newest message" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([msg("1", 50, "new"), msg("2", 10, "old"), wb_model.Message { chat: "b", ..msg("3", 90, "other") }])?
+        s.save([msg("4", 20, "older page")])?
+        s.set_unread("a", 3)?
+        let c = s.chats()?
+        assert c.len() == 2 && c[0].id == "b" && c[1].last == "new" && c[1].last_at == 50 && c[1].name == "Anna" && c[1].unread == 3
+        let _ = s.answer(.MarkRead { chat: "a" })?
+        assert s.chats()?[1].unread == 0
+    }
+}
+
+test "a search inside one chat finds nothing of others" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([msg("1", 1, "bat here"), wb_model.Message { chat: "b", ..msg("2", 2, "bat there") }, msg("3", 90_000_000, "bats")])?
+        assert ids(s.search_in("a", "bat", 9)?) == "3 1" && ids(s.search_in("b", "bat", 9)?) == "2"
+        assert s.search_in("nobody", "bat", 9)?.is_empty() && s.search("0aaaa1", 9)?.is_empty()
+    }
+}
+
+/// What is left when the program is killed: nobody writes down that the file was closed.
+priv fn Store.die(move s: Store) needs { std.sys.Fs } {
+    let Store { db, .. } = move s
+    bsqlite.Database.close(move db)
+}
+
+test "the file is checked after a bad end and once a week" {
+    provide { std.sys.MemFs } {
+        {
+            let s = Store.open("/a.db")?
+            defer s.close()
+            assert !s.unsure && s.needs_check(1000)?
+            s.checked(1000)?
+            assert !s.needs_check(1000 + WEEK)? && s.needs_check(1001 + WEEK)? && s.needs_check(999)?
+        }
+        {
+            let again = Store.open("/a.db")?
+            defer again.die()
+            assert !again.unsure && !again.needs_check(1001)?
+        }
+        {
+            // Who only read cannot have broken anything.
+            let reader = Store.open("/a.db")?
+            defer reader.die()
+            assert !reader.unsure
+            reader.set_unread("a", 1)?
+        }
+        let last = Store.open("/a.db")?
+        defer last.close()
+        assert last.unsure && last.needs_check(1001)?
+    }
+}
+
+test "a damaged file is noticed and never crashes the program" {
+    provide { std.sys.MemFs } {
+        let path = "/d.db"
+        {
+            let s = Store.open(path)?
+            defer s.close()
+            s.save([msg("m${i}", i.to_i64() * 100, "the bat number ${i}") for i in 0..400].view_of())?
+        }
+        assert check(path) is .Fine
+        let good = std.sys.Fs.read(path)?
+        let pages = good.len() / 4096
+        assert pages > 12
+        let noticed: u64 = 0
+        for p in 0..pages {
+            let bad = good.clone()
+            for k in 0..4096 { bad[p * 4096 + k] = (wb_demo.mix(p * 4096 + k) % 256).to_u8() }
+            std.sys.Fs.write(path, bad)?
+            if check(path) is .Damaged { .. } { noticed += 1 }
+            // Whatever is asked of a broken file, the answer is an error or messages, not a crash.
+            if (try Store.open(path)) is .Ok(s) {
+                let s = move s
+                let _ = try s.page("a", "", 50)
+                let _ = try s.search("bat", 50)
+                let _ = try s.save([msg("new", 1, "bat")])
+                s.close()
+            }
+        }
+        let _ = dbg("${noticed} of ${pages} broken pages noticed")
+        assert noticed == pages
+        std.sys.Fs.write(path, [good[i] for i in 0..good.len() / 2])?
+        assert check(path) is .Damaged { .. }
+        std.sys.Fs.write(path, std.bytes.of_str("this is no database, only some text that somebody put here by accident"))?
+        assert check(path) is .Damaged { .. }
+    }
+}

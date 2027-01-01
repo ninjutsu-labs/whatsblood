@@ -1,0 +1,11 @@
+/// A stand-in for the real client: made-up chats that answer. It gets the time passed in and hands
+/// events out, so a test can run an hour of chat in a millisecond.
+Package {
+    name: "wb_demo"
+    caps: []
+    deps: [
+        Dep { name: "wb_model" }
+        Dep { name: "svg", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+}

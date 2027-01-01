@@ -1,0 +1,151 @@
+namespace wb_demo
+
+priv const NOW: i64 = 1_798_843_267_000
+
+priv fn events_until(mut d: Demo, until: i64) -> Vec<wb_model.Event> {
+    let out: Vec<wb_model.Event> = []
+    while d.next_due() is .Some(due) {
+        if due > until { break }
+        d.tick(due, mut out)
+    }
+    out
+}
+
+test "the same start gives the same chats" {
+    let a: Vec<wb_model.Event> = []
+    let b: Vec<wb_model.Event> = []
+    let _ = Demo.start(NOW, mut a)
+    let _ = Demo.start(NOW, mut b)
+    assert a == b
+    let .Chats { chats } = a[0] else { assert false; return }
+    assert chats.len() >= 12
+    for c in chats { assert c.last_at <= NOW / 1000 }
+}
+
+test "opening a chat gives its newest page, oldest first" {
+    let out: Vec<wb_model.Event> = []
+    let d = Demo.start(NOW, mut out)
+    out.clear()
+    d.command(.Open { chat: "owls" }, NOW, mut out)
+    let .History { chat, messages, more } = out[0] else { assert false; return }
+    assert chat == "owls" && more && messages.len() == PAGE
+    for i in 1..messages.len() { assert messages[i - 1].at <= messages[i].at }
+}
+
+test "paging back reaches the first message and says so" {
+    let out: Vec<wb_model.Event> = []
+    let d = Demo.start(NOW, mut out)
+    let m = wb_model.Model.new()
+    for e in move out { let _ = m.apply(move e) }
+    m.open("owls")
+    let page: Vec<wb_model.Event> = []
+    d.command(.Open { chat: "owls" }, NOW, mut page)
+    let rounds: u64 = 0
+    loop {
+        for e in move page { let _ = m.apply(move e) }
+        page = []
+        rounds += 1
+        if !m.more || rounds > 50 { break }
+        d.command(.LoadOlder { chat: "owls", before: m.messages[0].id.clone() }, NOW, mut page)
+    }
+    assert !m.more && m.messages.len() > 2 * PAGE
+}
+
+test "what I send gets its ticks, then somebody writes, then the answer comes" {
+    let out: Vec<wb_model.Event> = []
+    let d = Demo.quiet(NOW, mut out)
+    out.clear()
+    d.command(.SendText { chat: "helsing", id: "w1", text: "Boo", reply: .None }, NOW, mut out)
+    let .Arrived { message } = out[0] else { assert false; return }
+    assert message.id == "w1" && message.ticks == .Waiting && message.from == wb_model.ME
+    let later = events_until(mut d, NOW + 60_000)
+    let order = ""
+    for e in later {
+        match e {
+            .Ticked { ticks, .. } => order.push(match ticks { .Sent => "s", .Delivered => "d", .Read => "r", _ => "?" })
+            .Typing { name, .. } => order.push(if name.is_empty() { "" } else { "t" })
+            .Arrived { message } => { assert message.from != wb_model.ME; order.push("a") }
+            _ => {}
+        }
+    }
+    assert order == "sdrta"
+}
+
+test "a quiet demo has nothing to wait for, so the window can sleep" {
+    let out: Vec<wb_model.Event> = []
+    let d = Demo.quiet(NOW, mut out)
+    assert d.next_due() is .None
+    d.command(.SendText { chat: "helsing", id: "w1", text: "Boo", reply: .None }, NOW, mut out)
+    assert d.next_due() is .Some
+    let _ = events_until(mut d, NOW + 3_600_000)
+    assert d.next_due() is .None
+}
+
+test "the lively demo also comes to rest" {
+    let out: Vec<wb_model.Event> = []
+    let d = Demo.start(NOW, mut out)
+    assert d.next_due() is .Some
+    let all = events_until(mut d, NOW + 24 * 3_600_000)
+    assert all.len() > 10
+    assert d.next_due() is .None
+}
+
+test "nobody answers in an empty chat's place: it starts empty and then works" {
+    let out: Vec<wb_model.Event> = []
+    let d = Demo.quiet(NOW, mut out)
+    out.clear()
+    d.command(.Open { chat: "neighbour" }, NOW, mut out)
+    assert out[0] == .History { chat: "neighbour", messages: [], more: false }
+}
+
+test "commands for unknown chats and messages do nothing" {
+    let out: Vec<wb_model.Event> = []
+    let d = Demo.quiet(NOW, mut out)
+    out.clear()
+    d.command(.Open { chat: "nope" }, NOW, mut out)
+    d.command(.React { chat: "owls", id: "nope", emoji: "🩸" }, NOW, mut out)
+    d.command(.LoadOlder { chat: "owls", before: "nope" }, NOW, mut out)
+    d.command(.Fetch { chat: "owls", id: "nope" }, NOW, mut out)
+    assert out.is_empty()
+}
+
+test "sent files take their kind from the name" {
+    let out: Vec<wb_model.Event> = []
+    let d = Demo.quiet(NOW, mut out)
+    out.clear()
+    d.command(.SendFiles { chat: "helsing", paths: ["/a/b.JPG", "/a/c.mp4", "/a/d.ogg", "/a/e.xyz"], caption: "look" }, NOW, mut out)
+    let kinds = ""
+    for e in out {
+        if e is .Arrived { message } {
+            kinds.push(match message.body { .Photo { .. } => "p", .Video { .. } => "v", .Audio { .. } => "a", .Document { .. } => "d", _ => "?" })
+        }
+    }
+    assert kinds == "pvad"
+}
+
+test "every made-up file can be built, and the photos decode" {
+    for name in FILES {
+        let bytes = build_file(name)?
+        assert bytes.len() > 100
+        if name.ends_with(".jpg") && name != "broken.jpg" {
+            let pic = image.decode(bytes, image.Caps.default())?
+            assert pic.w == PHOTO_W && pic.h == PHOTO_H
+        }
+    }
+}
+
+test "the big sets are always the same, and have the chats they promise" {
+    for b in [SMALL, HUGE, REAL] {
+        let step = b.count / 2000
+        let chats = Set.new<str>()
+        let biggest: u64 = 0
+        for k in 0..2000 {
+            let m = b.message(k * step, NOW / 1000)
+            assert m == b.message(k * step, NOW / 1000)
+            if m.chat == "bulk-0" { biggest += 1 }
+            let _ = chats.insert(m.chat.clone())
+        }
+        assert biggest > 240 && biggest < 360
+        assert chats.len() > b.chats / 3
+    }
+}

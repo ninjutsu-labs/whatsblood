@@ -1,0 +1,31 @@
+/// `pick`, `notify TITLE TEXT`, `open FILE` or `paste`. Prints what came back.
+namespace wb_desktop.demo
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let done = try { run(args)? }
+        match done {
+            .Ok(_) => 0
+            .Err(e) => { std.sys.Stdio.eprintln("NOT OK: ${e.text}"); 1 }
+        }
+    }
+}
+
+priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Stdio } fails { wb_desktop.Trouble } {
+    let what = if args.is_empty() { "" } else { args[0].clone() }
+    if what == "open" && args.len() == 2 { wb_desktop.open_file(args[1])?; return }
+    if what == "paste" {
+        match wb_desktop.paste(wb_desktop.Session.here()) {
+            .Nothing => std.sys.Stdio.eprintln("nothing")
+            .Files { paths } => for p in paths { std.sys.Stdio.eprintln(p) }
+            .Picture { png } => std.sys.Stdio.eprintln("a picture of ${png.len()} bytes")
+        }
+        return
+    }
+    let b = wb_desktop.Bus.of(wb_desktop.Session.here())?
+    defer b.close()
+    std.sys.Stdio.eprintln("on the bus as ${b.name}")
+    if what == "notify" && args.len() == 3 { b.notify("Demo", args[1], args[2])? }
+    if what == "pick" { for p in b.pick_files("Choose files")? { std.sys.Stdio.eprintln(p) } }
+}

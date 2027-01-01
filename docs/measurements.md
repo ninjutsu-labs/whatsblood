@@ -1,0 +1,117 @@
+# Measurements
+
+Real numbers, also the ones we miss. Every change that makes one clearly worse has to explain itself.
+
+**Where:** 1 January 2027, Linux, AMD EPYC 9355 (32 cores, shared with other work, load 10 to 15), Blood 0.0.30, release build.
+**No graphics card:** a virtual screen (Xvfb), and the processor draws everything in software. So "showing it" is slower here
+than on a normal computer, and the memory holds a software graphics driver that a normal computer does not load.
+
+**The test set `real`:** 2,000,000 messages in 3,000 chats, one chat with 300,000, over 46 months. Text like in real chats:
+65,000 different words in Latin, Cyrillic, Arabic, Hebrew and Chinese script, a few words in most messages and most words
+rare, one link in 25 messages, one message in 330 with 600 words. Everybody in it is made up by a formula.
+
+## How to measure
+
+```sh
+blood build wb_app.main -o build/whatsblood
+blood build wb_store.bench.main --release -o build/bench
+build/bench fill build/real.db real                         # once, 4 minutes; "huge" is simpler text, nothing is 100,000 messages
+build/bench ask build/real.db                               # the database alone, 5 seconds
+tools/measure.sh build/whatsblood build/real.db             # the real window, 42 seconds
+cp build/real.db build/busy.db
+tools/measure.sh build/whatsblood build/busy.db --grow      # while new messages are saved without a pause, 10 seconds
+tools/measure.sh build/whatsblood build/real.db --cold      # like the first start of the day, 3 times, 30 seconds
+```
+
+## The window, with 2 million messages
+
+"On screen" means from the key or click until the answer was drawn and shown. Each number is the worst of all runs.
+"Cold" is like the first start after the computer was switched on: nothing of the file is in the system's memory yet (nine runs).
+
+| What | Goal | Warm | Cold | While saving without a pause |
+|---|---|---|---|---|
+| Chat list and newest messages on screen after the start | under 1 s | **0.15 s** | **0.17 s** | **0.16 s** |
+| Open a chat, slowest of 40 | under 50 ms | **27 ms** | **39 ms** | **49 ms** |
+| Open the biggest chat | under 50 ms | **12 ms** | **20 ms** | **25 ms** |
+| The very first search, one letter | under 100 ms | **34 ms** | 137 ms, **missed** | **58 ms** |
+| The other searches, slowest of 7 | under 100 ms | **39 ms** | **49 ms** | **49 ms** |
+| A frame while scrolling, our own work, slowest of 600 | under 16 ms | **6 ms** | **11 ms** | **9 ms** |
+| A frame while scrolling, showing it, 99 of 100 | | 17 ms | 21 ms | 20 ms |
+| A frame while scrolling, showing it, slowest of 600 | | 24 ms | 43 ms | 25 ms |
+| A frame while typing, our own work, slowest of 100 | under 16 ms | **1.6 ms** | **2.3 ms** | **4.0 ms** |
+| Processor time in 10 s of doing nothing | close to 0 | **0 ms** | | |
+
+**Missed:**
+
+- The first one-letter search after the computer was switched on: 106 to 137 ms. In one run of the database alone it
+  took 257 ms. The search has to read its part of the file from the disk first. Every later search is fast.
+- Opening a chat while messages are saved without a pause takes up to 49 ms, so there is no room left under the 50 ms.
+- The slowest frames go over 16 ms in showing them, which is software drawing here. This has to be measured again on a
+  computer with a graphics card.
+
+## Memory
+
+After 30 seconds idle at 1280x800 with a chat open and 2 million messages: **147 MB** PSS. The goal is under 100 MB, so it is
+**missed here**. Where it goes (resident memory, 154 MB together):
+
+| Part | MB |
+|---|---|
+| Software graphics driver (LLVM and lavapipe), only without a graphics card | 61 |
+| Heap: our own data, Blood, the window library, and what the software driver puts there | 42 |
+| Graphics memory: pictures, letters, the window itself; with a card it lies on the card | 19 |
+| System libraries | 11 |
+| Fonts and emoji | 8 |
+| The program file with Blood's runtime, SQLite and our code | 7 |
+| `wgpu-native` | 6 |
+
+- Without the software driver and the graphics memory it is about 74 MB. A real driver comes on top; how much is not known yet,
+  so the goal is neither proven nor lost until it is measured on a computer with a graphics card.
+- **The history costs next to nothing:** the heap is 42 MB with 2 million messages and 39 MB in a demo chat without any message.
+- The app keeps at most 860 messages of one chat in memory.
+
+**What the graphics library reserves:** on Linux, Blood draws with `wgpu-native`. Its official build, which we use, reserves
+graphics memory in blocks that start at 128 MiB on the card and 64 MiB visible to the processor. Reserved is not used, so here it
+does not count as memory. How a real driver counts it is not known yet. **It cannot be set from outside**: no
+environment variable and no call does it. It takes a build from source with one changed line (Blood's `pkg/ui/README.md`), and
+then the blocks start at 8 and 4 MiB. We have not tried that. On Windows it does not matter, because Blood uses Direct3D 12
+there, without `wgpu-native`.
+
+## Search in the database alone
+
+`build/bench ask` on a warm file, slowest of four, 50 results. "First" is when the window shows the first ones.
+
+| Search | First | All |
+|---|---|---|
+| one letter: `b`, `t` | 22, 24 ms | 19, 25 ms |
+| a very common word: `the` | 10 ms | 11 ms |
+| four common words together | 4 ms | 4 ms |
+| `ba`, `bat` | 10, 4 ms | 10, 4 ms |
+| a Chinese sign: `日` | 2 ms | 2 ms |
+| a word that is only in the oldest month | 6 ms | 5 ms |
+| two frequent words that never meet (50,000 messages each) | | 12 ms |
+| a word that does not exist | | 5 ms |
+| in the biggest chat: `b`, `the`, a word that is not there | 9, 4 ms | 7, 3, 17 ms |
+| in a small chat: `b`, `the`, two words that never meet | 5, 2 ms | 37, 19, 11 ms |
+
+**How:** a plain full-text index does not do it. With 2 million messages a one-letter search ends with "query exceeds resource
+limit", because bsqlite collects all hits before it gives the newest. So every word is stored with its month in front. The
+search asks the newest month first and stops when it has enough.
+
+**Price:** the file has 923 MB for 2 million messages (631 MB with the simpler text). Saving makes about 8,000 messages a second.
+
+## The check of the file
+
+Opening reads only what is needed (0.4 to 15 ms). Blood's normal opening reads the whole file, 0.5 to 3 s. So the full check runs
+on its own thread beside the work, 7.5 s for 631 MB: after the program ended badly, and once a week. Damage gives a
+message and stops all saving. It finds every broken page of the test file, but not a letter that changed inside a text: SQLite
+keeps no checksum of the content.
+
+## Tests
+
+146 tests of all packages, among them a power cut at every single write while saving, and a full disk:
+
+| `blood test --all-reaching` | |
+|---|---|
+| all of them run | 18 s |
+| again without a change | 16 s (the tests of the window always run, because Blood cannot prove that its C libraries stayed the same) |
+| `make check`, all of the gate, with the Go tests | 20 to 35 s |

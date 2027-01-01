@@ -1,0 +1,74 @@
+/// The colours. Blood is the default; warnings are amber, because red is the normal colour here.
+namespace wb_app
+
+@derive(Copy, Eq, Show)
+pub enum Look { Blood, Dark, Light }
+
+@derive(Copy)
+pub struct Theme {
+    pub bg: ui.Color
+    pub side: ui.Color
+    pub rail: ui.Color
+    pub line: ui.Color
+    pub hover: ui.Color
+    pub text: ui.Color
+    pub muted: ui.Color
+    /// Bubbles of others, and mine.
+    pub theirs: ui.Color
+    pub mine: ui.Color
+    /// Quiet text on my bubble.
+    pub mine_muted: ui.Color
+    pub accent: ui.Color
+    pub on_accent: ui.Color
+    /// Names, links and counts on dark ground.
+    pub accent_text: ui.Color
+    pub read: ui.Color
+    pub quote: ui.Color
+    pub warn: ui.Color
+    pub on_warn: ui.Color
+    pub veil: ui.Color
+}
+
+priv fn c(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+pub fn Look.theme(look: Look) -> Theme {
+    match look {
+        .Blood => Theme {
+            bg: c(0x1a080c), side: c(0x22090f), rail: c(0x16060a), line: c(0x3d141d), hover: c(0x3a111a)
+            text: c(0xfbeaec), muted: c(0xc79aa2), theirs: c(0x32121a), mine: c(0x8f1329), mine_muted: c(0xf3c3cb)
+            accent: c(0xff4a5f), on_accent: c(0x1a080c), accent_text: c(0xff6f80), read: c(0xffd0d6), quote: c(0x24090f)
+            warn: c(0x4a3200), on_warn: c(0xffd58a), veil: ui.Color.from_rgb(0x0a0204, 0.94)
+        }
+        .Dark => Theme {
+            bg: c(0x141414), side: c(0x1a1a1b), rail: c(0x111111), line: c(0x2c2c2e), hover: c(0x2a2a2c)
+            text: c(0xf0f0f0), muted: c(0xa3a3a8), theirs: c(0x262628), mine: c(0x7a1426), mine_muted: c(0xeebcc4)
+            accent: c(0xff5a6d), on_accent: c(0x141414), accent_text: c(0xff7887), read: c(0xffd0d6), quote: c(0x1c1c1e)
+            warn: c(0x4a3200), on_warn: c(0xffd58a), veil: ui.Color.from_rgb(0x080808, 0.94)
+        }
+        .Light => Theme {
+            bg: c(0xf7f1f1), side: c(0xffffff), rail: c(0xf3e9ea), line: c(0xe6d6d8), hover: c(0xf8e3e6)
+            text: c(0x241215), muted: c(0x75565b), theirs: c(0xffffff), mine: c(0xffd3d9), mine_muted: c(0x7d3b46)
+            accent: c(0xc4142f), on_accent: c(0xffffff), accent_text: c(0xb0122a), read: c(0xa30d26), quote: c(0xf3e6e8)
+            warn: c(0xffe2a8), on_warn: c(0x4a3200), veil: ui.Color.from_rgb(0x1a080c, 0.94)
+        }
+    }
+}
+
+pub fn Look.next(look: Look) -> Look { match look { .Blood => .Dark, .Dark => .Light, .Light => .Blood } }
+
+pub fn Look.word(look: Look) -> str { match look { .Blood => "blood", .Dark => "dark", .Light => "light" } }
+
+pub fn Look.from_word(word: str) -> Look { match word { "dark" => .Dark, "light" => .Light, _ => .Blood } }
+
+/// The theme for the parts Blood draws itself, such as the title bar.
+pub fn Look.base(look: Look) -> ui.tokens.Theme { match look { .Light => .Light, .Blood | .Dark => .Dark } }
+
+priv const ROUNDS: [u32; 8] = [0x8e3b6d, 0x3f6e8c, 0x94591c, 0x44703f, 0x6a55a5, 0x73691f, 0x9c3a3a, 0x2f7268]
+
+/// The round picture behind somebody's initials. The same id always has the same colour.
+pub fn round_color(id: str) -> ui.Color {
+    let n: u64 = 7
+    for i in 0..id.len() { n = (n * 31 + id.byte(i).to_u64()) % 1_000_003 }
+    c(ROUNDS[n % 8])
+}
+

@@ -1,0 +1,184 @@
+/// Short texts made from data: clock times, sizes, previews. Everything here is pure; the zone is
+/// passed in as seconds east of UTC.
+namespace wb_model
+
+/// A preview never holds more bytes than this, so one huge message cannot slow the chat list.
+pub const PREVIEW_BYTES: u64 = 160
+
+priv const DAY: i64 = 86_400
+
+priv fn two(mut out: str, n: i64) {
+    if n < 10 { out.push("0") }
+    std.text.push_i64(mut out, n)
+}
+
+/// The day number of `at` in the zone, counted from 1970.
+pub fn day_of(at: i64, zone: i64) -> i64 { std.i64.div_floor(at.saturating_add(zone), DAY) }
+
+/// `23:41`
+pub fn clock(at: i64, zone: i64) -> str {
+    let s = std.i64.rem_floor(at.saturating_add(zone), DAY)
+    let out = ""
+    two(mut out, s / 3600)
+    out.push(":")
+    two(mut out, s / 60 % 60)
+    out
+}
+
+/// `Today`, `Yesterday`, `Wednesday`, or `25 Dec 2026` when it is a week ago or more.
+pub fn day_label(at: i64, now: i64, zone: i64) -> str {
+    let day = day_of(at, zone)
+    let ago = day_of(now, zone) - day
+    if ago == 0 { return "Today" }
+    if ago == 1 { return "Yesterday" }
+    let date = std.time.civil_from_days(day)
+    if ago > 1 && ago < 7 { return std.time.weekday_long(std.time.weekday(date)).clone() }
+    "${date.day.to_u64()} ${std.time.month_short(date.month)} ${date.year}"
+}
+
+/// What the chat list shows on the right: the time today, the day before that.
+pub fn list_time(at: i64, now: i64, zone: i64) -> str {
+    if at == 0 { return "" }
+    if day_of(at, zone) == day_of(now, zone) { clock(at, zone) } else { day_label(at, now, zone) }
+}
+
+/// `1.5 MB`. One digit after the point below ten, none above.
+pub fn size_label(bytes: u64) -> str {
+    let units: [str; 4] = ["kB", "MB", "GB", "TB"]
+    if bytes < 1000 { return "${bytes} B" }
+    let scale: u64 = 1000
+    let unit: u64 = 0
+    while unit < 3 && bytes / scale >= 1000 { scale = scale * 1000; unit += 1 }
+    let tenths = (bytes / (scale / 10)).saturating_add(if bytes % (scale / 10) >= scale / 20 { 1 } else { 0 })
+    if tenths < 100 && tenths % 10 != 0 { return "${tenths / 10}.${tenths % 10} ${units[unit]}" }
+    "${(tenths + 5) / 10} ${units[unit]}"
+}
+
+/// `1:05`, or `1:02:05` from one hour on.
+pub fn length_label(seconds: u32) -> str {
+    let s = seconds.to_i64()
+    let out = ""
+    if s >= 3600 {
+        std.text.push_i64(mut out, s / 3600)
+        out.push(":")
+        two(mut out, s / 60 % 60)
+    } else {
+        std.text.push_i64(mut out, s / 60)
+    }
+    out.push(":")
+    two(mut out, s % 60)
+    out
+}
+
+/// Letters and digits count, signs and emoji do not.
+priv fn is_wordy(c: u32) -> bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+        || (c >= 0xC0 && c < 0x2000) || (c >= 0x2C00 && c < 0xD800) || (c >= 0xF900 && c < 0xFE00)
+}
+
+/// Up to two letters for the round picture of a chat, `?` when the name has none.
+pub fn initials(name: str) -> str {
+    let out = ""
+    let taken: u64 = 0
+    for word in name.split(" ") {
+        if taken == 2 { break }
+        let at: u64 = 0
+        while at < word.len() {
+            let next = std.text.next_grapheme(word, at)
+            let c: u32 = std.text.decode_char(word, at).c
+            if is_wordy(c) {
+                out.push(upper(word[at..next]))
+                taken += 1
+                break
+            }
+            at = next
+        }
+    }
+    if taken == 0 { "?" } else { out }
+}
+
+/// `g` is one letter with its accents; only the letter itself changes.
+priv fn upper(g: str) -> str {
+    let first = std.text.decode_char(g, 0)
+    let out = ""
+    out.push_char(std.text.upper_char(first.c))
+    out.push(g[first.len..g.len()])
+    out
+}
+
+priv fn is_emoji_start(c: u32) -> bool {
+    (c >= 0x1F000 && c <= 0x1FAFF) || (c >= 0x2600 && c <= 0x27BF) || (c >= 0x2B00 && c <= 0x2BFF)
+        || (c >= 0x2300 && c <= 0x23FF) || (c >= 0x2190 && c <= 0x21FF)
+}
+
+/// How many emoji `text` consists of, or 0 when it holds anything else or more than three.
+pub fn emoji_count(text: str) -> u64 {
+    let at: u64 = 0
+    let n: u64 = 0
+    while at < text.len() {
+        let c: u32 = std.text.decode_char(text, at).c
+        if !is_emoji_start(c) || n == 3 { return 0 }
+        n += 1
+        at = std.text.next_grapheme(text, at)
+    }
+    n
+}
+
+/// Characters that turn the reading direction or are not visible. They can make `exe.jpg` out of
+/// `gpj.exe`, so names never show them.
+priv fn is_sneaky(c: u32) -> bool {
+    (c >= 0x200B && c <= 0x200F) || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x2069) || c == 0xFEFF
+}
+
+priv fn push_line(mut out: str, text: str, limit: u64) -> bool {
+    let at: u64 = 0
+    while at < text.len() {
+        let next = std.text.next_grapheme(text, at)
+        let c: u32 = std.text.decode_char(text, at).c
+        if out.len() + (next - at) > limit { return false }
+        if c < 32 || c == 127 || c == 0x2028 || c == 0x2029 {
+            if !out.is_empty() && !out.ends_with(" ") { out.push(" ") }
+        } else if !is_sneaky(c) {
+            out.push(text[at..next])
+        }
+        at = next
+    }
+    true
+}
+
+/// `text` on one line, cut with `…` when it is long.
+pub fn one_line(text: str) -> str {
+    let out = ""
+    if !push_line(mut out, text, PREVIEW_BYTES) { out.push("…") }
+    out
+}
+
+/// The last part of a file name from outside, on one line and without direction tricks.
+pub fn safe_name(name: str) -> str {
+    let start: u64 = 0
+    for i in 0..name.len() {
+        if name.byte(i) == '/' || name.byte(i) == '\\' { start = i + 1 }
+    }
+    let out = ""
+    let _ = push_line(mut out, name[start..name.len()], PREVIEW_BYTES)
+    let bare = out.trim()
+    if bare.is_empty() || bare == "." || bare == ".." { return "file" }
+    bare
+}
+
+priv fn with_icon(icon: str, caption: str, word: str) -> str {
+    "${icon} ${if caption.is_empty() { word.clone() } else { one_line(caption) }}"
+}
+
+/// The line under a chat's name, and the text of a quote.
+pub fn preview(body: Body) -> str {
+    match body {
+        .Text { text } => one_line(text)
+        .Photo { caption, .. } => with_icon("📷", caption, "Photo")
+        .Video { caption, .. } => with_icon("🎬", caption, "Video")
+        .Audio { .. } => "🎵 Audio"
+        .Document { file, .. } => "📄 ${safe_name(file.name)}"
+        .Deleted => "This message was deleted"
+        .Unsupported => "Open this on your phone"
+    }
+}

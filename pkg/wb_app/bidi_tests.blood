@@ -1,0 +1,28 @@
+namespace wb_app
+
+test "text without right-to-left letters is not touched" {
+    for s in ["", "hello", "23:30", "Grüße 🦇 ok", "日本語"] { assert reorder_line(s) == s }
+}
+
+test "Latin words and numbers inside Hebrew go in backwards, Hebrew stays" {
+    assert reorder_line("קפה cake") == "קפה ekac"
+    assert reorder_line("בשעה 23:30 טוב") == "בשעה 03:32 טוב"
+    assert reorder_line("שלום blood (new) bank") == "שלום knab (wen) doolb"
+}
+
+test "Hebrew inside a Latin line goes in backwards" {
+    assert reorder_line("say שלום now") == "say םולש now"
+}
+
+test "no letter is ever lost, whatever the text" {
+    for s in ["a א", "א", "1 א 2 b ג", "((א", "א\u{202e}b", "👨‍👩‍👧 א 👍🏽"] {
+        assert reorder_line(s).len() == s.len()
+    }
+}
+
+test "a mixed text is broken into lines before it is reordered" {
+    let wide = reorder("אבג one two", 100.0) { s => s.len().to_f32() }
+    assert wide == "אבג owt eno"
+    let narrow = reorder("אבג one two", 10.0) { s => s.len().to_f32() }
+    assert narrow == "אבג eno\ntwo"
+}

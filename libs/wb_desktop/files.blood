@@ -1,0 +1,143 @@
+/// Picking files, opening a file and pasting, through the programs and services of the desktop.
+namespace wb_desktop
+
+priv const PORTAL: str = "org.freedesktop.portal.Desktop"
+
+/// The desktop's own dialog for choosing files. Waits until the person has chosen; an empty answer
+/// means that they changed their mind.
+pub fn Bus.pick_files(mut b: Bus, title: str) -> Vec<str> needs { std.sys.Net } fails { Trouble } {
+    b.listen("org.freedesktop.portal.Request", "Response")?
+    let answer = b.call(PORTAL, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.FileChooser", "OpenFile", [
+        .Text { x: "" }, .Text { x: title.clone() }, options([option("multiple", .Bool { x: true })])
+    ])?
+    let path = if !answer.is_empty() && answer[0] is .Path { x } { x.clone() } else { "" }
+    // Any program of this person can send such a signal, so only the portal's own counts.
+    let portal = b.owner_of(PORTAL)?
+    paths_in(b.signal(portal, path, "org.freedesktop.portal.Request", "Response")?)
+}
+
+/// The files in the dialog's answer: a number, 0 when the person chose, and the details.
+pub fn paths_in(answer: Vec<Value>) -> Vec<str> {
+    let out: Vec<str> = []
+    if answer.len() < 2 || !(answer[0] is .Num { x } && x == 0) { return out }
+    if answer[1] is .List { items, .. } {
+        for e in items {
+            if e is .Entry { items: pair } && pair.len() == 2 && pair[0] is .Text { x: key } && key == "uris" && pair[1] is .Any { items: one } && one[0] is .List { items: uris, .. } {
+                for u in uris { if u is .Text { x } && path_of(x) is .Some(p) { out.push(p.clone()) } }
+            }
+        }
+    }
+    out
+}
+
+/// The path in a `file://` address, `.None` for everything else.
+pub fn path_of(uri: str) -> Option<str> {
+    if !uri.starts_with("file://") { return .None }
+    let rest = uri[7..uri.len()].clone()
+    if rest.starts_with("localhost/") { rest = rest[9..rest.len()].clone() }
+    let path = ""
+    let good = try std.url.decode_segment(rest, mut path)
+    if good is .Ok(_) && path.starts_with("/") && !path.contains("\u{0}") { .Some(path) } else { .None }
+}
+
+/// Shows a small message outside the window.
+pub fn Bus.notify(mut b: Bus, app: str, title: str, body: str) needs { std.sys.Net } fails { Trouble } {
+    let _ = b.call("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", [
+        .Text { x: app.clone() }, .Num { x: 0 }, .Text { x: "" }, .Text { x: title.clone() }, .Text { x: plain(body) }
+        .List { of: "s", items: [] }, options([]), .Int { x: -1 }
+    ])?
+}
+
+/// Notifications may hold a little HTML, so the signs of a message are made harmless.
+pub fn plain(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+/// Pictures, video, sound, and documents that cannot carry macros or scripts. That leaves out SVG, HTML
+/// and the formats of OpenDocument.
+priv const HARMLESS: [str; 26] = [
+    "pdf", "txt", "csv", "docx", "xlsx", "pptx", "jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "tif", "tiff"
+    "mp4", "mov", "mkv", "webm", "avi", "3gp", "mp3", "ogg", "opus", "m4a", "wav"
+]
+
+/// A kind of file that does nothing but show itself. All others, also unknown ones, are not harmless.
+pub fn is_harmless(path: str) -> bool {
+    let kind = (std.path.extension(path) ?? "").lower()
+    for x in HARMLESS { if kind == x { return true } }
+    false
+}
+
+/// The desktop may look at the first bytes of a file instead of its name, so we do that too.
+pub fn begins_like_program(head: [u8]) -> bool {
+    let at: u64 = if head.len() >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF { 3 } else { 0 }
+    let text = head[at..head.len()]
+    for x in ["MZ", "\u{7f}ELF", "#!"] { if starts_with(text, std.bytes.of_str(x).view_of()) { return true } }
+    let entry = std.bytes.of_str("[Desktop Entry]")
+    for i in 0..text.len() { if starts_with(text[i..text.len()], entry.view_of()) { return true } }
+    false
+}
+
+priv fn starts_with(text: [u8], x: [u8]) -> bool { text.len() >= x.len() && text[0..x.len()] == x }
+
+/// The first bytes of a file.
+priv fn head_of(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+    defer { let _ = try std.sys.Fs.close(move fd) }
+    let head = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, 0, 1024, mut head)?
+    head
+}
+
+/// Opens a file with the program the person chose for its kind. Somebody sent it, so only a harmless
+/// kind is opened; for everything else its folder opens instead. `path` has to be absolute.
+pub fn open_file(path: str) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+    if !path.starts_with("/") { fail bad("This file cannot be opened.") }
+    let head = head_of(path) catch { std.sys.IoError { .. } => fail bad("This file cannot be read.") }
+    let target = if is_harmless(path) && !begins_like_program(head.view_of()) { path.clone() } else { std.path.parent(path) ?? "/" }
+    let cmd = std.sys.command("xdg-open")
+    std.sys.arg(mut cmd, target)
+    // On its own: the program may stay open longer than ours.
+    let alone = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, detached: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd, alone) catch { std.sys.IoError { .. } => fail bad("No program was found to open this file.") }
+    match std.sys.IoChild.detach(move child) {
+        .Ok(_) => {}
+        .Err(e) => { let std.sys.IoDetachError { child: c, .. } = move e; let _ = try std.sys.IoChild.close(move c) }
+    }
+}
+
+/// What the clipboard holds, apart from text, which the window library pastes itself.
+pub enum Pasted {
+    Nothing
+    Files { paths: Vec<str> }
+    /// A picture as PNG.
+    Picture { png: Vec<u8> }
+}
+
+priv const MOST: u64 = 100_000_000
+
+/// Runs one of the clipboard programs. No output when it is missing or has nothing.
+priv fn clip(program: str, args: [str]) -> Vec<u8> needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd.timeout_ns = 5_000_000_000
+    let out = std.sys.run_bytes(cmd, MOST) catch { std.sys.IoError { .. } => return [] }
+    if !(out.status is .Code { code } && code == 0) || out.truncated { return [] }
+    let std.sys.BytesOutput { stdout, .. } = move out
+    stdout
+}
+
+/// Files or a picture from the clipboard. Needs `wl-paste` on Wayland or `xclip` on X11.
+pub fn paste(s: Session) -> Pasted needs { std.sys.Process } {
+    let wayland = s.wayland
+    let list = if wayland { clip("wl-paste", ["--no-newline", "--type", "text/uri-list"]) } else { clip("xclip", ["-selection", "clipboard", "-o", "-t", "text/uri-list"]) }
+    let text = try std.text.from_utf8(list)
+    let paths = if text is .Ok(x) { uri_list(x) } else { [] }
+    if !paths.is_empty() { return .Files { paths } }
+    let png = if wayland { clip("wl-paste", ["--type", "image/png"]) } else { clip("xclip", ["-selection", "clipboard", "-o", "-t", "image/png"]) }
+    if png.len() > 8 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G' { .Picture { png } } else { .Nothing }
+}
+
+/// The files in a `text/uri-list`: one address per line, `#` begins a remark.
+pub fn uri_list(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") { if path_of(line.trim()) is .Some(p) { out.push(p.clone()) } }
+    out
+}

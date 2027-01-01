@@ -1,0 +1,8 @@
+/// Parts of a Linux desktop that Blood's window library does not have: picking files, opening a file,
+/// pasting files and pictures, notifications. Works without the Whatsblood app.
+Package {
+    name: "wb_desktop"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

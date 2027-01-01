@@ -1,0 +1,8 @@
+namespace wb_app
+
+test "the logo in the program is the one in assets" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read_text("assets/icon.svg")?
+        assert file.trim() == LOGO.trim()
+    }
+}

@@ -1,0 +1,99 @@
+/// Measures in the real window what a person waits for. Started by `tools/measure.sh`.
+namespace wb_app
+
+priv struct Times { all: Vec<i64> = [] }
+
+priv fn us(ns: i64) -> str { "${ns / 1_000_000}.${ns / 100_000 % 10}" }
+
+priv fn Times.line(mut t: Times, name: str) needs { std.sys.Stdio } {
+    if t.all.is_empty() { return }
+    t.all.sort()
+    let n = t.all.len()
+    std.sys.Stdio.eprintln("${name}: middle ${us(t.all[n / 2])} ms, 99 of 100 under ${us(t.all[n * 99 / 100])} ms, slowest ${us(t.all[n - 1])} ms (${n} times)")
+}
+
+/// One round of the window without waiting for input. Gives the time our own work took; showing the
+/// picture is the graphics driver's part and goes into `shown`.
+priv fn Desk.beat(mut d: Desk, mut sh: ui.Window, line: Line, mut shown: Times) -> i64 needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    let a = std.time.wall_ns()
+    let kind = d.turn(mut sh, line)
+    let b = std.time.wall_ns()
+    if !(kind is .Idle) { let _ = sh.present(mut d.scene, kind, d.scene.wants_frame()) }
+    shown.all.push(std.time.wall_ns() - b)
+    b - a
+}
+
+/// The time from a wish until its answer is on screen.
+priv fn Desk.wish(mut d: Desk, mut sh: ui.Window, line: Line, move msg: Msg) -> i64 needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    let none = Times {}
+    let a = std.time.wall_ns()
+    d.a.state.update(move msg)
+    d.scene.invalidate()
+    let _ = d.beat(mut sh, line, mut none)
+    while d.owed > 0 && std.time.wall_ns() - a < 5_000_000_000 {
+        std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 })
+        let _ = d.beat(mut sh, line, mut none)
+    }
+    std.time.wall_ns() - a
+}
+
+pub fn Desk.pace(mut d: Desk, mut sh: ui.Window, line: Line, start: i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost } {
+    let shown = Times {}
+    let _ = d.beat(mut sh, line, mut shown)
+    while d.owed > 0 {
+        std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 })
+        let _ = d.beat(mut sh, line, mut shown)
+    }
+    std.sys.Stdio.eprintln("chat list and newest messages on screen ${us(std.time.wall_ns() - start)} ms after the start")
+
+    let open = Times {}
+    let n = d.a.state.model.chats.len()
+    if n == 0 { std.sys.Stdio.eprintln("NOT OK: no chats, ${d.a.state.model.trouble}"); return }
+    for k in 0..40 {
+        let id = d.a.state.model.chats[(k * 71 + 1) % n].id.clone()
+        open.all.push(d.wish(mut sh, line, .OpenChat { id }))
+    }
+    open.line("open a chat")
+    if d.a.state.model.chat_at("bulk-0") is .Some(_) {
+        std.sys.Stdio.eprintln("open the biggest chat: ${us(d.wish(mut sh, line, .OpenChat { id: "bulk-0" }))} ms")
+    }
+
+    let scroll = Times {}
+    let show = Times {}
+    for k in 0..600 {
+        d.a.state.update(.Scroll { dy: if k % 200 < 150 { -130.0 } else { 90.0 } })
+        d.scene.invalidate()
+        scroll.all.push(d.beat(mut sh, line, mut show))
+    }
+    scroll.line("a frame while scrolling, our work")
+    show.line("a frame while scrolling, showing it")
+    std.sys.Stdio.eprintln("messages loaded after scrolling: ${d.a.state.model.messages.len()}")
+
+    for words in ["b", "ba", "bat", "t", "the", "the and we", "bat123", "zzz"] {
+        let took = d.wish(mut sh, line, .Search { text: words.clone() })
+        std.sys.Stdio.eprintln("search \"${words}\": ${d.a.state.model.hits.len()} found, on screen after ${us(took)} ms")
+    }
+    let _ = d.wish(mut sh, line, .Search { text: "the" })
+    if d.a.state.model.hits.len() > 9 { std.sys.Stdio.eprintln("go to a found message: ${us(d.wish(mut sh, line, .OpenHit { index: 9 }))} ms") }
+    let _ = d.wish(mut sh, line, .Search { text: "" })
+
+    let keys = Times {}
+    for _ in 0..100 {
+        d.a.state.edits = []
+        d.a.state.asks.push(.Insert { text: "a" })
+        d.scene.invalidate()
+        keys.all.push(d.beat(mut sh, line, mut show))
+    }
+    keys.line("a frame while typing, our work")
+}
+
+/// Sends new messages all the time, as on a very busy day or while an old history comes in. Only for
+/// measuring, and only into a store made for it.
+pub fn keep_busy(l: Line, now: i64) needs { std.sys.Clock } {
+    let made: u64 = 0
+    while !l.asks.is_closed() {
+        if l.asks.len() > 2 { std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 }); continue }
+        let _ = l.asks.try_send(.Save { messages: [wb_demo.REAL.message(wb_demo.REAL.count + made + i, now) for i in 0..50], quiet: true })
+        made += 50
+    }
+}
