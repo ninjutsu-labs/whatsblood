@@ -161,31 +161,39 @@ Found in the 0.0.30 source:
 | No video or Opus support | Use the system's player; a preview for a video we send is made with FFmpeg if it is installed, else a plain one |
 | Linux: no notifications, file dialogs, opening of links or pasting of images in `ui.desktop` | Small integrations of our own |
 | Windows: notifications not supported | Small integration of our own |
-| Windows is experimental; the window library has not been retested there since a large rewrite | Windows comes last |
+| Windows is experimental; the window library has not been retested there since a large rewrite | Try a Windows build early, with the first demo window |
 | Linux needs `wgpu-native` v29 | We ship it with the app |
 
 General fixes are reported to Blood as issues; the project takes no outside pull requests.
 
 ## Order of work
 
-1. **Spike (throwaway).** On Linux with a spare number: show a QR code, link, receive one text message, decrypt it and
-   draw it in a Blood window. Ends with a written answer: does Blood carry this, what was missing, how much memory does
-   it use. The code is not kept.
+1. **Fake server and login spike.** No phone number is needed.
+   - The fake server is a small Go test tool. It plays WhatsApp's server and a phone, and uses the original whatsmeow and
+     libsignal-protocol-go code for its side. So our Blood code is checked against a working implementation, not against
+     our own assumptions. This tool is kept.
+   - The spike client in Blood is throwaway: show a QR code, get linked by the fake phone, receive one text message,
+     decrypt it, draw it in a window.
+   - One check against the real WhatsApp server, which also needs no account: connect and get as far as the QR code.
+   - It ends with a written answer: does Blood carry this, what was missing, how much memory does it use.
 2. **Encryption and connection**, test-first, with the vectors above.
 3. **Window in demo mode**, in parallel with 2. It needs no account, so the look can be judged early.
 4. **Join both:** login, history, text and search, then replies and reactions, groups, media.
-5. **Linux release**, then macOS (Apple Silicon), then Windows.
+5. **Linux release**, then Windows, then macOS (Apple Silicon).
+6. **A real account**, as soon as there is a spare number. Only this proves real linking, including whether WhatsApp asks
+   for a passkey. No release before it.
 
-The step from one platform to the next needs somebody to try the app on a real machine of that kind. Mac and Windows
-downloads start unsigned, so those systems will warn on first start.
+Automatic tests run on Linux only for now. After each larger batch there is a Windows build, which the owner tries by hand.
+macOS waits until somebody can test it. Windows and Mac downloads start unsigned, so those systems warn on first start.
 
 ## Tests
 
 - Unit tests next to each part, run on every change; encryption vectors included.
-- A fake server plays recorded and made-up exchanges, so `client` is tested without WhatsApp.
+- The fake server (above) tests `client` without WhatsApp: linking, messages, lost connections, damaged and repeated
+  messages.
 - Window: demo chats rendered to pictures and compared.
 - Memory and start time measured in demo mode before every release.
-- Before a release: one manual round with the spare number.
+- Before a release: one manual round with a real spare number.
 
 Recorded exchanges come only from the spare account and are cleaned of numbers and names before they are committed.
 
