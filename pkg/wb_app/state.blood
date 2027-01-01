@@ -193,9 +193,19 @@ priv fn State.trim(mut s: State, newest: bool) {
 /// Takes an event of the backend in and keeps the place in the conversation.
 pub fn State.take(mut s: State, move e: wb_model.Event) {
     let mine = match e { .Arrived { message } => message.from == wb_model.ME, _ => false }
+    let joined = false
+    if e is .Joined { chat, was } && chat != was {
+        joined = true
+        let left = s.draft_of(was)
+        if !left.is_empty() && s.draft_of(chat).is_empty() { let _ = s.drafts.insert(chat.clone(), left) }
+    }
     match s.model.apply(move e) {
         .Nothing | .Chats | .Results => {}
-        .All => { s.rebuild_rows(); s.to_end() }
+        .All => {
+            s.rebuild_rows()
+            s.to_end()
+            if joined { s.out.push(.Open { chat: s.model.current.clone() }) }
+        }
         .Prepended { count } => {
             let i = count
             let fits = true

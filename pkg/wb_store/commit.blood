@@ -64,6 +64,7 @@ priv fn take(mut db: bsqlite.Database, e: wb_model.Event) -> Option<wb_model.Eve
         }
         .Unread { chat, count } => { let _ = db.exec_params("UPDATE chat SET unread = ? WHERE id = ?", [n(count), t(chat)])? }
         .Chats { chats } => { for c in chats { put_chat(mut db, c)? } }
+        .Joined { chat, was } => join(mut db, chat, was)?
         .Around { .. } | .Later { .. } | .Typing { .. } | .Linked { .. } | .Codes { .. } | .Trouble { .. } | .Found { .. } => {}
     }
     .Some(e.clone())
