@@ -18,6 +18,8 @@
 
 ## Why
 
+<img src="assets/mascot.svg" align="right" width="150" alt="The Whatsblood mascot: a dripping red chat bubble with googly eyes and vampire fangs">
+
 The official desktop app is slow and uses a lot of memory. We want the same familiar way of working in one small native
 program.
 
