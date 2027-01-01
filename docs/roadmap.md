@@ -12,6 +12,7 @@ Chats and groups, text, emoji, replies, reactions, photos and files to look at, 
 - Paste, choose and open files, with a look and a caption before sending; dropping them where Blood can do it (not on Linux yet)
 - Search inside one chat, with the hits marked
 - Picture viewer: left and right, small pictures below, zoom
+- All emoji of the Unicode standard, as in WhatsApp: in groups, with search, skin tones and the ones used last; also for reactions
 - Settings, size of the text
 - Smooth motion
 - Edit and delete a message, forward, copy, select several
