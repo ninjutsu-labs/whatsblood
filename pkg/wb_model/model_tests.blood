@@ -242,3 +242,39 @@ test "an edit that comes again changes the words and keeps the file that is here
     let t = text_message("owls", "t", "mina", 10, "words")
     assert !t.change(.FileChanged { chat: "owls", id: "t", path: "/x", state: .Ready })
 }
+
+test "a chat that gets another address stays where it is" {
+    let m = opened()
+    m.messages[0].reactions = [Reaction { from: "owls", emoji: "🦉" }]
+    assert m.apply(.Joined { chat: "new", was: "owls" }) is .Chats
+    assert m.current == "new" && m.messages.len() == 2 && m.messages.all({ x => x.chat == "new" }) && m.messages[0].reactions[0].from == "new"
+    assert m.chats.len() == 2 && m.chats[0].id == "new" && m.chats[0].name == "Night Owls"
+    assert m.apply(.Ticked { chat: "new", id: "b", ticks: .Read }) is .Row { .. }
+    assert m.apply(.Joined { chat: "x", was: "nobody" }) is .Nothing && m.apply(.Joined { chat: "new", was: "new" }) is .Nothing
+}
+
+test "two chats that are one become one in the list, and the open one is loaded again" {
+    let m = opened()
+    m.chats[1].unread = 3
+    assert m.apply(.Joined { chat: "bank", was: "owls" }) is .All
+    assert m.current == "bank" && m.messages.is_empty() && m.loading
+    assert m.chats.len() == 1 && m.chats[0].name == "Blood Bank" && m.chats[0].last == "hi" && m.chats[0].last_at == 200 && m.chats[0].unread == 5
+}
+
+test "the open chat is loaded again when another one goes into it, or when its page is still on the way" {
+    let m = opened()
+    assert m.apply(.Joined { chat: "owls", was: "bank" }) is .All && m.current == "owls" && m.loading
+    let late = two_chats()
+    late.open("owls")
+    assert late.apply(.Joined { chat: "new", was: "owls" }) is .All && late.current == "new" && late.loading
+    assert late.apply(.Joined { chat: "newer", was: "new" }) is .All && late.current == "newer" && late.chats.len() == 2
+}
+
+test "after a join there is one reaction for each person, and hits show the name of the chat" {
+    let m = opened()
+    m.messages[0].reactions = [Reaction { from: "owls", emoji: "🦉" }, Reaction { from: "new", emoji: "👍" }]
+    m.hits = [Hit { chat: "owls", chat_name: "old", id: "a", name: "mina", text: "one", at: 1 }]
+    let _ = m.apply(.Joined { chat: "new", was: "owls" })
+    assert m.messages[0].reactions == [Reaction { from: "new", emoji: "👍" }]
+    assert m.hits[0].chat == "new" && m.hits[0].chat_name == "Night Owls"
+}

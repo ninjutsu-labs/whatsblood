@@ -38,7 +38,14 @@ pub fn Store.commit(mut s: Store, secrets: [Secret], events: [wb_model.Event]) -
             if x.value is .Some(v) { let _ = db.exec_params("INSERT OR REPLACE INTO secret VALUES (?, ?)", [t(x.key), bsqlite.OwnedVal.blob(v.view_of())])? }
             else { let _ = db.exec_params("DELETE FROM secret WHERE key = ?", [t(x.key)])? }
         }
-        for e in events { if take(mut db, e)? is .Some(now) { heard.push(move now) } }
+        for e in events {
+            if take(mut db, e)? is .Some(now) { heard.push(move now) }
+            if e is .Joined { chat, .. } {
+                // Only the file knows which messages were in both chats.
+                let rows = db.query_params("SELECT unread FROM chat WHERE id = ?", [t(chat)])?
+                if !rows.is_empty() { heard.push(.Unread { chat: chat.clone(), count: count(rows, 0, 0) }) }
+            }
+        }
     })?
     s.marked = true
     heard
@@ -64,6 +71,7 @@ priv fn take(mut db: bsqlite.Database, e: wb_model.Event) -> Option<wb_model.Eve
         }
         .Unread { chat, count } => { let _ = db.exec_params("UPDATE chat SET unread = ? WHERE id = ?", [n(count), t(chat)])? }
         .Chats { chats } => { for c in chats { put_chat(mut db, c)? } }
+        .Joined { chat, was } => join(mut db, chat, was)?
         .Around { .. } | .Later { .. } | .Typing { .. } | .Linked { .. } | .Codes { .. } | .Trouble { .. } | .Found { .. } => {}
     }
     .Some(e.clone())
