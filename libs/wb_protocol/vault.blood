@@ -1,0 +1,42 @@
+/// Where the app keeps our keys between two starts. The library says what to save, the app saves it.
+namespace wb_protocol
+
+@derive(std.Eq, std.Show, Copy)
+pub enum VaultError {
+    /// The disk or the database gave an error.
+    Unreadable
+    /// An entry is there, and it is not what we wrote.
+    Damaged
+}
+
+/// Reads what was saved. A read that goes wrong must fail and never look like "there is none": the
+/// client would take a known contact for a new one.
+pub service Vault {
+    fn read(key: str) -> Option<Vec<u8>> fails { VaultError };
+    /// All keys that begin with `prefix`.
+    fn keys(prefix: str) -> Vec<str> fails { VaultError };
+}
+
+/// One entry to save, or to delete when `value` is `.None`. Keep the values secret.
+@derive(std.Eq)
+pub struct Change {
+    pub key: str
+    pub value: Option<Vec<u8>>
+}
+
+/// What comes of one call. The order is a promise that keeps messages safe:
+/// 1. Save `changes` and what `events` bring, all in one transaction.
+/// 2. Only then send `nodes`, in this order.
+///
+/// If saving fails, send nothing, close the connection, throw the client away and `open` a new one.
+pub struct Step {
+    pub changes: Vec<Change>
+    pub events: Vec<Event>
+    pub nodes: Vec<Node>
+}
+
+priv fn session_key(name: str) -> str { "session/$name" }
+/// Which device has this identity key.
+priv fn owner_key(identity: [u8; 32]) -> str { "owner/${base64(identity)}" }
+priv fn prekey_key(id: u32) -> str { "prekey/$id" }
+priv const DEVICE_KEY: str = "device"

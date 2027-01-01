@@ -1,0 +1,28 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// How we keep a device on our own disk. WhatsApp never sees this. Never change the meaning of a
+// number: add a new one.
+syntax = "proto3";
+package wb_protocol.schema;
+
+message SavedJid {
+  string user = 1;
+  string server = 2;
+  uint32 device = 3;
+}
+
+message SavedDevice {
+  string name = 1;
+  // The private halves; the public ones are worked out from them.
+  bytes noise = 2;
+  bytes identity = 3;
+  bytes signed_prekey = 4;
+  uint32 signed_prekey_id = 5;
+  bytes signature = 6;
+  uint32 registration = 7;
+  uint32 next_prekey = 8;
+  optional SavedJid jid = 9;
+  optional SavedJid lid = 10;
+}

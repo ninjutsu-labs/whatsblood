@@ -33,13 +33,16 @@ keep the event `Unsupported`. Groups and media come next, and both build on task
 ## Interfaces
 
 ```blood
-pub service Vault { fn read(key: str) -> Option<Vec<u8>> fails { VaultError }; }
+pub service Vault {
+    fn read(key: str) -> Option<Vec<u8>> fails { VaultError };
+    fn keys(prefix: str) -> Vec<str> fails { VaultError };   // to delete everything, and for the outbox
+}
 
 /// `value` is `.None` when the entry is to be deleted.
 pub struct Change { pub key: str, pub value: Option<Vec<u8>> }
 pub struct Step { pub changes: Vec<Change>, pub events: Vec<Event>, pub nodes: Vec<Node> }
 
-pub fn Client.open(now: i64) -> Client needs { Vault, std.sys.Random } fails { VaultError, LinkError }
+pub fn Client.open() -> Option<Client> needs { Vault } fails { VaultError }   // `.None`: no device is linked
 pub fn Client.on_node(mut c: Client, n: Node, now: i64) -> Step needs { Vault, std.sys.Random } fails { VaultError }
 pub fn Client.send(mut c: Client, to: Jid, id: str, body: Outgoing, now: i64) -> Step needs { Vault, std.sys.Random } fails { VaultError }
 pub fn Client.mark_read(mut c: Client, chat: Jid, ids: [str], now: i64) -> Step needs { Vault } fails { VaultError }
@@ -50,7 +53,8 @@ pub fn HistoryReader.feed(mut h: HistoryReader, piece: [u8]) -> Vec<Past> fails 
 ```
 
 Keys in the vault: `device`, `session/<address>`, `owner/<identity key>`, `prekey/<number>`, `lid/<number>`, `outbox/<id>`, `history/<id>`.
-The values are protobufs of our own with a version number, in `schema/saved.proto`.
+The device is a protobuf of our own, in `schema/saved.proto`. A session has a short binary format that begins with its version
+(`wb_signal`, `Record.save`), because `wb_signal` knows no protobuf schema.
 
 ## Tasks
 
@@ -69,12 +73,12 @@ Files: `tools/fakeserver/protopick.go`, `tools/fakeserver/wanted.txt`, `schema/w
 
 Files: `vault.blood`, `schema/saved.proto`, `client.blood`, `device.blood`; fake server: log in again, log out, "few keys left".
 
-- [ ] `a client that is closed after every single step goes on as if nothing had happened` (random order of messages, both directions).
-- [ ] `a crash between saving and sending loses nothing and shows nothing twice`, with a seed that picks the moment.
-- [ ] `a vault that fails changes nothing and sends nothing`.
-- [ ] New one-time keys go up when the server says that few are left, and never one that was used.
-- [ ] In the docs: who can read the keys on disk (any program of the same user), and what a key store of the system would change.
-- [ ] Logged out by the phone: event `LoggedOut`, all keys are deleted, chats are not touched.
+- [x] `a client that is closed after every single step goes on as if nothing had happened` (random order of messages, both directions).
+- [x] `a crash between saving and sending loses nothing and shows nothing twice`, with a seed that picks the moment.
+- [x] `a vault that fails changes nothing and sends nothing`.
+- [x] New one-time keys go up when the server says that few are left, and never one that was used.
+- [x] In the docs: who can read the keys on disk (any program of the same user), and what a key store of the system would change.
+- [x] Logged out by the phone: event `LoggedOut`, all keys are deleted, chats are not touched.
 
 ### 3. Receive text completely
 

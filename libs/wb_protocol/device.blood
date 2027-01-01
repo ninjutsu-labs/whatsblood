@@ -27,7 +27,10 @@ pub struct Device {
     pub signed_prekey: PreKey
     pub signature: [u8; 64]
     pub registration: u32
-    /// Shared with the phone through the QR code, proves that the phone answers.
+    /// The number of the next one-time key.
+    pub next_prekey: u32 = 1
+    /// Shared with the phone through the QR code, proves that the phone answers. Only for linking,
+    /// not saved.
     pub link_secret: [u8; 32]
     /// Our address, once linked: with the phone number, and the one without.
     pub jid: Option<Jid> = .None
@@ -49,6 +52,58 @@ pub fn Device.create(name: str) -> Device needs { std.sys.Random } fails { wb_si
         // Signal allows 1 to 16380.
         registration: (number[0].to_u32() << 8 | number[1].to_u32()) % 16380 + 1,
         link_secret: wb_signal.key32(wb_signal.random_bytes(32)?) ?? fail wb_signal.CryptoError.NoRandom,
+    }
+}
+
+priv fn saved_jid(j: Option<Jid>) -> Option<schema.SavedJid> {
+    match j {
+        .None => .None,
+        .Some(it) => .Some(schema.SavedJid { user: it.user.clone(), server: it.server.clone(), device: it.device.to_u32() }),
+    }
+}
+
+priv fn loaded_jid(j: Option<schema.SavedJid>) -> Option<Jid> {
+    match j {
+        .None => .None,
+        .Some(it) => .Some(Jid { user: it.user.clone(), server: it.server.clone(), device: it.device.to_u16() }),
+    }
+}
+
+fn Device.save(d: Device) -> Vec<u8> {
+    (schema.SavedDevice {
+        name: d.name.clone(),
+        noise: d.noise.private.to_vec(),
+        identity: d.identity.private.to_vec(),
+        signed_prekey: d.signed_prekey.pair.private.to_vec(),
+        signed_prekey_id: d.signed_prekey.id,
+        signature: d.signature.to_vec(),
+        registration: d.registration,
+        next_prekey: d.next_prekey,
+        jid: saved_jid(d.jid),
+        lid: saved_jid(d.lid),
+    }).encode()
+}
+
+fn saved_pair(private: [u8]) -> wb_signal.KeyPair fails { VaultError } {
+    wb_signal.KeyPair.from_private(wb_signal.key32(private) ?? fail VaultError.Damaged)
+}
+
+fn Device.load(data: [u8]) -> Device fails { VaultError } {
+    let s = try { schema.SavedDevice.decode(data, proto.Options {})? } catch { _ => fail VaultError.Damaged }
+    if s.signature.len() != 64 || s.next_prekey == 0 { fail VaultError.Damaged }
+    let signature: [u8; 64] = [0; 64]
+    for i in 0..64 { signature[i] = s.signature[i] }
+    Device {
+        name: s.name.clone(),
+        noise: saved_pair(s.noise)?,
+        identity: saved_pair(s.identity)?,
+        signed_prekey: PreKey { id: s.signed_prekey_id, pair: saved_pair(s.signed_prekey)? },
+        signature,
+        registration: s.registration,
+        next_prekey: s.next_prekey,
+        link_secret: [0; 32],
+        jid: loaded_jid(s.jid),
+        lid: loaded_jid(s.lid),
     }
 }
 

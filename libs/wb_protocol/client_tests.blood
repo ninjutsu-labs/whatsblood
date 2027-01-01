@@ -28,6 +28,67 @@ priv fn pair_success(answer: Vec<u8>) -> Node {
     }
 }
 
+// --- an app around the client ---
+
+/// Keys on a made-up disk.
+layer Disk(entries: Map<str, Vec<u8>>): Vault {
+    fn read(key: str) -> Option<Vec<u8>> { try { .Some(entries.get(key)?.clone()) } catch { std.NotFound {} => .None } }
+    fn keys(prefix: str) -> Vec<str> {
+        let out: Vec<str> = []
+        for (key, _) in entries.entries() { if key.starts_with(prefix) { out.push(key.clone()) } }
+        out
+    }
+}
+
+layer BrokenDisk: Vault {
+    fn read(_key: str) -> Option<Vec<u8>> fails { VaultError } { fail VaultError.Unreadable }
+    fn keys(_prefix: str) -> Vec<str> fails { VaultError } { fail VaultError.Unreadable }
+}
+
+struct App {
+    c: Client
+    disk: Map<str, Vec<u8>> = Map.new()
+    /// Ends and starts again after every step.
+    restless: bool = false
+}
+
+priv fn new_app() -> App needs { std.sys.Random } fails { wb_signal.CryptoError } { App { c: Client.new(Device.create("Test")?) } }
+
+/// Saves what a step changed.
+priv fn App.keep(mut a: App, s: Step) {
+    for change in s.changes {
+        match change.value {
+            .None => { let _ = a.disk.remove(change.key) },
+            .Some(value) => { a.disk.insert(change.key.clone(), value.clone()) },
+        }
+    }
+}
+
+priv fn App.restart(mut a: App) fails { VaultError } {
+    a.c = (provide { Disk(a.disk) } { Client.open()? }) ?? fail VaultError.Damaged
+}
+
+priv fn App.on(mut a: App, n: Node) -> Step needs { std.sys.Random } fails { VaultError } {
+    let s = provide { Disk(a.disk) } { a.c.on_node(n)? }
+    a.keep(s)
+    if a.restless { a.restart()? }
+    s
+}
+
+priv fn App.writes(mut a: App, to: Jid, text: str) -> Step needs { std.sys.Random } fails { VaultError, wb_signal.SignalError } {
+    let s = provide { Disk(a.disk) } { a.c.send_text(to, "OUT", text)? }
+    a.keep(s)
+    if a.restless { a.restart()? }
+    s
+}
+
+/// How many entries of this kind are on the disk.
+priv fn App.count(a: App, prefix: str) -> u64 {
+    let n: u64 = 0
+    for (key, _) in a.disk.entries() { if key.starts_with(prefix) { n += 1 } }
+    n
+}
+
 test "the QR text holds the reference and our public keys" {
     provide { std.sys.Host } {
         let d = Device.create("Test")?
@@ -38,35 +99,55 @@ test "the QR text holds the reference and our public keys" {
     }
 }
 
-test "the phone's answer links the device" {
+test "the phone's answer links the device, and it stays linked" {
     provide { std.sys.Host } {
-        let c = Client.new(Device.create("Test")?)
-        c.on_node(pair_success(phone_answer(c.device, 0)?))
-        let events = c.take_events()
-        assert events.len() == 1 && events[0] is .Linked
-        let sent = c.take_nodes()
-        assert sent.len() == 1 && sent[0].text("type") == .Some("result") && sent[0].text("id") == .Some("7")
-        let sign = sent[0].child("pair-device-sign") ?? Node { tag: "" }
+        let a = new_app()?
+        let s = a.on(pair_success(phone_answer(a.c.device, 0)?))?
+        assert s.events.len() == 1 && s.events[0] is .Linked
+        assert s.nodes.len() == 1 && s.nodes[0].text("type") == .Some("result") && s.nodes[0].text("id") == .Some("7")
+        let sign = s.nodes[0].child("pair-device-sign") ?? Node { tag: "" }
         let identity = sign.child("device-identity") ?? Node { tag: "" }
         assert identity.text("key-index") == .Some("3")
         let signed = schema.ADVSignedDeviceIdentity.decode(identity.bytes(), proto.Options {})?
         assert signed.accountSignatureKey is .None
         assert (signed.deviceSignature ?? []).len() == 64
-        assert c.device.jid is .Some(_)
+
+        let before = a.c.device.payload()?
+        let public = a.c.device.noise.public
+        a.restart()?
+        assert a.c.device.payload()?.eq(before)
+        assert a.c.device.noise.public == public
+        assert a.c.device.save().eq(a.disk.get("device")?)
+        assert a.c.device.jid == .Some(jid("15550100001", "s.whatsapp.net", 5))
+        assert a.c.device.lid == .Some(jid("100000000000001", "lid", 5))
     }
 }
 
 test "an answer with another secret or signature links nothing" {
     provide { std.sys.Host } {
         for flaw in 1..3 {
-            let c = Client.new(Device.create("Test")?)
-            c.on_node(pair_success(phone_answer(c.device, flaw)?))
-            let events = c.take_events()
-            assert events.len() == 1 && events[0] is .Refused(_)
-            let sent = c.take_nodes()
-            assert sent.len() == 1 && sent[0].text("type") == .Some("error")
-            assert c.device.jid is .None
+            let a = new_app()?
+            let s = a.on(pair_success(phone_answer(a.c.device, flaw)?))?
+            assert s.events.len() == 1 && s.events[0] is .Refused(_)
+            assert s.nodes.len() == 1 && s.nodes[0].text("type") == .Some("error")
+            assert a.c.device.jid is .None && a.disk.len() == 0
         }
+    }
+}
+
+test "a damaged entry for the device is an error, not a new device" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let _ = a.on(pair_success(phone_answer(a.c.device, 0)?))?
+        let good = a.disk.get("device")?.clone()
+        for size in 0..good.len() {
+            a.disk.insert("device", good[0..size].to_vec())
+            // Cut between two fields at the end, only the addresses are missing.
+            let got = try a.restart()
+            assert got is .Err(_) || a.c.device.lid is .None
+        }
+        assert (provide { BrokenDisk } { try Client.open() }) is .Err(.Unreadable)
+        assert (provide { Disk(Map.new()) } { Client.open()? }) is .None
     }
 }
 
@@ -74,32 +155,106 @@ priv fn answer(id: str, inside: Vec<Node>) -> Node {
     Node { tag: "iq", attrs: [attr("id", id), attr("type", "result")], content: .Nodes(inside.clone()) }
 }
 
-test "after the login the server gets prekeys, and then the client is ready" {
+priv fn count_node(left: u64) -> Node { Node { tag: "count", attrs: [attr("value", "$left")] } }
+
+priv fn listed(upload: Node) -> Vec<Node> {
+    match (upload.child("list") ?? Node { tag: "" }).content { .Nodes(all) => all.clone(), _ => [] }
+}
+
+/// Logs in with `left` one-time keys on the server and gives what was uploaded.
+priv fn App.log_in(mut a: App, left: u64) -> Vec<Node> needs { std.sys.Random } fails { VaultError } {
+    let question = a.on(Node { tag: "success" })?.nodes[0].clone()
+    assert question.child("count") is .Some(_)
+    let next = a.on(answer(question.text("id") ?? "", [count_node(left)]))?.nodes[0].clone()
+    let keys = listed(next)
+    if keys.len() > 0 { next = a.on(answer(next.text("id") ?? "", []))?.nodes[0].clone() }
+    assert next.child("active") is .Some(_)
+    let last = a.on(answer(next.text("id") ?? "", []))?
+    assert last.events.len() == 1 && last.events[0] is .Ready
+    keys
+}
+
+priv fn few_left(left: u64) -> Node {
+    Node {
+        tag: "notification",
+        attrs: [attr("id", "n1"), attr("type", "encrypt"), address("from", server_jid())],
+        content: .Nodes([count_node(left)]),
+    }
+}
+
+priv fn key_numbers(keys: Vec<Node>) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    for k in keys { out.push((k.child("id") ?? Node { tag: "" }).bytes()) }
+    out
+}
+
+test "after the login the server gets one-time keys, and each of them is saved first" {
     provide { std.sys.Host } {
-        let c = Client.new(Device.create("Test")?)
-        c.on_node(Node { tag: "success" })
-        let count = c.take_nodes()[0]
-        assert count.child("count") is .Some(_)
-        c.on_node(answer(count.text("id") ?? "", [Node { tag: "count", attrs: [attr("value", "0")] }]))
-        let upload = c.take_nodes()[0]
-        let list = upload.child("list") ?? Node { tag: "" }
-        let keys: u64 = match list.content { .Nodes(all) => all.len(), _ => 0 }
-        assert keys == FIRST_PREKEYS.to_u64()
+        let a = new_app()?
+        let _ = a.on(pair_success(phone_answer(a.c.device, 0)?))?
+        let first = a.log_in(0)?
+        assert first.len() == FIRST_PREKEYS.to_u64() && a.count("prekey/") == first.len()
         // An answer to another question changes nothing.
-        c.on_node(answer("other", []))
-        assert c.take_nodes().len() == 0
-        c.on_node(answer(upload.text("id") ?? "", []))
-        let active = c.take_nodes()[0]
-        assert active.child("active") is .Some(_)
-        c.on_node(answer(active.text("id") ?? "", []))
-        let events = c.take_events()
-        assert events.len() == 1 && events[0] is .Ready
+        let s = a.on(answer("other", []))?
+        assert s.nodes.len() == 0 && s.events.len() == 0
+        // Started again with enough keys there, none goes up.
+        a.restart()?
+        assert a.log_in(40)?.len() == 0
+        // The server says that few are left: new ones, and never an old number.
+        assert listed(a.on(few_left(LOW_PREKEYS))?.nodes[0]).len() == 0
+        let more = a.on(few_left(2))?
+        assert more.nodes.len() == 2 && more.nodes[0].tag == "ack"
+        let second = listed(more.nodes[1])
+        assert second.len() == FIRST_PREKEYS.to_u64()
+        let old = key_numbers(first)
+        for number in key_numbers(second) { for o in old { assert !o.eq(number) } }
+        // Asked twice, it answers once, and the login is not done again.
+        assert a.on(few_left(2))?.nodes.len() == 1
+        assert a.on(answer(more.nodes[1].text("id") ?? "", []))?.nodes.len() == 0
+    }
+}
+
+test "the phone or the server can end the link, and then no key is left" {
+    provide { std.sys.Host } {
+        let removed = Node { tag: "stream:error", attrs: [attr("code", "401")], content: .Nodes([Node { tag: "conflict", attrs: [attr("type", "device_removed")] }]) }
+        for end in [removed, Node { tag: "failure", attrs: [attr("reason", "401")] }, Node { tag: "failure", attrs: [attr("reason", "403")] }] {
+            let a = linked_app()?
+            let p = peer(a, true)?
+            assert outcome(mut a, message("1", mina(), p.writes("x", 1)?))? == "Mina: x | receipt ack"
+            assert a.disk.len() > 2
+            let s = a.on(end)?
+            assert s.events.len() == 1 && s.events[0] is .LoggedOut
+            assert a.disk.len() == 0 && s.nodes.len() == 0
+        }
+        // By our own wish.
+        let a = linked_app()?
+        let question = a.c.log_out().nodes[0].clone()
+        assert question.child("remove-companion-device") is .Some(_) && a.disk.len() > 0
+        let s = a.on(answer(question.text("id") ?? "", []))?
+        assert s.events[0] is .LoggedOut && a.disk.len() == 0
+    }
+}
+
+test "other ends of a connection keep the keys" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let size = a.disk.len()
+        let conflict = Node { tag: "conflict", attrs: [attr("type", "replaced")] }
+        assert a.on(Node { tag: "stream:error", content: .Nodes([conflict]) })?.events[0] is .Replaced
+        assert a.on(Node { tag: "stream:error", attrs: [attr("code", "515")] })?.events[0] is .Reconnect
+        assert a.on(Node { tag: "stream:error", attrs: [attr("code", "503")] })?.events[0] is .Reconnect
+        // 401 alone does not say that the device was removed.
+        assert a.on(Node { tag: "stream:error", attrs: [attr("code", "401")] })?.events[0] is .Refused(_)
+        assert a.on(Node { tag: "failure", attrs: [attr("reason", "405")] })?.events[0] is .Outdated
+        assert a.on(Node { tag: "failure", attrs: [attr("reason", "503")] })?.events[0] is .Reconnect
+        assert a.on(Node { tag: "failure", attrs: [attr("reason", "402")] })?.events[0] is .Refused(_)
+        assert a.disk.len() == size
     }
 }
 
 test "no node from the server can stop the client" (seed: u64, mut t: std.Tape) {
     provide { std.sys.Host } {
-        let c = Client.new(Device.create("Test")?)
+        let a = linked_app()?
         for _i in 0..t.pick(6) + 1 {
             let tags: [str; 12] = ["iq", "success", "message", "stream:error", "failure", "receipt", "notification", "enc", "pair-device", "pair-success", "count", "ref"]
             let kinds: [str; 6] = ["get", "set", "result", "error", "pkmsg", "msg"]
@@ -109,8 +264,8 @@ test "no node from the server can stop the client" (seed: u64, mut t: std.Tape) 
                 for _b in 0..t.pick(30) { bytes.push(t.pick(256).to_u8()) }
                 inside.push(Node { tag: tags[t.pick(12)].clone(), attrs: [attr("type", kinds[t.pick(6)])], content: .Bytes(bytes) })
             }
-            c.on_node(Node { tag: tags[t.pick(12)].clone(), attrs: [attr("type", kinds[t.pick(6)]), attr("id", "wb-${t.pick(3)}")], content: .Nodes(inside) })
-            for n in c.take_nodes() { let _ = Node.decode(n.encode())? }
+            let s = a.on(Node { tag: tags[t.pick(12)].clone(), attrs: [attr("type", kinds[t.pick(6)]), attr("id", "wb-${t.pick(3)}")], content: .Nodes(inside) })?
+            for n in s.nodes { let _ = Node.decode(n.encode())? }
         }
     }
 }
@@ -122,22 +277,29 @@ struct Peer {
     record: wb_signal.Record
 }
 
-/// A client with one prekey, number 9.
-priv fn ready_client() -> Client needs { std.sys.Random } fails { wb_signal.CryptoError } {
-    let c = Client.new(Device.create("Test")?)
-    c.prekeys.insert(9, wb_signal.KeyPair.generate()?)
-    c
+/// A linked client with one prekey, number 9.
+priv fn linked_app() -> App needs { std.sys.Random } fails { wb_signal.CryptoError } {
+    let a = new_app()?
+    a.c.device.jid = .Some(jid("15550100001", "s.whatsapp.net", 5))
+    a.disk.insert("device", a.c.device.save())
+    a.disk.insert("prekey/9", wb_signal.KeyPair.generate()?.private.to_vec())
+    a
 }
 
 /// Somebody new who has started a session with the client.
-priv fn peer(c: Client, with_prekey: bool) -> Peer needs { std.sys.Random } fails { wb_signal.CryptoError, wb_signal.SignalError, std.NotFound } {
+priv fn peer(a: App, with_prekey: bool) -> Peer needs { std.sys.Random } fails { wb_signal.CryptoError, wb_signal.SignalError, VaultError } {
     let keys = wb_signal.KeyPair.generate()?
+    let prekey: Option<(u32, [u8; 32])> = .None
+    if with_prekey {
+        let private: Vec<u8> = a.disk.get("prekey/9") ?? fail VaultError.Damaged
+        prekey = .Some((9, saved_pair(private)?.public))
+    }
     let bundle = wb_signal.Bundle {
-        identity: c.device.identity.public,
+        identity: a.c.device.identity.public,
         signed_prekey: 1,
-        signed_key: c.device.signed_prekey.pair.public,
-        signature: c.device.signature,
-        prekey: if with_prekey { .Some((9, c.prekeys.get(9)?.public)) } else { .None },
+        signed_key: a.c.device.signed_prekey.pair.public,
+        signature: a.c.device.signature,
+        prekey,
     }
     let record = wb_signal.Record.new()
     record.add(wb_signal.Session.start(keys, bundle)?)
@@ -164,10 +326,10 @@ priv fn message(id: str, from: Jid, sealed: wb_signal.Sealed) -> Node {
 }
 
 /// What came of a message, in one line: the events, then the nodes that went out.
-priv fn outcome(mut c: Client, n: Node) -> str needs { std.sys.Random } {
-    c.on_node(n)
+priv fn outcome(mut a: App, n: Node) -> str needs { std.sys.Random } fails { VaultError } {
+    let s = a.on(n)?
     let out = ""
-    for e in c.take_events() {
+    for e in s.events {
         match e {
             .Text { name, text, .. } => out.push("$name: $text "),
             .Unreadable { why, .. } => out.push("unreadable $why "),
@@ -179,7 +341,7 @@ priv fn outcome(mut c: Client, n: Node) -> str needs { std.sys.Random } {
         }
     }
     out.push("|")
-    for sent in c.take_nodes() {
+    for sent in s.nodes {
         out.push(" ${sent.tag}")
         if sent.text("type") is .Some(kind) { out.push(":$kind") }
     }
@@ -189,19 +351,19 @@ priv fn outcome(mut c: Client, n: Node) -> str needs { std.sys.Random } {
 priv fn mina() -> Jid { jid("100000000000002", "lid", 0) }
 
 test "messages are read once, confirmed once, and answered" {
-    provide { std.sys.Host } {
-        let c = ready_client()?
-        let p = peer(c, true)?
+    for restless in [false, true] { provide { std.sys.Host } {
+        let a = linked_app()?
+        a.restless = restless
+        let p = peer(a, true)?
         let one = message("1", mina(), p.writes("one", 7)?)
-        assert outcome(mut c, one) == "Mina: one | receipt ack"
-        assert c.prekeys.len() == 0
+        assert outcome(mut a, one)? == "Mina: one | receipt ack"
+        assert a.count("prekey/") == 0
         let two = message("2", mina(), p.writes("two", 16)?)
-        assert outcome(mut c, two) == "Mina: two | receipt ack"
-        assert outcome(mut c, one) == "repeated | ack"
-        assert outcome(mut c, two) == "repeated | ack"
+        assert outcome(mut a, two)? == "Mina: two | receipt ack"
+        assert outcome(mut a, one)? == "repeated | ack"
+        assert outcome(mut a, two)? == "repeated | ack"
 
-        let _ = c.send_text(mina(), "back")?
-        let sent = c.take_nodes()
+        let sent = a.writes(mina(), "back")?.nodes
         let enc = sent[0].child("enc") ?? Node { tag: "" }
         assert enc.text("type") == .Some("msg")
         let plain = p.record.open(enc.bytes())?
@@ -210,86 +372,88 @@ test "messages are read once, confirmed once, and answered" {
         // After an answer the peer sends the short form.
         let three = p.writes("three", 1)?
         assert three is .Later(_)
-        assert outcome(mut c, message("3", mina(), three)) == "Mina: three | receipt ack"
-        assert outcome(mut c, message("3", mina(), three)) == "repeated | ack"
-    }
+        assert outcome(mut a, message("3", mina(), three))? == "Mina: three | receipt ack"
+        assert outcome(mut a, message("3", mina(), three))? == "repeated | ack"
+    } }
 }
 
 test "a changed message is asked for again, at most four times" {
     provide { std.sys.Host } {
-        let c = ready_client()?
-        let p = peer(c, true)?
+        let a = linked_app()?
+        let p = peer(a, true)?
         let good = p.writes("good", 5)?
         let bad = match good { .First(d) => d.clone(), .Later(d) => d.clone() }
         bad[bad.len() - 15] ^= 1
         for _i in 0..4 {
-            assert outcome(mut c, message("1", mina(), .First(bad.clone()))) == "unreadable SignalError.BadMac | receipt:retry ack"
+            assert outcome(mut a, message("1", mina(), .First(bad.clone())))? == "unreadable SignalError.BadMac | receipt:retry ack"
         }
-        assert outcome(mut c, message("1", mina(), .First(bad))) == "unreadable SignalError.BadMac | ack"
+        assert outcome(mut a, message("1", mina(), .First(bad)))? == "unreadable SignalError.BadMac | ack"
         // Nothing of it was kept: the real message still opens.
-        assert c.prekeys.len() == 1
-        assert outcome(mut c, message("2", mina(), good)) == "Mina: good | receipt ack"
+        assert a.count("prekey/") == 1
+        assert outcome(mut a, message("2", mina(), good))? == "Mina: good | receipt ack"
     }
 }
 
 test "a message with bad padding changes nothing" {
     provide { std.sys.Host } {
         for pad in [0u8, 17] {
-            let c = ready_client()?
-            let p = peer(c, true)?
+            let a = linked_app()?
+            let p = peer(a, true)?
             let bad = message("1", mina(), p.writes("bad", pad)?)
-            assert outcome(mut c, bad) == "unreadable SignalError.Malformed | receipt:retry ack"
-            assert c.prekeys.len() == 1 && c.sessions.len() == 0
-            assert outcome(mut c, message("2", mina(), p.writes("good", 3)?)) == "Mina: good | receipt ack"
+            assert outcome(mut a, bad)? == "unreadable SignalError.Malformed | receipt:retry ack"
+            assert a.count("prekey/") == 1 && a.count("session/") == 0
+            assert outcome(mut a, message("2", mina(), p.writes("good", 3)?))? == "Mina: good | receipt ack"
         }
     }
 }
 
 test "another identity key needs a person's yes" {
-    provide { std.sys.Host } {
-        let c = ready_client()?
-        let real = peer(c, true)?
-        let _ = outcome(mut c, message("1", mina(), real.writes("hello", 2)?))
-        let other = peer(c, false)?
+    for restless in [false, true] { provide { std.sys.Host } {
+        let a = linked_app()?
+        a.restless = restless
+        let real = peer(a, true)?
+        let _ = outcome(mut a, message("1", mina(), real.writes("hello", 2)?))?
+        let other = peer(a, false)?
         let claim = message("2", mina(), other.writes("it is me", 2)?)
-        assert outcome(mut c, claim) == "untrusted | ack"
+        assert outcome(mut a, claim)? == "untrusted | ack"
         // Our answers still go to the real one.
-        let _ = c.send_text(mina(), "secret")?
-        let enc = c.take_nodes()[0].child("enc") ?? Node { tag: "" }
+        let enc = a.writes(mina(), "secret")?.nodes[0].child("enc") ?? Node { tag: "" }
         assert real.record.open(enc.bytes())?.len() > 0
 
-        c.trust(mina())
-        assert (try c.send_text(mina(), "too early")) is .Err(.NoSession)
-        assert outcome(mut c, claim) == "Mina: it is me | receipt ack"
-    }
+        a.keep(a.c.trust(mina()))
+        let early: Option<Step> = try a.writes(mina(), "too early")
+        assert early is .None
+        assert outcome(mut a, claim)? == "Mina: it is me | receipt ack"
+    } }
 }
 
 test "a message cannot be shown again under another name" {
-    provide { std.sys.Host } {
-        let c = ready_client()?
-        let p = peer(c, false)?
+    for restless in [false, true] { provide { std.sys.Host } {
+        let a = linked_app()?
+        a.restless = restless
+        let p = peer(a, false)?
         let sealed = p.writes("I owe you", 4)?
-        assert outcome(mut c, message("1", mina(), sealed)) == "Mina: I owe you | receipt ack"
+        assert outcome(mut a, message("1", mina(), sealed))? == "Mina: I owe you | receipt ack"
         let other = jid("100000000000003", "lid", 0)
-        assert outcome(mut c, message("2", other, sealed)) == "wrong name | ack"
-        c.trust(other)
-        assert outcome(mut c, message("3", other, sealed)) == "wrong name | ack"
+        assert outcome(mut a, message("2", other, sealed))? == "wrong name | ack"
+        a.keep(a.c.trust(other))
+        assert outcome(mut a, message("3", other, sealed))? == "wrong name | ack"
         // Nor as another device of the same person.
-        assert outcome(mut c, message("4", jid("100000000000002", "lid", 3), sealed)) == "wrong name | ack"
-    }
+        assert outcome(mut a, message("4", jid("100000000000002", "lid", 3), sealed))? == "wrong name | ack"
+    } }
 }
 
 test "a message without text is not lost in silence" {
     provide { std.sys.Host } {
-        let c = ready_client()?
-        let p = peer(c, true)?
+        let a = linked_app()?
+        let p = peer(a, true)?
         // An empty message, one with an unknown field, and one that is no protobuf; then padding.
         let others: Vec<Vec<u8>> = [b"\x01".to_vec(), b"\xfa\x01\x01x\x01".to_vec(), b"\xff\xff\xff\x01".to_vec()]
         for i in 0..others.len() {
             let sealed = p.record.seal(4711, others[i])?
-            assert outcome(mut c, message("$i", mina(), sealed)) == "unsupported | receipt ack"
+            assert outcome(mut a, message("$i", mina(), sealed))? == "unsupported | receipt ack"
         }
-        assert outcome(mut c, message("9", mina(), p.writes("text", 2)?)) == "Mina: text | receipt ack"
+        assert outcome(mut a, message("9", mina(), p.writes("text", 2)?))? == "Mina: text | receipt ack"
     }
 }
 
@@ -299,22 +463,22 @@ priv fn asks(about: str, content: Content) -> Node {
 
 test "a ping is answered, another question is not" {
     provide { std.sys.Host } {
-        let c = ready_client()?
+        let a = linked_app()?
         // The server's own form has no child; the other one is in use too.
-        assert outcome(mut c, asks("urn:xmpp:ping", .Empty)) == "| iq:result"
-        assert outcome(mut c, asks("", .Nodes([Node { tag: "ping" }]))) == "| iq:result"
-        assert outcome(mut c, asks("w:p", .Empty)) == "|"
+        assert outcome(mut a, asks("urn:xmpp:ping", .Empty))? == "| iq:result"
+        assert outcome(mut a, asks("", .Nodes([Node { tag: "ping" }])))? == "| iq:result"
+        assert outcome(mut a, asks("w:p", .Empty))? == "|"
     }
 }
 
 test "a group message is reported, and nobody is asked to send it again" {
     provide { std.sys.Host } {
-        let c = ready_client()?
-        let p = peer(c, true)?
+        let a = linked_app()?
+        let p = peer(a, true)?
         let group = Node { tag: "enc", attrs: [attr("v", "2"), attr("type", "skmsg")], content: .Bytes([1, 2, 3]) }
         let alone = message("1", mina(), p.writes("x", 1)?)
         alone.content = .Nodes([group.clone()])
-        assert outcome(mut c, alone) == "unsupported | ack"
+        assert outcome(mut a, alone)? == "unsupported | ack"
         // The first message of a member brings the group's key beside it. No receipt: it was not read.
         let both = message("2", mina(), p.record.seal(4711, [1])?)
         if both.content is .Nodes(parts) {
@@ -322,15 +486,15 @@ test "a group message is reported, and nobody is asked to send it again" {
             all.push(group)
             both.content = .Nodes(all)
         }
-        assert outcome(mut c, both) == "unsupported | ack"
+        assert outcome(mut a, both)? == "unsupported | ack"
     }
 }
 
 test "the count of retries does not grow without end" {
     provide { std.sys.Host } {
-        let c = ready_client()?
-        for i in 0..MAX_COUNTED + 50 { let _ = outcome(mut c, message("$i", mina(), .Later([1, 2, 3]))) }
-        assert c.retries.len() <= MAX_COUNTED
+        let a = linked_app()?
+        for i in 0..MAX_COUNTED + 50 { let _ = outcome(mut a, message("$i", mina(), .Later([1, 2, 3])))? }
+        assert a.c.retries.len() <= MAX_COUNTED
     }
 }
 
@@ -339,5 +503,61 @@ test "an address that is no number cannot log in" {
         let d = Device.create("Test")?
         d.jid = .Some(jid("nobody", "s.whatsapp.net", 1))
         assert (try d.payload()) is .Err(.Malformed)
+    }
+}
+
+test "a disk that fails changes nothing and sends nothing" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let p = peer(a, true)?
+        let one = message("1", mina(), p.writes("one", 1)?)
+        assert (provide { BrokenDisk } { try a.c.on_node(one) }) is .Err(.Unreadable)
+        let ended = Node { tag: "failure", attrs: [attr("reason", "401")] }
+        assert (provide { BrokenDisk } { try a.c.on_node(ended) }) is .Err(.Unreadable)
+        // Nothing of it turns up in a later step.
+        let s = a.on(Node { tag: "nothing" })?
+        assert s.changes.len() == 0 && s.events.len() == 0 && s.nodes.len() == 0
+        assert outcome(mut a, one)? == "Mina: one | receipt ack"
+        // A damaged session is an error too, and not "unknown sender".
+        for (key, value) in a.disk.clone().entries() { if key.starts_with("session/") { a.disk.insert(key.clone(), value[0..40].to_vec()) } }
+        let two = message("2", mina(), p.writes("two", 1)?)
+        assert (try a.on(two)) is .Err(.Damaged)
+    }
+}
+
+/// The server repeats a message until it is confirmed. The app crashes before or after saving.
+test "a crash at any moment loses no message and shows none twice" (seed: u64) {
+    provide { std.sys.Host } {
+        let dice = std.rand.seeded(seed)
+        let a = linked_app()?
+        let p = peer(a, dice.below(2) == 0)?
+        let shown: Vec<str> = []
+        let heard: Vec<str> = []
+        let said: Vec<str> = []
+        for i in 0..12 {
+            let n = message("$i", mina(), p.writes("text $i", 1 + (i % 16).to_u8())?)
+            let confirmed = false
+            while !confirmed {
+                let when = dice.below(4)
+                let s = provide { Disk(a.disk) } { a.c.on_node(n)? }
+                if when == 0 { a.restart()?; continue }
+                // Saved in one go: the keys, and the message in the chat.
+                a.keep(s)
+                for e in s.events { if e is .Text { text, .. } { shown.push(text.clone()) } }
+                if when == 1 { a.restart()?; continue }
+                for out in s.nodes { if out.tag == "ack" { confirmed = true } }
+            }
+            // Several in a row, so that a key used twice would be noticed.
+            for _k in 0..dice.below(4) {
+                let out = a.writes(mina(), "answer $i")?
+                if dice.below(3) == 0 { a.restart()?; continue }
+                said.push("answer $i")
+                let plain = p.record.open((out.nodes[0].child("enc") ?? Node { tag: "" }).bytes())?
+                heard.push(message_text(plain[0..plain.len() - plain[plain.len() - 1].to_u64()]) ?? "")
+            }
+        }
+        assert shown.len() == 12
+        for i in 0..12 { assert shown[i] == "text $i" }
+        assert heard.eq(said)
     }
 }
