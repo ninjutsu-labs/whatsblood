@@ -186,5 +186,5 @@ Recorded exchanges come only from the spare account and are cleaned of numbers a
 - Recent history only, as far as the phone sends it; no import of old backups.
 - English first; texts are kept in one place so translations can follow.
 - Linux x86-64 first, as an AppImage.
-- Changes reach the main branch by pull request once the repository has contributors; until then directly, after review.
+- Reviewed changes go straight to the main branch (decided by the owner); pull requests are for outside contributors.
 - Logo: a dripping round chat bubble with a blood drop inside (`assets/icon.svg`).

@@ -1,0 +1,15 @@
+version: 1
+
+repo:
+  short_name: "whatsblood"
+
+# How agents push here. Read from origin's main, never from a working tree.
+# Work branches go to hidden refs (refs/devbox/<box>/<branch>), so the branch list stays clean.
+# Finished, reviewed work goes straight to main, without a pull request (owner, 2027-01-01).
+# Hidden is not secret: in a public repository anybody can list and fetch these refs.
+push:
+  mode: "direct"
+  agent-refs: "hidden"
+  shared: ["main"]
+
+# No gates yet: there is no code to check. They come with the first Blood package (blood check, lint, test).
