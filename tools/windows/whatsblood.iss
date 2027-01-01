@@ -1,0 +1,55 @@
+; The installer for Windows, for Inno Setup 6. tools/ci/windows.ps1 builds and tries it:
+;   ISCC /DVersion=0.1.0 /DFiles=C:\...\whatsblood-0.1.0 /DOut=C:\...\out tools\windows\whatsblood.iss
+; It installs for the person who starts it, so it needs no administrator.
+
+#ifndef Version
+  #error "Say which version: /DVersion=0.1.0"
+#endif
+
+[Setup]
+AppId={{6F0B7C52-2C0E-4B7B-9E0D-5B1D2A7E4C11}
+AppName=Whatsblood
+AppVersion={#Version}
+AppVerName=Whatsblood {#Version}
+AppPublisher=The Whatsblood project
+AppPublisherURL=https://github.com/ninjutsu-labs/whatsblood
+AppSupportURL=https://github.com/ninjutsu-labs/whatsblood/issues
+PrivilegesRequired=lowest
+DefaultDirName={autopf}\Whatsblood
+DisableProgramGroupPage=yes
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+LicenseFile={#Files}\LICENSE.txt
+SetupIconFile=..\..\assets\icon.ico
+UninstallDisplayIcon={app}\whatsblood.exe
+UninstallDisplayName=Whatsblood
+OutputDir={#Out}
+OutputBaseFilename=whatsblood-windows-x64-setup
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+
+[Messages]
+ConfirmUninstall=Remove %1 from this computer?%n%nYour chats and settings stay.
+UninstalledAll=%1 was removed.%n%nYour chats and settings are still there. To delete them too, delete the folder Whatsblood in AppData\Roaming and the one in AppData\Local.
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+
+[Files]
+Source: "{#Files}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+
+[Icons]
+Name: "{autoprograms}\Whatsblood"; Filename: "{app}\whatsblood.exe"
+Name: "{autodesktop}\Whatsblood"; Filename: "{app}\whatsblood.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\whatsblood.exe"; Description: "{cm:LaunchProgram,Whatsblood}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and not FileExists(ExpandConstant('{sys}\vcruntime140.dll')) then
+    SuppressibleMsgBox('Whatsblood needs one more thing: the "Microsoft Visual C++ Redistributable" (x64). Please install it from Microsoft before you start Whatsblood.', mbInformation, MB_OK, IDOK);
+end;
