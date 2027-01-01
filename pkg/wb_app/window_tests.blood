@@ -287,7 +287,8 @@ test "a sign that is no emoji is drawn as text, also where the emoji are picture
 priv fn bubble_id(i: u64) -> ui.Id { rows_id().index(i).child("line").child("bubble") }
 
 test "a click on a file and on a quote arrives, also under a row that notices the pointer" {
-    provide { std.sys.Host, ui.WindowHost } {
+    // The demo writes the file that is opened, here only in memory.
+    provide { std.sys.MemFs, ui.WindowHost } {
         let b = bench()?
         let .Some(i) = b.d.a.state.model.messages.find_index({ m => m.quote is .Some(_) }) else { assert false; return }
         assert b.d.a.state.stick
