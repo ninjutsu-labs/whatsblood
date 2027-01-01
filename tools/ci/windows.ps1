@@ -50,10 +50,8 @@ function Invoke-Build {
   foreach ($name in "LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt") { Copy-Item "$temp\blood\$name" "$top\licenses-blood" }
 }
 
-# Draws a picture, and starts the program like a double click.
-function Invoke-Try {
-  $exe = (Get-Item "$out\whatsblood-*\whatsblood.exe").FullName
-  $png = "$out\whatsblood-windows.png"
+# Starts the program, lets it draw a picture of its window and end.
+function Test-Picture([string]$exe, [string]$png) {
   $p = Start-Process $exe -ArgumentList "--demo", "--quiet", "--shot", "`"$png`"" -PassThru -RedirectStandardError "$temp\shot.txt"
   $null = $p.Handle # Without this the exit code is lost.
   $ended = $p.WaitForExit(60000)
@@ -61,13 +59,46 @@ function Invoke-Try {
   if (-not $ended) { $p.Kill(); throw "the picture took longer than a minute" }
   if ($p.ExitCode -ne 0) { throw "the picture failed: $($p.ExitCode)" }
   if ((Get-Item $png).Length -lt 100000) { throw "the picture is too small to be one" }
+}
 
-  $p = Start-Process $exe -PassThru
+function Wait-Until([string]$what, [scriptblock]$done) {
+  for ($i = 0; $i -lt 60; $i++) { if (& $done) { return }; Start-Sleep -Milliseconds 500 }
+  throw "after 30 seconds still not: $what"
+}
+
+function Invoke-Try {
+  $top = (Get-Item "$out\whatsblood-*" | Where-Object PSIsContainer).FullName
+  Test-Picture "$top\whatsblood.exe" "$out\whatsblood-windows.png"
+
+  "like a double click"
+  $p = Start-Process "$top\whatsblood.exe" -PassThru
   $null = $p.Handle
   if ($p.WaitForExit(8000)) { throw "the program closed by itself: $($p.ExitCode)" }
   $p.Refresh()
   "window: '$($p.MainWindowTitle)', memory of its own: $([math]::Round($p.PrivateMemorySize64 / 1MB)) MB"
   $p.Kill()
+
+  "the installer"
+  $version = (Split-Path $top -Leaf).Substring("whatsblood-".Length)
+  & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$version" "/DFiles=$top" "/DOut=$out" tools\windows\whatsblood.iss
+  if ($LASTEXITCODE -ne 0) { throw "the installer could not be built" }
+
+  "install, start, remove"
+  $app = "$env:LOCALAPPDATA\Programs\Whatsblood"
+  $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Whatsblood.lnk"
+  $chats = "$env:APPDATA\Whatsblood\kept.txt"
+  $quiet = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+  New-Item -ItemType File -Force $chats | Out-Null
+  $p = Start-Process "$out\whatsblood-windows-x64-setup.exe" -ArgumentList ($quiet + "/LOG=`"$temp\setup.txt`"") -PassThru
+  $null = $p.Handle
+  if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "installing took longer than two minutes" }
+  if ($p.ExitCode -ne 0) { throw "installing failed: $($p.ExitCode)" }
+  if (-not (Test-Path $link)) { throw "it is not in the start menu" }
+  if (Test-Path "$([Environment]::GetFolderPath("Desktop"))\Whatsblood.lnk") { throw "an icon on the desktop that nobody asked for" }
+  Test-Picture "$app\whatsblood.exe" "$temp\installed.png"
+  Start-Process "$app\unins000.exe" -ArgumentList $quiet
+  Wait-Until "the program is gone" { -not (Test-Path $app) -and -not (Test-Path $link) }
+  if (-not (Test-Path $chats)) { throw "removing the program took the chats with it" }
 }
 
 function Invoke-Test {
@@ -82,6 +113,7 @@ function Invoke-Explain {
   "--- graphics"; Get-CimInstance Win32_VideoController | Format-List Name, DriverVersion
   "--- files"; Get-ChildItem build, $out -Recurse -Depth 2 -ErrorAction SilentlyContinue | Format-Table Length, FullName -AutoSize | Out-String -Width 200
   "--- what the programs said"; Get-Content "$temp\version.txt", "$temp\shot.txt" -ErrorAction SilentlyContinue
+  Get-Content "$temp\setup.txt" -Tail 40 -ErrorAction SilentlyContinue
   if (Test-Path build\whatsblood.exe) { "--- libraries it needs"; llvm-readobj --coff-imports build\whatsblood.exe | Select-String "^  Name:" }
   "--- crashes"; Get-WinEvent -FilterHashtable @{ LogName = "Application"; ProviderName = "Application Error", "Windows Error Reporting"; StartTime = (Get-Date).AddMinutes(-60) } -ErrorAction SilentlyContinue | Select-Object -First 5 | Format-List TimeCreated, Message
 }
