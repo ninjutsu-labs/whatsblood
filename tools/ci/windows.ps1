@@ -34,8 +34,13 @@ function Invoke-Setup {
 
 function Invoke-Build {
   New-Item -ItemType Directory -Force build, $out, "$out\pictures" | Out-Null
-  blood build wb_app.main -o build/whatsblood.exe
+  # A Windows without the "Visual C++ Redistributable" has no VCRUNTIME140.dll. Blood links against it, so clang is
+  # told to take Microsoft's static version instead. The rest of the C library belongs to Windows.
+  $env:CCC_OVERRIDE_OPTIONS = "# s/-lmsvcrt/-llibcmt/ s/-lvcruntime/-llibvcruntime/ +-Wl,/NODEFAULTLIB:msvcrt +-Wl,/NODEFAULTLIB:vcruntime"
+  try { blood build wb_app.main -o build/whatsblood.exe } finally { $env:CCC_OVERRIDE_OPTIONS = $null }
   if ($LASTEXITCODE -ne 0) { throw "blood build failed" }
+  $inside = [Text.Encoding]::GetEncoding("iso-8859-1").GetString([IO.File]::ReadAllBytes((Resolve-Path build\whatsblood.exe)))
+  if ($inside -match "(?i)(vcruntime|msvcp)[0-9_]+\.dll") { throw "the program needs $($Matches[0]), which not every Windows has" }
 
   $p = Start-Process build\whatsblood.exe -ArgumentList "--version" -PassThru -Wait -NoNewWindow -RedirectStandardOutput "$temp\version.txt"
   $words = "$(Get-Content "$temp\version.txt" -Raw)".Trim()
