@@ -93,8 +93,31 @@ owner decides.
 | Second opinion for encryption tests | [libsignal-protocol-go](https://github.com/tulir/libsignal-protocol-go) | GPL-3.0 |
 | App features, screen behaviour, demo mode idea | [Whats4Linux](https://github.com/lugvitc/whats4linux) | AGPL-3.0 |
 
-Whatsblood is **AGPL-3.0**. A file ported from another project keeps that project's notice and licence at its top and
-names the source file and commit. The readme credits all four projects.
+### The app and its libraries (decided by the owner)
+
+One repository, two folders. **The folder decides the licence:**
+
+| Folder | What | Licence |
+|---|---|---|
+| `pkg/` | The app: `model`, `demo`, `store`, `app` | AGPL-3.0: every version of the app stays open source |
+| `libs/` | Libraries that work without our app, for any Blood program | open, see below |
+
+| Library | Job | Licence |
+|---|---|---|
+| `wb_protocol` | WhatsApp's protocol: the parts `wire`, `proto` and `client` below | MPL-2.0, like whatsmeow |
+| `wb_signal` | Message encryption: the parts `crypto` and `signal` below | MIT, with the BSD-3-Clause notices of ported files |
+| `wb_qr` | QR codes | MIT |
+| `wb_desktop` | Notifications, file picker and what else Blood lacks on a desktop | MIT |
+
+Rules:
+
+- A library never depends on anything in `pkg/`, and has its own readme, tests and `LICENSE` file.
+- **A library never contains code from Whats4Linux (AGPL) or libsignal-protocol-go (GPL).** Testing against them is fine. The
+  app may port code from Whats4Linux, with its notice.
+- A ported file keeps the other project's notice and licence at its top and names the source file and commit.
+- `tools/fakeserver` uses the GPL library, so it is GPL-3.0. It is a test tool and no part of the app.
+- Libraries stay in this repository. Blood can load one from a subfolder, so others can use them from here. One moves to its
+  own repository only when it needs its own releases or has its own contributors.
 
 ## How it is built
 

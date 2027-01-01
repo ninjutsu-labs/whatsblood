@@ -80,11 +80,19 @@ Whatsblood would not be possible without the people who worked all this out firs
 | [libsignal-protocol-go](https://github.com/tulir/libsignal-protocol-go) | A second source to check our encryption against | GPL-3.0 |
 | [Blood](https://github.com/anomalyco/blood) | The language, its window library and its database | MIT |
 
-A file ported from one of these projects keeps that project's copyright notice and licence, and names the file it came from.
-
 ## Licence
 
-[GNU Affero General Public License v3.0](LICENSE), except for ported files that carry their own licence notice.
+Everything here is open source. The folder tells you which licence applies:
+
+| Part | Licence | In short |
+|---|---|---|
+| The app (`pkg/` and everything not listed below) | [AGPL-3.0](LICENSE) | Use, change and share it. Every version you share stays open source |
+| WhatsApp protocol library (`libs/wb_protocol`) | MPL-2.0 | Use it in any program. Share your changes to our files |
+| Other libraries (`libs/`): encryption, QR code, desktop | MIT | Use it for anything, keep the notice |
+| Fake server for tests (`tools/fakeserver`) | GPL-3.0 | A test tool, no part of the app |
+
+The libraries are meant for any Blood program, not only for this app. A file ported from another project keeps that project's
+notice and licence. The folders appear as the code arrives.
 
 ---
 
