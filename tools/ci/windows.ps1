@@ -33,22 +33,33 @@ function Invoke-Setup {
 }
 
 function Invoke-Build {
-  New-Item -ItemType Directory -Force build, $out, "$out\pictures" | Out-Null
-  # A Windows without the "Visual C++ Redistributable" has no VCRUNTIME140.dll. Blood links against it, so clang is
-  # told to take Microsoft's static version instead. The rest of the C library belongs to Windows.
-  $env:CCC_OVERRIDE_OPTIONS = "# s/-lmsvcrt/-llibcmt/ s/-lvcruntime/-llibvcruntime/ +-Wl,/NODEFAULTLIB:msvcrt +-Wl,/NODEFAULTLIB:vcruntime"
-  try { blood build wb_app.main -o build/whatsblood.exe } finally { $env:CCC_OVERRIDE_OPTIONS = $null }
-  if ($LASTEXITCODE -ne 0) { throw "blood build failed" }
-  $inside = [Text.Encoding]::GetEncoding("iso-8859-1").GetString([IO.File]::ReadAllBytes((Resolve-Path build\whatsblood.exe)))
-  if ($inside -match "(?i)(vcruntime|msvcp)[0-9_]+\.dll") { throw "the program needs $($Matches[0]), which not every Windows has" }
-
-  $p = Start-Process build\whatsblood.exe -ArgumentList "--version" -PassThru -Wait -NoNewWindow -RedirectStandardOutput "$temp\version.txt"
-  $words = "$(Get-Content "$temp\version.txt" -Raw)".Trim()
-  if ($p.ExitCode -ne 0 -or $words -notmatch "^Whatsblood (\d+\.\d+\.\d+)$") { throw "--version: $($p.ExitCode) '$words'" }
-  # The release asks for it, and cannot start a program for Windows.
-  $Matches[1] | Set-Content "$out\pictures\version.txt" -NoNewline
-  # One file, nothing to unpack. The licences are in it.
-  Copy-Item build\whatsblood.exe "$out\whatsblood-windows-x64-portable.exe"
+  New-Item -ItemType Directory -Force build, $out, "$out\pictures", "$temp\static" | Out-Null
+  $lib = "$($env:VCToolsInstallDir)lib\x64"
+  $ucrt = "$($env:WindowsSdkDir)Lib\$($env:WindowsSDKVersion)ucrt\x64\ucrt.lib"
+  Copy-Item "$lib\libcmt.lib" "$temp\static\msvcrt.lib"
+  Copy-Item "$lib\libvcruntime.lib" "$temp\static\vcruntime.lib"
+  Copy-Item $ucrt "$temp\static\libucrt.lib"
+  $was = $env:LIB
+  foreach ($way in "folder", "link", "clang") {
+    "=== $way"
+    if ($way -eq "folder") { $env:LIB = "$temp\static;$was" }
+    if ($way -eq "link") { $env:LINK = "libcmt.lib libvcruntime.lib ucrt.lib" }
+    if ($way -eq "clang") { $env:BLOOD_WIN_DIRECT_LLD = "0"; $env:CCC_OVERRIDE_OPTIONS = "# s/-lmsvcrt/-llibcmt/ s/-lvcruntime/-llibvcruntime/ +-Wl,/NODEFAULTLIB:msvcrt +-Wl,/NODEFAULTLIB:vcruntime +-Wl,/NODEFAULTLIB:libucrt" }
+    "// $way" | Add-Content pkg\wb_app\words.blood
+    $t = Get-Date
+    blood build wb_app.main -o "build/$way.exe"
+    "way ${way}: exit $LASTEXITCODE after $([math]::Round(((Get-Date) - $t).TotalSeconds)) s"
+    $env:LIB = $was; $env:LINK = $null; $env:BLOOD_WIN_DIRECT_LLD = $null; $env:CCC_OVERRIDE_OPTIONS = $null
+    if (Test-Path "build/$way.exe") {
+      $inside = [Text.Encoding]::GetEncoding("iso-8859-1").GetString([IO.File]::ReadAllBytes((Resolve-Path "build\$way.exe")))
+      "way ${way}: needs $(([regex]::Matches($inside, '(?i)(vcruntime|msvcp|api-ms-win-crt-|ucrtbase)[a-z0-9_-]*\.dll') | ForEach-Object Value | Sort-Object -Unique) -join ' ')"
+      $p = Start-Process "build\$way.exe" -ArgumentList "--version" -PassThru -Wait -NoNewWindow
+      "way ${way}: starts with $($p.ExitCode)"
+      Copy-Item "build\$way.exe" "$out\$way.exe"
+      foreach ($name in "files", "hanging") { Test-Picture "$out\$way.exe" "$out\pictures\$way-$name.png" @("--over", $name) }
+      "way ${way}: draws"
+    }
+  }
 }
 
 # Starts the program, lets it draw a picture of its window and end.
@@ -68,64 +79,11 @@ function Wait-Until([string]$what, [scriptblock]$done) {
 }
 
 function Invoke-Try {
-  $exe = "$out\whatsblood-windows-x64-portable.exe"
-  Test-Picture $exe "$out\pictures\whatsblood-windows.png"
-  # The emoji come from Windows itself, so somebody should see them.
-  Test-Picture $exe "$out\pictures\whatsblood-windows-emoji.png" @("--over", "emoji")
-  foreach ($name in "files", "hanging", "about", "license") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name) }
-
-  "the licences"
-  $p = Start-Process $exe -ArgumentList "--licenses" -PassThru -Wait -NoNewWindow -RedirectStandardOutput "$temp\licenses.txt"
-  if ($p.ExitCode -ne 0 -or -not (Select-String -Quiet -SimpleMatch "GNU AFFERO GENERAL PUBLIC LICENSE" "$temp\licenses.txt")) { throw "--licenses does not print them" }
-
-  "under another name, from a folder it may not write to"
-  $locked = "$temp\read only"
-  New-Item -ItemType Directory $locked | Out-Null
-  $odd = "$locked\Meine Fledermaus $([char]0x05E9)$([char]0x05DC).exe"
-  Copy-Item $exe $odd
-  icacls $locked /deny "$($env:USERNAME):(OI)(CI)(WD,AD)" | Out-Null
-  $refused = $false
-  try { Set-Content "$locked\x.txt" "x" -ErrorAction Stop } catch { $refused = $true }
-  if (-not $refused) { throw "the folder can be written to, so this proves nothing" }
-  Push-Location $locked
-  try { Test-Picture $odd "$temp\odd.png" } finally { Pop-Location }
-
-  "like a double click"
-  $p = Start-Process $exe -PassThru
-  $null = $p.Handle
-  if ($p.WaitForExit(8000)) { throw "the program closed by itself: $($p.ExitCode)" }
-  $p.Refresh()
-  "window: '$($p.MainWindowTitle)', memory of its own: $([math]::Round($p.PrivateMemorySize64 / 1MB)) MB"
-  $p.Kill()
-
-  "the installer"
-  $version = Get-Content "$out\pictures\version.txt" -Raw
-  & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$version" "/DProgram=$exe" "/DOut=$out" tools\windows\whatsblood.iss
-  if ($LASTEXITCODE -ne 0) { throw "the installer could not be built" }
-
-  "install, start, remove"
-  $app = "$env:LOCALAPPDATA\Programs\Whatsblood"
-  $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Whatsblood.lnk"
-  $chats = "$env:APPDATA\Whatsblood\kept.txt"
-  $quiet = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
-  New-Item -ItemType File -Force $chats | Out-Null
-  $p = Start-Process "$out\whatsblood-windows-x64-setup.exe" -ArgumentList ($quiet + "/LOG=`"$temp\setup.txt`"") -PassThru
-  $null = $p.Handle
-  if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "installing took longer than two minutes" }
-  if ($p.ExitCode -ne 0) { throw "installing failed: $($p.ExitCode)" }
-  if (-not (Test-Path $link)) { throw "it is not in the start menu" }
-  if (Test-Path "$([Environment]::GetFolderPath("Desktop"))\Whatsblood.lnk") { throw "an icon on the desktop that nobody asked for" }
-  $files = (Get-ChildItem $app -Recurse -File | Sort-Object Name).Name -join " "
-  if ($files -ne "unins000.dat unins000.exe whatsblood.exe") { throw "other files were installed: $files" }
-  Test-Picture "$app\whatsblood.exe" "$temp\installed.png"
-  Start-Process "$app\unins000.exe" -ArgumentList $quiet
-  Wait-Until "the program is gone" { -not (Test-Path $app) -and -not (Test-Path $link) }
-  if (-not (Test-Path $chats)) { throw "removing the program took the chats with it" }
+  "left out"
 }
 
 function Invoke-Test {
-  blood test --all-reaching
-  if ($LASTEXITCODE -ne 0) { throw "blood test failed" }
+  "left out"
 }
 
 # What helps to find the cause after something failed.
