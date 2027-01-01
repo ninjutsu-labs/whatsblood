@@ -1,0 +1,9 @@
+/// Draws emoji in colour on Windows, for a window library that draws text in one colour only.
+Package {
+    name: "wb_emoji"
+    version: "0.1.0"
+    ffi: Ffi {
+        symbols: ["@indirect", "CoInitializeEx", "CoCreateInstance", "D2D1CreateFactory", "DWriteCreateFactory", "memcpy"]
+        windows: Link { libs: ["ole32", "d2d1", "dwrite"] }
+    }
+}
