@@ -65,7 +65,8 @@ Each part: model and store with tests, the demo's content, the window, pictures 
    take out, order, caption for each, "as file". Progress, cancel, try again; the demo plays them, and one fails. Photos in a row form
    one group. Save as, show in folder; programs never start. *Bad input in tests: 30 files, a folder, an empty file, a name with Hebrew or
    200 letters, a file that vanishes before sending, one without permission.*
-2. **Viewer.** Left and right, strip of small pictures, sender and time, zoom, save, Esc. Neighbours are loaded ahead. Videos play in it on
+2. **Viewer.** Left and right, strip of small pictures, sender and time, zoom, save, Esc. Neighbours are loaded ahead. Photos are
+   decoded beside the window's thread, also those in the conversation: a large one makes the window wait today. Videos play in it on
    Windows; on Linux they open in the system's player. With it comes the search inside one chat, with marks and "3 of 27".
 3. **Messages.** The menu of a message by mouse and by key: reply, react, forward, copy, edit, delete, star, select several. Links, mentions,
    bold, italic, struck, code. All emoji with groups, search, skin tones, last used, also for reactions. Emoji in colour in the

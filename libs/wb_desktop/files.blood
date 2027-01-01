@@ -6,9 +6,20 @@ priv const PORTAL: str = "org.freedesktop.portal.Desktop"
 /// The desktop's own dialog for choosing files. Waits until the person has chosen; an empty answer
 /// means that they changed their mind.
 pub fn Bus.pick_files(mut b: Bus, title: str) -> Vec<str> needs { std.sys.Net } fails { Trouble } {
+    b.choose("OpenFile", title, options([option("multiple", .Bool { x: true })]))?
+}
+
+/// Asks where to save a file. `.None` when the person changed their mind. The dialog asks before it takes
+/// the place of another file.
+pub fn Bus.pick_place(mut b: Bus, title: str, name: str) -> Option<str> needs { std.sys.Net } fails { Trouble } {
+    let paths = b.choose("SaveFile", title, options([option("current_name", .Text { x: name.clone() })]))?
+    if paths.is_empty() { .None } else { .Some(paths[0].clone()) }
+}
+
+priv fn Bus.choose(mut b: Bus, how: str, title: str, move more: Value) -> Vec<str> needs { std.sys.Net } fails { Trouble } {
     b.listen("org.freedesktop.portal.Request", "Response")?
-    let answer = b.call(PORTAL, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.FileChooser", "OpenFile", [
-        .Text { x: "" }, .Text { x: title.clone() }, options([option("multiple", .Bool { x: true })])
+    let answer = b.call(PORTAL, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.FileChooser", how, [
+        .Text { x: "" }, .Text { x: title.clone() }, move more
     ])?
     let path = if !answer.is_empty() && answer[0] is .Path { x } { x.clone() } else { "" }
     // Any program of this person can send such a signal, so only the portal's own counts.
@@ -101,6 +112,12 @@ pub fn open_file(path: str) needs { std.sys.Fs, std.sys.Process } fails { Troubl
     let _ = head_of(path) catch { std.sys.IoError { .. } => fail bad("This file cannot be read.") }
     let target = if may_open(path) { path.clone() } else { std.path.parent(path) ?? "/" }
     start(target)?
+}
+
+/// Opens the folder of a file.
+pub fn show_file(path: str) needs { std.sys.Process } fails { Trouble } {
+    if !path.starts_with("/") { fail bad("This file cannot be shown.") }
+    start(std.path.parent(path) ?? "/")?
 }
 
 /// Shows a page in the browser the person chose. Only `https`, because other addresses can start programs.

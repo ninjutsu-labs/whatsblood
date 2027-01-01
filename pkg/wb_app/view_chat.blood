@@ -140,7 +140,8 @@ priv fn reactions(a: Scenery, m: wb_model.Message, t: Theme, mut v: ui.View<Msg>
     })
 }
 
-priv fn bubble(a: Scenery, m: wb_model.Message, group: bool, t: Theme, mut v: ui.View<Msg>) {
+/// `photos` is how many photos this bubble shows, and `i` the place of the first.
+priv fn bubble(a: Scenery, i: u64, photos: u64, m: wb_model.Message, group: bool, t: Theme, mut v: ui.View<Msg>) {
     let mine = m.from == wb_model.ME
     let tail = ui.CornerRadii { tl: 12.0, tr: 12.0, br: if mine { 3.0 } else { 12.0 }, bl: if mine { 12.0 } else { 3.0 } }
     let st = v.style(ui.Style { bg: .Some(if mine { t.mine } else { t.theirs }), radii: .Some(tail), pad: ui.Insets.xy(12.0, 8.0) })
@@ -149,33 +150,37 @@ priv fn bubble(a: Scenery, m: wb_model.Message, group: bool, t: Theme, mut v: ui
     v.col("bubble", ui.Box { style: st, w: .Hug, h: .Hug, gap: 4.0 }, |mut v| {
         if group && !mine { words_line(a, mut v, "name", wb_model.one_line(m.name), .Hug, TEXT_W, 18.0, 13.0, t.accent_text, true) }
         if m.quote is .Some(q) { quoted(a, q, mine, t, mut v) }
-        body(a, m, mine, t, mut v)
-        if m.unsent() { on_its_way(m, t, mut v) }
+        if photos > 1 { photo_group(a, i, photos, t, mut v) } else { body(a, m, mine, t, mut v) }
+        if photos == 1 && m.unsent() { on_its_way(m, t, mut v) }
         v.row("foot", ui.Box { w: .Fill, h: .Fixed(15.0), gap: 4.0, align: .Center, justify: .End }, |mut v| {
             if m.edited { v.text("edited", words.EDITED, st_time) }
-            v.text("time", wb_model.clock(m.at, a.state.zone), st_time)
-            tick(mut v, m.ticks, quiet, t)
+            let last = a.state.model.messages[i + photos - 1]
+            v.text("time", wb_model.clock(last.at, a.state.zone), st_time)
+            tick(mut v, last.ticks, quiet, t)
         })
     })
-    if wb_model.file_of(m.body) is .Some(_) { v.on_click(.Press { id: m.id.clone() }) }
+    if photos == 1 && wb_model.file_of(m.body) is .Some(_) { v.on_click(.Press { id: m.id.clone() }) }
 }
 
 priv const WAY_W: f32 = 290.0
+
+priv fn bar(done: u64, all: u64, w: f32, color: ui.Color, mut v: ui.View<Msg>) {
+    let part = if all == 0 { 0.0f32 } else { std.num.min<f32>(done.to_f32() / all.to_f32(), 1.0) }
+    let st_all = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.3)), radius: 2.0 })
+    let st_part = v.style(ui.Style { bg: .Some(color), radius: 2.0 })
+    v.row("bar", ui.Box { style: st_all, w: .Fixed(w), h: .Fixed(4.0) }, |mut v| {
+        if part > 0.0 { v.rect("part", ui.Box { style: st_part, w: .Fixed(w * part), h: .Fixed(4.0) }) }
+    })
+}
 
 /// How far my file is, and how to stop it. When it failed, how to send it once more.
 priv fn on_its_way(m: wb_model.Message, t: Theme, mut v: ui.View<Msg>) {
     let .Some(f) = wb_model.file_of(m.body) else { return }
     let failed = f.state is .Failed
     let st_text = ink(mut v, 12.5, t.mine_muted, false)
-    if !failed {
-        let part = if f.bytes == 0 { 0.0f32 } else { std.num.min<f32>(f.done.to_f32() / f.bytes.to_f32(), 1.0) }
-        let st_all = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.3)), radius: 2.0 })
-        let st_part = v.style(ui.Style { bg: .Some(t.text), radius: 2.0 })
-        v.row("bar", ui.Box { style: st_all, w: .Fixed(WAY_W), h: .Fixed(4.0) }, |mut v| {
-            if part > 0.0 { v.rect("part", ui.Box { style: st_part, w: .Fixed(WAY_W * part), h: .Fixed(4.0) }) }
-        })
-    }
-    v.row("way", ui.Box { w: .Fixed(WAY_W), h: .Fixed(32.0), gap: 4.0, align: .Center }, |mut v| {
+    let wide = if m.body is .Photo { .. } { std.num.max<f32>(fit(f.width.to_f32(), f.height.to_f32(), TILE_W, TILE_H).w, 200.0) } else { WAY_W }
+    if !failed { bar(f.done, f.bytes, wide, t.text, mut v) }
+    v.row("way", ui.Box { w: .Fixed(wide), h: .Fixed(32.0), gap: 4.0, align: .Center }, |mut v| {
         v.text_box("t", if failed { words.NOT_SENT } else { words.through(wb_model.size_label(f.done), wb_model.size_label(f.bytes)) }, .Fill, .Fixed(18.0), st_text)
         if failed { icon_button(mut v, "again", words.TRY_AGAIN, .Again, 30.0, t, t.text, .Retry { id: m.id.clone() }) }
         icon_button(mut v, "stop", words.CANCEL, .Close, 30.0, t, t.text, .Cancel { id: m.id.clone() })
@@ -196,15 +201,20 @@ priv fn day(s: State, i: u64, t: Theme, mut v: ui.View<Msg>) {
 priv fn message(a: Scenery, i: u64, group: bool, t: Theme, mut v: ui.View<Msg>) {
     let m = a.state.model.messages[i]
     let mine = m.from == wb_model.ME
+    let (first, photos) = a.state.group(i)
+    if first != i {
+        v.col_ix(i, ui.Box { w: .Fill, h: .Fixed(0.0) }, |mut v| { let _ = v.vp() })
+        return
+    }
     let near = v.hover_within(rows_id().index(i)) || a.state.over == .React { id: m.id.clone() }
     v.col_ix(i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 38.0, top: 0.0, right: 38.0, bottom: 9.0 }, gap: 3.0, align: if mine { .End } else { .Start } }, |mut v| {
         day(a.state, i, t, mut v)
         v.row("line", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
             if mine { tools(m, near, t, mut v) }
-            bubble(a, m, group, t, mut v)
+            bubble(a, i, photos, m, group, t, mut v)
             if !mine { tools(m, near, t, mut v) }
         })
-        if !m.reactions.is_empty() { reactions(a, m, t, mut v) }
+        if photos == 1 && !m.reactions.is_empty() { reactions(a, m, t, mut v) }
     })
     if m.body is .Deleted { return }
     v.on_right_click(.Show { over: .React { id: m.id.clone() } })
@@ -219,10 +229,14 @@ priv fn tools(m: wb_model.Message, near: bool, t: Theme, mut v: ui.View<Msg>) {
     if m.body is .Deleted { return }
     let st = v.style(ui.Style { opacity: if near { 1.0 } else { 0.0 } })
     v.row("tools", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| {
+        if has_file(m) { icon_button(mut v, "save", words.SAVE_AS, .Save, 32.0, t, t.text, .SaveFile { id: m.id.clone() }) }
         icon_button(mut v, "reply", words.REPLY, .Reply, 32.0, t, t.text, .Reply { id: m.id.clone() })
         icon_button(mut v, "react", words.REACT, .Smile, 32.0, t, t.text, .Show { over: .React { id: m.id.clone() } })
     })
 }
+
+/// A file that lies on this computer.
+pub fn has_file(m: wb_model.Message) -> bool { m.unsent() || (wb_model.file_of(m.body) is .Some(f) && f.state is .Ready) }
 
 priv fn conversation(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     let s = a.state
@@ -375,15 +389,30 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                 })
             }
         }
-        .Photo { .. } => {
+        .Photo { id } => {
             let st = fill(mut v, t.veil, 0.0, ui.Insets.all(24.0))
             let st_text = ink(mut v, 15.0, ui.Color.from_rgb(0xffffff, 1.0), false)
             let room = v.vp()
+            let st_bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 12.0) })
+            v.stack("photo", ui.Box { w: .Fill, h: .Fill }, |mut v| {
             v.col("viewer", ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
                 if a.full is .Some(p) && !p.image.is_none() { v.image("full", fit(p.w, p.h, room.w - 48.0, room.h - 48.0), p.image) }
                 else { v.text("t", if a.full is .Some(_) { words.BROKEN_PHOTO } else { words.LOADING }, st_text) }
             })
             v.on_click(.Back)
+            let white = ui.Color.from_rgb(0xffffff, 1.0)
+            v.row("bar", ui.Box { style: st_bar, w: .Fill, h: .Hug, gap: 8.0, justify: .End }, |mut v| {
+                icon_button(mut v, "folder", words.SHOW_IN_FOLDER, .Folder, 40.0, t, white, .ShowFile { id: id.clone() })
+                icon_button(mut v, "save", words.SAVE_AS, .Save, 40.0, t, white, .SaveFile { id: id.clone() })
+                icon_button(mut v, "close", words.CLOSE, .Close, 40.0, t, white, .Back)
+            })
+            for (key, by, label, which) in [("left", -1i64, words.PHOTO_BEFORE, Icon.Left), ("right", 1, words.PHOTO_AFTER, Icon.Right)] {
+                if a.state.next_photo(id, by) is .None { continue }
+                v.col("${key} side", ui.Box { style: st_bar, w: .Fill, h: .Fill, justify: .Center, align: if by < 0 { .Start } else { .End } }, |mut v| {
+                    icon_button(mut v, key, label, which, 48.0, t, white, .StepPhoto { by })
+                })
+            }
+            })
         }
     }
 }

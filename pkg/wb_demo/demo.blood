@@ -21,6 +21,8 @@ pub struct Demo {
     /// Sorted by time, the next one last, where it is cheap to take.
     priv due: Vec<Due> = []
     priv made: u64 = 0
+    /// Paths of files that are not there any more. Sending them fails.
+    pub missing: Set<str> = Set.new<str>()
 }
 
 priv fn person(people: [str], ix: u64) -> (str, str) {
@@ -281,6 +283,7 @@ priv fn Demo.upload(mut d: Demo, chat: str, id: str, at: i64, breaks: bool, answ
     let .Some((c, m)) = d.find(chat, id) else { return }
     let .Some(f) = wb_model.file_of(d.chatters[c].messages[m].body) else { return }
     let (path, bytes) = (f.path.clone(), f.bytes)
+    let breaks = breaks || d.missing.contains(path)
     let steps = std.num.clamp<u64>(bytes / 400_000, 6, 60)
     let last = if breaks { steps / 2 } else { steps }
     for k in 1..last { d.later(at + k.to_i64() * 120, .Progress { chat: chat.clone(), id: id.clone(), done: bytes / steps * k }) }

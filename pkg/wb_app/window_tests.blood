@@ -452,6 +452,7 @@ test "the page about the app opens, reads, copies and closes with real clicks, a
 /// Sends `count` documents to the open chat and returns the row of the first.
 priv fn Bench.send_papers(mut b: Bench, count: u64) -> u64 needs { std.sys.Fs, ui.WindowHost } {
     let row = b.d.a.state.model.messages.len()
+    for i in 0..count { let _ = try std.sys.Fs.write("/${i}.pdf", std.bytes.of_str("%PDF")) }
     let files = [wb_model.Outgoing { id: "up${i}", path: "/${i}.pdf", name: "${i}.pdf", bytes: 2_000_000 } for i in 0..count]
     b.d.a.state.out.push(.SendFiles { chat: b.d.a.state.model.current.clone(), files, reply: .None })
     b.settle()
@@ -503,4 +504,154 @@ test "the small pictures come back after a look into a chat with files of its ow
         b.settle()
         assert b.d.a.thumbs.contains(first) && b.d.a.thumbs.len() == 1
     }
+}
+
+priv fn Bench.file_state(b: Bench, id: str) -> str {
+    if b.d.a.state.model.message_at(id) is .Some(i) && wb_model.file_of(b.d.a.state.model.messages[i].body) is .Some(f) { "${f.state}" } else { "none" }
+}
+
+test "a file that vanishes before it goes fails and says why, the others go, and it can go when it is back" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = bench()?
+        let _ = b.send_papers(1)
+        std.sys.Fs.write("/here.pdf", std.bytes.of_str("%PDF"))?
+        let files = [wb_model.Outgoing { id: name.clone(), path: "/${name}.pdf", name: name.clone(), bytes: 1_000_000 } for name in ["here", "gone"]]
+        b.d.a.state.out.push(.SendFiles { chat: b.d.a.state.model.current.clone(), files, reply: .None })
+        b.settle()
+        assert b.d.a.state.notice == words.IS_GONE
+        b.wait(9000)
+        assert b.file_state("here") == "FileState.Ready" && b.file_state("gone") == "FileState.Failed"
+        std.sys.Fs.write("/gone.pdf", std.bytes.of_str("%PDF"))?
+        b.d.a.state.update(.Retry { id: "gone" })
+        b.settle()
+        b.wait(9000)
+        assert b.file_state("gone") == "FileState.Ready"
+    }
+}
+
+/// Sends photos to the open chat and returns the row of the first.
+priv fn Bench.send_photos(mut b: Bench, count: u64) -> u64 needs { std.sys.Fs, ui.WindowHost } {
+    let row = b.d.a.state.model.messages.len()
+    if (try wb_demo.build_file("castle.jpg")) is .Ok(bytes) { let _ = try std.sys.Fs.write("/castle.jpg", bytes) }
+    let files = [wb_model.Outgoing { id: "p${i}", path: "/castle.jpg", name: "castle.jpg", kind: .Photo, bytes: 1_000_000, width: 960, height: 640 } for i in 0..count]
+    b.d.a.state.out.push(.SendFiles { chat: b.d.a.state.model.current.clone(), files, reply: .None })
+    b.settle()
+    b.see()
+    row
+}
+
+/// Loads the photos on screen, which the window does between two pictures.
+priv fn Bench.see(mut b: Bench) needs { std.sys.Fs, ui.WindowHost } { b.d.photos(mut b.sh); b.settle(); b.d.photos(mut b.sh); b.settle() }
+
+test "photos in a row are one group: real clicks open, cancel and react, and keys go through them" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = bench()?
+        let row = b.send_photos(6)
+        assert b.d.a.state.group(row + 3) == (row, 6)
+        let group = bubble_id(row).child("group")
+        let end = b.d.scene.rect_of(bubble_id(row))
+        for (r, c) in [(0u64, 0u64), (0, 1), (1, 0), (1, 1)] {
+            let .Some(x) = b.d.scene.rect_of(group.index(r).child("t${c}")) else { assert false; return }
+            assert x.w == x.h && x.w > 150.0
+            assert end is .Some(e) && x.x >= e.x && x.y >= e.y && x.x + x.w <= e.x + e.w && x.y + x.h <= e.y + e.h
+        }
+        assert b.d.scene.rect_of(bubble_id(row + 1)) is .None && b.d.scene.rect_of(group.index(1).child("t1").child("more")) is .Some(_)
+        // Only what has a tile is decoded.
+        assert b.d.a.photo("p0") is .Some(_) && b.d.a.photo("p3") is .Some(_) && b.d.a.photo("p4") is .None
+        for (id, p) in b.d.a.photos.entries() { if id.starts_with("p") { assert p.cut && p.w == p.h } }
+        b.click(group.index(0).child("t1").child("way").child("stop"))
+        assert b.d.a.state.model.message_at("p1") is .None && b.d.a.state.group(row) == (row, 5)
+        b.wait(2000)
+        // The fourth failed on its way. It stands alone, where its buttons are, and comes back when it goes again.
+        let .Some(broken) = b.d.a.state.model.message_at("p3") else { assert false; return }
+        assert b.d.a.state.group(broken) == (broken, 1) && b.d.a.state.group(row) == (row, 2)
+        b.d.a.state.update(.Newest)
+        b.see()
+        assert b.d.a.photo("p3") is .Some(p) && !p.cut
+        b.click(bubble_id(broken).child("way").child("again"))
+        assert b.d.a.state.group(row) == (row, 5)
+        b.wait(20_000)
+        b.d.a.state.update(.Newest)
+        b.see()
+        assert b.d.scene.rect_of(group.child("all")) is .None && b.d.a.photo("p3") is .Some(p) && p.cut
+        b.click(group.index(0).child("t1"))
+        assert b.d.a.state.over == .Photo { id: "p2" }
+        b.see()
+        let all = ui.key("window").child("photo")
+        for (key, want) in [(ui.KeyIn.Right, "p3"), (.Right, "p4"), (.Right, "p5"), (.Right, "p5"), (.Left, "p4")] {
+            b.put(.Key { key })
+            assert b.d.a.state.over == .Photo { id: want.clone() }
+        }
+        b.click(all.child("right side").child("right"))
+        assert b.d.a.state.over == .Photo { id: "p5" } && b.d.scene.rect_of(all.child("right side")) is .None
+        b.click(all.child("left side").child("left"))
+        assert b.d.a.state.over == .Photo { id: "p4" }
+        b.d.a.state.asks = []
+        b.click(all.child("bar").child("close"))
+        assert b.d.a.state.over is .None
+    }
+}
+
+test "a reaction on one photo of a group stands on that photo" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = bench()?
+        let row = b.send_photos(3)
+        b.wait(20_000)
+        b.d.a.state.update(.Newest)
+        b.settle()
+        b.d.a.state.update(.Show { over: .React { id: "p2" } })
+        b.settle()
+        b.click(over_panel().index(1))
+        assert b.reactions(row + 2).len() == 1 && b.reactions(row).is_empty()
+        assert b.d.scene.rect_of(bubble_id(row).child("group").index(1).child("t1").child("liked")) is .Some(_)
+        assert b.d.a.state.group(row) == (row, 3)
+    }
+}
+
+test "saving and showing a file are asked for with real clicks" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = bench()?
+        let row = b.send_photos(1)
+        b.wait(20_000)
+        b.d.a.state.update(.Newest)
+        b.see()
+        b.click(rows_id().index(row).child("line").child("tools").child("save"))
+        assert b.d.errands.len() == 1 && b.d.errands[0] is .Save { name, foreign, .. } && name == "castle.jpg" && !foreign
+        b.click(bubble_id(row))
+        let bar = ui.key("window").child("photo").child("bar")
+        b.click(bar.child("folder"))
+        b.click(bar.child("save"))
+        assert b.d.errands.len() == 3 && b.d.errands[1] is .Show { path } && path == "/castle.jpg" && b.d.errands[2] is .Save { .. }
+    }
+}
+
+test "a copy takes the place only when it is whole" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/a", std.bytes.of_str("new"))?
+        std.sys.Fs.write("/b", std.bytes.of_str("old"))?
+        assert copy_to("/none", "/b", false) is .Sorry { .. } && std.sys.Fs.read("/b")? == std.bytes.of_str("old")
+        assert copy_to("/a", "/no folder/x", true) is .Sorry { .. }
+        assert copy_to("/a", "/a", true) is .Saved && copy_to("/a", "/b", true) is .Saved && std.sys.Fs.read("/b")? == std.bytes.of_str("new")
+    }
+}
+
+test "the rest of a group can be stopped at once, and what is through stays" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = bench()?
+        let row = b.send_photos(3)
+        b.d.a.state.take(.FileChanged { chat: "owls", id: "p0", path: "/castle.jpg", state: .Ready })
+        b.settle()
+        b.click(bubble_id(row).child("group").child("all").child("stop"))
+        assert b.d.a.state.model.message_at("p0") is .Some(_) && b.d.a.state.model.message_at("p1") is .None && b.d.a.state.model.message_at("p2") is .None
+        b.see()
+        // It stands alone now, so the whole photo is shown.
+        assert b.d.a.photo("p0") is .Some(p) && !p.cut
+    }
+}
+
+test "a tile shows the middle of a photo" {
+    assert middle(960, 640, 316, 316) == (160, 0, 640, 640)
+    assert middle(640, 960, 316, 316) == (0, 160, 640, 640)
+    assert middle(960, 640, 640, 316) == (0, 83, 960, 474)
+    assert middle(1, 5000, 640, 316) == (0, 2499, 1, 1) && middle(5000, 1, 10, 10) == (2499, 0, 1, 1)
 }

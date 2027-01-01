@@ -34,10 +34,17 @@ function Invoke-Setup {
 
 function Invoke-Build {
   New-Item -ItemType Directory -Force build, $out, "$out\pictures" | Out-Null
-  # A Windows without the "Visual C++ Redistributable" has no VCRUNTIME140.dll. Blood links against it, so clang is
-  # told to take Microsoft's static version instead. The rest of the C library belongs to Windows.
-  $env:CCC_OVERRIDE_OPTIONS = "# s/-lmsvcrt/-llibcmt/ s/-lvcruntime/-llibvcruntime/ +-Wl,/NODEFAULTLIB:msvcrt +-Wl,/NODEFAULTLIB:vcruntime"
-  try { blood build wb_app.main -o build/whatsblood.exe } finally { $env:CCC_OVERRIDE_OPTIONS = $null }
+  # A Windows without the "Visual C++ Redistributable" has no VCRUNTIME140.dll, and Blood links against it. So the
+  # linker finds Microsoft's static libraries first, under the names it asks for. The rest of the C library, ucrt,
+  # belongs to Windows. Blood clears the variables LINK and CCC_OVERRIDE_OPTIONS, so those do not help.
+  $static = "$temp\static"
+  New-Item -ItemType Directory -Force $static | Out-Null
+  Copy-Item "$($env:VCToolsInstallDir)lib\x64\libcmt.lib" "$static\msvcrt.lib"
+  Copy-Item "$($env:VCToolsInstallDir)lib\x64\libvcruntime.lib" "$static\vcruntime.lib"
+  Copy-Item "$($env:WindowsSdkDir)Lib\$($env:WindowsSDKVersion)ucrt\x64\ucrt.lib" "$static\libucrt.lib"
+  $lib = $env:LIB
+  $env:LIB = "$static;$lib"
+  try { blood build wb_app.main -o build/whatsblood.exe } finally { $env:LIB = $lib }
   if ($LASTEXITCODE -ne 0) { throw "blood build failed" }
   $inside = [Text.Encoding]::GetEncoding("iso-8859-1").GetString([IO.File]::ReadAllBytes((Resolve-Path build\whatsblood.exe)))
   if ($inside -match "(?i)(vcruntime|msvcp)[0-9_]+\.dll") { throw "the program needs $($Matches[0]), which not every Windows has" }
@@ -72,7 +79,7 @@ function Invoke-Try {
   Test-Picture $exe "$out\pictures\whatsblood-windows.png"
   # The emoji come from Windows itself, so somebody should see them.
   Test-Picture $exe "$out\pictures\whatsblood-windows-emoji.png" @("--over", "emoji")
-  foreach ($name in "files", "hanging", "about", "license") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name) }
+  foreach ($name in "files", "sending", "hanging", "names", "about", "license") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name) }
 
   "the licences"
   $p = Start-Process $exe -ArgumentList "--licenses" -PassThru -Wait -NoNewWindow -RedirectStandardOutput "$temp\licenses.txt"

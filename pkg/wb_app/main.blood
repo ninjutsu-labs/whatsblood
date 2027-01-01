@@ -8,7 +8,7 @@
 ///   --quiet           the same chats, but nobody writes
 ///   --look NAME       blood, dark or light
 ///   --chat ID         open this chat
-///   --over NAME       emoji, keys, photo, files, throw, hanging, about, license or trouble on top
+///   --over NAME       emoji, keys, photo, files, sending, throw, hanging, names, about, license or trouble on top
 ///   --shot FILE.png   draw once without a window, write the picture, and end
 namespace wb_app
 
@@ -167,6 +167,8 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
         "about" => d.a.state.update(.ReadPage { page: 0 })
         "license" => d.a.state.update(.ReadPage { page: 1 })
         "hanging" => d.a.state.hanging = true
+        // The end of the chat list, with names that are written from the right.
+        "names" => d.a.state.update(.ScrollChats { dy: 9999.0 })
         "files" | "throw" => {
             let paths: Vec<str> = []
             for name in wb_demo.FILES {
@@ -179,6 +181,21 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
             let _ = d.turn(mut sh, line)
             while d.looking > 0 { std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 }); let _ = d.turn(mut sh, line) }
             if over == "throw" { d.a.state.update(.Back) }
+        }
+        // Photos on their way, as one group: some are through, one failed.
+        "sending" => {
+            let names = ["castle.jpg", "cat.jpg", "sunset.jpg", "castle.jpg", "cat.jpg", "sunset.jpg"]
+            let files: Vec<wb_model.Outgoing> = []
+            for i in 0..names.len() {
+                let path = std.path.join(d.files, names[i])
+                if (try wb_demo.build_file(names[i])) is .Ok(bytes) { let _ = try std.sys.Fs.write(path, bytes) }
+                files.push(wb_model.Outgoing { id: "shown-${i}", path, name: names[i].clone(), kind: .Photo, bytes: 3_000_000, width: 960, height: 640 })
+            }
+            d.a.state.out.push(.SendFiles { chat: d.a.state.model.current.clone(), files, reply: .None })
+            d.a.state.update(.Newest)
+            d.talk()
+            d.a.state.now_ms += 1500
+            d.talk()
         }
         "photo" => {
             let id = ""

@@ -26,6 +26,9 @@ pub enum Ask {
     /// Look at a file that was chosen: whether it can be sent, and how large it is.
     Look { id: u64, path: str }
     /// Open a file with the program the system uses for it.
+    /// Asks where, and puts a copy there.
+    SaveFile { path: str, name: str, foreign: bool }
+    ShowFile { path: str }
     OpenFile { path: str, foreign: bool }
     SaveLook { look: Look }
     /// Our own page, in the browser.
@@ -67,7 +70,14 @@ pub enum Msg {
     Press { id: str }
     /// Stops sending a file, or gives up one that failed.
     Cancel { id: str }
+    /// Stops everything of this group that is still on its way.
+    CancelGroup { id: str }
     Retry { id: str }
+    SaveFile { id: str }
+    /// Shows the file of a message in its folder.
+    ShowFile { id: str }
+    /// The photo before (-1) or after (1) the one that is open.
+    StepPhoto { by: i64 }
     Attach
     Paste
     /// Files the person chose. They wait above the text until Send.
@@ -169,11 +179,11 @@ priv fn State.rebuild_rows(mut s: State) {
     // The newest messages matter most; a page is far smaller than the room for them.
     let n = s.model.messages.len()
     let from = if n > ROOM / 2 { n - ROOM / 2 } else { 0 }
-    for i in from..n { let _ = s.rows.push(guess(s.model.messages[i]), false) }
+    for i in from..n { let _ = s.rows.push(s.guess_row(i), false) }
     let i = from
     while i > 0 {
         i -= 1
-        if !s.rows.prepend(guess(s.model.messages[i]), false) { break }
+        if !s.rows.prepend(s.guess_row(i), false) { break }
     }
 }
 
@@ -264,7 +274,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
             let fits = true
             while i > 0 && fits {
                 i -= 1
-                fits = s.rows.prepend(guess(s.model.messages[i]), false)
+                fits = s.rows.prepend(s.guess_row(i), false)
             }
             if !fits { s.rebuild_rows() }
             s.trim(true)
@@ -272,7 +282,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
         .Extended { count } => {
             s.stick = false
             let n = s.model.messages.len()
-            for i in n - count..n { if !s.rows.push(guess(s.model.messages[i]), false) { s.rebuild_rows(); break } }
+            for i in n - count..n { if !s.rows.push(s.guess_row(i), false) { s.rebuild_rows(); break } }
             s.trim(false)
         }
         .Appended => {
@@ -418,6 +428,25 @@ priv fn State.press(mut s: State, id: str) {
     }
 }
 
+priv fn State.file_ask(mut s: State, id: str, save: bool) {
+    let .Some(i) = s.model.message_at(id) else { return }
+    let m = s.model.messages[i]
+    if !has_file(m) { return }
+    let .Some(f) = wb_model.file_of(m.body) else { return }
+    let ask = if save { Ask.SaveFile { path: f.path.clone(), name: wb_model.safe_name(f.name), foreign: m.from != wb_model.ME } } else { Ask.ShowFile { path: f.path.clone() } }
+    s.asks.push(move ask)
+}
+
+/// The next photo of the open chat in that direction, among the loaded messages.
+pub fn State.next_photo(s: State, id: str, by: i64) -> Option<str> {
+    let i = s.model.message_at(id)?
+    loop {
+        if (by < 0 && i == 0) || (by > 0 && i + 1 >= s.model.messages.len()) { return .None }
+        if by < 0 { i -= 1 } else { i += 1 }
+        if s.model.messages[i].body is .Photo { .. } { return .Some(s.model.messages[i].id.clone()) }
+    }
+}
+
 pub fn State.update(mut s: State, move msg: Msg) {
     match move msg {
         .OpenChat { id } => s.open(id)
@@ -499,7 +528,15 @@ pub fn State.update(mut s: State, move msg: Msg) {
         }
         .Expand { id } => { let _ = s.expanded.insert(move id) }
         .Press { id } => s.press(id)
+        .SaveFile { id } => s.file_ask(id, true)
+        .ShowFile { id } => s.file_ask(id, false)
+        .StepPhoto { by } => { if s.over is .Photo { id } && s.next_photo(id, by) is .Some(next) { s.over = .Photo { id: next } } }
         .Cancel { id } => s.out.push(.Cancel { chat: s.model.current.clone(), id })
+        .CancelGroup { id } => {
+            let .Some(i) = s.model.message_at(id) else { return }
+            let (first, count) = s.group(i)
+            for k in first..first + count { if s.model.messages[k].unsent() { s.out.push(.Cancel { chat: s.model.current.clone(), id: s.model.messages[k].id.clone() }) } }
+        }
         .Retry { id } => s.out.push(.Retry { chat: s.model.current.clone(), id })
         .Attach => { if !s.model.current.is_empty() { s.asks.push(.PickFiles) } }
         .Paste => { if !s.model.current.is_empty() { s.asks.push(.PasteFiles) } }

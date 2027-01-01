@@ -78,6 +78,8 @@ pub fn rooms() -> Vec<Room> {
             lines: [
                 "How do I send a photo"
                 "[photo cat.jpg]"
+                "[photo castle.jpg]"
+                "[photo cat.jpg]"
                 ">You just did 😂"
                 "How do I send a photo"
                 "[photo sunset.jpg] The last sunset I saw. 1743. Beautiful."

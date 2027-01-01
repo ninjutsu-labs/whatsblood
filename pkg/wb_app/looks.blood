@@ -72,6 +72,20 @@ pub fn small_photo(path: str, w: f32, h: f32) -> Option<image.Image> needs { std
     (try image.resize(photo, pw, ph)).ok()
 }
 
+/// The middle part of a photo that fills `w` by `h` pixels.
+pub fn cut_photo(path: str, w: u32, h: u32) -> Option<image.Image> needs { std.sys.Fs } {
+    let whole = small_photo(path, 4096.0, 4096.0)?
+    let (x, y, cw, ch) = middle(whole.w.to_u64(), whole.h.to_u64(), w.to_u64(), h.to_u64())
+    let .Ok(part) = (try image.crop(whole, image.Rect { x: x.to_u32(), y: y.to_u32(), w: cw.to_u32(), h: ch.to_u32() })) else { return .None }
+    (try image.resize(part, w, h)).ok()
+}
+
+/// The largest part in the middle of `pw` by `ph` that has the shape of `w` by `h`: left, top, width, height.
+pub fn middle(pw: u64, ph: u64, w: u64, h: u64) -> (u64, u64, u64, u64) {
+    let (cw, ch) = if pw * h > ph * w { (std.num.max<u64>(ph * w / h, 1), ph) } else { (pw, std.num.max<u64>(pw * h / w, 1)) }
+    ((pw - cw) / 2, (ph - ch) / 2, cw, ch)
+}
+
 priv const THUMB: f32 = 128.0
 
 /// Takes in what the thread found out.

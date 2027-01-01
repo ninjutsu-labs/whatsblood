@@ -45,6 +45,8 @@ Seen in the header of the "Cousins" chat. No way round yet.
 
 - **Dropping files** on the window does nothing on Linux; the window library refuses them. On Windows we register our own
   drop target (`libs/wb_windows/drop.blood`).
+- **The Windows program needs `VCRUNTIME140.dll`,** which not every Windows has, and there is no switch for the static one.
+  `tools/ci/windows.ps1` puts the static libraries first under the other names.
 - **No way to take a file into the program.** We write long texts into a Blood file with a script, and a test compares them.
 - **File picker, notifications, pasting files or pictures:** not there on Linux. `libs/wb_desktop` does it over D-Bus and with
   `wl-paste` or `xclip`.
