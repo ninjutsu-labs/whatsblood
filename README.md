@@ -15,7 +15,19 @@
 > or Meta.
 
 > [!WARNING]
-> **There is nothing to run yet.** The project is in its design phase. This page describes what we are building.
+> **There is no release yet, and it cannot connect to WhatsApp yet.** The window already runs in a demo mode with made-up
+> chats. The rest of this page describes what we are building.
+
+<p align="center">
+  <img src="assets/screenshots/blood.png" width="860" alt="The Whatsblood window in its red Blood theme: a chat list on the left, a group chat with replies, reactions and a file on the right">
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/dark.png" width="425" alt="The dark theme: a chat with two pictures">
+  <img src="assets/screenshots/light.png" width="425" alt="The light theme with the emoji picker open">
+</p>
+
+<p align="center"><sub>Early demo mode, drawn by the real program on Linux. Everybody in it is made up.</sub></p>
 
 ## Why
 
@@ -35,6 +47,8 @@ and status come later. Calls are out for now.
 
 - **All Blood:** see [below](#how-much-of-it-is-blood) for what is and what is not.
 - **Native:** it talks to WhatsApp directly, as a linked device. It does not wrap WhatsApp Web.
+- **Fast, also with a huge history:** it should feel the same with 2 million messages as with 2,000. Goals: usable in under a
+  second, first search results in under 100 ms.
 - **Light:** the goal is under 110 MB of memory with a chat open. We will publish what we measure.
 - **Local:** your chats stay on your computer. No telemetry.
 - **Three themes:** Blood (the default), Dark and Light.
