@@ -3,12 +3,11 @@
 The order can change. A version comes out when it is good, so there are no dates. What works today is in the
 [readme](../README.md#what-works-today).
 
-## 0.1 "First Blood": the demo
+## 0.1 "First Blood": the whole window, with made-up chats
 
-Chats and groups, text, emoji, replies, reactions, photos and files to look at, search, three themes. Windows and Linux.
+No connection to WhatsApp yet. Everything one sees and clicks is there and feels right, on Windows and Linux:
 
-## 0.2: a demo one likes to use
-
+- Chats and groups, text, emoji in colour, replies, reactions, photos and files to look at, search, three themes
 - Paste, choose and open files, with a look and a caption before sending; dropping them where Blood can do it (not on Linux yet)
 - Search inside one chat, with the hits marked
 - Picture viewer: left and right, small pictures below, zoom
@@ -19,7 +18,7 @@ Chats and groups, text, emoji, replies, reactions, photos and files to look at, 
 - Chat list: pin, mute, archive, mark as unread, filters for unread and groups
 - Links one can click, and @ to mention somebody, **bold**, _italic_, ~~struck~~ and `code`
 
-## 0.3: real WhatsApp, for the brave, with a spare account
+## 0.2: real WhatsApp, for the brave
 
 First as a test build that only reads: link by QR code, load the history, catch up with what is new, search in it. It sends no
 messages and no blue ticks. Unlinking and deleting everything is one button. Then the rest:
@@ -30,7 +29,7 @@ messages and no blue ticks. Unlinking and deleting everything is one button. The
 - Groups: read and write
 - "Typing", online and last seen, names and pictures of contacts
 
-## 0.4: the old history
+## 0.3: the old history
 
 - Import of an old history from a phone backup
 
