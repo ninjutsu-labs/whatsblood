@@ -98,13 +98,17 @@ names the source file and commit. The readme credits all four projects.
 
 ## How it is built
 
+**Everything we write for the app is Blood: no C file of ours.** Test tools may use other languages. Two things below us are
+not Blood, and we cannot change that: Blood's window library contains C code to talk to each system's graphics, and on
+Linux it uses `wgpu-native`, which is written in Rust.
+
 One program, one process. Each part is a Blood package with one job, and can be tested without the others.
 
 | Part | Job | Depends on |
 |---|---|---|
-| `crypto` | The few primitives Blood lacks, and the key signatures WhatsApp uses | AWS-LC, Blood's `crypto.awslc` |
+| `crypto` | One small interface to all encryption, plus the pieces Blood lacks: AES-CBC and WhatsApp's key signatures | Blood's `std.crypto` |
 | `signal` | One-to-one and group message encryption | `crypto`, a key store interface |
-| `wire` | WhatsApp's binary node format and the encrypted connection | `crypto`, Blood's websocket client and `tls.awslc` |
+| `wire` | WhatsApp's binary node format and the encrypted connection | `crypto`, Blood's websocket client and its own TLS (`tls.Unaudited`) |
 | `proto` | Message types generated from the `.proto` files in whatsmeow, after a conversion step (see the gaps below) | Blood's `proto` |
 | `client` | Login, keys, send, receive, receipts, groups, history, media | all of the above |
 | `store` | Chats, messages, keys and settings on disk | Blood's SQLite (`bsqlite`) |
@@ -123,16 +127,17 @@ Rules:
 
 ### Encryption
 
-- HMAC and AES-GCM come from Blood's AWS-LC package.
-- That package does not offer plain SHA-256/SHA-512, X25519 or AES-CBC. They come from AWS-LC through one small C file
-  of ours. First thing to confirm in the spike: that the AWS-LC build Blood downloads contains all of them. That file
-  and AWS-LC are the only C code we add for encryption.
-- WhatsApp signs with XEdDSA, which AWS-LC does not offer. We port it to Blood. This is the most delicate piece: it
-  must not leak the key through timing, and it gets its own security review.
-- Blood's own unaudited encryption code is never used for message secrecy or signatures. Blood's libraries use bits of
-  it internally (the websocket greeting, a key check); that is accepted.
-- Every function is checked against published test vectors, and against results produced by whatsapp-rust and
-  libsignal-protocol-go. Tests also feed in damaged messages, repeated messages and messages in the wrong order.
+- **All of it is Blood** (decided by the owner): SHA-2, HMAC, HKDF, AES-GCM, X25519 and the random numbers come from Blood's
+  standard library, TLS from Blood's `tls` package.
+- Two pieces are missing and we write them in Blood: AES-256-CBC, and XEdDSA, the signatures WhatsApp uses. They are the
+  most delicate code we have: they must not leak a key through timing, and they get their own security review.
+- **The price:** Blood's encryption and TLS are unaudited, and Blood itself says not to use them in production. Their code is
+  written to avoid timing leaks and Blood's CI checks for them, but nobody independent has confirmed it. The readme says
+  this plainly.
+- Everything goes through our one `crypto` interface. If a serious problem turns up, an audited library can take over
+  without changing the rest of the app.
+- Every function is checked against published test vectors, and against results produced by AWS-LC, whatsapp-rust and
+  libsignal-protocol-go. These are test tools only and are not part of the app. Tests also feed in damaged messages, repeated messages and messages in the wrong order.
 
 ### Local data
 
@@ -159,8 +164,8 @@ Found in the 0.0.30 source:
 | The `.proto` generator accepts only the proto3 format; 60 of whatsmeow's 63 files are proto2, the main message file included | A conversion step of our own, **needed before the spike**; the spike uses a hand-picked subset |
 | No QR code generator | Write a small one |
 | No video or Opus support | Use the system's player; a preview for a video we send is made with FFmpeg if it is installed, else a plain one |
-| Linux: no notifications, file dialogs, opening of links or pasting of images in `ui.desktop` | Small integrations of our own |
-| Windows: notifications not supported | Small integration of our own |
+| Linux: no notifications, file dialogs, opening of links or pasting of images in `ui.desktop` | Small integrations of our own, in Blood |
+| Windows: notifications not supported | Small integration of our own, in Blood |
 | Windows is experimental; the window library has not been retested there since a large rewrite | Try a Windows build early, with the first demo window |
 | Linux needs `wgpu-native` v29 | We ship it with the app |
 

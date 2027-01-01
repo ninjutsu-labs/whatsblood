@@ -32,6 +32,8 @@ Version 1 links to your phone by QR code and does the everyday things fast: dire
 reactions, search, and sending all kinds of media: photos, videos, audio and documents. Recording voice notes, stickers
 and status come later. Calls are out for now.
 
+- **All Blood:** everything we write for the app is Blood, the database and the encryption included. Only test tools may use
+  other languages.
 - **Native:** it talks to WhatsApp directly, as a linked device. It does not wrap WhatsApp Web.
 - **Light:** the goal is under 110 MB of memory with a chat open. We will publish what we measure.
 - **Local:** your chats stay on your computer. No telemetry.
@@ -42,7 +44,8 @@ The full design: [docs/superpowers/specs/2027-01-01-whatsblood-design.md](docs/s
 ## Before you use it, once there is something to use
 
 - WhatsApp does not approve unofficial clients. It may restrict or ban an account that uses one. Use a spare account.
-- The encryption code will be a new port without an outside audit. Do not rely on it for anything sensitive.
+- The encryption is written entirely in Blood and has had no outside audit, neither our part nor Blood's own. Do not rely on
+  it for anything sensitive.
 - It will have no features for bulk messages, scraping or watching other people.
 
 ## Standing on the shoulders of
