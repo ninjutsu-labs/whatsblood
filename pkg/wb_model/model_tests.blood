@@ -190,3 +190,22 @@ test "messages out of order are put where their time belongs" {
     assert m.messages[1].id == "late" && m.messages[2].id == "b"
     assert m.chats[0].last == "hi"
 }
+
+test "words of a file change below it, and a deleted message stays deleted" {
+    let photo = Message { body: .Photo { file: File { name: "a.jpg", mime: "image/jpeg", bytes: 1, path: "/a" }, caption: "old" }, ..text_message("owls", "p", "mina", 5, "") }
+    let edit = Event.Edited { chat: "owls", id: "p", text: "new" }
+    assert photo.change(edit) && photo.edited
+    assert photo.body is .Photo { file, caption } && caption == "new" && file.path == "/a"
+    assert photo.change(.Deleted { chat: "owls", id: "p" }) && !photo.change(edit) && !photo.change(.Deleted { chat: "owls", id: "p" })
+    assert !photo.change(.Reacted { chat: "owls", id: "p", from: "b", emoji: "x" })
+    assert photo.body is .Deleted && photo.reactions.is_empty()
+}
+
+test "a message that comes again brings only what is better" {
+    let m = Message { ticks: .Read, edited: true, ..text_message("owls", "a", ME, 5, "edited") }
+    assert !m.again(Message { ticks: .Sent, ..text_message("owls", "a", ME, 5, "first") })
+    assert m.ticks is .Read && m.body == .Text { text: "edited" }
+    let blind = Message { body: .Unsupported, ..text_message("owls", "b", "mina", 6, "") }
+    assert blind.again(text_message("owls", "b", "mina", 6, "readable")) && blind.body == .Text { text: "readable" }
+    assert !blind.again(Message { body: .Unsupported, ..text_message("owls", "b", "mina", 6, "") })
+}

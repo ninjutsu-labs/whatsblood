@@ -65,6 +65,10 @@ Way round: ask for one day first, then 16, 256, and then all (`SPANS` in `pkg/wb
 for reading. So on a full disk nothing can be read either.
 Way round: `Store.revive` opens the file again, and the app keeps all new messages and tries once a second.
 
+**An index with a condition is used only when it is named.** With `CREATE INDEX msg_quote ON msg (chat, q_id) WHERE q_id IS NOT
+NULL`, the question `WHERE chat = ? AND q_id = ? AND q_id IS NOT NULL` reads the whole chat: 350 ms. SQLite itself takes the index.
+Way round: `FROM msg INDEXED BY msg_quote`, 0.1 ms. An `UPDATE` with the same condition needs the row numbers looked up first.
+
 - **`EXPLAIN`** in bsqlite: not there. Our test that no question reads everything counts the bytes read instead.
 - **`PRAGMA quick_check`** in bsqlite: not there, only the full `integrity_check`.
 

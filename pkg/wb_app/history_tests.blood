@@ -310,3 +310,16 @@ test "a file that became something else while it was closed is damage, not a rea
         }
     }
 }
+
+test "only the owner can read the file and the files beside it" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("keys.db")?
+        let s = wb_store.Store.open(path)?
+        defer s.close()
+        s.commit([wb_store.Secret { key: "me", value: .Some([1]) }], [])?
+        for end in ["", "-wal", "-shm"] { assert (std.sys.Fs.stat("${path}${end}")?.mode & 0o777) == 0o600 }
+    }
+}

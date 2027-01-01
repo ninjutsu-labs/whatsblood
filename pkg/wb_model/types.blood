@@ -83,7 +83,13 @@ pub struct Chat {
 pub const ME: str = "me"
 
 @derive(Copy, Eq, Show)
-pub enum Link { Connected, Connecting, LoggedOut }
+pub enum Link {
+    Connected
+    Connecting
+    LoggedOut
+    /// Another program uses this device now, so this one does not connect again by itself.
+    Replaced
+}
 
 /// One search result. `from` and `to` are the byte range of the first match in `text`.
 @derive(Eq, Show)
@@ -115,6 +121,8 @@ pub enum Event {
     Typing { chat: str, name: str }
     Unread { chat: str, count: u64 }
     Linked { link: Link }
+    /// Texts to show as a QR code: the first for 60 seconds, each later one for 20. None takes the code away.
+    Codes { codes: Vec<str> }
     /// Something is wrong that the person has to know. Stays on screen.
     Trouble { text: str }
     /// The answer to `Command.Search` with the same `serial`.

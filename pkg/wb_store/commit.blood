@@ -1,0 +1,91 @@
+/// Saving what the network brings: the keys of the encryption and the messages in one step. A message
+/// may be confirmed to the server only when it and the changed key are on the disk.
+namespace wb_store
+
+/// One entry of the client's own memory, for example a key. It is never searched and never printed.
+pub struct Secret {
+    pub key: str
+    /// `.None` deletes the entry.
+    pub value: Option<Vec<u8>>
+}
+
+/// One entry, `.None` when there is none. A question that cannot be answered fails.
+pub fn Store.secret(mut s: Store, key: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT value FROM secret WHERE key = ?", [t(key)])?
+    if rows.is_empty() { return .None }
+    if rows.cell(0, 0) is .Some(v) && v.as_blob() is .Some(bytes) { return .Some(bytes.to_vec()) }
+    fail bsqlite.Error.Corrupt
+}
+
+/// The keys that begin with `prefix`, sorted.
+pub fn Store.secret_keys(mut s: Store, prefix: str) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT key FROM secret WHERE key >= ? AND key < ? ORDER BY key", [t(prefix), t("${prefix}\u{10FFFF}")])?
+    [word(rows, r, 0) for r in 0..rows.len()]
+}
+
+/// Saves first the secrets, then what the events say, all or nothing. When it returns, all of it
+/// survives a crash and a power cut. Events that have nothing to save are skipped.
+pub fn Store.commit(mut s: Store, secrets: [Secret], events: [wb_model.Event]) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if secrets.is_empty() && events.is_empty() { return }
+    let was = s.marked
+    s.db.transaction({ mut db =>
+        claim(mut db, was)?
+        for x in secrets {
+            if x.value is .Some(v) { let _ = db.exec_params("INSERT OR REPLACE INTO secret VALUES (?, ?)", [t(x.key), bsqlite.OwnedVal.blob(v.view_of())])? }
+            else { let _ = db.exec_params("DELETE FROM secret WHERE key = ?", [t(x.key)])? }
+        }
+        for e in events { take(mut db, e)? }
+    })?
+    s.marked = true
+}
+
+priv fn take(mut db: bsqlite.Database, e: wb_model.Event) needs { std.sys.Fs } fails { bsqlite.Error } {
+    match e {
+        .Arrived { message } => put_all(mut db, [message.clone()], true)?
+        .History { messages, .. } => put_all(mut db, messages.view_of(), true)?
+        .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } => {
+            let .Some((chat, id)) = wb_model.about(e) else { return }
+            let .Some(row) = find(mut db, chat, id)? else { return }
+            let m = message_at(mut db, row)?
+            if !m.change(e) { return }
+            if e is .Deleted { .. } {
+// The index has to be named: bsqlite does not choose it, and reads the whole chat instead.
+                let answers = db.query_params("SELECT n FROM msg INDEXED BY msg_quote WHERE chat = ? AND q_id = ? AND q_id IS NOT NULL", [t(chat), t(id)])?
+                for r in 0..answers.len() {
+                    let _ = db.exec_params("UPDATE msg SET q_text = ? WHERE n = ?", [t(wb_model.preview(.Deleted)), .Int(int(answers, r, 0))])?
+                }
+            }
+            rewrite(mut db, m, row)?
+        }
+        .Unread { chat, count } => { let _ = db.exec_params("UPDATE chat SET unread = ? WHERE id = ?", [n(count), t(chat)])? }
+        .Chats { chats } => { for c in chats { put_chat(mut db, c)? } }
+        .Around { .. } | .Later { .. } | .Typing { .. } | .Linked { .. } | .Codes { .. } | .Trouble { .. } | .Found { .. } => {}
+    }
+}
+
+/// The last line stays when the file knows a newer one.
+priv fn put_chat(mut db: bsqlite.Database, c: wb_model.Chat) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("INSERT OR IGNORE INTO chat(id, name) VALUES (?, ?)", [t(c.id), t(c.id)])?
+    if !c.name.is_empty() { let _ = db.exec_params("UPDATE chat SET name = ? WHERE id = ?", [t(c.name), t(c.id)])? }
+    let _ = db.exec_params("UPDATE chat SET many = ?, unread = ? WHERE id = ?", [n(if c.group { 1 } else { 0 }), n(c.unread), t(c.id)])?
+    if !c.last.is_empty() {
+        let _ = db.exec_params("UPDATE chat SET last = ?, last_at = ?, last_ticks = ? WHERE id = ? AND last_at <= ?",
+            [t(c.last), .Int(c.last_at), n(tick_code(c.last_ticks)), t(c.id), .Int(c.last_at)])?
+    }
+}
+
+priv fn message_at(mut db: bsqlite.Database, row: i64) -> wb_model.Message needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params("SELECT * FROM msg WHERE n = ?", [.Int(row)])?
+    if rows.is_empty() { fail bsqlite.Error.Corrupt }
+    message_from(mut db, rows, 0)?
+}
+
+/// Saves message `m` again at its row, and its line in the chat list when it is the newest one.
+priv fn rewrite(mut db: bsqlite.Database, m: wb_model.Message, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let chat = db.query_params("SELECT rowid, last_at, many FROM chat WHERE id = ?", [t(m.chat)])?
+    put(mut db, m, int(chat, 0, 0))?
+    // The time first: looking for newer messages takes long in the middle of a big chat.
+    if m.at < int(chat, 0, 1) || !db.query_params("SELECT 1 FROM msg WHERE chat = ? AND n > ? LIMIT 1", [t(m.chat), .Int(row)])?.is_empty() { return }
+    let _ = db.exec_params("UPDATE chat SET last = ?, last_ticks = ? WHERE id = ?",
+        [t(wb_model.chat_line(m, int(chat, 0, 2) != 0)), n(tick_code(m.ticks)), t(m.chat)])?
+}

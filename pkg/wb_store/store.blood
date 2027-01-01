@@ -25,6 +25,7 @@ priv const SCHEMA: str = "
     );
     CREATE UNIQUE INDEX IF NOT EXISTS msg_id ON msg (chat, id);
     CREATE INDEX IF NOT EXISTS msg_time ON msg (chat, n);
+    CREATE INDEX IF NOT EXISTS msg_quote ON msg (chat, q_id) WHERE q_id IS NOT NULL;
     CREATE TABLE IF NOT EXISTS chat (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, many INTEGER NOT NULL DEFAULT 0, last TEXT NOT NULL DEFAULT '',
         last_at INTEGER NOT NULL DEFAULT 0, last_ticks INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0
@@ -34,6 +35,7 @@ priv const SCHEMA: str = "
     CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(text, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
     CREATE TABLE IF NOT EXISTS month (m INTEGER PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS note (what TEXT PRIMARY KEY, value INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS secret (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
 "
 
 priv fn ready(move db: bsqlite.Database, script: str) -> Store needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -54,9 +56,21 @@ priv fn ready(move db: bsqlite.Database, script: str) -> Store needs { std.sys.F
 /// The file is our own, so it is not read through at each start, which took 30 ms for each 100,000
 /// messages.
 pub fn Store.open(path: str) -> Store needs { std.sys.Fs } fails { bsqlite.Error } {
-    let s = ready(move bsqlite.Database.open_rw_trusted(path)?, "PRAGMA journal_mode=WAL;${SCHEMA}")?
+    make_private(path)
+    // FULL: what was saved is there after a power cut too.
+    let s = ready(move bsqlite.Database.open_rw_trusted(path)?, "PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;${SCHEMA}")?
     s.path = path.clone()
     s
+}
+
+/// Makes the file when it is not there, so that only its owner can read it. The files beside it follow.
+priv fn make_private(path: str) needs { std.sys.Fs } {
+    // When this fails, the file is there already, or opening it tells what is wrong.
+    let made = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600)
+    match move made {
+        .Ok(fd) => { let _ = try std.sys.Fs.close(fd) }
+        .Err(_) => {}
+    }
 }
 
 /// A store whose file cannot be opened now, for example because the disk is full. `revive` opens it
@@ -127,21 +141,31 @@ pub fn Store.save(mut s: Store, messages: [wb_model.Message]) needs { std.sys.Fs
     let was = s.marked
     s.db.transaction({ mut db =>
         claim(mut db, was)?
-        let newest: Map<str, u64> = Map.new<str, u64>()
-        let numbers: Map<str, i64> = Map.new<str, i64>()
-        for i in 0..messages.len() {
-            let chat = numbers.get(messages[i].chat) catch { NotFound {} => 0 }
-            if chat == 0 {
-                chat = number_of(mut db, messages[i])?
-                let _ = numbers.insert(messages[i].chat.clone(), chat)
-            }
-            put(mut db, messages[i], chat)?
-            let best = newest.get(messages[i].chat) catch { NotFound {} => i }
-            if messages[i].at >= messages[best].at { let _ = newest.insert(messages[i].chat.clone(), i) }
-        }
-        for (_, i) in newest.entries() { follow(mut db, messages[i])? }
+        put_all(mut db, messages, false)?
     })?
     s.marked = true
+}
+
+/// With `keep`, a message that is already there keeps what happened to it since.
+priv fn put_all(mut db: bsqlite.Database, messages: [wb_model.Message], keep: bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let newest: Map<str, u64> = Map.new<str, u64>()
+    let numbers: Map<str, i64> = Map.new<str, i64>()
+    for i in 0..messages.len() {
+        if keep && find(mut db, messages[i].chat, messages[i].id)? is .Some(row) {
+            let m = message_at(mut db, row)?
+            if m.again(messages[i]) { rewrite(mut db, m, row)? }
+            continue
+        }
+        let chat = numbers.get(messages[i].chat) catch { NotFound {} => 0 }
+        if chat == 0 {
+            chat = number_of(mut db, messages[i])?
+            let _ = numbers.insert(messages[i].chat.clone(), chat)
+        }
+        put(mut db, messages[i], chat)?
+        let best = newest.get(messages[i].chat) catch { NotFound {} => i }
+        if messages[i].at >= messages[best].at { let _ = newest.insert(messages[i].chat.clone(), i) }
+    }
+    for (_, i) in newest.entries() { follow(mut db, messages[i])? }
 }
 
 /// The number of a message's chat in the index. Makes the chat when it is new.
@@ -239,8 +263,10 @@ priv fn body_from(rows: bsqlite.RowSet, r: u64) -> wb_model.Body {
 }
 
 /// The row of a message, `.None` when it is not here.
-priv fn Store.row_of(mut s: Store, chat: str, id: str) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rows = s.db.query_params("SELECT n FROM msg WHERE chat = ? AND id = ?", [t(chat), t(id)])?
+priv fn Store.row_of(mut s: Store, chat: str, id: str) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } { find(mut s.db, chat, id)? }
+
+priv fn find(mut db: bsqlite.Database, chat: str, id: str) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params("SELECT n FROM msg WHERE chat = ? AND id = ?", [t(chat), t(id)])?
     if rows.is_empty() { .None } else { .Some(int(rows, 0, 0)) }
 }
 
@@ -291,17 +317,21 @@ priv fn Store.above(mut s: Store, chat: str, edge: i64, limit: u64) -> (Vec<wb_m
 priv fn Store.messages(mut s: Store, rows: bsqlite.RowSet, limit: u64) -> Vec<wb_model.Message> needs { std.sys.Fs } fails { bsqlite.Error } {
     let out: Vec<wb_model.Message> = []
     for r in 0..std.num.min<u64>(rows.len(), limit) {
-        let marks = s.db.query_params("SELECT who, emoji FROM reaction WHERE msg = ? ORDER BY rowid", [.Int(int(rows, r, 0))])?
-        out.push(wb_model.Message {
-            chat: word(rows, r, 1), id: word(rows, r, 2), from: word(rows, r, 3), name: word(rows, r, 4), at: int(rows, r, 5)
-            body: body_from(rows, r), ticks: tick_from(int(rows, r, 8)), edited: int(rows, r, 9) != 0
-            quote: if rows.cell(r, 18) is .Some(q) && !q.is_null() {
-                .Some(wb_model.Quote { id: word(rows, r, 18), name: word(rows, r, 19), text: word(rows, r, 20), mine: int(rows, r, 21) != 0 })
-            } else { .None }
-            reactions: [wb_model.Reaction { from: word(marks, k, 0), emoji: word(marks, k, 1) } for k in 0..marks.len()]
-        })
+        out.push(message_from(mut s.db, rows, r)?)
     }
     out
+}
+
+priv fn message_from(mut db: bsqlite.Database, rows: bsqlite.RowSet, r: u64) -> wb_model.Message needs { std.sys.Fs } fails { bsqlite.Error } {
+    let marks = db.query_params("SELECT who, emoji FROM reaction WHERE msg = ? ORDER BY rowid", [.Int(int(rows, r, 0))])?
+    wb_model.Message {
+        chat: word(rows, r, 1), id: word(rows, r, 2), from: word(rows, r, 3), name: word(rows, r, 4), at: int(rows, r, 5)
+        body: body_from(rows, r), ticks: tick_from(int(rows, r, 8)), edited: int(rows, r, 9) != 0
+        quote: if rows.cell(r, 18) is .Some(q) && !q.is_null() {
+            .Some(wb_model.Quote { id: word(rows, r, 18), name: word(rows, r, 19), text: word(rows, r, 20), mine: int(rows, r, 21) != 0 })
+        } else { .None }
+        reactions: [wb_model.Reaction { from: word(marks, k, 0), emoji: word(marks, k, 1) } for k in 0..marks.len()]
+    }
 }
 
 /// How many messages come at once. Two to three screens.

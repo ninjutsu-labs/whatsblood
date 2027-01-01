@@ -218,7 +218,7 @@ priv fn conversation(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         let st_text = ink(mut v, 13.0, t.on_warn, false)
         v.row("link", ui.Box { w: .Fill, h: .Hug, justify: .Center, pad: ui.Insets.xy(0.0, 6.0) }, |mut v| {
             v.row("pill", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| {
-                v.text("t", if s.model.link is .LoggedOut { words.LOGGED_OUT } else { words.NO_LINK }, st_text)
+                v.text("t", match s.model.link { .LoggedOut => words.LOGGED_OUT, .Replaced => words.REPLACED, _ => words.NO_LINK }, st_text)
             })
         })
     }
