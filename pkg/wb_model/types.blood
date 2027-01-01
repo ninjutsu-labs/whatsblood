@@ -130,6 +130,9 @@ pub enum Event {
     /// An empty `name` means that nobody is writing any more.
     Typing { chat: str, name: str }
     Unread { chat: str, count: u64 }
+    /// Chat `was` and chat `chat` are the same: it goes on as `chat`, and so does the person `was`
+    /// wherever they wrote or reacted. Comes before other events with the new id.
+    Joined { chat: str, was: str }
     Linked { link: Link }
     /// Texts to show as a QR code: the first for 60 seconds, each later one for 20. None takes the code away.
     Codes { codes: Vec<Code> }

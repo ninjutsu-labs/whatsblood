@@ -147,12 +147,13 @@ system tray comes later, because Blood's window library has no tray support.
 ## Risks the user must know
 
 - WhatsApp does not approve unofficial clients and may restrict or ban an account. The readme and the login screen
-  say so. Development uses a spare number.
+  say so. Automatic tests never use a real account; a real one is linked by hand only, by a person who
+  accepts that risk.
 - Our encryption code is new and has had no outside audit. The readme says so until that changes. An
   independent internal security review must pass before the first release.
 - WhatsApp can demand a passkey when linking. A client like ours cannot answer that without a large extra piece of
   work, so version 1 shows a clear "not supported for this account yet" screen. We do not know how many accounts this
-  hits; the spike tells us for the spare number.
+  hits; the first real account tells us.
 - Blood is pre-alpha and breaks compatibility between releases. We pin one exact version and upgrade on purpose.
 
 ## Approaches considered
@@ -292,7 +293,7 @@ General fixes are reported to Blood as issues; the project takes no outside pull
 3. **Window in demo mode**, in parallel with 2. It needs no account, so the look can be judged early.
 4. **Join both:** login, history, text and search, then replies and reactions, groups, media.
 5. **Linux release**, then Windows, then macOS (Apple Silicon).
-6. **A real account**, as soon as there is a spare number. Only this proves real linking, including whether WhatsApp asks
+6. **A real account**, linked by hand with the test build that only reads. Only this proves real linking, including whether WhatsApp asks
    for a passkey. No release before it.
 
 Automatic tests run on Linux only for now. After each larger batch there is a Windows build, which the owner tries by hand.
@@ -313,9 +314,9 @@ macOS waits until somebody can test it. Windows and Mac downloads start unsigned
   messages.
 - Window: demo chats rendered to pictures and compared.
 - All speed numbers measured with the 2-million-message set after each larger batch and before every release.
-- Before a release: one manual round with a real spare number.
+- Before a release: one manual round with a real account.
 
-Recorded exchanges come only from the spare account and are cleaned of numbers and names before they are committed.
+Nothing of a real account is recorded or committed, also not cleaned. Test data is always made up.
 
 ## Calls made by the builder, open to correction
 

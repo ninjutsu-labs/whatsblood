@@ -1,0 +1,52 @@
+/// One person can have two addresses, and the client learns only later that they belong together.
+/// Messages of a chat move to the new address. In groups the old one stays in the rows and is
+/// translated when they are read, because looking through all messages would take seconds.
+namespace wb_store
+
+/// Who wrote a message, in the words of `Message.from`. `.None` when it is not here.
+pub fn Store.author(mut s: Store, chat: str, id: str) -> Option<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT sender FROM msg WHERE chat = ? AND id = ?", [t(chat), t(id)])?
+    if rows.is_empty() { .None } else { .Some(person(mut s.db, word(rows, 0, 0))?) }
+}
+
+/// The address somebody has now.
+priv fn person(mut db: bsqlite.Database, who: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    if who.is_empty() || who == wb_model.ME { return who.clone() }
+    let rows = db.query_params("SELECT chat FROM also WHERE was = ?", [t(who)])?
+    if rows.is_empty() { who.clone() } else { word(rows, 0, 0) }
+}
+
+priv fn join(mut db: bsqlite.Database, chat: str, was: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if chat == was || chat.is_empty() || was.is_empty() { return }
+    let _ = db.exec_params("UPDATE also SET chat = ? WHERE chat = ?", [t(chat), t(was)])?
+    let _ = db.exec_params("DELETE FROM also WHERE was = ?", [t(chat)])?
+    let _ = db.exec_params("INSERT OR REPLACE INTO also VALUES (?, ?)", [t(was), t(chat)])?
+    let ask = "SELECT rowid, name, last, last_at, last_ticks, unread FROM chat WHERE id = ?"
+    let old = db.query_params(ask, [t(was)])?
+    if old.is_empty() { return }
+    let new = db.query_params(ask, [t(chat)])?
+    let name = if word(old, 0, 1) == was { chat.clone() } else { word(old, 0, 1) }
+    if new.is_empty() {
+        // The number of the chat stays, so the search still finds its words.
+        let _ = db.exec_params("UPDATE chat SET id = ?, name = ? WHERE id = ?", [t(chat), t(name), t(was)])?
+        let _ = db.exec_params("UPDATE msg SET chat = ? WHERE chat = ?", [t(chat), t(was)])?
+        return
+    }
+    let rows = db.query_params("SELECT n FROM msg WHERE chat = ?", [t(was)])?
+    for r in 0..rows.len() {
+        let row = int(rows, r, 0)
+        let m = message_at(mut db, row)?
+        m.chat = chat.clone()
+        if find(mut db, chat, m.id)? is .Some(there) {
+            let kept = message_at(mut db, there)?
+            if kept.again(m) { put(mut db, kept, int(new, 0, 0), .Some(there))? }
+            erase(mut db, row)?
+        } else { put(mut db, m, int(new, 0, 0), .Some(row))? }
+    }
+    let _ = db.exec_params("UPDATE chat SET unread = ? WHERE id = ?", [n(count(old, 0, 5) + count(new, 0, 5)), t(chat)])?
+    if word(new, 0, 1).is_empty() || word(new, 0, 1) == chat { let _ = db.exec_params("UPDATE chat SET name = ? WHERE id = ?", [t(name), t(chat)])? }
+    if int(old, 0, 3) > int(new, 0, 3) {
+        let _ = db.exec_params("UPDATE chat SET last = ?, last_at = ?, last_ticks = ? WHERE id = ?", [t(word(old, 0, 2)), .Int(int(old, 0, 3)), .Int(int(old, 0, 4)), t(chat)])?
+    }
+    let _ = db.exec_params("DELETE FROM chat WHERE id = ?", [t(was)])?
+}
