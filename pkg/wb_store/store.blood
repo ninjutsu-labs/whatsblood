@@ -1,0 +1,180 @@
+namespace wb_store
+
+pub struct Store { priv db: bsqlite.Database }
+
+/// A message's row number is its time in seconds times this, plus a counter. So rows lie in the
+/// order of time, and "newest first" needs no sorting even for a word that is in every message.
+priv const PER_SECOND: i64 = 1024
+
+priv const SCHEMA: str = "
+    CREATE TABLE IF NOT EXISTS msg (
+        n INTEGER PRIMARY KEY, chat TEXT NOT NULL, id TEXT NOT NULL, sender TEXT NOT NULL, name TEXT NOT NULL,
+        at INTEGER NOT NULL, kind INTEGER NOT NULL, text TEXT NOT NULL, ticks INTEGER NOT NULL, edited INTEGER NOT NULL,
+        file TEXT, mime TEXT, bytes INTEGER, path TEXT, width INTEGER, height INTEGER, seconds INTEGER, state INTEGER,
+        q_id TEXT, q_name TEXT, q_text TEXT, q_mine INTEGER
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS msg_id ON msg (chat, id);
+    CREATE INDEX IF NOT EXISTS msg_time ON msg (chat, n);
+    CREATE TABLE IF NOT EXISTS reaction (msg INTEGER NOT NULL, who TEXT NOT NULL, emoji TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS reaction_msg ON reaction (msg);
+    CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(text, content='msg', content_rowid='n', tokenize='unicode61 remove_diacritics 2');
+"
+
+priv fn ready(move db: bsqlite.Database, script: str) -> Store needs { std.sys.Fs } fails { bsqlite.Error } {
+    if (try db.exec(script)) is .Err(e) {
+        bsqlite.Database.close(move db)
+        fail e
+    }
+    Store { db: move db }
+}
+
+pub fn Store.open(path: str) -> Store needs { std.sys.Fs } fails { bsqlite.Error } {
+    ready(move bsqlite.Database.open_rw(path)?, "PRAGMA journal_mode=WAL;${SCHEMA}")?
+}
+
+/// A store that is gone when it closes, for the demo and for tests.
+pub fn Store.memory() -> Store needs { std.sys.Fs } fails { bsqlite.Error } {
+    ready(move bsqlite.Database.open_memory_rw()?, SCHEMA)?
+}
+
+pub fn Store.close(move s: Store) needs { std.sys.Fs } {
+    let Store { db } = move s
+    bsqlite.Database.close(move db)
+}
+
+priv fn t(s: str) -> bsqlite.OwnedVal { bsqlite.OwnedVal.text(s) }
+priv fn n(v: u64) -> bsqlite.OwnedVal { .Int(v.to_i64()) }
+
+priv fn kind_of(body: wb_model.Body) -> u64 {
+    match body { .Text { .. } => 0, .Photo { .. } => 1, .Video { .. } => 2, .Audio { .. } => 3, .Document { .. } => 4, .Deleted => 5, .Unsupported => 6 }
+}
+
+/// What the search looks through: the text, or the words below a file and the file's name.
+priv fn text_of(body: wb_model.Body) -> str {
+    match body {
+        .Text { text } => text.clone()
+        .Photo { caption, .. } | .Video { caption, .. } | .Document { caption, .. } => caption.clone()
+        .Audio { .. } | .Deleted | .Unsupported => ""
+    }
+}
+
+priv fn tick_code(x: wb_model.Ticks) -> u64 { match x { .Incoming => 0, .Waiting => 1, .Sent => 2, .Delivered => 3, .Read => 4, .Failed => 5 } }
+priv fn tick_from(x: i64) -> wb_model.Ticks { match x { 1 => .Waiting, 2 => .Sent, 3 => .Delivered, 4 => .Read, 5 => .Failed, _ => .Incoming } }
+// A download that was running when the program ended has to start again.
+priv fn state_code(x: wb_model.FileState) -> u64 { match x { .Remote | .Loading => 0, .Ready => 1, .Failed => 2 } }
+priv fn state_from(x: i64) -> wb_model.FileState { match x { 1 => .Ready, 2 => .Failed, _ => .Remote } }
+
+/// Saves messages, all or none. A message that is already there is replaced.
+pub fn Store.save(mut s: Store, messages: [wb_model.Message]) needs { std.sys.Fs } fails { bsqlite.Error } {
+    s.db.transaction({ mut db => for m in messages { put(mut db, m)? } })?
+}
+
+priv fn put(mut db: bsqlite.Database, m: wb_model.Message) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let text = text_of(m.body)
+    let old = db.query_params("SELECT n, text FROM msg WHERE chat = ? AND id = ?", [t(m.chat), t(m.id)])?
+    let row = if old.is_empty() { free_row(mut db, m.at)? } else {
+        let at = int(old, 0, 0)
+        let _ = db.exec_params("INSERT INTO words(words, rowid, text) VALUES ('delete', ?, ?)", [.Int(at), t(word(old, 0, 1))])?
+        let _ = db.exec_params("DELETE FROM reaction WHERE msg = ?", [.Int(at)])?
+        let _ = db.exec_params("DELETE FROM msg WHERE n = ?", [.Int(at)])?
+        at
+    }
+    let values: Vec<bsqlite.OwnedVal> = [
+        .Int(row), t(m.chat), t(m.id), t(m.from), t(m.name), .Int(m.at), n(kind_of(m.body)), t(text), n(tick_code(m.ticks)), n(if m.edited { 1 } else { 0 })
+    ]
+    if wb_model.file_of(m.body) is .Some(f) {
+        for v in [t(f.name), t(f.mime), n(f.bytes), t(f.path), n(f.width.to_u64()), n(f.height.to_u64()), n(f.seconds.to_u64()), n(state_code(f.state))] { values.push(v.clone()) }
+    } else { for _ in 0..8 { values.push(.Null) } }
+    if m.quote is .Some(q) {
+        for v in [t(q.id), t(q.name), t(q.text), n(if q.mine { 1 } else { 0 })] { values.push(v.clone()) }
+    } else { for _ in 0..4 { values.push(.Null) } }
+    let _ = db.exec_params("INSERT INTO msg VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values.view_of())?
+    let _ = db.exec_params("INSERT INTO words(rowid, text) VALUES (?, ?)", [.Int(row), t(text)])?
+    for r in m.reactions {
+        let _ = db.exec_params("INSERT INTO reaction VALUES (?, ?, ?)", [.Int(row), t(r.from), t(r.emoji)])?
+    }
+}
+
+/// The first free row number for a message of time `at`.
+priv fn free_row(mut db: bsqlite.Database, at: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    // Nonsense times from outside must not overflow.
+    let second = if at < 0 { 0 } else if at > 1_000_000_000_000 { 1_000_000_000_000 } else { at }
+    let first = second * PER_SECOND
+    let last = db.query_params("SELECT max(n) FROM msg WHERE n >= ? AND n < ?", [.Int(first), .Int(first + PER_SECOND)])?
+    let row = if last.cell(0, 0) is .Some(v) && v.as_i64() is .Some(k) { k + 1 } else { first }
+    // More than 1024 messages in one second run over into the next ones.
+    while !db.query_params("SELECT 1 FROM msg WHERE n = ?", [.Int(row)])?.is_empty() { row += 1 }
+    row
+}
+
+priv fn int(rows: bsqlite.RowSet, r: u64, c: u64) -> i64 { if rows.cell(r, c) is .Some(v) { v.as_i64() ?? 0 } else { 0 } }
+priv fn word(rows: bsqlite.RowSet, r: u64, c: u64) -> str { if rows.cell(r, c) is .Some(v) { v.as_str() ?? "" } else { "" } }
+priv fn count(rows: bsqlite.RowSet, r: u64, c: u64) -> u64 { let k = int(rows, r, c); if k < 0 { 0 } else { k.to_u64() } }
+priv fn small(rows: bsqlite.RowSet, r: u64, c: u64) -> u32 { std.num.min<u64>(count(rows, r, c), 4_000_000_000).to_u32() }
+
+priv fn body_from(rows: bsqlite.RowSet, r: u64) -> wb_model.Body {
+    let text = word(rows, r, 7)
+    let file = wb_model.File {
+        name: word(rows, r, 10), mime: word(rows, r, 11), bytes: count(rows, r, 12), path: word(rows, r, 13)
+        width: small(rows, r, 14), height: small(rows, r, 15), seconds: small(rows, r, 16), state: state_from(int(rows, r, 17))
+    }
+    match int(rows, r, 6) {
+        0 => .Text { text }
+        1 => .Photo { file, caption: text }
+        2 => .Video { file, caption: text }
+        3 => .Audio { file }
+        4 => .Document { file, caption: text }
+        5 => .Deleted
+        _ => .Unsupported
+    }
+}
+
+/// Up to `limit` messages of `chat` older than message `before` (the newest when it is empty or
+/// unknown), oldest first, and whether older ones exist.
+pub fn Store.page(mut s: Store, chat: str, before: str, limit: u64) -> (Vec<wb_model.Message>, bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let edge = s.db.query_params("SELECT n FROM msg WHERE chat = ? AND id = ?", [t(chat), t(before)])?
+    let below = if edge.is_empty() { std.i64.MAX } else { int(edge, 0, 0) }
+    let rows = s.db.query_params("SELECT * FROM msg WHERE chat = ? AND n < ? ORDER BY n DESC LIMIT ?", [t(chat), .Int(below), n(limit + 1)])?
+    let more = rows.len() > limit
+    let out: Vec<wb_model.Message> = []
+    let r = std.num.min<u64>(rows.len(), limit)
+    while r > 0 {
+        r -= 1
+        let marks = s.db.query_params("SELECT who, emoji FROM reaction WHERE msg = ? ORDER BY rowid", [.Int(int(rows, r, 0))])?
+        out.push(wb_model.Message {
+            chat: word(rows, r, 1), id: word(rows, r, 2), from: word(rows, r, 3), name: word(rows, r, 4), at: int(rows, r, 5)
+            body: body_from(rows, r), ticks: tick_from(int(rows, r, 8)), edited: int(rows, r, 9) != 0
+            quote: if rows.cell(r, 18) is .Some(q) && !q.is_null() {
+                .Some(wb_model.Quote { id: word(rows, r, 18), name: word(rows, r, 19), text: word(rows, r, 20), mine: int(rows, r, 21) != 0 })
+            } else { .None }
+            reactions: [wb_model.Reaction { from: word(marks, k, 0), emoji: word(marks, k, 1) } for k in 0..marks.len()]
+        })
+    }
+    (out, more)
+}
+
+/// What a person typed as a question to the index: every word has to be there, the last one may be
+/// unfinished. Signs that mean something to the index are only signs here.
+pub fn question(typed: str) -> str {
+    let out = ""
+    let part = ""
+    let at: u64 = 0
+    while at <= typed.len() {
+        let c: u32 = if at < typed.len() { std.text.decode_char(typed, at).c } else { 32 }
+        let letter = c >= 128 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+        if letter { part.push_char(std.text.decode_char(typed, at).c) }
+        else if !part.is_empty() { out.push("\"${part}\" "); part = "" }
+        at += if at < typed.len() { std.text.decode_char(typed, at).len } else { 1 }
+    }
+    if out.is_empty() { return "" }
+    "${out.trim()}*"
+}
+
+/// The newest messages that hold every word of `typed`. Names of chats are left empty.
+pub fn Store.search(mut s: Store, typed: str, limit: u64) -> Vec<wb_model.Hit> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let q = question(typed)
+    if q.is_empty() { return [] }
+    let rows = s.db.query_params(
+        "SELECT m.chat, m.id, m.name, m.text, m.at FROM words JOIN msg m ON m.n = words.rowid WHERE words MATCH ? ORDER BY words.rowid DESC LIMIT ?", [t(q), n(limit)])?
+    [wb_model.Hit { chat: word(rows, r, 0), chat_name: "", id: word(rows, r, 1), name: word(rows, r, 2), text: word(rows, r, 3), at: int(rows, r, 4) } for r in 0..rows.len()]
+}

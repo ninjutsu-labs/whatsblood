@@ -1,0 +1,7 @@
+/// Measures saving and searching with many messages: `blood build wb_store.bench.main --release`.
+Package {
+    name: "wb_store.bench"
+    entry: "wb_store.bench.main"
+    caps: [.Clock, .Env, .Fs, .Random, .Stdio]
+    deps: [Dep { name: "wb_store", caps: [.Clock, .Fs, .Random, .Stdio] }, Dep { name: "wb_demo" }, Dep { name: "wb_model" }, Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }]
+}

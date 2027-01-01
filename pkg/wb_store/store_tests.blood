@@ -1,0 +1,134 @@
+namespace wb_store
+
+priv fn msg(id: str, at: i64, text: str) -> wb_model.Message {
+    wb_model.Message { id: id.clone(), chat: "a", from: "anna", name: "Anna", at, body: .Text { text: text.clone() } }
+}
+
+priv fn ids(hits: [wb_model.Hit]) -> str {
+    let out = ""
+    for h in hits { out.push("${h.id} ") }
+    out.trim().clone()
+}
+
+test "everything in a message survives saving" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let file = wb_model.File { name: "a \"b\"\n.jpg", mime: "image/jpeg", bytes: 5, path: "/x", width: 7, height: 8, seconds: 9, state: .Ready }
+        let all: Vec<wb_model.Message> = [
+            wb_model.Message { body: .Photo { file: file.clone(), caption: "cat 🐱" }, ticks: .Read, edited: true
+                quote: .Some(wb_model.Quote { id: "q", name: "Bert", text: "what?", mine: true })
+                reactions: [wb_model.Reaction { from: "me", emoji: "👍" }, wb_model.Reaction { from: "b", emoji: "❤️" }], ..msg("1", 10, "") }
+            wb_model.Message { body: .Video { file: file.clone(), caption: "" }, ..msg("2", 11, "") }
+            wb_model.Message { body: .Audio { file: file.clone() }, ..msg("3", 12, "") }
+            wb_model.Message { body: .Document { file, caption: "x" }, ..msg("4", 13, "") }
+            wb_model.Message { body: .Deleted, ..msg("5", 14, "") }
+            wb_model.Message { body: .Unsupported, ..msg("6", 15, "") }
+            msg("7", 16, "plain 'quotes' and שלום")
+        ]
+        s.save(all.view_of())?
+        s.save(all.view_of())?
+        let (back, more) = s.page("a", "", 50)?
+        assert back == all && !more
+    }
+}
+
+test "pages go back in time, also with many messages in one second" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let all: Vec<wb_model.Message> = [msg("m${i}", if i < 1500 { 5 } else { 6 }, "hi") for i in 0..1600]
+        s.save(all.view_of())?
+        let got: u64 = 0
+        let before = ""
+        loop {
+            let (page, more) = s.page("a", before, 200)?
+            assert page[page.len() - 1].id == "m${1599 - got}"
+            got += page.len()
+            before = page[0].id.clone()
+            if !more { break }
+        }
+        assert got == 1600
+    }
+}
+
+test "search finds words by their start, in any case, without accents, newest first" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([msg("1", 10, "The Bat is late"), msg("2", 30, "bats and Käse"), msg("3", 20, "combat")])?
+        assert ids(s.search("bat", 10)?) == "2 1"
+        assert ids(s.search("kase ba", 10)?) == "2" && ids(s.search("kase bat late", 10)?) == ""
+        assert ids(s.search("bats kas", 10)?) == "2"
+        assert ids(s.search("bat", 1)?) == "2"
+        s.save([msg("2", 30, "changed")])?
+        assert ids(s.search("bat", 10)?) == "1" && ids(s.search("changed", 10)?) == "2"
+    }
+}
+
+test "signs in a search are only signs" {
+    assert question("") == "" && question(" \"*()- ") == ""
+    assert question("a\"b") == "\"a\" \"b\"*"
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([msg("1", 1, "rock AND roll NOT near C++ 50%")])?
+        for q in ["AND", "NOT", "rock AND", "\"rock", "roll*", "-roll", "text:rock", "near(", "c++", "50%", "^rock", "' OR 1=1 --rock"] {
+            let _ = s.search(q, 5)?
+        }
+        assert s.search("rock and", 5)?.len() == 1 && s.search("text:rock", 5)?.is_empty()
+    }
+}
+
+test "no search text makes an error" {
+    verify.property(seed: 7, trials: 150) { mut t =>
+        provide { std.sys.MemFs } {
+            let signs = ["\"", "*", "(", ")", "-", ":", "^", " ", "a", "é", "א", "🦇", "AND", "OR", "NOT", "NEAR", "\n", "'", ";", "\u{0}"]
+            let typed = ""
+            for _ in 0..t.pick(8) { typed.push(signs[t.pick(20)]) }
+            let ok = try {
+                let s = Store.memory()?
+                defer s.close()
+                s.save([msg("1", 1, typed)])?
+                let _ = s.search(typed, 5)?
+                true
+            } catch { _ => false }
+            ok
+        }
+    }
+}
+
+/// Saves two messages, then two more. After a power cut the first two are there, and the second two
+/// are there together or not at all.
+priv layer PowerCut: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        try {
+            let s = Store.open("/wb.db")?
+            defer s.close()
+            s.save([msg("1", 1, "one bat"), msg("2", 2, "two bats")])?
+        } catch { _ => fail std.sys.IoError { kind: .NotFound, path: "wb.db" } }
+    }
+    fn run() fails { std.sys.IoError } {
+        try {
+            let s = Store.open("/wb.db")?
+            defer s.close()
+            s.save([msg("3", 3, "three bats"), msg("4", 4, "four bats")])?
+        } catch { _ => fail std.sys.IoError { kind: .NotFound, path: "wb.db" } }
+    }
+    fn verify() -> bool fails { std.sys.IoError } {
+        try {
+            let s = Store.open("/wb.db")?
+            defer s.close()
+            let (page, _) = s.page("a", "", 10)?
+            let found = s.search("bat", 10)?.len()
+            (page.len() == 2 || page.len() == 4) && found == page.len()
+        } catch { _ => false }
+    }
+}
+
+test "a power cut at any moment of saving loses no older message and never half a save" {
+    let sweep: std.sim.CutSweep = provide { std.sim.SimDisk, std.sys.SimFs, PowerCut } { std.sim.sim_fs_cut_sweep()? }
+    assert sweep.baseline()
+    assert sweep.edges() > 3
+    assert sweep.passed()
+}
