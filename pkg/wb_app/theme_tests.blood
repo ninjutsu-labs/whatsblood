@@ -1,0 +1,33 @@
+namespace wb_app
+
+priv fn readable(name: str, fg: ui.Color, bg: ui.Color) -> bool {
+    let k = contrast(fg, bg)
+    if k < 4.5 { dbg("${name}: ${k}") }
+    k >= 4.5
+}
+
+test "every text is readable on its ground in every theme" {
+    let ok = true
+    for look in [Look.Blood, Look.Dark, Look.Light] {
+        let t = look.theme()
+        let w = look.word()
+        for (ground, bg) in [("bg", t.bg), ("side", t.side), ("rail", t.rail), ("hover", t.hover), ("theirs", t.theirs), ("quote", t.quote)] {
+            ok = readable("${w} text on ${ground}", t.text, bg) && ok
+            ok = readable("${w} muted on ${ground}", t.muted, bg) && ok
+            ok = readable("${w} accent on ${ground}", t.accent_text, bg) && ok
+        }
+        ok = readable("${w} text on mine", t.text, t.mine) && ok
+        ok = readable("${w} muted on mine", t.mine_muted, t.mine) && ok
+        ok = readable("${w} read ticks on mine", t.read, t.mine) && ok
+        ok = readable("${w} count", t.on_accent, t.accent) && ok
+        ok = readable("${w} warning", t.on_warn, t.warn) && ok
+    }
+    for rgb in ROUNDS { ok = readable("initials", ui.Color.from_rgb(0xffffff, 1.0), ui.Color.from_rgb(rgb, 1.0)) && ok }
+    assert ok
+}
+
+test "the theme button goes round and names survive saving" {
+    assert Look.Blood.next() == .Dark && Look.Dark.next() == .Light && Look.Light.next() == .Blood
+    for look in [Look.Blood, Look.Dark, Look.Light] { assert Look.from_word(look.word()) == look }
+    assert Look.from_word("nonsense") == .Blood
+}
