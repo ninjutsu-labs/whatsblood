@@ -1,0 +1,36 @@
+/// Many messages for speed tests. Message number `i` is always the same, so nothing has to be stored.
+namespace wb_demo
+
+pub const BULK_CHATS: u64 = 200
+
+/// A number that looks random but always belongs to `i` (splitmix64).
+@overflow(wrap)
+pub fn mix(i: u64) -> u64 {
+    let z = i + 0x9E3779B97F4A7C15
+    let a = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+    let b = (a ^ (a >> 27)) * 0x94D049BB133111EB
+    b ^ (b >> 31)
+}
+
+priv const WORDS: [str; 64] = [
+    "midnight", "castle", "the", "and", "garlic", "moon", "we", "you", "bring", "coffin", "tomorrow", "snacks", "bat", "again", "is", "not"
+    "sunrise", "cape", "organ", "crypt", "who", "was", "here", "door", "candle", "soup", "red", "wine", "mirror", "dentist", "fangs", "late"
+    "please", "call", "me", "when", "there", "fog", "tower", "stairs", "key", "lost", "found", "old", "new", "letter", "ring", "village"
+    "market", "bread", "horse", "carriage", "rain", "thunder", "quiet", "loud", "music", "dance", "Käse", "Grüße", "später", "Nacht", "blood", "bank"
+]
+
+pub fn bulk_message(i: u64, now: i64) -> wb_model.Message {
+    let r = mix(i)
+    let chat = r % BULK_CHATS
+    let text = ""
+    for w in 0..3 + r / 1000 % 14 {
+        if w > 0 { text.push(" ") }
+        text.push(WORDS[mix(i * 64 + w) % 64])
+    }
+    let mine = r / 7 % 3 == 0
+    wb_model.Message {
+        id: "bulk-${i}", chat: "bulk-${chat}", from: if mine { wb_model.ME.clone() } else { "p${chat}" }
+        name: if mine { "You" } else { "Person ${chat}" }, at: now - (100_000 - (i % 100_000).to_i64()) * 300
+        body: .Text { text }, ticks: if mine { .Read } else { .Incoming }
+    }
+}

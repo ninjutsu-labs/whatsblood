@@ -1,0 +1,279 @@
+/// What the window shows. The chat list is complete; messages are loaded only for the open chat, one
+/// page at a time, because a big account would not fit in the memory we allow ourselves.
+namespace wb_model
+
+/// What an event changed, so the window can keep its place in the list of messages.
+@derive(Copy, Eq, Show)
+pub enum Changed {
+    Nothing
+    /// Something outside the open conversation.
+    Chats
+    /// The open conversation was replaced.
+    All
+    /// Older messages were put in front.
+    Prepended { count: u64 }
+    /// A message was added at the end.
+    Appended
+    /// A message was put in between.
+    Inserted { index: u64 }
+    /// One message looks different now.
+    Row { index: u64 }
+    Results
+}
+
+pub struct Model {
+    pub chats: Vec<Chat> = []
+    /// The id of the open chat, empty when none is open.
+    pub current: str = ""
+    /// Messages of the open chat, oldest first.
+    pub messages: Vec<Message> = []
+    /// Older messages exist that are not loaded.
+    pub more: bool = false
+    /// A page was asked for and has not come yet.
+    pub loading: bool = false
+    pub link: Link = .Connected
+    /// The window has the keyboard, so what arrives in the open chat counts as read.
+    pub focused: bool = true
+    pub hits: Vec<Hit> = []
+    pub hits_for: u64 = 0
+    /// The ids behind `messages`, to drop doubles without a search.
+    priv known: Set<str> = Set.new<str>()
+}
+
+pub fn Model.new() -> Model { Model {} }
+
+/// The place of a chat in the list.
+pub fn Model.chat_at(m: Model, id: str) -> Option<u64> { m.chats.find_index({ c => c.id == id }) }
+
+/// The place of a message in the open chat. Searched from the end, where nearly all changes happen.
+pub fn Model.message_at(m: Model, id: str) -> Option<u64> {
+    if !m.known.contains(id) { return .None }
+    let i = m.messages.len()
+    while i > 0 {
+        i -= 1
+        if m.messages[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+/// Opens a chat. Its messages come with the next `Event.History`.
+pub fn Model.open(mut m: Model, chat: str) {
+    m.current = chat.clone()
+    m.messages = []
+    m.known = Set.new<str>()
+    m.more = false
+    m.loading = !chat.is_empty()
+}
+
+pub fn file_of(body: Body) -> Option<view File> from { body } {
+    match body {
+        .Photo { file, .. } => .Some(file)
+        .Video { file, .. } => .Some(file)
+        .Audio { file } => .Some(file)
+        .Document { file, .. } => .Some(file)
+        .Text { .. } | .Deleted | .Unsupported => .None
+    }
+}
+
+@derive(Eq, Show)
+pub struct Tally {
+    pub emoji: str
+    pub count: u64
+    pub mine: bool
+}
+
+/// Reactions counted by emoji, in the order in which each was used first.
+pub fn tally(reactions: [Reaction]) -> Vec<Tally> {
+    let out: Vec<Tally> = []
+    for r in reactions {
+        let mine = r.from == ME
+        if out.find_index({ t => t.emoji == r.emoji }) is .Some(i) {
+            out[i].count += 1
+            out[i].mine = out[i].mine || mine
+        } else {
+            out.push(Tally { emoji: r.emoji.clone(), count: 1, mine })
+        }
+    }
+    out
+}
+
+priv fn rank(t: Ticks) -> u64 {
+    match t {
+        .Incoming => 0
+        .Waiting => 1
+        .Failed => 2
+        .Sent => 3
+        .Delivered => 4
+        .Read => 5
+    }
+}
+
+priv fn Model.sort_chats(mut m: Model) {
+    m.chats.sort_by { a, b => b.last_at.cmp(a.last_at) }
+}
+
+/// The preview line of `msg`, with the writer's name in front when it is a group.
+priv fn chat_line(msg: Message, group: bool) -> str {
+    let line = preview(msg.body)
+    if group && msg.from != ME && !(msg.body is .Deleted) { "${one_line(msg.name)}: ${line}" } else { line }
+}
+
+/// Makes the list row follow the newest loaded message after that message changed.
+priv fn Model.refresh_last(mut m: Model, index: u64) {
+    if index + 1 != m.messages.len() { return }
+    let .Some(c) = m.chat_at(m.current) else { return }
+    if m.chats[c].last_at > m.messages[index].at { return }
+    m.chats[c].last = chat_line(m.messages[index], m.chats[c].group)
+    m.chats[c].last_ticks = m.messages[index].ticks
+}
+
+priv fn Model.arrived(mut m: Model, move msg: Message) -> Changed {
+    let mine = msg.from == ME
+    let here = msg.chat == m.current
+    if here && m.known.contains(msg.id) { return .Nothing }
+    if m.chat_at(msg.chat) is .None {
+        m.chats.push(Chat { id: msg.chat.clone(), name: msg.name.clone() })
+    }
+    let .Some(c) = m.chat_at(msg.chat) else { return .Nothing }
+    if !mine {
+        m.chats[c].typing = ""
+        if !(here && m.focused) { m.chats[c].unread += 1 }
+    }
+    if msg.at >= m.chats[c].last_at {
+        m.chats[c].last = chat_line(msg, m.chats[c].group)
+        m.chats[c].last_at = msg.at
+        m.chats[c].last_ticks = msg.ticks
+        m.sort_chats()
+    }
+    if !here { return .Chats }
+    let _ = m.known.insert(msg.id.clone())
+    let at = m.messages.len()
+    m.messages.push(move msg)
+    let last = at
+    while at > 0 && m.messages[at - 1].at > m.messages[at].at {
+        m.messages.swap(at - 1, at)
+        at -= 1
+    }
+    if at == last { .Appended } else { .Inserted { index: at } }
+}
+
+priv fn Model.history(mut m: Model, chat: str, move older: Vec<Message>, more: bool) -> Changed {
+    if chat != m.current { return .Nothing }
+    m.more = more
+    m.loading = false
+    let fresh: Vec<Message> = []
+    for msg in move older {
+        if m.known.insert(msg.id.clone()) { fresh.push(move msg) }
+    }
+    let count = fresh.len()
+    let first = m.messages.is_empty()
+    let rest = std.mem.replace(mut m.messages, move fresh)
+    m.messages.append_move(move rest)
+    if first { .All } else if count == 0 { .Chats } else { .Prepended { count } }
+}
+
+priv fn Model.react(mut m: Model, at: u64, move from: str, move emoji: str) {
+    let had = m.messages[at].reactions.find_index({ r => r.from == from })
+    if had is .Some(i) {
+        if emoji.is_empty() {
+            let _ = m.messages[at].reactions.remove(i) catch { NotFound {} => return }
+        } else {
+            m.messages[at].reactions[i].emoji = move emoji
+        }
+    } else if !emoji.is_empty() {
+        m.messages[at].reactions.push(Reaction { from: move from, emoji: move emoji })
+    }
+}
+
+priv fn Model.delete(mut m: Model, at: u64) {
+    m.messages[at].body = .Deleted
+    m.messages[at].reactions = []
+    m.messages[at].quote = .None
+    let gone = m.messages[at].id.clone()
+    for other in mut m.messages {
+        if other.quote is .Some(q) && q.id == gone {
+            other.quote = .Some(Quote { id: q.id.clone(), name: q.name.clone(), text: preview(.Deleted), mine: q.mine })
+        }
+    }
+    m.refresh_last(at)
+}
+
+/// `body` with its file now at `path`. A body without a file stays as it is.
+pub fn with_file(move body: Body, path: str, state: FileState) -> Body {
+    match move body {
+        .Photo { file, caption } => .Photo { file: File { path: path.clone(), state, ..file }, caption }
+        .Video { file, caption } => .Video { file: File { path: path.clone(), state, ..file }, caption }
+        .Audio { file } => .Audio { file: File { path: path.clone(), state, ..file } }
+        .Document { file, caption } => .Document { file: File { path: path.clone(), state, ..file }, caption }
+        .Text { text } => .Text { text }
+        .Deleted => .Deleted
+        .Unsupported => .Unsupported
+    }
+}
+
+/// Where a change to message `id` of `chat` has to go, when that message is loaded.
+priv fn Model.loaded(m: Model, chat: str, id: str) -> Option<u64> {
+    if chat == m.current { m.message_at(id) } else { .None }
+}
+
+/// Takes one event in. Events for things nobody knows are dropped, and the same event may come twice.
+pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
+    match move e {
+        .Chats { chats } => {
+            for c in move chats {
+                if m.chat_at(c.id) is .Some(i) { m.chats[i] = move c } else { m.chats.push(move c) }
+            }
+            m.sort_chats()
+            .Chats
+        }
+        .History { chat, messages, more } => m.history(chat, move messages, more)
+        .Arrived { message } => m.arrived(move message)
+        .Ticked { chat, id, ticks } => {
+            let .Some(i) = m.loaded(chat, id) else { return .Nothing }
+            if rank(ticks) <= rank(m.messages[i].ticks) { return .Nothing }
+            m.messages[i].ticks = ticks
+            m.refresh_last(i)
+            .Row { index: i }
+        }
+        .Reacted { chat, id, from, emoji } => {
+            let .Some(i) = m.loaded(chat, id) else { return .Nothing }
+            m.react(i, move from, move emoji)
+            .Row { index: i }
+        }
+        .Typing { chat, name } => {
+            let .Some(i) = m.chat_at(chat) else { return .Nothing }
+            m.chats[i].typing = move name
+            .Chats
+        }
+        .Unread { chat, count } => {
+            let .Some(i) = m.chat_at(chat) else { return .Nothing }
+            m.chats[i].unread = count
+            .Chats
+        }
+        .Linked { link } => { m.link = link; .Chats }
+        .Found { serial, hits } => {
+            if serial < m.hits_for { return .Nothing }
+            m.hits_for = serial
+            m.hits = move hits
+            .Results
+        }
+        .FileChanged { chat, id, path, state } => {
+            let .Some(i) = m.loaded(chat, id) else { return .Nothing }
+            let old = std.mem.replace(mut m.messages[i].body, .Deleted)
+            m.messages[i].body = with_file(move old, path, state)
+            .Row { index: i }
+        }
+        .Edited { chat, id, text } => {
+            let .Some(i) = m.loaded(chat, id) else { return .Nothing }
+            m.messages[i].body = .Text { text: move text }
+            m.messages[i].edited = true
+            m.refresh_last(i)
+            .Row { index: i }
+        }
+        .Deleted { chat, id } => {
+            let .Some(i) = m.loaded(chat, id) else { return .Nothing }
+            m.delete(i)
+            .Row { index: i }
+        }
+    }
+}
