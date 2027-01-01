@@ -1,0 +1,13 @@
+/// Files that somebody drags onto a window, on Windows. MIT licence, see LICENSE.
+Package {
+    name: "wb_drop"
+    version: "0.1.0"
+    ffi: Ffi {
+        symbols: [
+            "OleInitialize", "RegisterDragDrop", "RevokeDragDrop", "ReleaseStgMedium", "CoTaskMemAlloc", "DragQueryFileW", "memcpy", "PostMessageW", "ScreenToClient"
+            "FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId", "CreateWindowExW", "DestroyWindow", "OleGetClipboard", "OpenClipboard", "EmptyClipboard"
+            "SetClipboardData", "CloseClipboard", "GlobalAlloc", "GlobalLock", "GlobalUnlock", "wb_drop_*", "@indirect"
+        ]
+        windows: Link { libs: ["ole32", "shell32", "user32", "kernel32"] }
+    }
+}

@@ -1,0 +1,174 @@
+/// Sound and pictures out of media files, decoded by Windows itself (Media Foundation). Some editions
+/// of Windows do not have it, so it is looked for when the program runs. The interfaces are tables of
+/// functions; the numbers are the places in them, from mfobjects.h and mfreadwrite.h.
+namespace wb_media
+
+pub extern service Win {
+    @target(os: "windows")
+    priv fn start(reserved: u64, how: u32) -> i32 = "CoInitializeEx"
+    @target(os: "windows")
+    priv fn library(@ptr name: [u16]) -> u64 = "LoadLibraryW"
+    @target(os: "windows")
+    priv fn function(library: u64, @ptr name: [u8]) -> u64 = "GetProcAddress"
+    @target(os: "windows")
+    priv fn full(@ptr path: [u16], len: u32, @ptr mut out: [u16], file: u64) -> u32 = "GetFullPathNameW"
+    @target(os: "windows")
+    priv fn speakers() -> u32 = "waveOutGetNumDevs"
+    @target(os: "windows")
+    priv fn read(@ptr mut out: [u8], place: u64, len: u64) -> u64 = "memcpy"
+
+    @target(os: "windows")
+    @indirect priv fn startup(f: u64, version: u32, how: u32) -> i32
+    @target(os: "windows")
+    @indirect priv fn attributes(f: u64, mut out: u64, count: u32) -> i32
+    @target(os: "windows")
+    @indirect priv fn kind(f: u64, mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect priv fn open(f: u64, @ptr path: [u16], attributes: u64, mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect priv fn set_number(f: u64, me: u64, @ptr key: [u8], x: u32) -> i32
+    @target(os: "windows")
+    @indirect priv fn set_id(f: u64, me: u64, @ptr key: [u8], @ptr x: [u8]) -> i32
+    @target(os: "windows")
+    @indirect priv fn get_long(f: u64, me: u64, @ptr key: [u8], mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect priv fn select(f: u64, me: u64, stream: u32, on: i32) -> i32
+    @target(os: "windows")
+    @indirect priv fn current(f: u64, me: u64, stream: u32, mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect priv fn set_kind(f: u64, me: u64, stream: u32, reserved: u64, kind: u64) -> i32
+    @target(os: "windows")
+    @indirect priv fn sample(f: u64, me: u64, stream: u32, control: u32, mut which: u32, mut flags: u32, mut time: i64, mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect priv fn whole(f: u64, me: u64, mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect priv fn lock(f: u64, me: u64, mut place: u64, most: u64, mut len: u32) -> i32
+    @target(os: "windows")
+    @indirect priv fn plain(f: u64, me: u64) -> u32
+}
+
+priv fn id(a: u32, b: u32, c: u32, d: [u8; 8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for k in 0u32..4 { out.push((a >> (k * 8) & 0xff).to_u8()) }
+    for k in 0u32..2 { out.push((b >> (k * 8) & 0xff).to_u8()) }
+    for k in 0u32..2 { out.push((c >> (k * 8) & 0xff).to_u8()) }
+    for x in d { out.push(x) }
+    out
+}
+
+/// The names of media kinds differ only in their first four bytes.
+priv fn media(a: u32) -> Vec<u8> { id(a, 0x0000, 0x0010, [0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]) }
+
+priv fn word(place: u64) -> u64 needs { Win } {
+    let b: Vec<u8> = [0 for _ in 0..8]
+    let _ = Win.read(mut b[..], place, 8)
+    let out: u64 = 0
+    for i in 0..8 { out = out | (b[i].to_u64() << (i * 8).to_u32()) }
+    out
+}
+
+priv fn slot(object: u64, k: u64) -> u64 needs { Win } { word(word(object) + k * 8) }
+
+priv fn named(library: str, name: str) -> u64 needs { Win } {
+    let l = Win.library(std.sys.utf8_to_utf16_nul(library).view_of())
+    if l == 0 { return 0 }
+    let bytes = std.bytes.of_str(name)
+    bytes.push(0)
+    Win.function(l, bytes.view_of())
+}
+
+@derive(Copy, Eq, Show)
+pub enum What { Sound, Pictures }
+
+/// What came out of a file, for the trial: the size of the pictures, how many pieces, how many bytes,
+/// and the time of the last piece in milliseconds. A negative `wrong` says what failed.
+@derive(Eq, Show)
+pub struct Found { pub wrong: str = "", pub w: u32 = 0, pub h: u32 = 0, pub pieces: u64 = 0, pub bytes: u64 = 0, pub last_ms: i64 = 0, pub colors: u64 = 0 }
+
+pub fn try_file(path: str, what: What) -> Found needs { Win } {
+    if !(std.os.target() is .Windows) { return Found { wrong: "not Windows" } }
+    go(path, what)
+}
+
+priv fn bad(step: str, code: i32) -> Found { Found { wrong: "${step}: ${code}" } }
+
+priv fn go(path: str, what: What) -> Found needs { Win } {
+    let _ = Win.start(0, 2)
+    let startup = named("mfplat.dll", "MFStartup")
+    let open = named("mfreadwrite.dll", "MFCreateSourceReaderFromURL")
+    if startup == 0 || open == 0 { return bad("no Media Foundation", 0) }
+    let r = Win.startup(startup, 0x20070, 0)
+    if r < 0 { return bad("start", r) }
+    let how: u64 = 0
+    r = Win.attributes(named("mfplat.dll", "MFCreateAttributes"), mut how, 1)
+    if r < 0 { return bad("attributes", r) }
+    // Turn the colours of a video into those of the screen.
+    r = Win.set_number(slot(how, 21), how, id(0xfb394f3d, 0xccf1, 0x42ee, [0xbb, 0xb3, 0xf9, 0xb8, 0x45, 0xd5, 0x68, 0x1d]).view_of(), 1)
+    if r < 0 { return bad("colours", r) }
+    let short = std.sys.utf8_to_utf16_nul(path)
+    let full: Vec<u16> = [0 for _ in 0..2000]
+    let _ = Win.full(short.view_of(), 2000, mut full[..], 0)
+    let reader: u64 = 0
+    r = Win.open(open, full.view_of(), how, mut reader)
+    if r < 0 { return bad("open", r) }
+    let stream: u32 = if what is .Sound { 0xffff_fffd } else { 0xffff_fffc }
+    let _ = Win.select(slot(reader, 4), reader, 0xffff_fffe, 0)
+    r = Win.select(slot(reader, 4), reader, stream, 1)
+    if r < 0 { return bad("select", r) }
+    let kind: u64 = 0
+    r = Win.kind(named("mfplat.dll", "MFCreateMediaType"), mut kind)
+    if r < 0 { return bad("kind", r) }
+    let major = id(0x48eba18e, 0xf8c9, 0x4687, [0xbf, 0x11, 0x0a, 0x74, 0xc9, 0xf9, 0x6a, 0x8f])
+    let minor = id(0xf7e34c9a, 0x42e8, 0x4714, [0xb7, 0x4b, 0xcb, 0x29, 0xd7, 0x2c, 0x35, 0xe5])
+    let (a, b) = if what is .Sound { (0x73647561u32, 1u32) } else { (0x73646976u32, 22u32) }
+    let _ = Win.set_id(slot(kind, 24), kind, major.view_of(), media(a).view_of())
+    let _ = Win.set_id(slot(kind, 24), kind, minor.view_of(), media(b).view_of())
+    r = Win.set_kind(slot(reader, 7), reader, stream, 0, kind)
+    if r < 0 { return bad("decoder", r) }
+    let out = Found {}
+    if what is .Pictures {
+        let now: u64 = 0
+        r = Win.current(slot(reader, 6), reader, stream, mut now)
+        if r < 0 { return bad("current", r) }
+        let size: u64 = 0
+        let _ = Win.get_long(slot(now, 8), now, id(0x1652c33d, 0xd6b2, 0x4012, [0xb8, 0x34, 0x72, 0x03, 0x08, 0x49, 0xa3, 0x7d]).view_of(), mut size)
+        out.w = (size >> 32).to_u32()
+        out.h = (size & 0xffff_ffff).to_u32()
+    }
+    for _ in 0..1000 {
+        let which: u32 = 0
+        let flags: u32 = 0
+        let time: i64 = 0
+        let sample: u64 = 0
+        r = Win.sample(slot(reader, 9), reader, stream, 0, mut which, mut flags, mut time, mut sample)
+        if r < 0 { return bad("read", r) }
+        if sample != 0 {
+            let buffer: u64 = 0
+            r = Win.whole(slot(sample, 41), sample, mut buffer)
+            if r < 0 { return bad("buffer", r) }
+            let place: u64 = 0
+            let len: u32 = 0
+            r = Win.lock(slot(buffer, 3), buffer, mut place, 0, mut len)
+            if r < 0 { return bad("lock", r) }
+            if out.pieces == 0 {
+                let bytes: Vec<u8> = [0 for _ in 0..len.to_u64()]
+                let _ = Win.read(mut bytes[..], place, len.to_u64())
+                let seen: Set<u8> = Set.new<u8>()
+                for x in bytes { let _ = seen.insert(x) }
+                out.colors = seen.len()
+            }
+            let _ = Win.plain(slot(buffer, 4), buffer)
+            let _ = Win.plain(slot(buffer, 2), buffer)
+            let _ = Win.plain(slot(sample, 2), sample)
+            out.pieces += 1
+            out.bytes += len.to_u64()
+            out.last_ms = time / 10_000
+        }
+        if flags & 2 != 0 { break }
+    }
+    let _ = Win.plain(slot(reader, 2), reader)
+    out
+}
+
+/// How many devices can play sound.
+pub fn speakers() -> u32 needs { Win } { if std.os.target() is .Windows { Win.speakers() } else { 0 } }

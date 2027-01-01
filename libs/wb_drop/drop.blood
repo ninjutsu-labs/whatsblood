@@ -1,0 +1,230 @@
+/// Files that somebody drags onto a window of ours. Windows wants an object with seven functions
+/// (`IDropTarget` of oleidl.h) and calls them while the mouse moves. The object is a piece of memory of
+/// Windows, and the functions are below, in Blood.
+namespace wb_drop
+
+/// The object in memory: first where its functions are, then what the program wants to know.
+priv const OBJECT: u64 = 128
+priv const AT_STATE: u64 = 8
+priv const AT_WINDOW: u64 = 16
+priv const AT_PLACE: u64 = 24
+/// Three words of Windows that hold the dropped files until the program takes them.
+priv const AT_FILES: u64 = 32
+priv const AT_TABLE: u64 = 56
+
+/// What happens over the window.
+@derive(Copy, Eq, Show)
+pub enum Hover {
+    Nothing
+    /// Files hang over the window at this place, in pixels from its upper left corner.
+    Files { x: i32, y: i32 }
+    /// They were let go there. `Target.take` gives them out.
+    Dropped { x: i32, y: i32 }
+}
+
+/// A window that takes files. It is there until the program ends.
+@derive(Copy)
+pub struct Target { priv object: u64, priv window: u64 }
+
+pub extern service Win {
+    @target(os: "windows")
+    priv fn ole(reserved: u64) -> i32 = "OleInitialize"
+    @target(os: "windows")
+    priv fn register(window: u64, object: u64) -> i32 = "RegisterDragDrop"
+    @target(os: "windows")
+    priv fn revoke(window: u64) -> i32 = "RevokeDragDrop"
+    @target(os: "windows")
+    priv fn alloc(len: u64) -> u64 = "CoTaskMemAlloc"
+    @target(os: "windows")
+    priv fn read(@ptr mut out: [u8], place: u64, len: u64) -> u64 = "memcpy"
+    @target(os: "windows")
+    priv fn write(place: u64, @ptr bytes: [u8], len: u64) -> u64 = "memcpy"
+    @target(os: "windows")
+    priv fn file(files: u64, index: u32, @ptr mut out: [u16], len: u32) -> u32 = "DragQueryFileW"
+    @target(os: "windows")
+    priv fn release(medium: u64) = "ReleaseStgMedium"
+    @target(os: "windows")
+    priv fn post(window: u64, message: u32, a: u64, b: u64) -> i32 = "PostMessageW"
+    @target(os: "windows")
+    priv fn to_window(window: u64, place: u64) -> i32 = "ScreenToClient"
+    @target(os: "windows")
+    priv fn next_window(parent: u64, after: u64, @ptr class: Option<[u16]>, @ptr title: [u16]) -> u64 = "FindWindowExW"
+    @target(os: "windows")
+    priv fn owner(window: u64, mut process: u32) -> u32 = "GetWindowThreadProcessId"
+    @target(os: "windows")
+    priv fn process() -> u32 = "GetCurrentProcessId"
+
+    @target(os: "windows")
+    @indirect priv fn data(f: u64, me: u64, @ptr format: [u8], medium: u64) -> i32
+    @target(os: "windows")
+    @indirect priv fn ask(f: u64, me: u64, @ptr format: [u8]) -> i32
+
+    @target(os: "windows")
+    @c_symbol("wb_drop_query") priv fn query_at() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("wb_drop_count") priv fn count_at() -> std.ffi.CFn<fn(u64) -> u32>
+    @target(os: "windows")
+    @c_symbol("wb_drop_enter") priv fn enter_at() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("wb_drop_over") priv fn over_at() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("wb_drop_leave") priv fn leave_at() -> std.ffi.CFn<fn(u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("wb_drop_drop") priv fn drop_at() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> i32>
+}
+
+priv fn word(place: u64) -> u64 needs { Win } {
+    let b: Vec<u8> = [0 for _ in 0..8]
+    let _ = Win.read(mut b[..], place, 8)
+    let out: u64 = 0
+    for i in 0..8 { out = out | (b[i].to_u64() << (i * 8).to_u32()) }
+    out
+}
+
+/// The lowest `len` bytes of `x`, the lowest first.
+priv fn bytes_of(x: u64, len: u64) -> Vec<u8> { [(x >> (i * 8).to_u32() & 0xff).to_u8() for i in 0..len] }
+
+priv fn set(place: u64, x: u64) needs { Win } { let _ = Win.write(place, bytes_of(x, 8).view_of(), 8) }
+
+/// "A list of files, in memory" as Windows describes it (`FORMATETC`).
+priv fn files_format() -> Vec<u8> {
+    let out: Vec<u8> = []
+    for (x, len) in [(15u64, 8u64), (0u64, 8u64), (1u64, 4u64), (0xffff_ffffu64, 4u64), (1u64, 8u64)] { out.append_move(bytes_of(x, len)) }
+    out
+}
+
+priv fn says(object: u64, state: u64, place: u64) needs { Win } {
+    set(object + AT_PLACE, place)
+    let _ = Win.to_window(word(object + AT_WINDOW), object + AT_PLACE)
+    set(object + AT_STATE, state)
+    // The window library wakes up from this message and draws.
+    let _ = Win.post(word(object + AT_WINDOW), 0x8001, 0, 0)
+}
+
+/// 1 shows the pointer for "copy", 0 the one for "not here".
+priv fn answer(effect: u64, yes: bool) needs { Win } { let _ = Win.write(effect, bytes_of(if yes { 1 } else { 0 }, 4).view_of(), 4) }
+
+@target(os: "windows")
+@c_fn("wb_drop_query")
+pub fn query(me: u64, _face: u64, out: u64) -> i32 {
+    // Windows asks only for this object itself and for "anything".
+    provide { std.Unsafe, Win } { set(out, me) }
+    0
+}
+
+@target(os: "windows")
+@c_fn("wb_drop_count")
+pub fn count(_me: u64) -> u32 { 1 }
+
+@target(os: "windows")
+@c_fn("wb_drop_enter")
+pub fn enter(me: u64, data: u64, _keys: u32, place: u64, effect: u64) -> i32 {
+    provide { std.Unsafe, Win } {
+        let yes = Win.ask(word(word(data) + 5 * 8), data, files_format().view_of()) == 0
+        if yes { says(me, 1, place) }
+        answer(effect, yes)
+    }
+    0
+}
+
+@target(os: "windows")
+@c_fn("wb_drop_over")
+pub fn over(me: u64, _keys: u32, place: u64, effect: u64) -> i32 {
+    provide { std.Unsafe, Win } {
+        let yes = word(me + AT_STATE) == 1
+        if yes { says(me, 1, place) }
+        answer(effect, yes)
+    }
+    0
+}
+
+@target(os: "windows")
+@c_fn("wb_drop_leave")
+pub fn leave(me: u64) -> i32 {
+    provide { std.Unsafe, Win } { says(me, 0, 0) }
+    0
+}
+
+@target(os: "windows")
+@c_fn("wb_drop_drop")
+pub fn drop(me: u64, data: u64, _keys: u32, place: u64, effect: u64) -> i32 {
+    provide { std.Unsafe, Win } {
+        // Files that nobody took yet make room.
+        if word(me + AT_FILES) != 0 { Win.release(me + AT_FILES) }
+        for k in 0u64..3 { set(me + AT_FILES + k * 8, 0) }
+        let yes = Win.data(word(word(data) + 3 * 8), data, files_format().view_of(), me + AT_FILES) == 0
+        says(me, if yes { 2 } else { 0 }, place)
+        answer(effect, yes)
+    }
+    0
+}
+
+/// The window of this program with this title.
+pub fn window_called(title: str) -> u64 needs { Win } {
+    if !(std.os.target() is .Windows) { return 0 }
+    find(title)
+}
+
+priv fn find(title: str) -> u64 needs { Win } {
+    let name = std.sys.utf8_to_utf16_nul(title)
+    let at: u64 = 0
+    loop {
+        at = Win.next_window(0, at, .None, name.view_of())
+        if at == 0 { return 0 }
+        let process: u32 = 0
+        let _ = Win.owner(at, mut process)
+        if process == Win.process() { return at }
+    }
+}
+
+/// Makes `window` take files. Call it on the thread of the window. `.None` when Windows refuses.
+pub fn Target.new(window: u64) -> Option<Target> needs { Win } {
+    if !(std.os.target() is .Windows) || window == 0 { return .None }
+    make(window)
+}
+
+priv fn make(window: u64) -> Option<Target> needs { Win } {
+    let _ = Win.ole(0)
+    let object = Win.alloc(OBJECT)
+    if object == 0 { return .None }
+    for k in 0..OBJECT / 8 { set(object + k * 8, 0) }
+    set(object, object + AT_TABLE)
+    set(object + AT_WINDOW, window)
+    let table: Vec<u64> = [
+        Win.query_at().raw(), Win.count_at().raw(), Win.count_at().raw()
+        Win.enter_at().raw(), Win.over_at().raw(), Win.leave_at().raw(), Win.drop_at().raw()
+    ]
+    for k in 0..table.len() { set(object + AT_TABLE + k * 8, table[k]) }
+    if Win.register(window, object) != 0 { return .None }
+    .Some(Target { object, window })
+}
+
+/// Places left of or above the window are negative.
+priv fn signed(x: u64) -> i32 { (if x < 0x8000_0000 { x.to_i64() } else { x.to_i64() - 0x1_0000_0000 }).to_i32() }
+
+/// What happens over the window now.
+pub fn Target.hover(t: Target) -> Hover needs { Win } {
+    if !(std.os.target() is .Windows) { return .Nothing }
+    let place = word(t.object + AT_PLACE)
+    let (x, y) = (signed(place & 0xffff_ffff), signed(place >> 32))
+    match word(t.object + AT_STATE) { 1 => .Files { x, y }, 2 => .Dropped { x, y }, _ => .Nothing }
+}
+
+/// The paths of the files that were dropped, once.
+pub fn Target.take(t: Target) -> Vec<str> needs { Win } {
+    if !(std.os.target() is .Windows) || word(t.object + AT_STATE) != 2 { return [] }
+    let files = word(t.object + AT_FILES + 8)
+    let out: Vec<str> = []
+    let none: Vec<u16> = [0]
+    for i in 0..Win.file(files, 0xffff_ffff, mut none[..], 0) {
+        let name: Vec<u16> = [0 for _ in 0..32_768]
+        let len = Win.file(files, i, mut name[..], 32_768)
+        name.truncate(len.to_u64())
+        // A name that is no text cannot be opened by us anyway.
+        if (try std.sys.utf16_to_utf8(name)) is .Ok(path) { out.push(path) }
+    }
+    Win.release(t.object + AT_FILES)
+    for k in 0u64..3 { set(t.object + AT_FILES + k * 8, 0) }
+    set(t.object + AT_STATE, 0)
+    out
+}

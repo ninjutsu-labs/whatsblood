@@ -1,0 +1,10 @@
+/// Sound and pictures out of media files on Windows, through Media Foundation. MIT licence, see LICENSE.
+Package {
+    name: "wb_media"
+    version: "0.1.0"
+    test_caps: [.Fs]
+    ffi: Ffi {
+        symbols: ["@indirect", "CoInitializeEx", "LoadLibraryW", "GetProcAddress", "GetFullPathNameW", "waveOutGetNumDevs", "memcpy"]
+        windows: Link { libs: ["ole32", "kernel32", "winmm"] }
+    }
+}
