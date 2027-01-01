@@ -19,6 +19,7 @@ pub struct Desk {
     pub away: u64 = 0
     /// What paints the emoji, one for each size in pixels.
     pub painters: Map<u32, wb_emoji.Painter> = Map.new<u32, wb_emoji.Painter>()
+    priv no_painter: bool = false
     /// The message field gets the focus after the next picture.
     priv to_text: bool = true
     /// Where the chosen look is kept, empty for nowhere.

@@ -116,13 +116,14 @@ priv fn make(size: u32) -> Option<Painter> needs { Win } {
     .Some(Painter { size, bitmap, target, format, brush })
 }
 
-/// One emoji as red, green, blue and alpha for each pixel. `.None` when Windows cannot draw it.
+/// One emoji as red, green, blue and alpha for each pixel. `.None` when Windows cannot draw it, or only
+/// in one colour: as text it has the colour of the letters beside it.
 pub fn Painter.draw(p: Painter, emoji: str) -> Option<Vec<u8>> needs { Win } {
     if !(std.os.target() is .Windows) || emoji.is_empty() { return .None }
     let pixels: Vec<u8> = [0 for _ in 0..p.size.to_u64() * p.size.to_u64() * 4]
     if !paint(p, emoji, mut pixels) { return .None }
     straighten(mut pixels)
-    .Some(move pixels)
+    if is_plain(pixels.view_of()) { .None } else { .Some(move pixels) }
 }
 
 priv fn paint(p: Painter, emoji: str, mut pixels: Vec<u8>) -> bool needs { Win } {
@@ -134,6 +135,14 @@ priv fn paint(p: Painter, emoji: str, mut pixels: Vec<u8>) -> bool needs { Win }
     Win.text(slot(p.target, 27), p.target, text.view_of(), (text.len() - 1).to_u32(), p.format, [0.0f32, 0.0, side, side], p.brush, 4, 0)
     if Win.finish(slot(p.target, 49), p.target, 0, 0) < 0 { return false }
     Win.pixels(slot(p.bitmap, 7), p.bitmap, 0, p.size * 4, pixels.len().to_u32(), mut pixels[..]) >= 0
+}
+
+/// Whether all there is has the white of the brush. Faint pixels say little about their colour.
+priv fn is_plain(pixels: [u8]) -> bool {
+    for i in 0..pixels.len / 4 {
+        if pixels[i * 4 + 3] > 127 { for k in 0..3 { if pixels[i * 4 + k] < 250 { return false } } }
+    }
+    true
 }
 
 /// Takes the cover out of one colour again.

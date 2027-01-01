@@ -265,3 +265,42 @@ test "with pictures everything on screen has one, in every chat and panel, and n
         }
     }
 }
+
+test "a sign that is no emoji is drawn as text, also where the emoji are pictures" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.glyphs.on = true
+        for sign in ["❤", "→", "☎"] {
+            b.type_only(sign)
+            b.put(.Key { key: .Enter })
+            b.paint()
+            b.settle()
+            let i = b.d.a.state.model.messages.len() - 1
+            assert b.d.a.state.model.messages[i].body == .Text { text: sign.clone() }
+            // A place kept free for a picture would be a square.
+            let .Some(r) = b.d.scene.rect_of(rows_id().index(i).child("line").child("bubble").child("emoji").child("e0")) else { assert false; return }
+            assert r.w > 5.0 && r.h != r.w
+        }
+    }
+}
+
+priv fn bubble_id(i: u64) -> ui.Id { rows_id().index(i).child("line").child("bubble") }
+
+test "a click on a file and on a quote arrives, also under a row that notices the pointer" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let .Some(i) = b.d.a.state.model.messages.find_index({ m => m.quote is .Some(_) }) else { assert false; return }
+        assert b.d.a.state.stick
+        b.click(bubble_id(i).child("quote"))
+        assert !b.d.a.state.stick
+        let .Some(k) = b.d.a.state.model.messages.find_index({ m => m.body is .Document { .. } }) else { assert false; return }
+        b.d.a.state.asks = []
+        let .Some(r) = b.d.scene.rect_of(bubble_id(k).child("foot")) else { assert false; return }
+        let (x, y) = (r.x + 5.0, r.y + r.h / 2.0)
+        let before = b.d.a.state.model.messages[k].clone()
+        b.put(.Move { x, y })
+        b.put(.Down { x, y })
+        b.put(.Up { x, y })
+        assert b.d.a.state.model.messages[k] != before || !b.d.a.state.asks.is_empty()
+    }
+}

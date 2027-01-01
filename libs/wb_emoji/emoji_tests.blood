@@ -6,6 +6,11 @@ test "premultiplied blue, green, red becomes plain red, green, blue" {
     assert pixels == [0, 0, 0, 0, 30, 20, 10, 255, 255, 128, 0, 128]
 }
 
+test "what has only the white of the brush counts as one colour" {
+    assert is_plain([255, 255, 255, 255, 0, 0, 0, 0, 10, 10, 10, 20]) && is_plain([])
+    assert !is_plain([255, 255, 255, 255, 255, 200, 0, 255])
+}
+
 test "the name of an interface has the bytes that Windows wants" {
     assert id(0x06152247, 0x6f50, 0x465a, [0x92, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07]) == [0x47, 0x22, 0x15, 0x06, 0x50, 0x6f, 0x5a, 0x46, 0x92, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07]
 }
@@ -36,6 +41,8 @@ test "Windows draws emoji in colour, and other systems say that they cannot" {
             let _ = dbg("${emoji}: ${used} pixels, ${colored} with colour")
             assert used > 600 && colored > used / 3
         }
+        // Windows has no pictures of flags, so they stay text, like letters.
+        assert p.draw("🇦🇹") is .None && p.draw("A") is .None && p.draw("⚪") is .Some(_)
         // Nothing of the one before shines through.
         let .Some(a) = p.draw("😂") else { assert false; return }
         let .Some(b) = p.draw("😂") else { assert false; return }
