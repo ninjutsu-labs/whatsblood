@@ -8,7 +8,7 @@ it is proven. Each part ends with a version to try.
 
 | Question | Answer |
 |---|---|
-| Can files be dragged onto the window? | **Yes.** `libs/wb_drop` gives Windows a drop target written in Blood. Tested with a real list of files from Windows and the calls that Windows makes, Hebrew and emoji in names too. Not tried yet: a real mouse, and our real window |
+| Can files be dragged onto the window? | **Yes.** `libs/wb_windows` gives Windows a drop target written in Blood. Tested with a real list of files from Windows and the calls that Windows makes, Hebrew and emoji in names too. Not tried yet: a real mouse, and our real window |
 | Can video be shown inside the app? | **Yes, on Windows.** Windows decodes MP4 and hands us picture after picture, which we draw ourselves. Speed and memory are not measured yet |
 | Can sound be played inside the app? | **Decoding works** for MP4, M4A and MP3. The server has no speakers, so playing has to be heard by a person |
 | Voice notes (Ogg with Opus)? | **Not that simple:** Windows refused the file. Next try: take the Ogg file apart in Blood and give the pieces to Windows' Opus decoder. Until that works they open in the system's player |

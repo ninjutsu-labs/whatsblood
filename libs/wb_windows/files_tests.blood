@@ -1,0 +1,106 @@
+namespace wb_windows
+
+/// The head of a bitmap.
+priv fn head(w: u64, h: u64, bits: u64, packing: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for (x, len) in [(40u64, 4u64), (w, 4u64), (h, 4u64), (1u64, 2u64), (bits, 2u64), (packing, 4u64), (0u64, 8u64), (0u64, 8u64), (0u64, 4u64)] { out.append_move(bytes_of(x, len)) }
+    out
+}
+
+test "a bitmap becomes red, green, blue, alpha with the upper row first" {
+    let b = head(1, 2, 24, 0)
+    b.append_move([1, 2, 3, 0, 4, 5, 6, 0])
+    assert picture_of(b.view_of()) == .Some((1, 2, [6, 5, 4, 255, 3, 2, 1, 255]))
+    let down = head(1, 0xffff_fffe, 32, 0)
+    down.append_move([1, 2, 3, 0, 4, 5, 6, 0])
+    assert picture_of(down.view_of()) == .Some((1, 2, [3, 2, 1, 255, 6, 5, 4, 255]))
+    let masks = head(1, 1, 32, 3)
+    for x in [0xff0000u64, 0xff00, 0xff] { masks.append_move(bytes_of(x, 4)) }
+    masks.append_move([1, 2, 3, 0])
+    assert picture_of(masks.view_of()) == .Some((1, 1, [3, 2, 1, 255]))
+}
+
+test "a broken bitmap is no picture, and never a crash" {
+    let none: Vec<u8> = []
+    assert picture_of(none.view_of()) is .None
+    for (w, h, bits, packing) in [(0u64, 1u64, 24u64, 0u64), (1, 0, 24, 0), (0xffff_ffff, 1, 32, 0), (1, 0x8000_0000, 32, 0), (30_000, 30_000, 32, 0), (1, 1, 8, 0), (1, 1, 32, 3), (1, 1, 24, 1)] {
+        let b = head(w, h, bits, packing)
+        assert picture_of(b.view_of()) is .None
+        b.append_move([0 for _ in 0..64])
+        if !(w == 1 && h == 1 && bits == 24 && packing == 0) { assert picture_of(b.view_of()) is .None }
+    }
+    let whole = head(3, 3, 24, 0)
+    whole.append_move([7 for _ in 0..36])
+    assert picture_of(whole.view_of()) is .Some(_)
+    for n in 0..whole.len() { assert picture_of(whole[0..n]) is .None }
+}
+
+/// Puts one thing on the clipboard.
+priv fn copy(window: u64, format: u32, bytes: Vec<u8>) needs { Win, Try } {
+    let memory = Try.global(2, bytes.len())
+    let _ = Win.write(Win.lock_memory(memory), bytes.view_of(), bytes.len())
+    let _ = Win.unlock_memory(memory)
+    assert Win.open_clipboard(window) != 0 && Try.empty() != 0 && Try.put(format, memory) != 0 && Win.close_clipboard() != 0
+}
+
+/// Waits for the dialog, writes a name into it and presses its button, or closes it.
+priv fn answer_dialog(title: str, name: Option<str>) -> bool needs { Win, Try } {
+    for _ in 0..200 {
+        Try.sleep(50)
+        let d = window_called(title)
+        if d == 0 { continue }
+        Try.sleep(700)
+        if name is .Some(text) {
+            // The field for the name is an Edit in a ComboBox in a ComboBoxEx32.
+            let at = d
+            for class in ["ComboBoxEx32", "ComboBox", "Edit"] { at = Try.child(at, 0, wide(class).view_of(), .None) }
+            if at == 0 { let _ = Win.post(d, 0x10, 0, 0); return false }
+            let _ = Try.send(at, 0xC, 0, wide(text).view_of())
+            let _ = Win.post(d, 0x111, 1, 0)
+        } else { let _ = Win.post(d, 0x10, 0, 0) }
+        return true
+    }
+    false
+}
+
+priv fn ask_person() needs { Win, Try, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { Trouble, std.sys.IoError } {
+    let folder = std.sys.temp_dir()
+    let path = std.path.join(folder, "wb windows שלום.txt")
+    std.sys.Fs.write(path, std.bytes.of_str("x"))?
+    scope {
+        let hand = fork { answer_dialog("wb choose", .Some(path.clone())) }
+        let got = try pick_files(0, "wb choose")
+        assert std.tasks.Task.join(move hand) is .Ok(true)
+        // The folder can come back under its longer name.
+        assert got is .Ok(paths) && paths.len() == 1 && paths[0].ends_with("wb windows שלום.txt")
+    }
+    scope {
+        let hand = fork { answer_dialog("wb never mind", .None) }
+        let got = try pick_files(0, "wb never mind")
+        assert std.tasks.Task.join(move hand) is .Ok(true)
+        assert got is .Ok(paths) && paths.is_empty()
+    }
+}
+
+test "Windows gives files and pictures from the clipboard, and its dialog gives the chosen file" {
+    provide { std.Unsafe, Win, Try, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        if !(std.os.target() is .Windows) {
+            assert copied() is .Nothing && (try pick_files(0, "x")) is .Err(_) && (try open_file("x")) is .Err(_) && (try show_file("x")) is .Err(_)
+            return
+        }
+        let window = Try.window(0, wide("STATIC").view_of(), wide("wb clipboard").view_of(), 0, 0, 0, 10, 10, 0, 0, 0, 0)
+        let bitmap = head(1, 1, 24, 0)
+        bitmap.append_move([1, 2, 3, 0])
+        copy(window, 8, bitmap)
+        assert copied() == .Picture { w: 1, h: 1, pixels: [3, 2, 1, 255] }
+        let png: Vec<u8> = [0x89, 'P', 'N', 'G', 13, 10, 26, 10, 1]
+        copy(window, Win.format_named(wide("PNG").view_of()), png)
+        assert copied() == .Png { bytes: png }
+        copy(window, 15, file_list(["C:\\a b.txt"]))
+        assert copied() == .Files { paths: ["C:\\a b.txt"] }
+        copy(window, 1, [65, 0])
+        assert copied() is .Nothing
+        let _ = Try.destroy(window)
+        ask_person()?
+    }
+}

@@ -1,4 +1,4 @@
-namespace wb_emoji
+namespace wb_windows
 
 test "premultiplied blue, green, red becomes plain red, green, blue" {
     let pixels: Vec<u8> = [0, 0, 0, 0, 10, 20, 30, 255, 0, 64, 128, 128]
@@ -16,7 +16,7 @@ test "the name of an interface has the bytes that Windows wants" {
 }
 
 /// How many pixels have a colour, and how many are not empty.
-priv fn count(pixels: [u8]) -> (u64, u64) {
+priv fn coloured(pixels: [u8]) -> (u64, u64) {
     let colored: u64 = 0
     let used: u64 = 0
     for i in 0..pixels.len / 4 {
@@ -37,7 +37,7 @@ test "Windows draws emoji in colour, and other systems say that they cannot" {
         // A drop, a laughing face, a family of three joined ones, a thumb with a skin colour, a heart.
         for emoji in ["🩸", "😂", "👨‍👩‍👧", "👍🏽", "❤️"] {
             let .Some(pixels) = p.draw(emoji) else { assert false; return }
-            let (colored, used) = count(pixels.view_of())
+            let (colored, used) = coloured(pixels.view_of())
             let _ = dbg("${emoji}: ${used} pixels, ${colored} with colour")
             assert used > 600 && colored > used / 3
         }

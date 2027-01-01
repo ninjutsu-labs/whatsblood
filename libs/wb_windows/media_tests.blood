@@ -1,0 +1,18 @@
+namespace wb_windows
+
+test "Windows takes sound and pictures out of files, and says what it cannot read" {
+    provide { std.Unsafe, Win } {
+        let at = "libs/wb_windows/samples"
+        if !(std.os.target() is .Windows) { assert try_file("${at}/video.mp4", .Pictures).wrong == "not Windows" && speakers() == 0; return }
+        let v = try_file("${at}/video.mp4", .Pictures)
+        // Some editions of Windows, and servers, have no Media Foundation.
+        if v.wrong.starts_with("no Media Foundation") { return }
+        assert v.wrong.is_empty() && v.w == 160 && v.h == 120 && v.pieces == 10 && v.last_ms == 900 && v.colors > 10
+        for name in ["video.mp4", "sound.m4a", "sound.mp3"] {
+            let s = try_file("${at}/${name}", .Sound)
+            // One second with 44,100 values of two bytes, and a little more that some formats add.
+            assert s.wrong.is_empty() && s.bytes > 80_000 && s.bytes < 100_000
+        }
+        assert !try_file("${at}/missing.mp4", .Sound).wrong.is_empty()
+    }
+}

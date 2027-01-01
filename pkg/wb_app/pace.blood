@@ -14,7 +14,7 @@ priv fn Times.line(mut t: Times, name: str) needs { std.sys.Stdio } {
 
 /// One round of the window without waiting for input. Gives the time our own work took; showing the
 /// picture is the graphics driver's part and goes into `shown`.
-priv fn Desk.beat(mut d: Desk, mut sh: ui.Window, line: Line, mut shown: Times) -> i64 needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_emoji.Win } {
+priv fn Desk.beat(mut d: Desk, mut sh: ui.Window, line: Line, mut shown: Times) -> i64 needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
     let a = std.time.wall_ns()
     let kind = d.turn(mut sh, line)
     let b = std.time.wall_ns()
@@ -24,7 +24,7 @@ priv fn Desk.beat(mut d: Desk, mut sh: ui.Window, line: Line, mut shown: Times) 
 }
 
 /// The time from a wish until its answer is on screen.
-priv fn Desk.wish(mut d: Desk, mut sh: ui.Window, line: Line, move msg: Msg) -> i64 needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_emoji.Win } {
+priv fn Desk.wish(mut d: Desk, mut sh: ui.Window, line: Line, move msg: Msg) -> i64 needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
     let none = Times {}
     let a = std.time.wall_ns()
     d.a.state.update(move msg)
@@ -37,7 +37,7 @@ priv fn Desk.wish(mut d: Desk, mut sh: ui.Window, line: Line, move msg: Msg) -> 
     std.time.wall_ns() - a
 }
 
-pub fn Desk.pace(mut d: Desk, mut sh: ui.Window, line: Line, start: i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost, wb_emoji.Win } {
+pub fn Desk.pace(mut d: Desk, mut sh: ui.Window, line: Line, start: i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost, wb_windows.Win } {
     let shown = Times {}
     let _ = d.beat(mut sh, line, mut shown)
     while d.owed > 0 {

@@ -1,8 +1,14 @@
-namespace wb_drop
+namespace wb_windows
 
 /// What only the test needs: a window, and a list of files on the clipboard, which Windows hands out as
 /// the same object that a dragging program gives.
-priv extern service Try {
+priv shareable extern service Try {
+    @target(os: "windows")
+    fn sleep(ms: u32) = "Sleep"
+    @target(os: "windows")
+    fn child(parent: u64, after: u64, @ptr class: [u16], @ptr title: Option<[u16]>) -> u64 = "FindWindowExW"
+    @target(os: "windows")
+    fn send(window: u64, message: u32, a: u64, @ptr text: [u16]) -> i64 = "SendMessageW"
     @target(os: "windows")
     fn window(more: u32, @ptr class: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, program: u64, extra: u64) -> u64 = "CreateWindowExW"
     @target(os: "windows")
@@ -10,17 +16,9 @@ priv extern service Try {
     @target(os: "windows")
     fn global(how: u32, len: u64) -> u64 = "GlobalAlloc"
     @target(os: "windows")
-    fn lock(memory: u64) -> u64 = "GlobalLock"
-    @target(os: "windows")
-    fn unlock(memory: u64) -> i32 = "GlobalUnlock"
-    @target(os: "windows")
-    fn open(window: u64) -> i32 = "OpenClipboard"
-    @target(os: "windows")
     fn empty() -> i32 = "EmptyClipboard"
     @target(os: "windows")
     fn put(format: u32, memory: u64) -> u64 = "SetClipboardData"
-    @target(os: "windows")
-    fn close() -> i32 = "CloseClipboard"
     @target(os: "windows")
     fn clipboard(mut out: u64) -> i32 = "OleGetClipboard"
     @target(os: "windows")
@@ -31,24 +29,30 @@ priv extern service Try {
     @indirect fn leave(f: u64, me: u64) -> i32
 }
 
-priv fn run() needs { Win, Try } {
-    let class = std.sys.utf8_to_utf16_nul("STATIC")
-    let title = std.sys.utf8_to_utf16_nul("wb_drop test")
+/// A list of files as Windows keeps it (`DROPFILES`): where the names start, a place, and "the names have
+/// 16 bits for each letter".
+priv fn file_list(names: [str]) -> Vec<u8> {
+    let bytes = bytes_of(20, 4)
+    for x in [0u64, 0, 0, 1] { bytes.append_move(bytes_of(x, 4)) }
+    for name in names { for c in wide(name) { bytes.append_move(bytes_of(c.to_u64(), 2)) } }
+    bytes.append_move([0, 0])
+    bytes
+}
+
+priv fn drag() needs { Win, Try } {
+    let class = wide("STATIC")
+    let title = wide("wb_windows test")
     let window = Try.window(0, class.view_of(), title.view_of(), 0, 0, 0, 200, 100, 0, 0, 0, 0)
-    assert window != 0 && window_called("wb_drop test") == window && window_called("no such window of ours") == 0
+    assert window != 0 && window_called("wb_windows test") == window && window_called("no such window of ours") == 0
     let .Some(t) = Target.new(window) else { assert false; return }
     assert t.hover() is .Nothing && t.take().is_empty()
 
-    // DROPFILES: where the names start, a place, and "the names have 16 bits for each letter".
-    let bytes: Vec<u8> = bytes_of(20, 4)
-    for x in [0u64, 0, 0, 1] { bytes.append_move(bytes_of(x, 4)) }
     let names = ["C:\\a\\bat.pdf", "C:\\שלום 🦇.txt"]
-    for name in names { for c in std.sys.utf8_to_utf16_nul(name) { bytes.append_move(bytes_of(c.to_u64(), 2)) } }
-    bytes.append_move([0, 0])
+    let bytes = file_list(names)
     let memory = Try.global(2, bytes.len())
-    let _ = Win.write(Try.lock(memory), bytes.view_of(), bytes.len())
-    let _ = Try.unlock(memory)
-    assert Try.open(window) != 0 && Try.empty() != 0 && Try.put(15, memory) != 0 && Try.close() != 0
+    let _ = Win.write(Win.lock_memory(memory), bytes.view_of(), bytes.len())
+    let _ = Win.unlock_memory(memory)
+    assert Win.open_clipboard(window) != 0 && Try.empty() != 0 && Try.put(15, memory) != 0 && Win.close_clipboard() != 0
     let data: u64 = 0
     assert Try.clipboard(mut data) == 0 && data != 0
 
@@ -70,7 +74,7 @@ priv fn run() needs { Win, Try } {
 test "a window takes files that are dragged onto it" {
     provide { std.Unsafe, Win, Try } {
         if !(std.os.target() is .Windows) { assert Target.new(1) is .None && window_called("x") == 0; return }
-        run()
+        drag()
     }
 }
 

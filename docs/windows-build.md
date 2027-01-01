@@ -36,7 +36,7 @@ Do not publish the folder: its `MANIFEST.txt` holds paths of the computer that m
 
 | Part | On Windows today |
 |---|---|
-| Emoji in colour | Blood draws text in one colour there. Direct2D paints each emoji into a picture (`libs/wb_emoji`), and we put it between the words (`pkg/wb_app/emoji.blood`). Still in one colour: while typing in the message field, and in lines with right-to-left letters. Windows has no pictures of flags and shows two letters |
+| Emoji in colour | Blood draws text in one colour there. Direct2D paints each emoji into a picture (`libs/wb_windows`), and we put it between the words (`pkg/wb_app/emoji.blood`). Still in one colour: while typing in the message field, and in lines with right-to-left letters. Windows has no pictures of flags and shows two letters |
 | File picker, paste files, open a file, notifications | Say that they do not work; `libs/wb_desktop` is for Linux so far |
 | Right-to-left lines | The repair in `bidi.blood` is for Linux only. Windows lays them out itself; look at the "Cousins" chat |
 | Check for a damaged file | Does not run while the app has the file open, because Windows lets nobody else in |

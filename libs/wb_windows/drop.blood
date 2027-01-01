@@ -1,7 +1,7 @@
 /// Files that somebody drags onto a window of ours. Windows wants an object with seven functions
 /// (`IDropTarget` of oleidl.h) and calls them while the mouse moves. The object is a piece of memory of
 /// Windows, and the functions are below, in Blood.
-namespace wb_drop
+namespace wb_windows
 
 /// The object in memory: first where its functions are, then what the program wants to know.
 priv const OBJECT: u64 = 128
@@ -25,64 +25,6 @@ pub enum Hover {
 /// A window that takes files. It is there until the program ends.
 @derive(Copy)
 pub struct Target { priv object: u64, priv window: u64 }
-
-pub extern service Win {
-    @target(os: "windows")
-    priv fn ole(reserved: u64) -> i32 = "OleInitialize"
-    @target(os: "windows")
-    priv fn register(window: u64, object: u64) -> i32 = "RegisterDragDrop"
-    @target(os: "windows")
-    priv fn revoke(window: u64) -> i32 = "RevokeDragDrop"
-    @target(os: "windows")
-    priv fn alloc(len: u64) -> u64 = "CoTaskMemAlloc"
-    @target(os: "windows")
-    priv fn read(@ptr mut out: [u8], place: u64, len: u64) -> u64 = "memcpy"
-    @target(os: "windows")
-    priv fn write(place: u64, @ptr bytes: [u8], len: u64) -> u64 = "memcpy"
-    @target(os: "windows")
-    priv fn file(files: u64, index: u32, @ptr mut out: [u16], len: u32) -> u32 = "DragQueryFileW"
-    @target(os: "windows")
-    priv fn release(medium: u64) = "ReleaseStgMedium"
-    @target(os: "windows")
-    priv fn post(window: u64, message: u32, a: u64, b: u64) -> i32 = "PostMessageW"
-    @target(os: "windows")
-    priv fn to_window(window: u64, place: u64) -> i32 = "ScreenToClient"
-    @target(os: "windows")
-    priv fn next_window(parent: u64, after: u64, @ptr class: Option<[u16]>, @ptr title: [u16]) -> u64 = "FindWindowExW"
-    @target(os: "windows")
-    priv fn owner(window: u64, mut process: u32) -> u32 = "GetWindowThreadProcessId"
-    @target(os: "windows")
-    priv fn process() -> u32 = "GetCurrentProcessId"
-
-    @target(os: "windows")
-    @indirect priv fn data(f: u64, me: u64, @ptr format: [u8], medium: u64) -> i32
-    @target(os: "windows")
-    @indirect priv fn ask(f: u64, me: u64, @ptr format: [u8]) -> i32
-
-    @target(os: "windows")
-    @c_symbol("wb_drop_query") priv fn query_at() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
-    @target(os: "windows")
-    @c_symbol("wb_drop_count") priv fn count_at() -> std.ffi.CFn<fn(u64) -> u32>
-    @target(os: "windows")
-    @c_symbol("wb_drop_enter") priv fn enter_at() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> i32>
-    @target(os: "windows")
-    @c_symbol("wb_drop_over") priv fn over_at() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> i32>
-    @target(os: "windows")
-    @c_symbol("wb_drop_leave") priv fn leave_at() -> std.ffi.CFn<fn(u64) -> i32>
-    @target(os: "windows")
-    @c_symbol("wb_drop_drop") priv fn drop_at() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> i32>
-}
-
-priv fn word(place: u64) -> u64 needs { Win } {
-    let b: Vec<u8> = [0 for _ in 0..8]
-    let _ = Win.read(mut b[..], place, 8)
-    let out: u64 = 0
-    for i in 0..8 { out = out | (b[i].to_u64() << (i * 8).to_u32()) }
-    out
-}
-
-/// The lowest `len` bytes of `x`, the lowest first.
-priv fn bytes_of(x: u64, len: u64) -> Vec<u8> { [(x >> (i * 8).to_u32() & 0xff).to_u8() for i in 0..len] }
 
 priv fn set(place: u64, x: u64) needs { Win } { let _ = Win.write(place, bytes_of(x, 8).view_of(), 8) }
 
@@ -166,7 +108,7 @@ pub fn window_called(title: str) -> u64 needs { Win } {
 }
 
 priv fn find(title: str) -> u64 needs { Win } {
-    let name = std.sys.utf8_to_utf16_nul(title)
+    let name = wide(title)
     let at: u64 = 0
     loop {
         at = Win.next_window(0, at, .None, name.view_of())
@@ -180,10 +122,10 @@ priv fn find(title: str) -> u64 needs { Win } {
 /// Makes `window` take files. Call it on the thread of the window. `.None` when Windows refuses.
 pub fn Target.new(window: u64) -> Option<Target> needs { Win } {
     if !(std.os.target() is .Windows) || window == 0 { return .None }
-    make(window)
+    target(window)
 }
 
-priv fn make(window: u64) -> Option<Target> needs { Win } {
+priv fn target(window: u64) -> Option<Target> needs { Win } {
     let _ = Win.ole(0)
     let object = Win.alloc(OBJECT)
     if object == 0 { return .None }
@@ -214,15 +156,7 @@ pub fn Target.hover(t: Target) -> Hover needs { Win } {
 pub fn Target.take(t: Target) -> Vec<str> needs { Win } {
     if !(std.os.target() is .Windows) || word(t.object + AT_STATE) != 2 { return [] }
     let files = word(t.object + AT_FILES + 8)
-    let out: Vec<str> = []
-    let none: Vec<u16> = [0]
-    for i in 0..Win.file(files, 0xffff_ffff, mut none[..], 0) {
-        let name: Vec<u16> = [0 for _ in 0..32_768]
-        let len = Win.file(files, i, mut name[..], 32_768)
-        name.truncate(len.to_u64())
-        // A name that is no text cannot be opened by us anyway.
-        if (try std.sys.utf16_to_utf8(name)) is .Ok(path) { out.push(path) }
-    }
+    let out = names_in(files)
     Win.release(t.object + AT_FILES)
     for k in 0u64..3 { set(t.object + AT_FILES + k * 8, 0) }
     set(t.object + AT_STATE, 0)

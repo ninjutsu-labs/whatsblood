@@ -1,0 +1,159 @@
+/// Files between our app and the rest of Windows: choosing them, where to save one, the clipboard, and
+/// opening. Everything here may wait for a person, so call it beside the thread of the window.
+/// The places in the tables are from shobjidl_core.h.
+namespace wb_windows
+
+@derive(Eq, Show)
+pub struct Trouble { pub text: str }
+
+priv fn bad(text: str) -> Trouble { Trouble { text: text.clone() } }
+
+/// Shows the dialog to choose files and returns their paths, none when the person changed their mind.
+/// `window` waits until the dialog is closed.
+pub fn pick_files(window: u64, title: str) -> Vec<str> needs { Win } fails { Trouble } {
+    if !(std.os.target() is .Windows) { fail bad("This works on Windows only.") }
+    let d = dialog(id(0xdc1c5a9c, 0xe88a, 0x4dde, [0xa5, 0xa1, 0x60, 0xf8, 0x2a, 0x20, 0xae, 0xf7]), id(0xd57c7288, 0xd4ad, 0x4768, [0xbe, 0x02, 0x9d, 0x96, 0x95, 0x32, 0xd9, 0x60]), title)?
+    defer { let _ = Win.plain(slot(d, 2), d) }
+    // Many at once, only real files, and the program stays in its folder.
+    add_options(d, 0x200 | 0x40 | 0x1000 | 0x8)?
+    if Win.show(slot(d, 3), d, window) != 0 { return [] }
+    let list: u64 = 0
+    if Win.next(slot(d, 27), d, mut list) < 0 || list == 0 { fail bad("Windows did not say which files.") }
+    defer { let _ = Win.plain(slot(list, 2), list) }
+    let many: u32 = 0
+    let _ = Win.get(slot(list, 7), list, mut many)
+    let out: Vec<str> = []
+    for i in 0..many {
+        let item: u64 = 0
+        if Win.at(slot(list, 8), list, i, mut item) < 0 || item == 0 { continue }
+        if path_of_item(item) is .Some(path) { out.push(path) }
+        let _ = Win.plain(slot(item, 2), item)
+    }
+    out
+}
+
+/// Asks where to save a file. `.None` when the person changed their mind.
+pub fn pick_place(window: u64, title: str, name: str) -> Option<str> needs { Win } fails { Trouble } {
+    if !(std.os.target() is .Windows) { fail bad("This works on Windows only.") }
+    let d = dialog(id(0xc0b4e2f3, 0xba21, 0x4773, [0x8d, 0xba, 0x33, 0x5e, 0xc9, 0x46, 0xeb, 0x8b]), id(0x84bccd23, 0x5fde, 0x4cdb, [0xae, 0xa4, 0xaf, 0x64, 0xb8, 0x3d, 0x78, 0xab]), title)?
+    defer { let _ = Win.plain(slot(d, 2), d) }
+    // It asks before it takes the place of another file.
+    add_options(d, 0x2 | 0x40 | 0x8)?
+    let _ = Win.say(slot(d, 15), d, wide(name).view_of())
+    if Win.show(slot(d, 3), d, window) != 0 { return .None }
+    let item: u64 = 0
+    if Win.next(slot(d, 20), d, mut item) < 0 || item == 0 { return .None }
+    defer { let _ = Win.plain(slot(item, 2), item) }
+    path_of_item(item)
+}
+
+priv fn dialog(class: Vec<u8>, face: Vec<u8>, title: str) -> u64 needs { Win } fails { Trouble } {
+    let _ = Win.start(0, 2)
+    let d: u64 = 0
+    if Win.create(class.view_of(), 0, 1, face.view_of(), mut d) < 0 || d == 0 { fail bad("Windows has no dialog for files.") }
+    let _ = Win.say(slot(d, 17), d, wide(title).view_of())
+    d
+}
+
+priv fn add_options(d: u64, more: u32) needs { Win } fails { Trouble } {
+    let now: u32 = 0
+    if Win.get(slot(d, 10), d, mut now) < 0 || Win.set(slot(d, 9), d, now | more) < 0 { fail bad("Windows refused the dialog for files.") }
+}
+
+/// The path of a chosen file. Things that are no file on a disk have none.
+priv fn path_of_item(item: u64) -> Option<str> needs { Win } {
+    let text: u64 = 0
+    if Win.at(slot(item, 5), item, 0x8005_8000, mut text) < 0 || text == 0 { return .None }
+    let out = text_at(text)
+    Win.free(text)
+    out
+}
+
+/// What the clipboard holds, apart from text, which the window library pastes itself.
+@derive(Eq, Show)
+pub enum Copied {
+    Nothing
+    Files { paths: Vec<str> }
+    Png { bytes: Vec<u8> }
+    /// Red, green, blue and alpha for each pixel, the upper row first.
+    Picture { w: u32, h: u32, pixels: Vec<u8> }
+}
+
+/// Larger things than this stay on the clipboard.
+priv const MOST: u64 = 300_000_000
+
+pub fn copied() -> Copied needs { Win } {
+    if !(std.os.target() is .Windows) { return .Nothing }
+    // Another program may hold it for a moment.
+    let tries: u64 = 0
+    while Win.open_clipboard(0) == 0 { tries += 1; if tries > 2000 { return .Nothing } }
+    defer { let _ = Win.close_clipboard() }
+    let files = Win.clipboard(15)
+    if files != 0 {
+        let paths = names_in(files)
+        if !paths.is_empty() { return .Files { paths } }
+    }
+    let png = memory_of(Win.clipboard(Win.format_named(wide("PNG").view_of())))
+    if png.len() > 8 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G' { return .Png { bytes: png } }
+    // What the Print key makes.
+    if picture_of(memory_of(Win.clipboard(8)).view_of()) is .Some((w, h, pixels)) { .Picture { w, h, pixels } } else { .Nothing }
+}
+
+priv fn memory_of(memory: u64) -> Vec<u8> needs { Win } {
+    if memory == 0 { return [] }
+    let len = Win.size_of_memory(memory)
+    if len == 0 || len > MOST { return [] }
+    let place = Win.lock_memory(memory)
+    if place == 0 { return [] }
+    let out: Vec<u8> = [0 for _ in 0..len]
+    let _ = Win.read(mut out[..], place, len)
+    let _ = Win.unlock_memory(memory)
+    out
+}
+
+/// A bitmap without its file header (`BITMAPINFOHEADER` and pixels), with 24 or 32 bits for each pixel.
+/// `.None` for all others and for broken ones.
+pub fn picture_of(b: [u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let head = number(b, 0, 4)
+    if b.len < 40 || head < 40 || head > 200 { return .None }
+    let (w, tall, bits, packing) = (number(b, 4, 4), number(b, 8, 4), number(b, 14, 2), number(b, 16, 4))
+    // A negative height says that the upper row comes first.
+    let down = tall >= 0x8000_0000
+    let h = if down { 0x1_0000_0000 - tall } else { tall }
+    if w == 0 || h == 0 || w > 32_768 || h > 32_768 || w * h * 4 > MOST { return .None }
+    if !(bits == 24 && packing == 0) && !(bits == 32 && (packing == 0 || packing == 3)) { return .None }
+    let start = head
+    if packing == 3 {
+        // Only the usual order of the colours: blue, green, red.
+        if number(b, 40, 4) != 0xff0000 || number(b, 44, 4) != 0xff00 || number(b, 48, 4) != 0xff { return .None }
+        if head == 40 { start = 52 }
+    }
+    let step = bits / 8
+    let row = (w * step + 3) / 4 * 4
+    if b.len < start + row * h { return .None }
+    let out: Vec<u8> = []
+    out.reserve(w * h * 4)
+    for y in 0..h {
+        let at = start + row * (if down { y } else { h - 1 - y })
+        for x in 0..w {
+            let p = at + x * step
+            out.push(b[p + 2]); out.push(b[p + 1]); out.push(b[p]); out.push(255)
+        }
+    }
+    .Some((w.to_u32(), h.to_u32(), out))
+}
+
+/// Opens a file with the program for its kind. Whoever calls this has to be sure that the file is no program.
+pub fn open_file(path: str) needs { Win } fails { Trouble } {
+    if !(std.os.target() is .Windows) { fail bad("This works on Windows only.") }
+    if Win.execute(0, wide("open").view_of(), wide(path).view_of(), .None, 0, 1) <= 32 { fail bad("No program was found to open this file.") }
+}
+
+/// Shows a file in its folder, marked.
+pub fn show_file(path: str) needs { Win } fails { Trouble } {
+    if !(std.os.target() is .Windows) { fail bad("This works on Windows only.") }
+    // No name on Windows can hold this sign, so nothing can get out of the quotes.
+    if path.contains("\"") { fail bad("This is no name of a file.") }
+    let words = wide("/select,\"${path}\"")
+    if Win.execute(0, wide("open").view_of(), wide("explorer.exe").view_of(), .Some(words.view_of()), 0, 1) <= 32 { fail bad("The folder cannot be shown.") }
+}
