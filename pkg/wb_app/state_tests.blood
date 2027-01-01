@@ -254,3 +254,11 @@ test "a draft moves with its chat" {
     s.update(.OpenChat { id: "a2" })
     assert s.draft == "for Anna"
 }
+
+test "a draft moves into the open chat when nothing is typed there" {
+    let s = opened()
+    s.draft = "for Anna"
+    s.update(.OpenChat { id: "b" })
+    s.take(.Joined { chat: "b", was: "a" })
+    assert s.model.current == "b" && s.draft == "for Anna" && s.asks.contains(Ask.SetText { text: "for Anna" })
+}

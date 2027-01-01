@@ -260,3 +260,21 @@ test "two chats that are one become one in the list, and the open one is loaded 
     assert m.current == "bank" && m.messages.is_empty() && m.loading
     assert m.chats.len() == 1 && m.chats[0].name == "Blood Bank" && m.chats[0].last == "hi" && m.chats[0].last_at == 200 && m.chats[0].unread == 5
 }
+
+test "the open chat is loaded again when another one goes into it, or when its page is still on the way" {
+    let m = opened()
+    assert m.apply(.Joined { chat: "owls", was: "bank" }) is .All && m.current == "owls" && m.loading
+    let late = two_chats()
+    late.open("owls")
+    assert late.apply(.Joined { chat: "new", was: "owls" }) is .All && late.current == "new" && late.loading
+    assert late.apply(.Joined { chat: "newer", was: "new" }) is .All && late.current == "newer" && late.chats.len() == 2
+}
+
+test "after a join there is one reaction for each person, and hits show the name of the chat" {
+    let m = opened()
+    m.messages[0].reactions = [Reaction { from: "owls", emoji: "🦉" }, Reaction { from: "new", emoji: "👍" }]
+    m.hits = [Hit { chat: "owls", chat_name: "old", id: "a", name: "mina", text: "one", at: 1 }]
+    let _ = m.apply(.Joined { chat: "new", was: "owls" })
+    assert m.messages[0].reactions == [Reaction { from: "new", emoji: "👍" }]
+    assert m.hits[0].chat == "new" && m.hits[0].chat_name == "Night Owls"
+}
