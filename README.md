@@ -6,7 +6,8 @@
 
 <p align="center">
   <strong>A small, fast desktop client for WhatsApp, written in <a href="https://github.com/anomalyco/blood">Blood</a>.</strong><br>
-  For Linux, macOS and Windows. No browser inside. Red by default, obviously.
+  For Linux, macOS and Windows. No browser inside. Red by default, obviously.<br>
+  <strong>Target: 100% Blood. Built 100% by AI agents.</strong>
 </p>
 
 > [!IMPORTANT]
@@ -32,14 +33,33 @@ Version 1 links to your phone by QR code and does the everyday things fast: dire
 reactions, search, and sending all kinds of media: photos, videos, audio and documents. Recording voice notes, stickers
 and status come later. Calls are out for now.
 
-- **All Blood:** everything we write for the app is Blood, the database and the encryption included. Only test tools may use
-  other languages.
+- **All Blood:** see [below](#how-much-of-it-is-blood) for what is and what is not.
 - **Native:** it talks to WhatsApp directly, as a linked device. It does not wrap WhatsApp Web.
 - **Light:** the goal is under 110 MB of memory with a chat open. We will publish what we measure.
 - **Local:** your chats stay on your computer. No telemetry.
 - **Three themes:** Blood (the default), Dark and Light.
 
 The full design: [docs/superpowers/specs/2027-01-01-whatsblood-design.md](docs/superpowers/specs/2027-01-01-whatsblood-design.md).
+
+## How much of it is Blood?
+
+The target is 100%: everything we write for the app is Blood, without a single C file of ours. Some things around it are
+not, and we would rather show them than hide them:
+
+| Part | Blood? |
+|---|---|
+| Window, chats, search, WhatsApp protocol | 🩸 Yes |
+| Database: [`bsqlite`](https://github.com/anomalyco/blood/tree/HEAD/pkg/bsqlite), a SQLite written in Blood | 🩸 Yes |
+| Encryption and secure connection | 🩸 Yes |
+| Blood's window library | Mostly. It contains C and Objective-C code to talk to each system's graphics |
+| `wgpu-native`, the graphics library on Linux | No, it is written in Rust |
+| Test tools, such as our fake WhatsApp server | No, Go. They are not part of the app |
+
+## Built by agents
+
+All of Whatsblood is written by AI coding agents: the code, the tests, the design, this page, and even the logo. A human
+has the ideas, makes the decisions and tries the result. Agents also review each other's work, but that does not replace
+an independent human security check, and there has not been one.
 
 ## Before you use it, once there is something to use
 
