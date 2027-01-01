@@ -17,7 +17,8 @@ priv const SCHEMA: str = "
     CREATE INDEX IF NOT EXISTS msg_time ON msg (chat, n);
     CREATE TABLE IF NOT EXISTS reaction (msg INTEGER NOT NULL, who TEXT NOT NULL, emoji TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS reaction_msg ON reaction (msg);
-    CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(text, content='msg', content_rowid='n', tokenize='unicode61 remove_diacritics 2');
+    CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(text, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
+    CREATE TABLE IF NOT EXISTS month (m INTEGER PRIMARY KEY);
 "
 
 priv fn ready(move db: bsqlite.Database, script: str) -> Store needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -28,8 +29,10 @@ priv fn ready(move db: bsqlite.Database, script: str) -> Store needs { std.sys.F
     Store { db: move db }
 }
 
+/// The file is our own, so it is not read through at each start, which took 30 ms for each 100,000
+/// messages.
 pub fn Store.open(path: str) -> Store needs { std.sys.Fs } fails { bsqlite.Error } {
-    ready(move bsqlite.Database.open_rw(path)?, "PRAGMA journal_mode=WAL;${SCHEMA}")?
+    ready(move bsqlite.Database.open_rw_trusted(path)?, "PRAGMA journal_mode=WAL;${SCHEMA}")?
 }
 
 /// A store that is gone when it closes, for the demo and for tests.
@@ -71,10 +74,10 @@ pub fn Store.save(mut s: Store, messages: [wb_model.Message]) needs { std.sys.Fs
 
 priv fn put(mut db: bsqlite.Database, m: wb_model.Message) needs { std.sys.Fs } fails { bsqlite.Error } {
     let text = text_of(m.body)
-    let old = db.query_params("SELECT n, text FROM msg WHERE chat = ? AND id = ?", [t(m.chat), t(m.id)])?
+    let old = db.query_params("SELECT n FROM msg WHERE chat = ? AND id = ?", [t(m.chat), t(m.id)])?
     let row = if old.is_empty() { free_row(mut db, m.at)? } else {
         let at = int(old, 0, 0)
-        let _ = db.exec_params("INSERT INTO words(words, rowid, text) VALUES ('delete', ?, ?)", [.Int(at), t(word(old, 0, 1))])?
+        let _ = db.exec_params("DELETE FROM words WHERE rowid = ?", [.Int(at)])?
         let _ = db.exec_params("DELETE FROM reaction WHERE msg = ?", [.Int(at)])?
         let _ = db.exec_params("DELETE FROM msg WHERE n = ?", [.Int(at)])?
         at
@@ -89,7 +92,8 @@ priv fn put(mut db: bsqlite.Database, m: wb_model.Message) needs { std.sys.Fs } 
         for v in [t(q.id), t(q.name), t(q.text), n(if q.mine { 1 } else { 0 })] { values.push(v.clone()) }
     } else { for _ in 0..4 { values.push(.Null) } }
     let _ = db.exec_params("INSERT INTO msg VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values.view_of())?
-    let _ = db.exec_params("INSERT INTO words(rowid, text) VALUES (?, ?)", [.Int(row), t(text)])?
+    let _ = db.exec_params("INSERT INTO words(rowid, text) VALUES (?, ?)", [.Int(row), t(marked(text, month_of(row)))])?
+    let _ = db.exec_params("INSERT OR IGNORE INTO month VALUES (?)", [.Int(month_of(row))])?
     for r in m.reactions {
         let _ = db.exec_params("INSERT INTO reaction VALUES (?, ?, ?)", [.Int(row), t(r.from), t(r.emoji)])?
     }
@@ -153,28 +157,27 @@ pub fn Store.page(mut s: Store, chat: str, before: str, limit: u64) -> (Vec<wb_m
     (out, more)
 }
 
-/// What a person typed as a question to the index: every word has to be there, the last one may be
-/// unfinished. Signs that mean something to the index are only signs here.
-pub fn question(typed: str) -> str {
-    let out = ""
-    let part = ""
-    let at: u64 = 0
-    while at <= typed.len() {
-        let c: u32 = if at < typed.len() { std.text.decode_char(typed, at).c } else { 32 }
-        let letter = c >= 128 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
-        if letter { part.push_char(std.text.decode_char(typed, at).c) }
-        else if !part.is_empty() { out.push("\"${part}\" "); part = "" }
-        at += if at < typed.len() { std.text.decode_char(typed, at).len } else { 1 }
-    }
-    if out.is_empty() { return "" }
-    "${out.trim()}*"
-}
-
 /// The newest messages that hold every word of `typed`. Names of chats are left empty.
 pub fn Store.search(mut s: Store, typed: str, limit: u64) -> Vec<wb_model.Hit> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let q = question(typed)
-    if q.is_empty() { return [] }
+    let out: Vec<wb_model.Hit> = []
+    let below = std.i64.MAX
+    while out.len() < limit {
+        let (hits, next) = s.search_month(typed, below, limit - out.len())?
+        out.append_move(move hits)
+        if next is .Some(m) { below = m } else { break }
+    }
+    out
+}
+
+/// The newest hits of the newest month before month `below`, and that month, to go on from there.
+/// `.None` when no month is left. A search on another thread can stop between two months.
+pub fn Store.search_month(mut s: Store, typed: str, below: i64, limit: u64) -> (Vec<wb_model.Hit>, Option<i64>) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let at = s.db.query_params("SELECT m FROM month WHERE m < ? ORDER BY m DESC LIMIT 1", [.Int(below)])?
+    if at.is_empty() { return ([], .None) }
+    let m = int(at, 0, 0)
+    let q = question(typed, m)
+    if q.is_empty() { return ([], .None) }
     let rows = s.db.query_params(
         "SELECT m.chat, m.id, m.name, m.text, m.at FROM words JOIN msg m ON m.n = words.rowid WHERE words MATCH ? ORDER BY words.rowid DESC LIMIT ?", [t(q), n(limit)])?
-    [wb_model.Hit { chat: word(rows, r, 0), chat_name: "", id: word(rows, r, 1), name: word(rows, r, 2), text: word(rows, r, 3), at: int(rows, r, 4) } for r in 0..rows.len()]
+    ([wb_model.Hit { chat: word(rows, r, 0), chat_name: "", id: word(rows, r, 1), name: word(rows, r, 2), text: word(rows, r, 3), at: int(rows, r, 4) } for r in 0..rows.len()], .Some(m))
 }

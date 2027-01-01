@@ -67,8 +67,8 @@ test "search finds words by their start, in any case, without accents, newest fi
 }
 
 test "signs in a search are only signs" {
-    assert question("") == "" && question(" \"*()- ") == ""
-    assert question("a\"b") == "\"a\" \"b\"*"
+    assert question("", 3) == "" && question(" \"*()- ", 3) == ""
+    assert question("a\"b", 27) == "\"aabba\" \"aabbb\"*"
     provide { std.sys.MemFs } {
         let s = Store.memory()?
         defer s.close()
@@ -131,4 +131,29 @@ test "a power cut at any moment of saving loses no older message and never half 
     assert sweep.baseline()
     assert sweep.edges() > 3
     assert sweep.passed()
+}
+
+test "words are split the same way for the index and the question" {
+    assert words_of("Don't  stop, Käse+日本 e\u{301}t 50%") == ["Don", "t", "stop", "Käse", "日", "本", "et", "50"]
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([msg("1", 1, "Grüße aus 日本, caffe\u{300} שָׁלוֹם")])?
+        assert s.search("本", 5)?.len() == 1 && s.search("caff", 5)?.len() == 1 && s.search("שלום", 5)?.len() == 1
+        assert s.search("GRÜß", 5)?.len() == 1 && s.search("caffè", 5)?.len() == 1 && s.search("日本", 5)?.len() == 1
+    }
+}
+
+test "search goes through the months, newest first, and stops when it has enough" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let day: i64 = 86_400
+        s.save([msg("m${i}", i.to_i64() * 10 * day, if i == 2 { "2bat rare" } else { "bat ${i}" }) for i in 0..40].view_of())?
+        assert ids(s.search("bat", 5)?) == "m39 m38 m37 m36 m35"
+        assert ids(s.search("rare", 5)?) == "m2"
+        assert s.search("bat", 100)?.len() == 39
+        let (first, next) = s.search_month("bat", std.i64.MAX, 100)?
+        assert first.len() == 1 && next == .Some(13)
+    }
 }
