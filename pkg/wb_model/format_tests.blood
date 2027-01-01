@@ -1,0 +1,89 @@
+namespace wb_model
+
+test "clock shows hours and minutes in the given zone" {
+    // 2027-01-01 22:41:07 UTC
+    assert clock(1798843267, 0) == "22:41"
+    assert clock(1798843267, 3600) == "23:41"
+    assert clock(1798843267, 7200) == "00:41"
+    assert clock(0, -3600) == "23:00"
+}
+
+test "day label says today, yesterday, the weekday, then the date" {
+    let now: i64 = 1798843267 // a Friday
+    assert day_label(now, now, 0) == "Today"
+    assert day_label(now - 86400, now, 0) == "Yesterday"
+    assert day_label(now - 2 * 86400, now, 0) == "Wednesday"
+    assert day_label(now - 6 * 86400, now, 0) == "Saturday"
+    assert day_label(now - 7 * 86400, now, 0) == "25 Dec 2026"
+    assert day_label(now + 86400, now, 0) == "2 Jan 2027"
+}
+
+test "the chat list shows a time today and a day before that" {
+    let now: i64 = 1798843267
+    assert list_time(now - 60, now, 0) == "22:40"
+    assert list_time(now - 86400, now, 0) == "Yesterday"
+    assert list_time(0, now, 0) == ""
+}
+
+test "file sizes read like a person writes them" {
+    assert size_label(0) == "0 B"
+    assert size_label(999) == "999 B"
+    assert size_label(1000) == "1 kB"
+    assert size_label(1_540_000) == "1.5 MB"
+    assert size_label(2_000_000_000) == "2 GB"
+    assert size_label(9_990_000) == "10 MB"
+}
+
+test "length of a video or an audio file" {
+    assert length_label(0) == "0:00"
+    assert length_label(65) == "1:05"
+    assert length_label(3725) == "1:02:05"
+}
+
+test "initials take the first letter of two words and skip signs" {
+    assert initials("Night Owls 🦇") == "NO"
+    assert initials("grandma") == "G"
+    assert initials("  ") == "?"
+    assert initials("+43 660") == "46"
+    assert initials("Émile Zola") == "ÉZ"
+    assert initials("🦇🦇") == "?"
+}
+
+test "only a few emoji and nothing else count as an emoji message" {
+    assert emoji_count("🦇") == 1
+    assert emoji_count("🦇🩸😂") == 3
+    assert emoji_count("👨‍👩‍👧") == 1
+    assert emoji_count("👍🏽") == 1
+    assert emoji_count("❤️") == 1
+    assert emoji_count("🇦🇹") == 1
+    assert emoji_count("🦇 ok") == 0
+    assert emoji_count("12") == 0
+    assert emoji_count("") == 0
+}
+
+test "preview puts every kind of message on one line" {
+    assert preview(.Text { text: "one\ntwo" }) == "one two"
+    assert preview(.Photo { file: File { name: "a.jpg", mime: "image/jpeg" }, caption: "" }) == "📷 Photo"
+    assert preview(.Photo { file: File { name: "a.jpg", mime: "image/jpeg" }, caption: "Bran" }) == "📷 Bran"
+    assert preview(.Document { file: File { name: "bill\u{202e}fdp.exe", mime: "" }, caption: "" }) == "📄 billfdp.exe"
+    assert preview(.Deleted) == "This message was deleted"
+}
+
+test "preview cuts a very long text between characters" {
+    let long = ""
+    for _i in 0..5000u64 { long.push("ä") }
+    let short = preview(.Text { text: long })
+    assert short.len() <= PREVIEW_BYTES + 3
+    assert short.ends_with("…")
+}
+
+test "a file name becomes one harmless line" {
+    assert safe_name("report.pdf") == "report.pdf"
+    assert safe_name("../../etc/passwd") == "passwd"
+    assert safe_name("a\nb\tc.txt") == "a b c.txt"
+    assert safe_name("cod\u{202e}gpj.exe") == "codgpj.exe"
+    assert safe_name("C:\\temp\\x.doc") == "x.doc"
+    assert safe_name("") == "file"
+    assert safe_name("..") == "file"
+    assert safe_name("-rf.txt") == "-rf.txt"
+}

@@ -1,0 +1,11 @@
+/// Keeps messages in an SQLite file and finds them by their words.
+Package {
+    name: "wb_store"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Random, .Stdio]
+    deps: [
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+        Dep { name: "wb_model" }
+    ]
+    test_deps: [Dep { name: "wb_demo" }, Dep { name: "verify", source: .Blood }]
+}

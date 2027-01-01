@@ -1,0 +1,164 @@
+/// Starts Whatsblood. `--demo` shows made-up chats and needs no account and no network.
+///   --demo            made-up chats that write back
+///   --store FILE      chats from this database instead, see wb_store.bench
+///   --grow            with --store: save new messages all the time
+///   --pace START      measure how fast everything is, and end; START is the time of the start in ns
+///   --quiet           the same chats, but nobody writes
+///   --look NAME       blood, dark or light
+///   --chat ID         open this chat
+///   --over NAME       emoji, keys, photo or trouble on top
+///   --shot FILE.png   draw once without a window, write the picture, and end
+namespace wb_app
+
+pub const WIDTH: f32 = 1280.0
+pub const HEIGHT: f32 = 800.0
+
+/// The word after `name`, or an empty text.
+priv fn option(args: Vec<str>, name: str) -> str {
+    for i in 0..args.len() { if args[i] == name && i + 1 < args.len() { return args[i + 1].clone() } }
+    ""
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let line = Line.new()
+        defer Line.release(move line)
+        let session = wb_desktop.Session.here()
+        scope {
+            let now = std.time.wall_ns() / 1_000_000_000
+            let history = fork { keep_history(option(args, "--store"), line, now) }
+            let health = fork { keep_health(option(args, "--store"), line) }
+            let errands = fork { run_errands(line, session) }
+            let busy = fork { if args.contains("--grow") { keep_busy(line, now) } }
+            let code = run(args, line)
+            line.hang_up()
+            // It may still wait for a person in front of a dialog.
+            std.tasks.Task.cancel(move errands)
+            let _ = std.tasks.Task.join(move history)
+            let _ = std.tasks.Task.join(move health)
+            let _ = std.tasks.Task.join(move busy)
+            code
+        }
+    }
+}
+
+priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, ui.WindowHost } {
+    let stored = !option(args, "--store").is_empty()
+    if !args.contains("--demo") && !stored {
+        std.sys.Stdio.eprintln("Only the demo works so far: start with --demo")
+        return 2
+    }
+    let settings = std.path.join(std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? std.path.join(std.sys.Env.var_non_empty("HOME") ?? ".", ".config"), words.APP_ID)
+    let look_file = std.path.join(settings, "look")
+    let wanted = option(args, "--look")
+    // A look given on the command line is for this time only.
+    if wanted.is_empty() {
+        // At the first start there is no such file.
+        let saved: Option<str> = try std.sys.Fs.read_text(look_file)
+        if saved is .Some(word) { wanted = word.clone() }
+        std.sys.Fs.make_dir_all(settings) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the settings folder; the theme will not be kept.") }
+    } else { look_file = "" }
+    let look = Look.from_word(wanted.trim())
+    let shot = option(args, "--shot")
+    let now = std.time.wall_ns() / 1_000_000
+    let first: Vec<wb_model.Event> = []
+    let demo = if args.contains("--quiet") || !shot.is_empty() { wb_demo.Demo.quiet(now, mut first) } else { wb_demo.Demo.start(now, mut first) }
+    let state = State.new(look, true)
+    state.now_ms = now
+    state.zone = std.sys.Clock.zone_offset(std.time.Timestamp { ns: now * 1_000_000 }) catch { std.sys.IoError { .. } => 0 }
+    if !stored { for e in move first { state.take(move e) } }
+    let chat = option(args, "--chat")
+    if chat.is_empty() && !state.model.chats.is_empty() { chat = state.model.chats[0].id.clone() }
+    if !stored { state.update(.OpenChat { id: chat.clone() }) }
+    let .Some(a) = scenery(move state) else { return 1 }
+
+    let files = std.path.join(std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? std.path.join(std.sys.Env.var_non_empty("HOME") ?? ".", ".cache"), "${words.APP_ID}/demo")
+    std.sys.Fs.make_dir_all(files) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the cache folder; files will not open.") }
+
+    let mode = if shot.is_empty() { ui.SurfaceMode.Standard {} } else { ui.SurfaceMode.Headless { scale: .Retina2x } }
+    let sh = ui.Window.open(WIDTH, HEIGHT, words.APP, look.base(), mode)
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("No window could be opened. Is a desktop running?")
+        return 1
+    }
+    defer sh.close()
+    let _ = sh.set_min_size(820.0, 520.0)
+    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, WIDTH, HEIGHT), demo: move demo, files, look_file, stored, owed: if stored { 1 } else { 0 } }
+    if stored { d.first_chat(chat, line) }
+    d.a.logo = logo(mut sh)
+    let start: Option<i64> = try std.num.parse_i64(option(args, "--pace"))
+    if start is .Some(at) { d.pace(mut sh, line, at); return 0 }
+    if shot.is_empty() { d.live(mut sh, line); 0 } else { d.picture(mut sh, line, option(args, "--over"), shot) }
+}
+
+priv fn logo(mut sh: ui.Window) -> ui.ImageId needs { ui.WindowHost } {
+    // The test of the logo makes sure that it can be drawn.
+    let .Ok(s) = (try svg.render(std.bytes.of_str(LOGO), 108, 108)) else { return ui.ImageId.none() }
+    sh.upload_image(s.pixels.view_of(), s.width, s.height)
+}
+
+/// Waits for the chat list of the database, which takes a few milliseconds, and opens a chat.
+priv fn Desk.first_chat(mut d: Desk, chat: str, line: Line) {
+    let got = line.answers.recv() catch { std.sync.ChannelClosed => return }
+    let Answer { events, .. } = move got
+    d.owed = 0
+    for e in move events { d.a.state.take(move e) }
+    let id = if !chat.is_empty() { chat.clone() } else if d.a.state.model.chats.is_empty() { "" } else { d.a.state.model.chats[0].id.clone() }
+    d.a.state.update(.OpenChat { id })
+}
+
+/// How long the window may sleep: until the demo's next event, or the next minute for the clock.
+priv fn Desk.rest(d: Desk) -> u64 {
+    if d.scene.wants_frame_now() { return 8 }
+    // An answer of the database is a matter of milliseconds.
+    if d.owed > 0 { return 2 }
+    if d.away > 0 { return 60 }
+    let now = d.a.state.now_ms
+    let wake = now - now % 60_000 + 60_000
+    if !d.a.state.notice.is_empty() && d.a.state.notice_until < wake { wake = d.a.state.notice_until }
+    if !d.stored && d.demo.next_due() is .Some(at) && at < wake { wake = at }
+    if wake <= now { 1 } else { (wake - now).to_u64() }
+}
+
+priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let text = ui.OutlineText {}
+    let look = d.a.state.look
+    let open = true
+    while open {
+        let kind = d.turn(mut sh, line)
+        if !(kind is .Idle) { let _ = sh.present(mut d.scene, kind, d.scene.wants_frame()) }
+        if look != d.a.state.look {
+            look = d.a.state.look
+            let _ = sh.set_theme(look.base())
+        }
+        let wait = d.rest()
+        open = {
+            let into = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
+            sh.poll_inputs_with(wait, mut into, mut d.scene, mut d.a, text, draw, on)
+        }
+    }
+}
+
+/// Draws one picture into a file, for the readme and for looking at changes without a screen.
+priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost } {
+    for _ in 0..3 { let _ = d.turn(mut sh, line) }
+    match over {
+        "emoji" => d.a.state.update(.Show { over: .Emoji })
+        "trouble" => d.a.state.take(.Trouble { text: words.damaged("corrupt page, cell, or record") })
+        "keys" => d.a.state.update(.Show { over: .Keys })
+        "photo" => {
+            let id = ""
+            for m in d.a.state.model.messages { if m.body is .Photo { .. } { id = m.id.clone() } }
+            d.a.state.update(.Show { over: .Photo { id } })
+        }
+        _ => {}
+    }
+    d.scene.invalidate()
+    let kind = d.turn(mut sh, line)
+    d.scene.invalidate()
+    kind = kind.join(d.turn(mut sh, line))
+    let _ = sh.present_offscreen(mut d.scene, kind, false)
+    if sh.screenshot(path) { 0 } else { std.sys.Stdio.eprintln("The picture could not be written."); 1 }
+}

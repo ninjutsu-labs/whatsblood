@@ -1,0 +1,271 @@
+/// Draws the window from `State`. Reads only, so the same state always gives the same picture.
+namespace wb_app
+
+pub const RAIL_W: f32 = 60.0
+pub const SIDE_W: f32 = 340.0
+
+/// What a draw needs besides the state: the composer and the photos, which belong to the window.
+pub struct Scenery {
+    pub state: State
+    pub doc: ui.SharedDocument
+    pub pane: ui.authority.Owner
+    pub photos: Map<str, Picture> = Map.new<str, Picture>()
+    pub logo: ui.ImageId = ui.ImageId.none()
+    /// The photo of `Over.Photo`, decoded in full.
+    pub full: Option<Picture> = .None
+}
+
+/// A photo on the graphics card. Without an image the file was broken.
+@derive(Copy)
+pub struct Picture {
+    pub image: ui.ImageId
+    pub w: f32
+    pub h: f32
+}
+
+/// The picture of message `id`, when it was decoded.
+pub fn Scenery.photo(a: Scenery, id: str) -> Option<Picture> {
+    let p = a.photos.get(id) catch { NotFound {} => return .None }
+    .Some(p)
+}
+
+/// The size that fits a picture of `w` by `h` into a box, never larger than the picture itself.
+pub fn fit(w: f32, h: f32, max_w: f32, max_h: f32) -> ui.Size {
+    if w <= 0.0 || h <= 0.0 { return ui.Size.new(max_w, max_h) }
+    let k = std.num.min<f32>(1.0, std.num.min<f32>(max_w / w, max_h / h))
+    ui.Size.new(std.num.max<f32>(w * k, 1.0), std.num.max<f32>(h * k, 1.0))
+}
+
+priv fn font(size: f32, face: u8) -> ui.Font { ui.Font { size_pt: size, face, explicit_face: true } }
+
+/// Text of one size and colour. `bold` is for names and titles.
+priv fn ink(mut v: ui.View<Msg>, size: f32, color: ui.Color, bold: bool) -> ui.StyleId {
+    v.style(ui.Style { font: font(size, if bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }), color: .Some(color) })
+}
+
+/// A filled box with round corners.
+priv fn fill(mut v: ui.View<Msg>, bg: ui.Color, radius: f32, pad: ui.Insets) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(bg), radius, pad })
+}
+
+/// A round button that holds only an icon. `label` is what a screen reader says.
+priv fn icon_button(mut v: ui.View<Msg>, key: str, label: str, which: Icon, size: f32, t: Theme, color: ui.Color, move msg: Msg) {
+    let st = v.style(ui.Style { radius: size / 2.0, hover_bg: .Some(t.hover), pressed_bg: .Some(t.line) })
+    v.row(key, ui.Box { style: st, w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center }, |mut v| {
+        icon(mut v, "i", which, size * 0.56, color)
+    })
+    v.on_click(move msg)
+    v.describe_label(label)
+}
+
+/// Turns the wheel into a message for one of our own lists.
+priv fn wheel(mut v: ui.View<Msg>, chats: bool) {
+    v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+        match e.kind {
+            .Wheel { dy, .. } => .Send(if chats { Msg.ScrollChats { dy } } else { Msg.Scroll { dy } })
+            _ => .Pass
+        }
+    }
+}
+
+priv fn rail(s: State, logo: ui.ImageId, t: Theme, mut v: ui.View<Msg>) {
+    let st = fill(mut v, t.rail, 0.0, ui.Insets.xy(0.0, 12.0))
+    v.col("rail", ui.Box { style: st, w: .Fixed(RAIL_W), h: .Fill, gap: 14.0, align: .Center }, |mut v| {
+        if logo.is_none() { icon(mut v, "logo", .Theme, 36.0, t.accent) } else { v.image("logo", ui.Size.new(36.0, 36.0), logo) }
+        v.describe_image(words.APP)
+        icon_button(mut v, "chats", words.CHATS, .Chats, 40.0, t, t.accent_text, .Newest)
+        icon_button(mut v, "theme", words.THEME, .Theme, 40.0, t, t.muted, .SetLook { look: s.look.next() })
+        icon_button(mut v, "keys", words.KEYS, .Keys, 40.0, t, t.muted, .Show { over: .Keys })
+    })
+}
+
+priv fn avatar(mut v: ui.View<Msg>, id: str, name: str, size: f32) {
+    let st = v.style(ui.Style { bg: .Some(round_color(id)), radius: size / 2.0 })
+    let st_text = ink(mut v, size * 0.35, ui.Color.from_rgb(0xffffff, 1.0), true)
+    v.row("avatar", ui.Box { style: st, w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center }, |mut v| {
+        v.text("initials", wb_model.initials(name), st_text)
+    })
+    v.decorative()
+}
+
+priv fn tick(mut v: ui.View<Msg>, ticks: wb_model.Ticks, quiet: ui.Color, t: Theme) {
+    match ticks {
+        .Incoming => {}
+        .Waiting => icon(mut v, "tick", .Clock, 13.0, quiet)
+        .Sent => icon(mut v, "tick", .Tick, 14.0, quiet)
+        .Delivered => icon(mut v, "tick", .Ticks, 15.0, quiet)
+        .Read => icon(mut v, "tick", .Ticks, 15.0, t.read)
+        .Failed => icon(mut v, "tick", .Alert, 14.0, t.on_warn)
+    }
+}
+
+priv fn badge(mut v: ui.View<Msg>, count: u64, t: Theme) {
+    let st = fill(mut v, t.accent, 10.0, ui.Insets.xy(6.0, 0.0))
+    let st_text = ink(mut v, 12.0, t.on_accent, true)
+    v.row("unread", ui.Box { style: st, w: .Hug, h: .Fixed(20.0), min_w: 20.0, align: .Center, justify: .Center }, |mut v| {
+        v.text("n", if count > 999 { "999+" } else { "${count}" }, st_text)
+    })
+}
+
+priv fn chat_row(s: State, c: wb_model.Chat, ix: u64, t: Theme, mut v: ui.View<Msg>) {
+    let on = c.id == s.model.current
+    let st = v.style(ui.Style {
+        radius: 10.0, pad: ui.Insets.xy(10.0, 0.0), hover_bg: .Some(t.hover)
+        bg: if on { .Some(t.hover) } else { .None }
+    })
+    let st_name = ink(mut v, 15.0, t.text, true)
+    let st_line = ink(mut v, 14.0, if c.typing.is_empty() { t.muted } else { t.accent_text }, false)
+    let st_time = ink(mut v, 12.0, if c.unread > 0 { t.accent_text } else { t.muted }, false)
+    v.row_ix(ix, ui.Box { style: st, w: .Fill, h: .Fixed(CHAT_ROW), gap: 12.0, align: .Center }, |mut v| {
+        avatar(mut v, c.id, c.name, 46.0)
+        v.col("middle", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
+            v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                v.text_box("name", shown(wb_model.one_line(c.name)), .Fill, .Fixed(20.0), st_name)
+                v.text("time", wb_model.list_time(c.last_at, s.now_ms / 1000, s.zone), st_time)
+            })
+            v.row("bottom", ui.Box { w: .Fill, h: .Fixed(20.0), gap: 5.0, align: .Center }, |mut v| {
+                if c.typing.is_empty() { tick(mut v, c.last_ticks, t.muted, t) }
+                v.text_box("last", shown(if c.typing.is_empty() { c.last.clone() } else { typing_line(c) }), .Fill, .Fixed(20.0), st_line)
+                if c.unread > 0 { badge(mut v, c.unread, t) }
+            })
+        })
+    })
+    v.on_click(.OpenChat { id: c.id.clone() })
+    v.describe_label(c.name)
+}
+
+pub fn typing_line(c: wb_model.Chat) -> str { if c.group { "${c.typing} is typing…" } else { "typing…" } }
+
+priv fn hit_row(s: State, h: wb_model.Hit, ix: u64, t: Theme, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(10.0, 8.0), hover_bg: .Some(t.hover) })
+    let st_name = ink(mut v, 14.0, t.text, true)
+    let st_line = ink(mut v, 13.0, t.muted, false)
+    v.col_ix(ix, ui.Box { style: st, w: .Fill, h: .Fixed(58.0), gap: 2.0 }, |mut v| {
+        v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            v.text_box("name", shown(h.chat_name), .Fill, .Fixed(20.0), st_name)
+            v.text("time", wb_model.list_time(h.at, s.now_ms / 1000, s.zone), st_line)
+        })
+        v.text_box("text", shown("${h.name}: ${wb_model.one_line(h.text)}"), .Fill, .Fixed(18.0), st_line)
+    })
+    v.on_click(.OpenHit { index: ix })
+}
+
+priv fn found(s: State, t: Theme, mut v: ui.View<Msg>) {
+    let st_head = ink(mut v, 13.0, t.accent_text, true)
+    let st_none = ink(mut v, 14.0, t.muted, false)
+    let wanted = s.query.trim().lower()
+    v.scroll("found", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }, |mut v| {
+        let shown: u64 = 0
+        v.text("chats", words.CHATS, st_head)
+        for i in 0..s.model.chats.len() {
+            if shown < 8 && s.model.chats[i].name.lower().contains(wanted) {
+                chat_row(s, s.model.chats[i], i, t, mut v)
+                shown += 1
+            }
+        }
+        v.text("messages", words.MESSAGES, st_head)
+        v.col("hits", ui.Box { w: .Fill, h: .Hug }, |mut v| {
+            for i in 0..s.model.hits.len() { hit_row(s, s.model.hits[i], i, t, mut v) }
+        })
+        if shown == 0 && s.model.hits.is_empty() { v.text("none", words.NO_HITS, st_none) }
+    })
+}
+
+priv fn side(s: State, t: Theme, mut v: ui.View<Msg>) {
+    let st = fill(mut v, t.side, 0.0, ui.Insets { left: 10.0, top: 16.0, right: 10.0, bottom: 0.0 })
+    let st_title = ink(mut v, 21.0, t.text, true)
+    let st_search = v.style(ui.Style {
+        bg: .Some(t.hover), radius: 19.0, pad: ui.Insets.xy(16.0, 8.0), color: .Some(if s.query.is_empty() { t.muted } else { t.text }), caret_ink: .Some(t.accent)
+        font: font(14.0, ui.FACE_REGULAR)
+    })
+    v.col("side", ui.Box { style: st, w: .Fixed(SIDE_W), h: .Fill, gap: 12.0 }, |mut v| {
+        v.row("title", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| { v.text("app", words.APP, st_title) })
+        if !s.model.trouble.is_empty() {
+            let st_warn = fill(mut v, t.warn, 10.0, ui.Insets.xy(12.0, 10.0))
+            let st_text = ink(mut v, 13.0, t.on_warn, false)
+            v.col("trouble", ui.Box { style: st_warn, w: .Fill, h: .Hug }, |mut v| { v.text("text", s.model.trouble, st_text) })
+        }
+        v.field("search", words.SEARCH, s.query, ui.FieldSpec { h: .Fixed(38.0), style: st_search }) { move text => .Search { text } }
+        if s.query.trim().is_empty() {
+            let at = s.chats.shown()
+            v.list("chats", ui.Box { w: .Fill, h: .Fill }, at, |mut v| {
+                for i in at.first..at.end { if i < s.model.chats.len() { chat_row(s, s.model.chats[i], i, t, mut v) } }
+            })
+            wheel(mut v, true)
+        } else { found(s, t, mut v) }
+    })
+}
+
+priv fn head(s: State, c: wb_model.Chat, t: Theme, mut v: ui.View<Msg>) {
+    let st = fill(mut v, t.side, 0.0, ui.Insets.xy(20.0, 0.0))
+    let st_name = ink(mut v, 15.5, t.text, true)
+    let st_sub = ink(mut v, 13.0, t.muted, false)
+    v.row("head", ui.Box { style: st, w: .Fill, h: .Fixed(63.0), gap: 12.0, align: .Center }, |mut v| {
+        avatar(mut v, c.id, c.name, 40.0)
+        v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+            v.text_box("name", shown(wb_model.one_line(c.name)), .Fill, .Fixed(20.0), st_name)
+            if !c.typing.is_empty() { v.text("sub", shown(typing_line(c)), st_sub) }
+            else if s.demo { v.text("sub", words.DEMO, st_sub) }
+        })
+    })
+}
+
+priv fn line(mut v: ui.View<Msg>, key: str, t: Theme, upright: bool) {
+    let st = v.style(ui.Style { bg: .Some(t.line) })
+    v.rect(key, if upright { ui.Box { style: st, w: .Fixed(1.0), h: .Fill } } else { ui.Box { style: st, w: .Fill, h: .Fixed(1.0) } })
+}
+
+/// The whole window.
+pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
+    let t = a.state.look.theme()
+    let st = fill(mut v, t.bg, 0.0, ui.Insets.zero())
+    v.stack("window", ui.Box { style: st, w: .Fill, h: .Fill }, |mut v| {
+        v.row("parts", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+            rail(a.state, a.logo, t, mut v)
+            line(mut v, "l1", t, true)
+            side(a.state, t, mut v)
+            line(mut v, "l2", t, true)
+            v.col("main", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+                if a.state.model.chat_at(a.state.model.current) is .Some(i) {
+                    head(a.state, a.state.model.chats[i], t, mut v)
+                    line(mut v, "l3", t, false)
+                    conversation(a, t, mut v)
+                    composer(a, t, mut v)
+                } else { nothing_open(t, mut v) }
+            })
+        })
+        overlay(a, t, mut v)
+    })
+    keys(mut v)
+}
+
+priv fn nothing_open(t: Theme, mut v: ui.View<Msg>) {
+    let st = ink(mut v, 17.0, t.text, true)
+    let st_more = ink(mut v, 13.0, t.muted, false)
+    v.col("nothing", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .Center }, |mut v| {
+        icon(mut v, "drop", .Theme, 64.0, t.accent)
+        v.text("t", words.NO_CHAT, st)
+        v.text("m", words.NO_CHAT_MORE, st_more)
+    })
+}
+
+priv fn letter(ch: u8) -> ui.KeyIn { .Char { ch: ch.to_u32() } }
+
+priv fn keys(mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Escape, ui.Mods {}, .Back)
+    v.key(.Up, cmd, .Step { by: -1 })
+    v.key(.Down, cmd, .Step { by: 1 })
+    v.key(.Tab, cmd, .Step { by: 1 })
+    v.key(.Tab, ui.Mods { cmd: true, shift: true }, .Step { by: -1 })
+    v.key(.PageUp, ui.Mods {}, .Scroll { dy: -500.0 })
+    v.key(.PageDown, ui.Mods {}, .Scroll { dy: 500.0 })
+    v.key(.End, cmd, .Newest)
+    v.key(letter('1'), cmd, .SetLook { look: .Blood })
+    v.key(letter('2'), cmd, .SetLook { look: .Dark })
+    v.key(letter('3'), cmd, .SetLook { look: .Light })
+    v.key(letter('e'), cmd, .Show { over: .Emoji })
+    v.key(letter('o'), cmd, .Attach)
+    v.key(letter('k'), cmd, .FocusSearch)
+    v.key(letter('f'), cmd, .FocusSearch)
+}

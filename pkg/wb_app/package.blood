@@ -1,0 +1,20 @@
+/// The window. `draw` and `on` are pure; only `main` and the `host_` files touch the computer.
+Package {
+    name: "wb_app"
+    entry: "wb_app.main"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "ui.authority", source: .Blood }
+        Dep { name: "ui.doc", source: .Blood }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "svg", source: .Blood }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+        Dep { name: "wb_desktop", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio] }
+        Dep { name: "wb_model" }
+        Dep { name: "wb_store", caps: [.Clock, .Fs, .Random, .Stdio] }
+        Dep { name: "wb_demo" }
+    ]
+    windows: Windows { product: "Whatsblood", description: "Unofficial desktop client for WhatsApp" }
+}

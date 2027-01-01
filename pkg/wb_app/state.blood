@@ -1,0 +1,427 @@
+/// Everything the window knows, and what each click or key does to it. Nothing here touches the
+/// computer: wishes for the backend collect in `out`, wishes for the host in `asks`.
+namespace wb_app
+
+/// What lies on top of the conversation.
+@derive(Eq, Show)
+pub enum Over {
+    None
+    Emoji
+    /// Choosing a reaction for this message.
+    React { id: str }
+    Keys
+    /// The full photo of this message.
+    Photo { id: str }
+}
+
+/// What only the host can do.
+@derive(Eq, Show)
+pub enum Ask {
+    PickFiles
+    PasteFiles
+    /// Open a file with the program the system uses for it.
+    OpenFile { path: str }
+    SaveLook { look: Look }
+    FocusSearch
+    /// Replace the whole text of the composer.
+    SetText { text: str }
+    /// Put text at the caret of the composer.
+    Insert { text: str }
+}
+
+pub enum Msg {
+    OpenChat { id: str }
+    /// One chat up (-1) or down (1) in the list.
+    Step { by: i64 }
+    Scroll { dy: f32 }
+    ScrollChats { dy: f32 }
+    Newest
+    Search { text: str }
+    /// Opens the chat of a search result.
+    OpenHit { index: u64 }
+    Send
+    /// The editor asks for a change. The window does it, then sends `Typed`.
+    Edit { change: ui.EditorChange }
+    Typed
+    FocusSearch
+    Reply { id: str }
+    /// Shows the message a quote points at, when it is loaded.
+    ShowQuoted { id: str }
+    Show { over: Over }
+    /// Closes the top-most thing.
+    Back
+    Pick { emoji: str }
+    React { id: str, emoji: str }
+    Expand { id: str }
+    Press { id: str }
+    Attach
+    Paste
+    /// Files the person chose. They wait above the text until Send.
+    Chosen { paths: Vec<str> }
+    DropFile { index: u64 }
+    SetLook { look: Look }
+}
+
+pub struct State {
+    pub model: wb_model.Model
+    pub look: Look = .Blood
+    pub demo: bool = false
+    /// The time in milliseconds since 1970, and the local zone in seconds. The loop sets both.
+    pub now_ms: i64 = 0
+    pub zone: i64 = 0
+    /// One row for each loaded message of the open chat.
+    pub rows: ui.VList
+    pub chats: ui.VList
+    /// The newest message is in view, so new ones pull the list along.
+    pub stick: bool = true
+    pub query: str = ""
+    pub serial: u64 = 0
+    /// The composer's text as last seen. The editor itself belongs to the window.
+    pub draft: str = ""
+    pub drafts: Map<str, str> = Map.new<str, str>()
+    pub reply: Option<wb_model.Quote> = .None
+    pub over: Over = .None
+    /// Files to be sent with the next Send.
+    pub files: Vec<str> = []
+    /// Something that did not work, shown until `notice_until`.
+    pub notice: str = ""
+    pub notice_until: i64 = 0
+    /// Long messages the person opened fully.
+    pub expanded: Set<str> = Set.new<str>()
+    pub out: Vec<wb_model.Command> = []
+    pub asks: Vec<Ask> = []
+    /// Changes of the composer's text, for the window to carry out.
+    pub edits: Vec<ui.EditorChange> = []
+    priv typing: bool = false
+    /// A message to go to as soon as it is loaded.
+    priv goal: str = ""
+    priv sent: u64 = 0
+}
+
+pub const CHAT_ROW: f32 = 68.0
+/// Longer messages are cut until the person asks for the rest.
+pub const LONG: u64 = 1200
+priv const ROOM: u64 = 4096
+/// At most this many files at once, as WhatsApp does.
+priv const FILES: u64 = 30
+/// More messages than this are not kept; those far away are loaded again when somebody goes there.
+priv const KEEP: u64 = 800
+priv const CUT: u64 = 300
+
+priv fn blank(front: u64) -> ui.VList { ui.VList.from(ROOM, front, [], [], 600.0, 300.0) }
+
+pub fn State.new(look: Look, demo: bool) -> State {
+    State { model: wb_model.Model.new(), look, demo, rows: blank(ROOM / 2), chats: blank(0) }
+}
+
+/// A first guess of a row's height. The real one replaces it as soon as the row is drawn.
+pub fn guess(m: wb_model.Message) -> f32 {
+    let extra: f32 = if m.quote is .Some(_) { 48.0 } else { 0.0 }
+    extra + match m.body {
+        .Text { text } => 42.0 + 20.0 * (std.num.min<u64>(text.len(), LONG) / 70).to_f32()
+        .Photo { .. } | .Video { .. } => 260.0
+        .Audio { .. } | .Document { .. } => 84.0
+        .Deleted | .Unsupported => 42.0
+    }
+}
+
+pub fn State.to_end(mut s: State) {
+    let _ = s.rows.scroll_to(s.rows.rows.total())
+    s.stick = true
+}
+
+priv fn State.rebuild_rows(mut s: State) {
+    let view = s.rows.view
+    s.rows = blank(ROOM / 2)
+    s.rows.view = view
+    // The newest messages matter most; a page is far smaller than the room for them.
+    let n = s.model.messages.len()
+    let from = if n > ROOM / 2 { n - ROOM / 2 } else { 0 }
+    for i in from..n { let _ = s.rows.push(guess(s.model.messages[i]), false) }
+    let i = from
+    while i > 0 {
+        i -= 1
+        if !s.rows.prepend(guess(s.model.messages[i]), false) { break }
+    }
+}
+
+priv fn State.rebuild_chats(mut s: State) {
+    let want = s.model.chats.len()
+    if s.chats.len() == want { return }
+    let (view, offset) = (s.chats.view, s.chats.offset())
+    let heights: Vec<i64> = [ui.engine.units(CHAT_ROW) for _ in 0..want]
+    let heads: Vec<bool> = [false for _ in 0..want]
+    s.chats = ui.VList.from(want + 1, 0, heights, heads, 600.0, 200.0)
+    s.chats.view = view
+    let _ = s.chats.scroll_to(offset)
+}
+
+/// Makes room for a row in the middle. What is on screen stays where it is.
+priv fn State.insert_row(mut s: State, index: u64) {
+    let anchor = s.rows.anchor
+    if !s.rows.push(0.0, false) { s.rebuild_rows(); return }
+    let k = s.rows.len() - 1
+    while k > index {
+        let _ = s.rows.resize(k, ui.engine.points(s.rows.rows.height(k - 1)))
+        k -= 1
+    }
+    let _ = s.rows.resize(index, guess(s.model.messages[index]))
+    s.rows.anchor = ui.Anchor { row: if index <= anchor.row { anchor.row + 1 } else { anchor.row }, within: anchor.within }
+    if s.stick { s.to_end() }
+}
+
+/// Goes to the message a search result named, once it is there.
+priv fn State.seek(mut s: State) {
+    if s.goal.is_empty() || s.model.loading { return }
+    if s.model.message_at(s.goal) is .Some(i) {
+        // A little above it, so that one sees what it answers.
+        let _ = s.rows.scroll_to(s.rows.rows.top(i) - ui.engine.units(120.0))
+        s.stick = false
+    }
+    s.goal = ""
+}
+
+/// Lets go of messages far from the screen, which keeps its place.
+priv fn State.trim(mut s: State, newest: bool) {
+    if s.model.messages.len() <= KEEP { return }
+    let anchor = s.rows.anchor
+    s.model.cut(CUT, newest)
+    s.rebuild_rows()
+    s.rows.anchor = if newest { anchor } else { ui.Anchor { row: anchor.row.saturating_sub(CUT), within: anchor.within } }
+}
+
+/// Takes an event of the backend in and keeps the place in the conversation.
+pub fn State.take(mut s: State, move e: wb_model.Event) {
+    let mine = match e { .Arrived { message } => message.from == wb_model.ME, _ => false }
+    match s.model.apply(move e) {
+        .Nothing | .Chats | .Results => {}
+        .All => { s.rebuild_rows(); s.to_end() }
+        .Prepended { count } => {
+            let i = count
+            let fits = true
+            while i > 0 && fits {
+                i -= 1
+                fits = s.rows.prepend(guess(s.model.messages[i]), false)
+            }
+            if !fits { s.rebuild_rows() }
+            s.trim(true)
+        }
+        .Extended { count } => {
+            s.stick = false
+            let n = s.model.messages.len()
+            for i in n - count..n { if !s.rows.push(guess(s.model.messages[i]), false) { s.rebuild_rows(); break } }
+            s.trim(false)
+        }
+        .Appended => {
+            let last = s.model.messages.len() - 1
+            if !s.rows.push(guess(s.model.messages[last]), false) { s.rebuild_rows() }
+            if mine || s.stick { s.to_end() }
+            s.seen()
+        }
+        .Inserted { index } => {
+            s.insert_row(index)
+            s.seen()
+        }
+        .Row { index } => {
+            // A changed row is measured again when it is drawn.
+            let _ = index
+        }
+    }
+    s.rebuild_chats()
+    s.seek()
+}
+
+/// Tells the backend that the open chat was read, when the person can see its end.
+pub fn State.seen(mut s: State) {
+    if !s.model.focused || !s.stick || s.model.current.is_empty() { return }
+    let .Some(i) = s.model.chat_at(s.model.current) else { return }
+    if s.model.chats[i].unread == 0 { return }
+    s.model.chats[i].unread = 0
+    s.out.push(.MarkRead { chat: s.model.current.clone() })
+}
+
+priv fn State.stop_typing(mut s: State) {
+    if !s.typing { return }
+    s.typing = false
+    s.out.push(.Typing { chat: s.model.current.clone(), on: false })
+}
+
+priv fn State.draft_of(s: State, id: str) -> str {
+    let t = s.drafts.get(id) catch { NotFound {} => return "" }
+    t.clone()
+}
+
+priv fn State.open(mut s: State, id: str) {
+    if id == s.model.current || s.model.chat_at(id) is .None { return }
+    s.stop_typing()
+    if !s.model.current.is_empty() { let _ = s.drafts.insert(s.model.current.clone(), s.draft.clone()) }
+    s.draft = s.draft_of(id)
+    s.asks.push(.SetText { text: s.draft.clone() })
+    s.model.open(id)
+    s.rebuild_rows()
+    s.stick = true
+    s.goal = ""
+    s.reply = .None
+    s.files = []
+    s.over = .None
+    s.expanded = Set.new<str>()
+    s.out.push(.Open { chat: id.clone() })
+    s.seen()
+}
+
+/// Shows a short message for a while.
+pub fn State.say(mut s: State, text: str) {
+    s.notice = text.clone()
+    s.notice_until = s.now_ms + 6000
+}
+
+/// Asks for more messages when one end comes near.
+pub fn State.fill(mut s: State) {
+    if s.model.loading || s.model.messages.is_empty() { return }
+    if s.model.newer && s.rows.offset() + s.rows.view + ui.engine.units(600.0) >= s.rows.rows.total() {
+        s.model.loading = true
+        s.out.push(.LoadNewer { chat: s.model.current.clone(), after: s.model.messages[s.model.messages.len() - 1].id.clone() })
+        return
+    }
+    if !s.model.more { return }
+    if s.rows.offset() > ui.engine.units(600.0) { return }
+    s.model.loading = true
+    s.out.push(.LoadOlder { chat: s.model.current.clone(), before: s.model.messages[0].id.clone() })
+}
+
+/// Shows the end of the chat, and loads it when the chat was opened in the middle.
+priv fn State.newest(mut s: State) {
+    if s.model.newer {
+        let chat = s.model.current.clone()
+        s.model.open(chat)
+        s.rebuild_rows()
+        s.out.push(.Open { chat })
+    }
+    s.to_end()
+}
+
+priv fn State.send(mut s: State) {
+    let text = s.draft.trim().clone()
+    if (text.is_empty() && s.files.is_empty()) || s.model.current.is_empty() { return }
+    s.stop_typing()
+    s.sent += 1
+    if !s.files.is_empty() {
+        s.out.push(.SendFiles { chat: s.model.current.clone(), paths: std.mem.replace(mut s.files, []), caption: move text })
+        s.reply = .None
+    } else { s.out.push(.SendText {
+        chat: s.model.current.clone(), id: "out-${s.now_ms}-${s.sent}", text: move text
+        reply: std.mem.replace(mut s.reply, .None)
+    }) }
+    s.draft = ""
+    s.asks.push(.SetText { text: "" })
+    s.over = .None
+    s.newest()
+}
+
+/// The reaction I gave to a message, empty when none.
+priv fn my_reaction(m: wb_model.Message) -> str {
+    for r in m.reactions { if r.from == wb_model.ME { return r.emoji.clone() } }
+    ""
+}
+
+priv fn State.press(mut s: State, id: str) {
+    let .Some(i) = s.model.message_at(id) else { return }
+    let .Some(f) = wb_model.file_of(s.model.messages[i].body) else { return }
+    let (state, path) = (f.state, f.path.clone())
+    match state {
+        .Remote | .Failed => s.out.push(.Fetch { chat: s.model.current.clone(), id: id.clone() })
+        .Loading => {}
+        .Ready => {
+            if s.model.messages[i].body is .Photo { .. } { s.over = .Photo { id: id.clone() } }
+            else { s.asks.push(.OpenFile { path }) }
+        }
+    }
+}
+
+pub fn State.update(mut s: State, move msg: Msg) {
+    match move msg {
+        .OpenChat { id } => s.open(id)
+        .Step { by } => {
+            let n = s.model.chats.len().to_i64()
+            if n == 0 { return }
+            let at = match s.model.chat_at(s.model.current) { .Some(i) => i.to_i64() + by, .None => 0 }
+            if at < 0 || at >= n { return }
+            s.open(s.model.chats[at.to_u64()].id.clone())
+        }
+        .Scroll { dy } => {
+            let _ = s.rows.scroll_by(dy)
+            s.stick = s.rows.offset() + s.rows.view + ui.engine.units(24.0) >= s.rows.rows.total()
+            s.fill()
+            s.seen()
+        }
+        .ScrollChats { dy } => { let _ = s.chats.scroll_by(dy) }
+        .Newest => { s.newest(); s.seen() }
+        .Search { text } => {
+            s.query = move text
+            s.serial += 1
+            if s.query.trim().is_empty() { s.model.hits = [] }
+            else { s.out.push(.Search { serial: s.serial, text: s.query.clone() }) }
+        }
+        .OpenHit { index } => {
+            if index >= s.model.hits.len() { return }
+            let id = s.model.hits[index].id.clone()
+            let chat = s.model.hits[index].chat.clone()
+            s.open(chat)
+            if s.model.current != chat { return }
+            s.goal = id.clone()
+            if s.model.message_at(id) is .Some(_) { s.seek(); return }
+            // Not the newest page but the one around it.
+            s.out.retain({ c => !(c is .Open { .. }) })
+            s.model.loading = true
+            s.out.push(.OpenAt { chat, id })
+        }
+        .Send => s.send()
+        .Edit { change } => s.edits.push(move change)
+        .FocusSearch => s.asks.push(.FocusSearch)
+        .Typed => {
+            let on = !s.draft.trim().is_empty()
+            if on != s.typing && !s.model.current.is_empty() {
+                s.typing = on
+                s.out.push(.Typing { chat: s.model.current.clone(), on })
+            }
+        }
+        .Reply { id } => {
+            let .Some(i) = s.model.message_at(id) else { return }
+            if s.model.messages[i].body is .Deleted { return }
+            s.reply = .Some(wb_model.Quote {
+                id: move id, name: s.model.messages[i].name.clone()
+                text: wb_model.preview(s.model.messages[i].body), mine: s.model.messages[i].from == wb_model.ME
+            })
+            s.over = .None
+        }
+        .ShowQuoted { id } => {
+            let .Some(i) = s.model.message_at(id) else { return }
+            let _ = s.rows.scroll_to(s.rows.rows.top(i))
+            s.stick = false
+        }
+        .Show { over } => s.over = if s.over == over { .None } else { move over }
+        .Back => {
+            if !(s.over is .None) { s.over = .None }
+            else if !s.files.is_empty() { s.files = [] }
+            else if s.reply is .Some(_) { s.reply = .None }
+            else if !s.query.is_empty() { s.query = ""; s.model.hits = [] }
+        }
+        .Pick { emoji } => s.asks.push(.Insert { text: move emoji })
+        .React { id, emoji } => {
+            let .Some(i) = s.model.message_at(id) else { return }
+            let next = if my_reaction(s.model.messages[i]) == emoji { "" } else { move emoji }
+            s.out.push(.React { chat: s.model.current.clone(), id: move id, emoji: move next })
+            s.over = .None
+        }
+        .Expand { id } => { let _ = s.expanded.insert(move id) }
+        .Press { id } => s.press(id)
+        .Attach => { if !s.model.current.is_empty() { s.asks.push(.PickFiles) } }
+        .Paste => { if !s.model.current.is_empty() { s.asks.push(.PasteFiles) } }
+        .Chosen { paths } => {
+            if s.model.current.is_empty() { return }
+            for p in move paths { if !s.files.contains(p) && s.files.len() < FILES { s.files.push(move p) } }
+        }
+        .DropFile { index } => { let _ = s.files.remove(index) catch { NotFound {} => return } }
+        .SetLook { look } => { s.look = look; s.asks.push(.SaveLook { look }) }
+    }
+}

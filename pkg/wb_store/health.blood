@@ -1,0 +1,47 @@
+/// Is the file still whole? It is opened without reading all of it, which would take seconds. So the
+/// full check runs beside the work: after the program ended badly, and once a week.
+///
+/// The check finds broken structure: pages, tables, indexes. SQLite keeps no checksum of the content,
+/// so a letter that changed inside a text is not noticed.
+namespace wb_store
+
+@derive(Eq, Show)
+pub enum Health {
+    Fine
+    Damaged { why: str }
+    /// The check itself could not run, for example because the file is locked.
+    Unknown { why: str }
+}
+
+pub const WEEK: i64 = 604_800
+
+/// `now` in seconds since 1970.
+pub fn Store.needs_check(mut s: Store, now: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    if s.unsure { return true }
+    let at = s.db.query_params("SELECT value FROM note WHERE what = 'checked'", [])?
+    // A file from the future has a wrong clock somewhere, so look.
+    at.is_empty() || now - int(at, 0, 0) > WEEK || int(at, 0, 0) > now
+}
+
+pub fn Store.checked(mut s: Store, now: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = s.db.exec_params("INSERT OR REPLACE INTO note VALUES ('checked', ?)", [.Int(now)])?
+    s.unsure = false
+}
+
+/// True for errors which mean that the file is broken, not that the question was wrong.
+pub fn is_damage(e: bsqlite.Error) -> bool { match e { .Corrupt | .Truncated | .InvalidHeader => true, _ => false } }
+
+/// Reads the whole file through its own connection, so others can go on working. 7 seconds for two
+/// million messages.
+pub fn check(path: str) -> Health needs { std.sys.Fs } {
+    let found = try {
+        let db = bsqlite.Database.open(path)?
+        defer bsqlite.Database.close(move db)
+        let rows = db.query_params("PRAGMA integrity_check", [])?
+        word(rows, 0, 0)
+    }
+    match found {
+        .Ok(text) => if text == "ok" { .Fine } else { .Damaged { why: text } }
+        .Err(e) => if is_damage(e) { .Damaged { why: bsqlite.error_text(e) } } else { .Unknown { why: bsqlite.error_text(e) } }
+    }
+}

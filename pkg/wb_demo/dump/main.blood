@@ -1,0 +1,9 @@
+namespace wb_demo.dump
+
+pub fn main() fails { std.sys.IoError, image.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let dir = if args.is_empty() { "." } else { args[0].clone() }
+        for name in wb_demo.FILES { std.sys.Fs.write(std.path.join(dir, name), wb_demo.build_file(name)?)? }
+    }
+}

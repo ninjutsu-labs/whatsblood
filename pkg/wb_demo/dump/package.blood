@@ -1,0 +1,7 @@
+/// Writes the demo's files into a folder, to look at them: `blood run wb_demo.dump.main -- DIR`.
+Package {
+    name: "wb_demo.dump"
+    entry: "wb_demo.dump.main"
+    caps: [.Env, .Fs]
+    deps: [Dep { name: "wb_demo" }, Dep { name: "image", source: .Blood }]
+}

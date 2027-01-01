@@ -1,0 +1,192 @@
+namespace wb_model
+
+priv fn text_message(chat: str, id: str, from: str, at: i64, text: str) -> Message {
+    Message {
+        id: id.clone(), chat: chat.clone(), from: from.clone(), name: from.clone(), at
+        body: .Text { text: text.clone() }
+        ticks: if from == ME { .Sent } else { .Incoming }
+    }
+}
+
+priv fn two_chats() -> Model {
+    let m = Model.new()
+    let _ = m.apply(.Chats { chats: [
+        Chat { id: "owls", name: "Night Owls", group: true, last: "hi", last_at: 200, unread: 2 }
+        Chat { id: "bank", name: "Blood Bank", last: "bye", last_at: 100 }
+    ] })
+    m
+}
+
+priv fn opened() -> Model {
+    let m = two_chats()
+    m.open("owls")
+    let _ = m.apply(.History { chat: "owls", more: true, messages: [
+        text_message("owls", "a", "mina", 190, "one"), text_message("owls", "b", ME, 200, "two")
+    ] })
+    m
+}
+
+test "chats are sorted by their last message, newest first" {
+    let m = two_chats()
+    assert m.chats[0].id == "owls" && m.chats[1].id == "bank"
+    let _ = m.apply(.Arrived { message: text_message("bank", "x", "bank", 300, "see you") })
+    assert m.chats[0].id == "bank"
+    assert m.chats[0].last == "see you" && m.chats[0].unread == 1
+}
+
+test "a chat that is sent again is updated, not doubled" {
+    let m = two_chats()
+    let _ = m.apply(.Chats { chats: [Chat { id: "bank", name: "Bank of Blood", last_at: 100 }] })
+    assert m.chats.len() == 2 && m.chats[1].name == "Bank of Blood"
+}
+
+test "history fills the open chat, and a page for another chat is ignored" {
+    let m = opened()
+    assert m.messages.len() == 2 && m.more
+    let c = m.apply(.History { chat: "bank", more: false, messages: [text_message("bank", "z", "bank", 1, "no")] })
+    assert c == .Nothing && m.messages.len() == 2
+}
+
+test "an older page goes in front and never doubles a message" {
+    let m = opened()
+    let c = m.apply(.History { chat: "owls", more: false, messages: [
+        text_message("owls", "0", "vlad", 100, "zero"), text_message("owls", "a", "mina", 190, "one")
+    ] })
+    assert c == .Prepended { count: 1 }
+    assert m.messages.len() == 3 && m.messages[0].id == "0" && m.messages[1].id == "a"
+    assert !m.more
+}
+
+test "a message shows once even when it arrives twice" {
+    let m = opened()
+    assert m.apply(.Arrived { message: text_message("owls", "c", "mina", 210, "three") }) == .Appended
+    assert m.apply(.Arrived { message: text_message("owls", "c", "mina", 210, "three") }) == .Nothing
+    assert m.messages.len() == 3
+}
+
+test "a group preview names the writer, a direct chat does not" {
+    let m = two_chats()
+    let _ = m.apply(.Arrived { message: text_message("owls", "c", "Mina", 210, "snacks?") })
+    assert m.chats[0].last == "Mina: snacks?"
+    let _ = m.apply(.Arrived { message: text_message("owls", "d", ME, 220, "me!") })
+    assert m.chats[0].last == "me!" && m.chats[0].last_ticks == .Sent
+}
+
+test "my own message and a message in the chat I look at are not unread" {
+    let m = opened()
+    m.focused = true
+    let _ = m.apply(.Unread { chat: "owls", count: 0 })
+    let _ = m.apply(.Arrived { message: text_message("owls", "c", "mina", 210, "three") })
+    assert m.chats[0].unread == 0
+    let _ = m.apply(.Arrived { message: text_message("bank", "x", ME, 300, "mine") })
+    assert m.chats[0].id == "bank" && m.chats[0].unread == 0
+}
+
+test "the open chat collects unread messages while the window is in the background" {
+    let m = opened()
+    m.focused = false
+    let _ = m.apply(.Unread { chat: "owls", count: 0 })
+    let _ = m.apply(.Arrived { message: text_message("owls", "c", "mina", 210, "three") })
+    assert m.chats[0].unread == 1
+}
+
+test "ticks only move forward" {
+    let m = opened()
+    assert m.apply(.Ticked { chat: "owls", id: "b", ticks: .Read }) == .Row { index: 1 }
+    assert m.apply(.Ticked { chat: "owls", id: "b", ticks: .Delivered }) == .Nothing
+    assert m.messages[1].ticks == .Read
+    assert m.apply(.Ticked { chat: "owls", id: "nope", ticks: .Read }) == .Nothing
+}
+
+test "the chat list shows the ticks of the last message" {
+    let m = opened()
+    let _ = m.apply(.Arrived { message: text_message("owls", "d", ME, 230, "mine") })
+    let _ = m.apply(.Ticked { chat: "owls", id: "d", ticks: .Read })
+    assert m.chats[0].last_ticks == .Read
+    let _ = m.apply(.Ticked { chat: "owls", id: "b", ticks: .Delivered })
+    assert m.chats[0].last_ticks == .Read
+}
+
+test "a person has one reaction, can change it and take it back" {
+    let m = opened()
+    let _ = m.apply(.Reacted { chat: "owls", id: "a", from: "vlad", emoji: "🩸" })
+    let _ = m.apply(.Reacted { chat: "owls", id: "a", from: "vlad", emoji: "😂" })
+    let _ = m.apply(.Reacted { chat: "owls", id: "a", from: ME, emoji: "😂" })
+    assert m.messages[0].reactions.len() == 2
+    let t = tally(m.messages[0].reactions)
+    assert t.len() == 1 && t[0].emoji == "😂" && t[0].count == 2 && t[0].mine
+    let _ = m.apply(.Reacted { chat: "owls", id: "a", from: "vlad", emoji: "" })
+    assert m.messages[0].reactions.len() == 1
+}
+
+test "writing shows in the list and ends when the message comes" {
+    let m = opened()
+    let _ = m.apply(.Typing { chat: "owls", name: "Mina" })
+    assert m.chats[0].typing == "Mina"
+    let _ = m.apply(.Arrived { message: text_message("owls", "c", "mina", 210, "three") })
+    assert m.chats[0].typing == ""
+}
+
+test "events for chats nobody knows do nothing" {
+    let m = opened()
+    assert m.apply(.Typing { chat: "ghost", name: "Boo" }) == .Nothing
+    assert m.apply(.Unread { chat: "ghost", count: 4 }) == .Nothing
+    assert m.apply(.Deleted { chat: "ghost", id: "a" }) == .Nothing
+    assert m.apply(.FileChanged { chat: "ghost", id: "a", path: "x", state: .Ready }) == .Nothing
+}
+
+test "a message for a chat nobody knows opens that chat in the list" {
+    let m = two_chats()
+    let _ = m.apply(.Arrived { message: text_message("new", "x", "Igor", 400, "Master?") })
+    assert m.chats.len() == 3 && m.chats[0].id == "new" && m.chats[0].name == "Igor" && m.chats[0].unread == 1
+}
+
+test "delete for everyone removes the text, reactions and the preview" {
+    let m = opened()
+    let _ = m.apply(.Reacted { chat: "owls", id: "b", from: "vlad", emoji: "🩸" })
+    let _ = m.apply(.Arrived { message: text_message("owls", "c", "mina", 210, "secret") })
+    assert m.apply(.Deleted { chat: "owls", id: "c" }) == .Row { index: 2 }
+    assert m.messages[2].body == .Deleted && m.messages[2].reactions.is_empty()
+    assert m.chats[0].last == "This message was deleted"
+}
+
+test "delete for everyone also empties quotes of that message" {
+    let m = opened()
+    let r = text_message("owls", "c", "mina", 210, "re")
+    r.quote = .Some(Quote { id: "b", name: "You", text: "two", mine: true })
+    let _ = m.apply(.Arrived { message: move r })
+    let _ = m.apply(.Deleted { chat: "owls", id: "b" })
+    let .Some(q) = m.messages[2].quote else { assert false; return }
+    assert q.text == "This message was deleted"
+}
+
+test "an edit changes the text and says so" {
+    let m = opened()
+    let _ = m.apply(.Edited { chat: "owls", id: "b", text: "two!" })
+    assert m.messages[1].edited && m.messages[1].body == .Text { text: "two!" }
+    assert m.chats[0].last == "two!"
+}
+
+test "a file becomes ready in its message" {
+    let m = opened()
+    let p = text_message("owls", "p", "mina", 220, "")
+    p.body = .Photo { file: File { name: "bat.jpg", mime: "image/jpeg" }, caption: "" }
+    let _ = m.apply(.Arrived { message: move p })
+    assert m.apply(.FileChanged { chat: "owls", id: "p", path: "/x/bat.jpg", state: .Ready }) == .Row { index: 2 }
+    let .Some(f) = file_of(m.messages[2].body) else { assert false; return }
+    assert f.path == "/x/bat.jpg" && f.state == .Ready
+}
+
+test "opening another chat drops the messages of the first" {
+    let m = opened()
+    m.open("bank")
+    assert m.messages.is_empty() && m.current == "bank"
+    assert m.loading
+}
+
+test "messages out of order are put where their time belongs" {
+    let m = opened()
+    let _ = m.apply(.Arrived { message: text_message("owls", "late", "vlad", 195, "late") })
+    assert m.messages[1].id == "late" && m.messages[2].id == "b"
+    assert m.chats[0].last == "hi"
+}

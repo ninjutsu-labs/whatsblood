@@ -1,0 +1,333 @@
+/// The demo backend. It takes the same commands as the real client and answers with the same events,
+/// only its people are made up and its network is a list of things that are due.
+namespace wb_demo
+
+/// Messages per page of history.
+pub const PAGE: u64 = 60
+
+priv struct Due {
+    at: i64
+    event: wb_model.Event
+}
+
+priv struct Chatter {
+    room: Room
+    messages: Vec<wb_model.Message>
+    answered: u64 = 0
+}
+
+pub struct Demo {
+    priv chatters: Vec<Chatter>
+    /// Sorted by time, the next one last, where it is cheap to take.
+    priv due: Vec<Due> = []
+    priv made: u64 = 0
+}
+
+priv fn person(people: [str], ix: u64) -> (str, str) {
+    let p = people[ix % people.len()]
+    let at = p.find(":") catch { NotFound {} => return (p.clone(), p.clone()) }
+    (p[0..at].clone(), p[at + 1..p.len()].clone())
+}
+
+priv fn media_kind(name: str) -> str {
+    let low = std.text.ascii_lower_str(name)
+    for e in [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"] { if low.ends_with(e) { return "photo" } }
+    for e in [".mp4", ".avi", ".mov", ".mkv", ".webm"] { if low.ends_with(e) { return "video" } }
+    for e in [".mp3", ".ogg", ".opus", ".wav", ".m4a", ".flac"] { if low.ends_with(e) { return "audio" } }
+    "doc"
+}
+
+priv fn media_body(kind: str, move file: wb_model.File, move caption: str) -> wb_model.Body {
+    match kind {
+        "photo" => .Photo { file, caption }
+        "video" => .Video { file, caption }
+        "audio" => .Audio { file }
+        _ => .Document { file, caption }
+    }
+}
+
+priv fn mime_of(name: str) -> str { std.mime.from_path(name) ?? "application/octet-stream" }
+
+priv fn demo_file(name: str, kind: str) -> wb_model.File {
+    let pic = kind == "photo" || kind == "video"
+    wb_model.File {
+        name: name.clone(), mime: mime_of(name)
+        bytes: match kind { "photo" => 84_000, "video" => 3_200_000, "audio" => 353_000, _ => 48_200 }
+        width: if pic { PHOTO_W } else { 0 }, height: if pic { PHOTO_H } else { 0 }
+        seconds: match kind { "video" => 4, "audio" => 8, _ => 0 }
+    }
+}
+
+/// Reads one line of `Room.lines`, see there.
+priv fn body_of(line: str) -> wb_model.Body {
+    if line == "[gone]" { return .Deleted }
+    if line == "[poll]" { return .Unsupported }
+    for kind in ["photo", "video", "audio", "doc"] {
+        let head = "[${kind} "
+        if line.starts_with(head) {
+            let end = line.find("]") catch { NotFound {} => continue }
+            let name = line[head.len()..end].clone()
+            return media_body(kind, demo_file(name, kind), line[end + 1..line.len()].trim())
+        }
+    }
+    .Text { text: line.clone() }
+}
+
+/// Who wrote a line of `Room.lines`, and what.
+priv struct Said {
+    from: str
+    name: str
+    text: str
+    /// It answers the third written line.
+    reply: bool = false
+}
+
+priv fn mine(move text: str) -> Said { Said { from: wb_model.ME.clone(), name: "You", text: move text } }
+
+priv fn said(room: Room, line: str) -> Said {
+    if line.starts_with(">") { return mine(line[1..line.len()].clone()) }
+    for p in 0..room.people.len() {
+        let (from, name) = person(room.people, p)
+        if room.group && line.starts_with("${name}: ") {
+            let text = line[name.len() + 2..line.len()].clone()
+            let reply = text.starts_with("@2 ")
+            return Said { from, name, text: if reply { text[3..text.len()].clone() } else { text }, reply }
+        }
+    }
+    let (from, name) = person(room.people, 0)
+    Said { from, name, text: line.clone() }
+}
+
+/// Filler for older days.
+priv fn small_talk(room: Room, roll: u64) -> Said {
+    if roll / 16 % 3 == 0 { return mine(SMALL_TALK[roll % 16].clone()) }
+    let (from, name) = person(room.people, roll / 64)
+    Said { from, name, text: SMALL_TALK[roll % 16].clone() }
+}
+
+priv fn chatter(move room: Room, now: i64) -> Chatter {
+    let out: Vec<wb_model.Message> = []
+    let total = room.older + room.lines.len()
+    let last = now - room.ago * 60
+    let rest = room.lines.len().to_i64()
+    for n in 0..total {
+        let back = (total - 1 - n).to_i64()
+        let written = n >= room.older
+        // The written lines stand a few minutes apart, filler is spread over days.
+        let at = if written { last - back * 170 } else { last - rest * 170 - (back - rest + 1) * 2900 }
+        let s = if written { said(room, room.lines[n - room.older]) } else { small_talk(room, mix(n * 31 + room.id.len() * 7919)) }
+        let quote: Option<wb_model.Quote> = .None
+        if s.reply {
+            let q = room.older + 2
+            quote = .Some(wb_model.Quote {
+                id: out[q].id.clone(), name: out[q].name.clone(), text: wb_model.preview(out[q].body), mine: out[q].from == wb_model.ME
+            })
+        }
+        let ticks = if s.from == wb_model.ME { wb_model.Ticks.Read } else { wb_model.Ticks.Incoming }
+        out.push(wb_model.Message {
+            id: "${room.id}-${n}", chat: room.id.clone(), from: s.from.clone(), name: s.name.clone(), at, body: body_of(s.text), quote, ticks
+        })
+    }
+    if room.id == "owls" {
+        let at = room.older + 1
+        for p in ["mina", "igor", "carm"] { out[at].reactions.push(wb_model.Reaction { from: p.clone(), emoji: "🩸" }) }
+        out[at].reactions.push(wb_model.Reaction { from: wb_model.ME.clone(), emoji: "😂" })
+    }
+    Chatter { room, messages: out }
+}
+
+priv fn list_row(c: Chatter, now: i64) -> wb_model.Chat {
+    let row = wb_model.Chat {
+        id: c.room.id.clone(), name: c.room.name.clone(), group: c.room.group
+        last_at: now - c.room.ago * 60, unread: c.room.unread
+    }
+    if c.messages.is_empty() { return row }
+    let m = c.messages[c.messages.len() - 1]
+    let line = wb_model.preview(m.body)
+    row.last = if c.room.group && m.from != wb_model.ME { "${m.name}: ${line}" } else { line }
+    row.last_ticks = m.ticks
+    row
+}
+
+/// A demo in which nothing happens by itself. For measuring, and for tests.
+pub fn Demo.quiet(now_ms: i64, mut out: Vec<wb_model.Event>) -> Demo {
+    let now = now_ms / 1000
+    let chatters: Vec<Chatter> = []
+    let chats: Vec<wb_model.Chat> = []
+    for room in move rooms() {
+        let c = chatter(move room, now)
+        chats.push(list_row(c, now))
+        chatters.push(move c)
+    }
+    out.push(.Chats { chats })
+    Demo { chatters }
+}
+
+/// The demo with a little life of its own during the first minutes.
+pub fn Demo.start(now_ms: i64, mut out: Vec<wb_model.Event>) -> Demo {
+    let d = Demo.quiet(now_ms, mut out)
+    let script: [(i64, str); 7] = [
+        (4, "owls"), (19, "grandma"), (41, "owls"), (66, "werewolves"), (95, "helsing"), (130, "owls"), (170, "band")
+    ]
+    for (after, chat) in script { d.say(chat, now_ms + after * 1000, 2600) }
+    d
+}
+
+priv fn Demo.at(d: Demo, chat: str) -> Option<u64> { d.chatters.find_index({ c => c.room.id == chat }) }
+
+priv fn Demo.later(mut d: Demo, at: i64, move event: wb_model.Event) {
+    d.due.push(Due { at, event })
+    let i = d.due.len() - 1
+    while i > 0 && d.due[i - 1].at <= d.due[i].at { d.due.swap(i - 1, i); i -= 1 }
+}
+
+/// Somebody in `chat` starts writing at `at` and sends after `write_ms`.
+priv fn Demo.say(mut d: Demo, chat: str, at: i64, write_ms: i64) {
+    let .Some(i) = d.at(chat) else { return }
+    if d.chatters[i].room.answers.is_empty() { return }
+    let n = d.chatters[i].answered
+    d.chatters[i].answered = n + 1
+    let text = d.chatters[i].room.answers[n % d.chatters[i].room.answers.len()].clone()
+    let (from, name) = person(d.chatters[i].room.people, mix(n + 5))
+    d.made += 1
+    let message = wb_model.Message {
+        id: "demo-${d.made}", chat: chat.clone(), from, name: name.clone(), at: (at + write_ms) / 1000, body: body_of(text)
+    }
+    d.later(at, .Typing { chat: chat.clone(), name })
+    d.later(at + write_ms, .Arrived { message })
+}
+
+/// When `tick` has something to do next. `.None` means never, until a command comes.
+pub fn Demo.next_due(d: Demo) -> Option<i64> { if d.due.is_empty() { .None } else { .Some(d.due[d.due.len() - 1].at) } }
+
+/// Hands out everything that is due.
+pub fn Demo.tick(mut d: Demo, now_ms: i64, mut out: Vec<wb_model.Event>) {
+    while d.next_due() is .Some(at) && at <= now_ms {
+        let next = d.due.pop() catch { NotFound {} => return }
+        d.remember(next.event)
+        out.push(move next.event)
+    }
+}
+
+/// Keeps the demo's own copy in step, so a chat looks the same when it is opened again.
+priv fn Demo.remember(mut d: Demo, e: wb_model.Event) {
+    match e {
+        .Arrived { message } => {
+            if d.at(message.chat) is .Some(i) { d.chatters[i].messages.push(message.clone()) }
+        }
+        .Ticked { chat, id, ticks } => {
+            if d.find(chat, id) is .Some((c, m)) { d.chatters[c].messages[m].ticks = ticks }
+        }
+        .Reacted { chat, id, from, emoji } => {
+            if d.find(chat, id) is .Some((c, m)) {
+                d.chatters[c].messages[m].reactions.retain({ r => r.from != from })
+                if !emoji.is_empty() {
+                    d.chatters[c].messages[m].reactions.push(wb_model.Reaction { from: from.clone(), emoji: emoji.clone() })
+                }
+            }
+        }
+        .FileChanged { chat, id, path, state } => {
+            if d.find(chat, id) is .Some((c, m)) {
+                let old = std.mem.replace(mut d.chatters[c].messages[m].body, .Deleted)
+                d.chatters[c].messages[m].body = wb_model.with_file(move old, path, state)
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Every message of every chat, for the search.
+pub fn Demo.messages(d: Demo) -> Vec<wb_model.Message> {
+    let out: Vec<wb_model.Message> = []
+    for c in d.chatters { for m in c.messages { out.push(m.clone()) } }
+    out
+}
+
+priv fn Demo.find(d: Demo, chat: str, id: str) -> Option<(u64, u64)> {
+    let c = d.at(chat)?
+    let m = d.chatters[c].messages.find_index({ m => m.id == id })?
+    .Some((c, m))
+}
+
+priv fn Demo.emit(mut d: Demo, move e: wb_model.Event, mut out: Vec<wb_model.Event>) {
+    d.remember(e)
+    out.push(move e)
+}
+
+priv fn Demo.page(d: Demo, c: u64, end: u64, mut out: Vec<wb_model.Event>) {
+    let from = end.saturating_sub(PAGE)
+    let messages = [d.chatters[c].messages[i].clone() for i in from..end]
+    out.push(.History { chat: d.chatters[c].room.id.clone(), messages, more: from > 0 })
+}
+
+/// Everybody reads what I sent, and then somebody answers.
+priv fn Demo.react_to_me(mut d: Demo, chat: str, id: str, now_ms: i64) {
+    d.later(now_ms + 350, .Ticked { chat: chat.clone(), id: id.clone(), ticks: .Sent })
+    d.later(now_ms + 900, .Ticked { chat: chat.clone(), id: id.clone(), ticks: .Delivered })
+    d.later(now_ms + 1900, .Ticked { chat: chat.clone(), id: id.clone(), ticks: .Read })
+    d.say(chat, now_ms + 2600, 2400)
+}
+
+priv fn Demo.send_files(mut d: Demo, chat: str, paths: [str], caption: str, now_ms: i64, mut out: Vec<wb_model.Event>) {
+    for i in 0..paths.len() {
+        let kind = media_kind(paths[i])
+        let name = wb_model.safe_name(paths[i])
+        let file = wb_model.File { name, mime: mime_of(paths[i]), path: paths[i].clone(), state: .Ready }
+        d.made += 1
+        let id = "sent-${d.made}"
+        let words = if i + 1 == paths.len() { caption.clone() } else { "" }
+        d.emit(.Arrived { message: wb_model.Message {
+            id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: now_ms / 1000
+            body: media_body(kind, file, words), ticks: .Waiting
+        } }, mut out)
+        d.react_to_me(chat, id, now_ms + i.to_i64() * 100)
+    }
+}
+
+/// Answers a command, at once or later through `tick`.
+pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<wb_model.Event>) {
+    match c {
+        .Open { chat } => {
+            let .Some(i) = d.at(chat) else { return }
+            d.page(i, d.chatters[i].messages.len(), mut out)
+        }
+        .LoadOlder { chat, before } => {
+            let .Some((i, m)) = d.find(chat, before) else { return }
+            d.page(i, m, mut out)
+        }
+        .LoadNewer { chat, after } => {
+            let .Some((i, m)) = d.find(chat, after) else { return }
+            let end = d.chatters[i].messages.len()
+            out.push(.Later { chat: chat.clone(), messages: [d.chatters[i].messages[k].clone() for k in m + 1..end], more: false })
+        }
+        .OpenAt { chat, id } => {
+            let .Some((i, m)) = d.find(chat, id) else { return }
+            let from = m.saturating_sub(PAGE)
+            let end = d.chatters[i].messages.len()
+            out.push(.Around { chat: chat.clone(), messages: [d.chatters[i].messages[k].clone() for k in from..end], more: from > 0, newer: false })
+        }
+        .SendText { chat, id, text, reply } => {
+            if d.at(chat) is .None { return }
+            d.emit(.Arrived { message: wb_model.Message {
+                id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: now_ms / 1000
+                body: .Text { text: text.clone() }, quote: reply.clone(), ticks: .Waiting
+            } }, mut out)
+            d.react_to_me(chat, id, now_ms)
+        }
+        .SendFiles { chat, paths, caption } => {
+            if d.at(chat) is .Some { d.send_files(chat, paths, caption, now_ms, mut out) }
+        }
+        .React { chat, id, emoji } => {
+            if d.find(chat, id) is .None { return }
+            d.emit(.Reacted { chat: chat.clone(), id: id.clone(), from: wb_model.ME.clone(), emoji: emoji.clone() }, mut out)
+        }
+        .MarkRead { chat } => {
+            let .Some(i) = d.at(chat) else { return }
+            d.chatters[i].room.unread = 0
+            out.push(.Unread { chat: chat.clone(), count: 0 })
+        }
+        // The host answers these two: it has the disk and the search index.
+        .Fetch { .. } | .Search { .. } => {}
+        .Typing { .. } => {}
+    }
+}

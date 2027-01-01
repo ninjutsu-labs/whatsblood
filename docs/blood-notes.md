@@ -33,6 +33,41 @@ let net = fork { ui.WindowHost.post_event(window, 1, 0, 0, 0) }   // refused: wo
 Way round: `std.sys.Unix.pair_nonblocking()`, `sh.watch_fd(…)` on one end, and the thread writes one byte to the other. Empty the
 socket first and the channel second, or an event can be missed. `watch_fd` does not work on Windows.
 
+**Mixed lines with right-to-left text come out in the wrong order on Linux.**
+The whole line is laid out in the direction of its first letter. A Hebrew line with "cake 23:30" in it shows "ekac 03:32".
+Smallest example: `v.text("t", "שלום cake 23:30", style)`. Seen in a picture.
+Way round: `pkg/wb_app/bidi.blood` puts the letters into the order of the screen before drawing.
+
+**Arabic is not joined when the line begins with another script.**
+The line is shaped with the script of its first letter, so Arabic letters after Hebrew or Latin stand alone.
+Seen in the header of the "Cousins" chat. No way round yet.
+
+- **Dropping files** on the window does nothing on Linux; the window library refuses them.
+- **File picker, notifications, pasting files or pictures:** not there on Linux. `libs/wb_desktop` does it over D-Bus and with
+  `wl-paste` or `xclip`.
+- **Embedding a file** into the program: not possible, so the logo is a copy in the code, and a test compares the two.
+- **The rule for brackets** in lines of both directions (Unicode UAX 9, N0) is missing in Blood's own order of letters. Ours leaves it out too.
+
+## Database (bsqlite)
+
+**A full-text search with very many hits fails.**
+`SELECT … WHERE words MATCH '"b"*' ORDER BY rowid DESC LIMIT 50` on 2 million messages ends with "query exceeds resource
+limit" (128 MiB for one query), although only 50 rows are wanted.
+Way round: the month in front of each word (`pkg/wb_store/words.blood`).
+
+**"The newest rows of one group" reads the whole group.**
+With an index on `(chat, n)`, `WHERE chat = ? AND n < ? ORDER BY n DESC LIMIT 61` takes 10 to 20 ms in a chat of 300,000 messages
+and 0.4 ms in a small one. `SELECT max(n) … WHERE chat = ?` takes 164 ms.
+Way round: ask for one day first, then 16, 256, and then all (`SPANS` in `pkg/wb_store/store.blood`).
+
+**After a write that failed, a connection is finished.** On a full disk `save` fails, and from then on every question on that
+`Database` fails too, also when there is room again. Opening the file again helps, but opening in WAL mode writes a small index file, also
+for reading. So on a full disk nothing can be read either.
+Way round: `Store.revive` opens the file again, and the app keeps all new messages and tries once a second.
+
+- **`EXPLAIN`** in bsqlite: not there. Our test that no question reads everything counts the bytes read instead.
+- **`PRAGMA quick_check`** in bsqlite: not there, only the full `integrity_check`.
+
 ## Tests
 
 **Tests that draw from a `std.Tape` run only in the slow VM.** A test over a whole session took 28 seconds there. Way round: when a test
@@ -55,3 +90,11 @@ needs only random numbers, take `seed: u64` and make them yourself. It runs nati
 - A closure that captures something cannot be kept in a variable. Write a function.
 - `xs.remove(i)` and `map.get(k)` fail with `NotFound` instead of giving an `Option`. `map.get(k) ?? other` reads well.
 - `///` is only for declarations. In front of a parameter it is an error, use `//`.
+
+## Good to know
+
+- When a C file does not compile, Blood hides the message of the C compiler. Run the compiler by hand to read it.
+- Tests of a package with C libraries are never taken from the cache.
+- Blood proves that a thread touches nothing unsafe. Reading the environment counts as unsafe, so do it on the main thread.
+- A database must be closed on every path, also after an error. The compiler insists, which found two places here.
+- `bsqlite.Database.open_rw` reads the whole file; `open_rw_trusted` does not. Only for our own file, with a check beside it.

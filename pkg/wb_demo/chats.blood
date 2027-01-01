@@ -1,0 +1,166 @@
+/// The people and their chats. All of it is made up.
+namespace wb_demo
+
+/// One chat: who can write in it, what stands in it, and what comes back when I write.
+pub struct Room {
+    pub id: str
+    pub name: str
+    pub group: bool = false
+    /// `id:Name` of everybody who can write here.
+    pub people: Vec<str>
+    /// Minutes before now of the last message.
+    pub ago: i64
+    pub unread: u64 = 0
+    /// Oldest first. `>` in front is mine, `Name: ` in front picks the writer of a group.
+    /// `[photo x.jpg] words`, `[video ..]`, `[audio ..]`, `[doc ..]` are files, `[poll]` is unsupported, `[gone]` deleted.
+    pub lines: Vec<str>
+    pub answers: Vec<str>
+    /// So many older filler messages stand in front.
+    pub older: u64 = 0
+}
+
+/// One message of 9,000 characters, for everybody who has such an aunt.
+priv fn long_story() -> str {
+    let out = "So, from the beginning."
+    for i in 0..90u64 {
+        out.push(" And then the count said he does not do mornings, which I told him is fine, because night number ")
+        std.text.push_u64(mut out, i + 1)
+        out.push(" was even longer.")
+    }
+    out
+}
+
+pub fn rooms() -> Vec<Room> {
+    [
+        Room {
+            id: "owls", name: "Night Owls 🦇", group: true, people: ["vlad:Vlad", "mina:Mina", "igor:Igor", "carm:Carmilla"]
+            ago: 1, unread: 3, older: 400
+            lines: [
+                "Igor: [photo castle.jpg] New roof is done. Only two bats moved out."
+                "Vlad: Meeting at midnight, as usual?"
+                ">Can we do 23:30? I have to be home before sunrise"
+                "Carmilla: 🦇🦇🦇"
+                "Mina: [doc Minutes of the last meeting.pdf]"
+                "Vlad: [gone]"
+                "Mina: @2 Fine, but who brings the snacks?"
+            ]
+            answers: [
+                "Type O for everyone 🍷", "I bring garlic bread. Just kidding.", "Who left the coffin open again?"
+                "Vlad is asleep. It is only 4 pm.", "Can somebody feed the bats on Sunday?", "I saw that. 👀"
+            ]
+        }
+        Room {
+            id: "helsing", name: "Van Helsing", people: ["helsing:Van Helsing"], ago: 92, unread: 1
+            lines: [
+                "Good evening."
+                ">Who is this?"
+                "An old friend of the family."
+                ">Which family?"
+                "We need to talk."
+            ]
+            answers: [
+                "Are you at home right now? Asking for a friend.", "Do you own a mirror? Please send a photo of yourself in it."
+                "Interesting. And how do you feel about garlic?", "I was just near your castle. Nice door."
+            ]
+        }
+        Room {
+            id: "bank", name: "Blood Bank", people: ["bank:Blood Bank"], ago: 160
+            lines: [
+                "Hello! Your appointment is on Tuesday at 20:00."
+                ">Is it a donation or a withdrawal?"
+                "Sir, we talked about this."
+                ">Worth a try. See you Tuesday!"
+            ]
+            answers: ["Please eat something before you come. Something else.", "We do not deliver.", "No, you cannot bring your own glass."]
+        }
+        Room {
+            id: "grandma", name: "Grandma", people: ["grandma:Grandma"], ago: 1500, older: 60
+            lines: [
+                "How do I send a photo"
+                "[photo cat.jpg]"
+                ">You just did 😂"
+                "How do I send a photo"
+                "[photo sunset.jpg] The last sunset I saw. 1743. Beautiful."
+            ]
+            answers: ["Are you eating enough? You look pale.", "ok", "Who is this", "👍", "Your cousin is a bat now. Very proud."]
+        }
+        Room {
+            id: "dentist", name: "Dentist", people: ["dentist:Dr. Molar"], ago: 1700
+            lines: ["Your check-up is done.", ">And?", "Your fangs look great", "[photo broken.jpg] Here is the X-ray"]
+            answers: ["Please stop opening bottles with them.", "Floss. Every night. Yes, for centuries."]
+        }
+        Room {
+            id: "cleaning", name: "Castle Cleaning", people: ["cleaning:Castle Cleaning"], ago: 4400
+            lines: [
+                "We removed 214 cobwebs. You said to keep the big one, so we did."
+                ">She is called Charlotte."
+                "[doc Invoice 1666 (final) \"really final\".pdf] Invoice attached"
+            ]
+            answers: ["The red stains on the carpet cost extra.", "Charlotte has laid eggs. That is also extra."]
+        }
+        Room {
+            id: "werewolves", name: "Werewolf Walking Group 🐺", group: true, people: ["wolf:Wolfgang", "luna:Luna", "rex:Rex"], ago: 4600
+            lines: [
+                "Wolfgang: Walk on Friday? It is a full moon."
+                "Luna: It is always a full moon with you"
+                "Rex: 🦴"
+                "Wolfgang: [video howling.avi] Best moment of last month"
+            ]
+            answers: ["AWOOOOO", "Sorry, that was a typo. AWOOOOOO", "Who buried my phone?"]
+        }
+        Room {
+            id: "band", name: "The Undead Notes", group: true, people: ["bela:Bela", "nos:Nosfe"], ago: 5900
+            lines: ["Bela: [audio Toccata (demo).wav]", ">Can we make it more cheerful?", "Nosfe: No."]
+            answers: ["We need a drummer with a pulse.", "Rehearsal is in the crypt. Bring a jumper."]
+        }
+        Room {
+            id: "sun", name: "Sunscreen Support", people: ["sun:Sunscreen Support"], ago: 7300
+            lines: [
+                "Hi, how can I help?"
+                ">Do you have anything above factor 50?"
+                "How far above?"
+                ">Factor indoors."
+            ]
+            answers: ["Our strongest product is called Curtain.", "Thank you for your 312th question this year."]
+        }
+        Room {
+            id: "aunt", name: "Aunt Agatha", people: ["aunt:Aunt Agatha"], ago: 8800
+            lines: ["Do you have a minute?", long_story(), ">ok"]
+            answers: ["I was not finished.", "Call me. I do not trust these letters in the glass."]
+        }
+        Room {
+            id: "cousins", name: "בני דודים • أبناء العم", group: true, people: ["dalia:דליה", "omar:عمر"], ago: 10200
+            lines: [
+                "דליה: שלום לכולם! מתי נפגשים?"
+                "عمر: مساء الخير، الساعة 23:30 مناسبة؟"
+                ">Sounds good to me"
+                "דליה: מעולה, אני מביאה קפה ו־cake"
+            ]
+            answers: ["מצוין 🙂", "ممتاز، إلى اللقاء"]
+        }
+        Room {
+            id: "post", name: "Coffin Delivery", people: ["post:Coffin Delivery"], ago: 11600
+            lines: [
+                "Your parcel is at your neighbour's."
+                ">I am 400 years old, I have no neighbours"
+                "https://example.org/track/0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+                "[poll]"
+            ]
+            answers: ["We tried to deliver at noon. Nobody opened."]
+        }
+        Room { id: "neighbour", name: "New Neighbour", people: ["neighbour:New Neighbour"], ago: 20000, lines: [], answers: ["Oh, hello! Is it you who plays the organ?"] }
+        Room {
+            id: "mirror", name: "Mirror Repair", people: ["mirror:Mirror Repair"], ago: 26000
+            lines: [">The mirror is broken, I cannot see myself", "We checked. The mirror is fine.", "😐"]
+            answers: ["Sir, please."]
+        }
+    ]
+}
+
+/// What the filler messages in front of a chat say.
+pub const SMALL_TALK: [str; 16] = [
+    "Good evening", "Is anybody awake?", "It is too bright outside", "Did you see the moon?", "lol", "🦇", "Tomorrow, same time?"
+    "I cannot find my cape", "Look behind the curtain", "Somebody rang the bell. At noon!", "We should do this more often"
+    "My phone says I should sleep 8 hours. Centuries?", "ok", "👍", "The bats say hello"
+    "I made soup. It is tomato. Really, it is tomato. Why does nobody believe me?"
+]

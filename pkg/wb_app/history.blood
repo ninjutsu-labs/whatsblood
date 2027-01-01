@@ -1,0 +1,316 @@
+/// The database has a thread of its own, so that no search and no saving can hold up a frame. The
+/// window puts jobs on a line and looks for answers between two frames.
+namespace wb_app
+
+pub enum Job {
+    Ask { command: wb_model.Command, now: i64 }
+    /// A quiet save gets no answer.
+    Save { messages: Vec<wb_model.Message>, quiet: bool }
+    /// What the full check of the file found.
+    Health { health: wb_store.Health, now: i64 }
+}
+
+pub struct Answer {
+    pub events: Vec<wb_model.Event>
+    /// The job is done. A search that goes on sends what it has with `false`.
+    pub last: bool = true
+}
+
+pub struct Line {
+    asks: std.sync.Channel<Job>
+    answers: std.sync.Channel<Answer>
+    /// The time at which the file has to be checked, in seconds since 1970.
+    doubts: std.sync.Channel<i64>
+    errands: std.sync.Channel<Errand>
+    brought: std.sync.Channel<Brought>
+}
+
+pub fn Line.new() -> Line {
+    Line { asks: std.sync.Channel.new<Job>(0), answers: std.sync.Channel.new<Answer>(0), doubts: std.sync.Channel.new<i64>(0)
+        errands: std.sync.Channel.new<Errand>(0), brought: std.sync.Channel.new<Brought>(0) }
+}
+
+/// Ends the threads after the job they are at.
+pub fn Line.hang_up(l: Line) {
+    std.sync.Channel.close(l.asks)
+    std.sync.Channel.close(l.doubts)
+    std.sync.Channel.close(l.errands)
+}
+
+pub fn Line.release(move l: Line) {
+    let Line { asks, answers, doubts, errands, brought } = move l
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move answers)
+    std.sync.Channel.release(move doubts)
+    std.sync.Channel.release(move errands)
+    std.sync.Channel.release(move brought)
+}
+
+priv fn Line.say(l: Line, move events: Vec<wb_model.Event>, last: bool) { let _ = l.answers.try_send(Answer { events: move events, last }) }
+
+/// A search on its way through the months.
+priv struct Hunt {
+    serial: u64
+    text: str
+    below: i64
+    hits: Vec<wb_model.Hit>
+}
+
+priv struct Keeper {
+    asks: Vec<(wb_model.Command, i64)> = []
+    saves: Vec<wb_model.Message> = []
+    /// How many jobs the messages in `saves` came with.
+    owed: u64 = 0
+    hunt: Option<Hunt> = .None
+    /// The file is damaged, so nothing is written to it any more.
+    hurt: bool = false
+    /// The last save failed, for example because the disk is full. `saves` keeps everything until it works.
+    stuck: bool = false
+    /// The last question failed, and the person was told.
+    blind: bool = false
+    /// The window has the list of chats.
+    listed: bool = false
+}
+
+priv const HITS: u64 = 50
+/// Messages saved at once. Small, so that a question never waits long.
+priv const STEP: u64 = 50
+/// How long to wait after a save that failed.
+priv const AGAIN_NS: u64 = 1_000_000_000
+
+/// What the thread does until the window hangs up. An empty `path` is a store that is gone at the end.
+pub fn keep_history(path: str, l: Line, now: i64) needs { std.sys.Fs } {
+    let opened = try { if path.is_empty() { wb_store.Store.memory()? } else { wb_store.Store.open(path)? } }
+    let trouble: bsqlite.Error = match move opened {
+        .Ok(s) => {
+            let s = move s
+            let k = Keeper { listed: path.is_empty() }
+            if !k.listed {
+                // An empty list would look as if all chats were gone.
+                let chats = try s.chats()
+                match move chats {
+                    .Ok(list) => { k.listed = true; l.say([.Chats { chats: move list }], true) }
+                    .Err(e) => { k.stuck = true; l.say([.Trouble { text: words.cannot_open(bsqlite.error_text(e)) }], true) }
+                }
+                if !((try s.needs_check(now)) is .Ok(x) && !x) { let _ = l.doubts.try_send(now) }
+            }
+            k.work(mut s, l)
+            s.close()
+            return
+        }
+        .Err(e) => e
+    }
+    l.say([.Trouble { text: words.cannot_open(bsqlite.error_text(trouble)) }], true)
+    if !path.is_empty() && !wb_store.is_damage(trouble) {
+        // A full disk, for example. It is tried again until it works.
+        let later = try wb_store.Store.waiting(path)
+        match move later {
+            .Ok(s) => {
+                let s = move s
+                let k = Keeper { stuck: true }
+                k.work(mut s, l)
+                s.close()
+                return
+            }
+            .Err(_) => {}
+        }
+    }
+    // Every question still gets its answer, so that the window never waits for one.
+    loop {
+        match l.asks.recv() catch { std.sync.ChannelClosed => return } {
+            .Ask { command, now } => l.say(no_answer(command, now), true)
+            .Save { quiet, .. } => if !quiet { l.say([], true) }
+            .Health { .. } => {}
+        }
+    }
+}
+
+/// What the window gets when the file cannot be asked.
+priv fn no_answer(command: wb_model.Command, now: i64) -> Vec<wb_model.Event> {
+    match command {
+        .Search { serial, .. } => [.Found { serial, hits: [] }]
+        .SendText { .. } => [.Arrived { message: written(command, now, .Failed) }]
+        _ => []
+    }
+}
+
+/// The thread that reads the whole file through when there is reason to.
+pub fn keep_health(path: str, l: Line) needs { std.sys.Fs } {
+    let now = l.doubts.recv() catch { std.sync.ChannelClosed => return }
+    let _ = l.asks.try_send(.Health { health: wb_store.check(path), now })
+}
+
+priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job) needs { std.sys.Fs } {
+    match move job {
+        .Ask { command, now } => k.asks.push((move command, now))
+        .Save { messages, quiet } => {
+            if !quiet { k.owed += 1 }
+            for m in move messages { k.saves.push(move m) }
+        }
+        .Health { health, now } => match health {
+            .Fine => { let _ = try s.checked(now) }
+            .Damaged { why } => {
+                k.hurt = true
+                k.stuck = false
+                l.say([.Trouble { text: words.damaged(why) }], false)
+            }
+            .Unknown { .. } => {}
+        }
+    }
+}
+
+/// Questions go first, in their order; then the search; then saving.
+priv fn Keeper.work(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } {
+    loop {
+        let closed = false
+        if k.stuck && k.asks.is_empty() && k.hunt is .None {
+            let next = l.asks.recv_timeout(AGAIN_NS)
+            match move next {
+                .Ok(job) => k.take(mut s, l, move job)
+                .Err(e) => closed = e is .Closed
+            }
+        } else if k.asks.is_empty() && k.hunt is .None && k.saves.is_empty() {
+            k.take(mut s, l, move l.asks.recv() catch { std.sync.ChannelClosed => return })
+        }
+        while l.asks.try_recv() is .Ok(job) { k.take(mut s, l, move job) }
+        if k.hurt {
+            // Nothing is written to a damaged file, and the person knows it. So nothing waits for it either.
+            k.saves = []
+            k.settle(l)
+        }
+        let saving = k.asks.is_empty() && k.hunt is .None
+        let done = try {
+            k.reach(mut s, l)?
+            if !k.asks.is_empty() { k.ask(mut s, l)? }
+            else if k.hunt is .Some(_) { k.search(mut s, l)? }
+            else if !k.saves.is_empty() || k.owed > 0 { k.save(mut s, l)? }
+        }
+        match done {
+            .Ok(_) => k.went_well(l, saving)
+            .Err(e) => k.went_wrong(l, e, saving)
+        }
+        // The window is gone and the last try did not work either.
+        if closed && k.stuck { return }
+    }
+}
+
+/// Who waits for a save gets an answer now, also when it did not work: the person was told.
+priv fn Keeper.settle(mut k: Keeper, l: Line) {
+    for _ in 0..k.owed { l.say([], true) }
+    k.owed = 0
+}
+
+/// Makes sure that the file is open and the window has its chats. When that fails, every question gets
+/// its answer now, and the messages wait.
+priv fn Keeper.reach(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let there = try {
+        s.revive()?
+        if !k.listed { l.say([.Chats { chats: s.chats()? }], false) }
+    }
+    if there is .Err(e) {
+        for (command, now) in std.mem.replace(mut k.asks, []) {
+            l.say(no_answer(command, now), true)
+            if command is .SendText { .. } { k.saves.push(written(command, now, .Failed)) }
+        }
+        if std.mem.replace(mut k.hunt, .None) is .Some(h) { l.say([.Found { serial: h.serial, hits: h.hits.clone() }], true) }
+        k.settle(l)
+        fail e
+    }
+    k.listed = true
+}
+
+/// Tells the person what does not work, once.
+priv fn Keeper.went_wrong(mut k: Keeper, l: Line, e: bsqlite.Error, saving: bool) {
+    let why = bsqlite.error_text(e)
+    if k.hurt { return }
+    if wb_store.is_damage(e) {
+        k.hurt = true
+        k.stuck = false
+        l.say([.Trouble { text: words.damaged(why) }], false)
+    } else if saving {
+        if !k.stuck { l.say([.Trouble { text: words.cannot_save(why) }], false) }
+        k.stuck = true
+    } else if !k.stuck {
+        k.blind = true
+        l.say([.Trouble { text: words.cannot_use(why) }], false)
+    }
+}
+
+/// Takes the message away when what it says is over.
+priv fn Keeper.went_well(mut k: Keeper, l: Line, saving: bool) {
+    if k.hurt { return }
+    if (saving && k.stuck) || (!saving && k.blind && !k.stuck) { l.say([.Trouble { text: "" }], false) }
+    if saving { k.stuck = false } else { k.blind = false }
+}
+
+/// The message that a `SendText` makes.
+priv fn written(command: wb_model.Command, now: i64, ticks: wb_model.Ticks) -> wb_model.Message {
+    let m = wb_model.Message { id: "", chat: "", from: wb_model.ME.clone(), name: words.YOU.clone(), at: now, body: .Deleted, ticks }
+    if command is .SendText { chat, id, text, reply } {
+        m.chat = chat.clone()
+        m.id = id.clone()
+        m.body = .Text { text: text.clone() }
+        m.quote = reply.clone()
+    }
+    m
+}
+
+priv fn Keeper.ask(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let (command, now) = k.asks.remove(0) catch { NotFound {} => return }
+    if command is .Search { serial, text } {
+        // Somebody typed on: the older search ends here.
+        if k.hunt is .Some(_) { l.say([], true) }
+        k.hunt = .Some(Hunt { serial, text: text.clone(), below: std.i64.MAX, hits: [] })
+        return
+    }
+    let events: Vec<wb_model.Event> = []
+    defer l.say(move events, true)
+    if command is .SendText { .. } {
+        let m = written(command, now, .Sent)
+        if !k.hurt {
+            let saved = try s.save([m.clone()])
+            if saved is .Err(e) {
+                // It stays on the screen, and it is saved with the others as soon as that works.
+                m.ticks = .Failed
+                k.saves.push(m.clone())
+                k.went_wrong(l, e, true)
+            }
+        }
+        events.push(.Arrived { message: move m })
+    } else if s.answer(command)? is .Some(e) { events.push(e.clone()) }
+}
+
+/// Looks through one more month. What was found so far is shown at once.
+priv fn Keeper.search(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let .Some(h) = std.mem.replace(mut k.hunt, .None) else { return }
+    let hunt = move h
+    let (found, next) = s.search_month("", hunt.text, hunt.below, HITS - hunt.hits.len()) catch { e => {
+        l.say([.Found { serial: hunt.serial, hits: move hunt.hits }], true)
+        fail e
+    } }
+    let more = !found.is_empty()
+    hunt.hits.append_move(move found)
+    let last = next is .None || hunt.hits.len() >= HITS
+    if last || more { l.say([.Found { serial: hunt.serial, hits: hunt.hits.clone() }], last) }
+    if !last && next is .Some(m) {
+        hunt.below = m
+        k.hunt = .Some(move hunt)
+    }
+}
+
+/// Saves the next messages. They leave `saves` only when they are in the file.
+priv fn Keeper.save(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let count = if k.saves.len() < STEP { k.saves.len() } else { STEP }
+    let failure: Option<bsqlite.Error> = .None
+    if count > 0 {
+        let saved = try s.save(k.saves[0..count])
+        if saved is .Err(e) { failure = .Some(e) }
+    }
+    if failure is .None {
+        let all = std.mem.replace(mut k.saves, [])
+        let n: u64 = 0
+        for m in move all { if n >= count { k.saves.push(move m) }; n += 1 }
+    }
+    if k.saves.is_empty() || failure is .Some(_) { k.settle(l) }
+    if failure is .Some(e) { fail e }
+}

@@ -1,0 +1,7 @@
+/// Tries the desktop parts by hand: `blood run wb_desktop.demo.main -- pick`.
+Package {
+    name: "wb_desktop.demo"
+    entry: "wb_desktop.demo.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio]
+    deps: [Dep { name: "wb_desktop", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio] }]
+}

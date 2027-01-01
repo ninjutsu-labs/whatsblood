@@ -1,0 +1,74 @@
+/// How text becomes words for the index.
+///
+/// The index always collects every message with a word before it can give the newest ones. With two
+/// million messages that takes a second for a word like "the". So each word is stored with its month in
+/// front: "bat" from one month is another word than "bat" from the next. The search asks the newest
+/// month first and stops as soon as it has enough.
+namespace wb_store
+
+/// 30 days, in row numbers.
+priv const MONTH: i64 = 2_592_000 * PER_SECOND
+
+priv fn month_of(row: i64) -> i64 { row / MONTH }
+
+/// The month as four letters, always four, so that no month is the start of another.
+priv fn mark(month: i64) -> str {
+    let out = ""
+    let rest = month
+    for unit in [17576i64, 676, 26, 1] {
+        out.push_char(std.text.decode_char("abcdefghijklmnopqrstuvwxyz", (rest / unit % 26).to_u64()).c)
+        rest = rest % unit
+    }
+    out
+}
+
+/// Marks that belong to the letter before them, such as an accent written as its own sign.
+priv fn joins(c: u32) -> bool {
+    (c >= 0x300 && c <= 0x36f) || (c >= 0x591 && c <= 0x5c7) || (c >= 0x610 && c <= 0x61a) || (c >= 0x64b && c <= 0x65f) || (c >= 0xfe00 && c <= 0xfe0f)
+}
+
+/// Chinese and Japanese are written without spaces, so each sign counts as a word.
+priv fn stands_alone(c: u32) -> bool { (c >= 0x3040 && c <= 0x30ff) || (c >= 0x3400 && c <= 0x9fff) || (c >= 0x20000 && c <= 0x323af) }
+
+/// The words of a text. Everything that is no letter or digit only separates.
+pub fn words_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let part = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let c = std.text.decode_char(text, at)
+        at += c.len
+        if joins(c.c) { continue }
+        let alone = stands_alone(c.c)
+        if (alone || !std.text.is_alphanumeric(c.c)) && !part.is_empty() { out.push(std.mem.replace(mut part, "")) }
+        if alone {
+            part.push_char(c.c)
+            out.push(std.mem.replace(mut part, ""))
+        } else if std.text.is_alphanumeric(c.c) { part.push_char(c.c) }
+    }
+    if !part.is_empty() { out.push(move part) }
+    out
+}
+
+/// A word that stands for "a message of this chat in this month". Words of people start with the four
+/// letters of the month, this one with a digit, so nobody can type it.
+priv fn chat_mark(month: i64, chat: i64) -> str { "0${mark(month)}${chat}" }
+
+/// What the index gets for a text of `month` in chat number `chat`.
+priv fn marked(text: str, month: i64, chat: i64) -> str {
+    let m = mark(month)
+    let out = "${chat_mark(month, chat)} "
+    for w in words_of(text) { out.push("${m}${w} ") }
+    out
+}
+
+/// What a person typed, as a question for one month: every word has to be there, the last one may be
+/// unfinished. Empty when nothing was typed that could be found. `chat` 0 means all chats.
+pub fn question(typed: str, month: i64, chat: i64) -> str {
+    let m = mark(month)
+    let words = ""
+    for w in words_of(typed) { words.push("\"${m}${w}\" ") }
+    if words.is_empty() { return "" }
+    let first = if chat == 0 { "" } else { "\"${chat_mark(month, chat)}\" " }
+    "${first}${words.trim()}*"
+}

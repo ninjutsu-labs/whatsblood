@@ -1,0 +1,5 @@
+/// What the window shows, as plain data: typed events in, commands out. No network, no disk, no clock.
+Package {
+    name: "wb_model"
+    caps: []
+}
