@@ -1,5 +1,5 @@
 /// Whatsblood's own packages. Blood is pinned to one exact version, and upgraded on purpose.
 Workspace {
-    members: ["pkg/**"]
+    members: ["pkg/**", "libs/**"]
     toolchain: "0.0.30"
 }

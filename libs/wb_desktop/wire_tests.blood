@@ -1,0 +1,38 @@
+namespace wb_desktop
+
+priv fn part(b: Vec<u8>, at: u64, n: u64) -> Vec<u8> { [b[i] for i in at..at + n] }
+
+test "a call has the bytes that the specification asks for" {
+    let m = Message { serial: 1, to: "a.b", path: "/", face: "a.b", member: "Hi", body: [.Text { x: "x" }] }
+    let b = m.to_bytes()
+    // little-endian, call, no flags, version 1, body of 6 bytes, serial 1
+    assert part(b, 0, 12) == [108u8, 1, 0, 1, 6, 0, 0, 0, 1, 0, 0, 0]
+    // first field: path, type "o", length 1, "/"
+    assert part(b, 16, 10) == [1u8, 1, 111, 0, 1, 0, 0, 0, 47, 0]
+    assert part(b, b.len() - 6, 6) == [1u8, 0, 0, 0, 120, 0]
+    assert message_len(b.view_of())? == .Some(b.len())
+}
+
+test "every kind of value comes back as it went" {
+    let body: Vec<Value> = [
+        .Byte { x: 7 }, .Text { x: "ünïcode 🦇" }, .Bool { x: true }, .Int { x: -5 }, .Num { x: 4_000_000_000 }, .Big { kind: "t", x: 1 << 40 }
+        .List { of: "s", items: [] }, .List { of: "s", items: [.Text { x: "" }, .Text { x: "b" }] }
+        options([option("multiple", .Bool { x: true }), option("n", .List { of: "(su)", items: [.Group { items: [.Text { x: "k" }, .Num { x: 1 }] }] })])
+        .Path { x: "/a/b" }, .Signature { x: "a{sv}" }, .List { of: "t", items: [] }
+    ]
+    let m = Message { kind: SIGNAL, serial: 9, path: "/p", face: "i.f", member: "M", answers: 3, body: move body }
+    assert Message.of(m.to_bytes())? == m
+}
+
+test "broken bytes give an error and never a crash" {
+    let good = Message { serial: 9, path: "/p", face: "i.f", member: "M", body: [options([option("uris", .List { of: "s", items: [.Text { x: "file:///a" }] })])] }.to_bytes()
+    verify.property(seed: 3, trials: 3000) { mut t =>
+        let b = good.clone()
+        for _ in 0..1 + t.pick(3) { b[t.pick(b.len())] = t.pick(256).to_u8() }
+        let _ = try Message.of(b.clone())
+        let n = t.pick(b.len())
+        let _ = try Message.of([b[i] for i in 0..n])
+        true
+    }
+    for kind in ["a", "(", "()", "{s", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaas", "z", "a{"] { assert (try read([0u8, 0, 0, 0, 0, 0, 0, 0], kind)) is .Err(_) }
+}

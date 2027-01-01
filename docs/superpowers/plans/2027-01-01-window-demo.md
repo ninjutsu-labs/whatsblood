@@ -94,7 +94,7 @@ pub fn Store.open(path: str) -> Store;  Store.save(messages);  Store.page(chat, 
 - [ ] **6. `wb_store` and search.** FTS5 with words found by their start; measured with 100,000 messages in a release build.
 - [ ] **7. Numbers and pictures.** `tools/measure.sh`; results in `docs/measurements.md`; artifact `whatsblood-demo`.
 - [ ] **8. Windows build.** Findings in `docs/windows-build.md`. No workflow file before the coordinator agrees.
-- [ ] **9. Review and READY.** `devbox review new`, answers in `docs/reviews/`.
+- [ ] **9. Review and READY.** One independent review, answers in `docs/reviews/`.
 
 Keys: Ctrl+K or Ctrl+F search, Ctrl+Up/Down or Ctrl+Tab change chat, Ctrl+1/2/3 theme, Ctrl+E emoji, Ctrl+O attach, Esc closes
 the top-most thing, Enter sends, Shift+Enter new line.

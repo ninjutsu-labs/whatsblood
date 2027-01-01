@@ -1,0 +1,24 @@
+namespace wb_desktop
+
+test "the dialog's answer gives paths, also odd ones" {
+    let uris: Value = .List { of: "s", items: [
+        .Text { x: "file:///home/a/cat%20%28final%29%20%F0%9F%90%B1.jpg" }, .Text { x: "https://example.org/x" }, .Text { x: "file:///b%00c" }, .Text { x: "file://localhost/tmp/%25.txt" }
+    ] }
+    let answer: Vec<Value> = [.Num { x: 0 }, options([option("choices", .List { of: "(ss)", items: [] }), option("uris", uris)])]
+    assert paths_in(answer) == ["/home/a/cat (final) 🐱.jpg", "/tmp/%.txt"]
+    answer[0] = .Num { x: 1 }
+    assert paths_in(answer).is_empty() && paths_in([]).is_empty()
+    assert uri_list("# files\r\nfile:///a%20b\r\n\r\nfile:///c") == ["/a b", "/c"]
+}
+
+test "a file somebody sent is never started as a program" {
+    for p in ["/a/Invoice.pdf.desktop", "/a/x.SH", "/a/game.AppImage", "/a/setup.exe"] { assert is_program(p) }
+    for p in ["/a/x.pdf", "/a/desktop", "/a/show.mp4", "/a/sh.txt"] { assert !is_program(p) }
+    assert plain("<b>1 & 2</b>") == "&lt;b&gt;1 &amp; 2&lt;/b&gt;"
+}
+
+test "the bus address is read" {
+    assert socket_path("unix:path=/run/user/1/bus,guid=ab") == .Some("/run/user/1/bus")
+    assert socket_path("tcp:host=x;unix:guid=1,path=/tmp/a%20b") == .Some("/tmp/a b")
+    assert socket_path("unix:abstract=/tmp/x") is .None && socket_path("") is .None
+}

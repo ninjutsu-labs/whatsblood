@@ -1,0 +1,82 @@
+/// The thread with the database, as the window uses it.
+namespace wb_app
+
+/// Waits for the answer to one job. Parts of a search that goes on are put together.
+priv fn answer(l: Line) -> Vec<wb_model.Event> {
+    let out: Vec<wb_model.Event> = []
+    loop {
+        let got = l.answers.recv() catch { _ => return out }
+        let Answer { events, last } = move got
+        for e in move events { out.push(move e) }
+        if last { return out }
+    }
+    out
+}
+
+priv fn ask(l: Line, move command: wb_model.Command) { let _ = l.asks.try_send(.Ask { command: move command, now: 5000 }) }
+
+priv fn some(count: u64) -> Vec<wb_model.Message> {
+    [text("m${i}", "a", "anna", 1000 + i.to_i64() * 86_400, "bat ${i}") for i in 0..count]
+}
+
+test "the thread saves, searches, sends and ends when the window hangs up" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let l = Line.new()
+        defer Line.release(move l)
+        scope {
+            let t = fork { keep_history("", l, false, 0) }
+            let _ = l.asks.try_send(.Save { messages: some(200) })
+            assert answer(l).is_empty()
+            ask(l, .Search { serial: 1, text: "bat" })
+            let found = answer(l)
+            // 50 hits lie in two months, so they came in more than one part.
+            assert found.len() > 1
+            assert found[found.len() - 1] is .Found { serial, hits } && serial == 1 && hits.len() == 50 && hits[0].id == "m199"
+            ask(l, .SendText { chat: "a", id: "mine", text: "garlic", reply: .None })
+            assert answer(l)[0] is .Arrived { .. }
+            ask(l, .Search { serial: 2, text: "garlic" })
+            let mine = answer(l)
+            assert mine[0] is .Found { hits, .. } && hits.len() == 1 && hits[0].id == "mine"
+            l.hang_up()
+            let _ = std.tasks.Task.join(move t)
+        }
+    }
+}
+
+test "every job gets one answer, also when somebody types on" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let l = Line.new()
+        defer Line.release(move l)
+        for i in 0..20 { ask(l, .Search { serial: i + 1, text: "b" }) }
+        let _ = l.asks.try_send(.Save { messages: some(120) })
+        ask(l, .Open { chat: "a" })
+        scope {
+            let t = fork { keep_history("", l, false, 0) }
+            let newest: u64 = 0
+            for _ in 0..22 {
+                for e in answer(l) { if e is .Found { serial, .. } { newest = serial } }
+            }
+            assert newest == 20
+            l.hang_up()
+            let _ = std.tasks.Task.join(move t)
+        }
+    }
+}
+
+test "a file that is no database gives a message and no endless waiting" {
+    provide { std.sys.MemFs, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let path = "/bad.db"
+        std.sys.Fs.write(path, std.bytes.of_str("this is no database, only some text that somebody put here by accident"))?
+        let l = Line.new()
+        defer Line.release(move l)
+        scope {
+            let t = fork { keep_history(path, l, false, 0) }
+            assert answer(l)[0] is .Trouble { .. }
+            ask(l, .Search { serial: 1, text: "bat" })
+            assert answer(l)[0] is .Found { hits, .. } && hits.is_empty()
+            l.hang_up()
+            let _ = std.tasks.Task.join(move t)
+        }
+        assert std.sys.Fs.read_text(path)?.starts_with("this is no")
+    }
+}

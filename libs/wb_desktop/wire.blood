@@ -1,0 +1,276 @@
+/// D-Bus messages as bytes, as its specification describes them
+/// (https://dbus.freedesktop.org/doc/dbus-specification.html). Little-endian only, like every
+/// desktop this runs on; file descriptors are not supported.
+namespace wb_desktop
+
+@derive(Eq, Show)
+pub enum Value {
+    Byte { x: u8 }
+    Bool { x: bool }
+    Int { x: i32 }
+    Num { x: u32 }
+    /// Any of the 64-bit kinds; `kind` is its letter.
+    Big { kind: str, x: u64 }
+    Text { x: str }
+    Path { x: str }
+    Signature { x: str }
+    /// `of` is the signature of one element, so that an empty list has a type too.
+    List { of: str, items: Vec<Value> }
+    Group { items: Vec<Value> }
+    /// One key with its value, in a list of them.
+    Entry { items: Vec<Value> }
+    /// A value that brings its type along. Always exactly one.
+    Any { items: Vec<Value> }
+}
+
+pub fn any(move v: Value) -> Value { .Any { items: [move v] } }
+pub fn option(key: str, move v: Value) -> Value { .Entry { items: [.Text { x: key.clone() }, any(move v)] } }
+pub fn options(move items: Vec<Value>) -> Value { .List { of: "{sv}", items: move items } }
+
+/// The type of a value in D-Bus letters.
+pub fn kind_of(v: Value) -> str {
+    match v {
+        .Byte { .. } => "y", .Bool { .. } => "b", .Int { .. } => "i", .Num { .. } => "u", .Big { kind, .. } => kind.clone()
+        .Text { .. } => "s", .Path { .. } => "o", .Signature { .. } => "g", .List { of, .. } => "a${of}", .Any { .. } => "v"
+        .Group { items } => "(${kinds(items)})"
+        .Entry { items } => "{${kinds(items)}}"
+    }
+}
+
+pub fn kinds(items: Vec<Value>) -> str {
+    let out = ""
+    for v in items { out.push(kind_of(v)) }
+    out
+}
+
+priv fn align_of(letter: u8) -> u64 {
+    match letter { 'y' | 'g' | 'v' => 1, 'x' | 't' | 'd' | '(' | '{' => 8, _ => 4 }
+}
+
+priv fn pad(mut out: Vec<u8>, to: u64) { while out.len() % to != 0 { out.push(0u8) } }
+
+priv fn put_text(mut out: Vec<u8>, s: str) {
+    pad(mut out, 4)
+    out.push_u32_le(s.len().to_u32())
+    out.push_bytes(std.bytes.of_str(s).view_of())
+    out.push(0u8)
+}
+
+priv fn put_signature(mut out: Vec<u8>, s: str) {
+    out.push(s.len().to_u8())
+    out.push_bytes(std.bytes.of_str(s).view_of())
+    out.push(0u8)
+}
+
+/// Writes a value. `out` has to begin where the alignment counts from.
+pub fn put(mut out: Vec<u8>, v: Value) {
+    match v {
+        .Byte { x } => out.push(x)
+        .Bool { x } => { pad(mut out, 4); out.push_u32_le(if x { 1u32 } else { 0u32 }) }
+        .Int { x } => { pad(mut out, 4); out.push_u32_le((if x < 0 { (x.to_i64() + 4_294_967_296).to_u32() } else { x.to_u32() })) }
+        .Num { x } => { pad(mut out, 4); out.push_u32_le(x) }
+        .Big { x, .. } => { pad(mut out, 8); out.push_u64_le(x) }
+        .Text { x } | .Path { x } => put_text(mut out, x)
+        .Signature { x } => put_signature(mut out, x)
+        .List { of, items } => {
+            pad(mut out, 4)
+            let at = out.len()
+            out.push_u32_le(0u32)
+            pad(mut out, align_of(of.byte(0)))
+            let from = out.len()
+            for i in items { put(mut out, i) }
+            out.put_u32_le(at, (out.len() - from).to_u32())
+        }
+        .Group { items } | .Entry { items } => { pad(mut out, 8); for i in items { put(mut out, i) } }
+        .Any { items } => for i in items { put_signature(mut out, kind_of(i)); put(mut out, i) }
+    }
+}
+
+/// The bytes do not follow the rules.
+pub struct Broken {}
+
+/// Deeper nesting than D-Bus allows would only waste our stack.
+priv const DEPTH: u64 = 32
+/// Far more than any answer we ask for.
+pub const MAX_MESSAGE: u64 = 16_777_216
+
+/// The end of the one complete type that begins at `at`.
+priv fn type_end(kind: str, at: u64, depth: u64) -> u64 fails { Broken } {
+    if at >= kind.len() || depth > DEPTH { fail Broken {} }
+    let c = kind.byte(at)
+    if c == 'a' { return type_end(kind, at + 1, depth + 1)? }
+    if c == '(' || c == '{' {
+        let close = if c == '(' { ')' } else { '}' }
+        let k = at + 1
+        while k < kind.len() && kind.byte(k) != close { k = type_end(kind, k, depth + 1)? }
+        if k >= kind.len() || k == at + 1 { fail Broken {} }
+        return k + 1
+    }
+    match c { 'y' | 'b' | 'n' | 'q' | 'i' | 'u' | 'x' | 't' | 'd' | 's' | 'o' | 'g' | 'v' | 'h' => at + 1, _ => fail Broken {} }
+}
+
+priv struct Reader { bytes: Vec<u8>, pos: u64 }
+
+priv fn Reader.skip_to(mut r: Reader, to: u64) fails { Broken } {
+    while r.pos % to != 0 { r.pos += 1 }
+    if r.pos > r.bytes.len() { fail Broken {} }
+}
+
+priv fn Reader.take(mut r: Reader, n: u64) -> u64 fails { Broken } {
+    if n > r.bytes.len() || r.pos > r.bytes.len() - n { fail Broken {} }
+    let at = r.pos
+    r.pos += n
+    at
+}
+
+priv fn Reader.num(mut r: Reader) -> u32 fails { Broken } {
+    r.skip_to(4)?
+    let at = r.take(4)?
+    std.bytes.load_u32_le(r.bytes.view_of(), at)
+}
+
+priv fn Reader.text(mut r: Reader, n: u64) -> str fails { Broken } {
+    let at = r.take(n)?
+    let end = r.take(1)?
+    if r.bytes[end] != 0 { fail Broken {} }
+    std.text.from_utf8([r.bytes[i] for i in at..at + n]) catch { _ => fail Broken {} }
+}
+
+/// Reads one value of type `kind`.
+priv fn Reader.value(mut r: Reader, kind: str, depth: u64) -> Value fails { Broken } {
+    if kind.is_empty() || depth > DEPTH { fail Broken {} }
+    match kind.byte(0) {
+        'y' => { let at = r.take(1)?; .Byte { x: r.bytes[at] } }
+        'b' => .Bool { x: r.num()? != 0 }
+        'i' => { let n = r.num()?.to_i64(); .Int { x: (if n > 2_147_483_647 { n - 4_294_967_296 } else { n }).to_i32() } }
+        'u' | 'h' => .Num { x: r.num()? }
+        'n' | 'q' => { r.skip_to(2)?; let at = r.take(2)?; .Num { x: r.bytes[at].to_u32() + r.bytes[at + 1].to_u32() * 256 } }
+        'x' | 't' | 'd' => {
+            r.skip_to(8)?
+            let low = r.num()?.to_u64()
+            .Big { kind: kind.clone(), x: low + (r.num()?.to_u64() << 32) }
+        }
+        's' => { let n = r.num()?; .Text { x: r.text(n.to_u64())? } }
+        'o' => { let n = r.num()?; .Path { x: r.text(n.to_u64())? } }
+        'g' => { let at = r.take(1)?; .Signature { x: r.text(r.bytes[at].to_u64())? } }
+        'v' => {
+            let at = r.take(1)?
+            let inner = r.text(r.bytes[at].to_u64())?
+            if inner.is_empty() || type_end(inner, 0, depth)? != inner.len() { fail Broken {} }
+            any(r.value(inner, depth + 1)?)
+        }
+        'a' => {
+            let n = r.num()?.to_u64()
+            let of = kind[1..kind.len()].clone()
+            if of.is_empty() { fail Broken {} }
+            r.skip_to(align_of(of.byte(0)))?
+            if n > r.bytes.len() - r.pos { fail Broken {} }
+            let end = r.pos + n
+            let items: Vec<Value> = []
+            while r.pos < end { items.push(r.value(of, depth + 1)?) }
+            if r.pos != end { fail Broken {} }
+            .List { of, items }
+        }
+        '(' => { r.skip_to(8)?; let inner = kind[1..kind.len() - 1].clone(); .Group { items: r.values(inner, depth + 1)? } }
+        '{' => { r.skip_to(8)?; let inner = kind[1..kind.len() - 1].clone(); .Entry { items: r.values(inner, depth + 1)? } }
+        _ => fail Broken {}
+    }
+}
+
+priv fn Reader.values(mut r: Reader, kinds: str, depth: u64) -> Vec<Value> fails { Broken } {
+    let out: Vec<Value> = []
+    let at: u64 = 0
+    while at < kinds.len() {
+        let end = type_end(kinds, at, depth)?
+        let one = kinds[at..end].clone()
+        out.push(r.value(one, depth)?)
+        at = end
+    }
+    out
+}
+
+/// Reads values of the types `kinds` from a body.
+pub fn read(move bytes: Vec<u8>, kinds: str) -> Vec<Value> fails { Broken } {
+    let r = Reader { bytes: move bytes, pos: 0 }
+    r.values(kinds, 0)?
+}
+
+pub const CALL: u8 = 1
+pub const REPLY: u8 = 2
+pub const ERROR: u8 = 3
+pub const SIGNAL: u8 = 4
+
+@derive(Eq, Show)
+pub struct Message {
+    pub kind: u8 = 1
+    pub serial: u32 = 0
+    pub to: str = ""
+    pub path: str = ""
+    pub face: str = ""
+    pub member: str = ""
+    /// The name of an error.
+    pub trouble: str = ""
+    /// The serial of the call that this answers.
+    pub answers: u32 = 0
+    pub body: Vec<Value> = []
+}
+
+priv fn field(code: u8, move v: Value) -> Value { .Group { items: [.Byte { x: code }, any(move v)] } }
+
+pub fn Message.to_bytes(m: Message) -> Vec<u8> {
+    let body: Vec<u8> = []
+    for v in m.body { put(mut body, v) }
+    let fields: Vec<Value> = []
+    if !m.path.is_empty() { fields.push(field(1, .Path { x: m.path.clone() })) }
+    if !m.face.is_empty() { fields.push(field(2, .Text { x: m.face.clone() })) }
+    if !m.member.is_empty() { fields.push(field(3, .Text { x: m.member.clone() })) }
+    if !m.trouble.is_empty() { fields.push(field(4, .Text { x: m.trouble.clone() })) }
+    if m.answers != 0 { fields.push(field(5, .Num { x: m.answers })) }
+    if !m.to.is_empty() { fields.push(field(6, .Text { x: m.to.clone() })) }
+    if !m.body.is_empty() { fields.push(field(8, .Signature { x: kinds(m.body) })) }
+    let out: Vec<u8> = ['l', m.kind, 0, 1]
+    out.push_u32_le(body.len().to_u32())
+    out.push_u32_le(m.serial)
+    put(mut out, .List { of: "(yv)", items: move fields })
+    pad(mut out, 8)
+    out.push_bytes(body.view_of())
+    out
+}
+
+/// The length of the message that begins `bytes`, `.None` when too little has come to know it.
+pub fn message_len(bytes: [u8]) -> Option<u64> fails { Broken } {
+    if bytes.len() < 16 { return .None }
+    if bytes[0] != 'l' || bytes[3] != 1 { fail Broken {} }
+    let fields = std.bytes.load_u32_le(bytes, 12).to_u64()
+    let total = (16 + fields + 7) / 8 * 8 + std.bytes.load_u32_le(bytes, 4).to_u64()
+    if total > MAX_MESSAGE { fail Broken {} }
+    .Some(total)
+}
+
+priv fn text_in(v: Value) -> str {
+    match v { .Text { x } | .Path { x } | .Signature { x } => x.clone(), .Any { items } => if items.is_empty() { "" } else { text_in(items[0]) }, _ => "" }
+}
+
+/// One whole message from its bytes.
+pub fn Message.of(move bytes: Vec<u8>) -> Message fails { Broken } {
+    if message_len(bytes.view_of())? is .Some(n) && n == bytes.len() {} else { fail Broken {} }
+    let m = Message { kind: bytes[1], serial: std.bytes.load_u32_le(bytes.view_of(), 8) }
+    let r = Reader { bytes: move bytes, pos: 12 }
+    let kinds = ""
+    if r.value("a(yv)", 0)? is .List { items, .. } {
+        for f in items {
+            if f is .Group { items: pair } && pair.len() == 2 && pair[0] is .Byte { x: code } {
+                let text = text_in(pair[1])
+                match code {
+                    1 => m.path = text, 2 => m.face = text, 3 => m.member = text, 4 => m.trouble = text, 8 => kinds = text
+                    5 => if pair[1] is .Any { items: one } && !one.is_empty() && one[0] is .Num { x } { m.answers = x }
+                    _ => {}
+                }
+            }
+        }
+    }
+    r.skip_to(8)?
+    let body = [r.bytes[i] for i in r.pos..r.bytes.len()]
+    m.body = read(move body, kinds)?
+    m
+}
