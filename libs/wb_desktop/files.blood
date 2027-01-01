@@ -67,10 +67,13 @@ pub fn open_file(path: str) needs { std.sys.Process } fails { Trouble } {
     let target = if is_program(path) { std.path.parent(path) ?? "/" } else { path.clone() }
     let cmd = std.sys.command("xdg-open")
     std.sys.arg(mut cmd, target)
-    cmd.stdout = .Null
-    cmd.stderr = .Null
-    let out = std.sys.run_bytes(cmd, 4096) catch { _ => fail bad("No program was found to open this file.") }
-    if !(out.status is .Code { code } && code == 0) { fail bad("No program was found to open this file.") }
+    // On its own: the program may stay open longer than ours.
+    let alone = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, detached: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd, alone) catch { _ => fail bad("No program was found to open this file.") }
+    match std.sys.IoChild.detach(move child) {
+        .Ok(_) => {}
+        .Err(e) => { let std.sys.IoDetachError { child: c, .. } = move e; let _ = try std.sys.IoChild.close(move c) }
+    }
 }
 
 /// What the clipboard holds, apart from text, which the window library pastes itself.
@@ -95,8 +98,8 @@ priv fn clip(program: str, args: [str]) -> Vec<u8> needs { std.sys.Process } {
 }
 
 /// Files or a picture from the clipboard. Needs `wl-paste` on Wayland or `xclip` on X11.
-pub fn paste() -> Pasted needs { std.sys.Process, std.sys.Env } {
-    let wayland = std.sys.Env.var_non_empty("WAYLAND_DISPLAY") is .Some(_)
+pub fn paste(s: Session) -> Pasted needs { std.sys.Process } {
+    let wayland = s.wayland
     let list = if wayland { clip("wl-paste", ["--no-newline", "--type", "text/uri-list"]) } else { clip("xclip", ["-selection", "clipboard", "-o", "-t", "text/uri-list"]) }
     let paths = uri_list(std.text.from_utf8(list) catch { _ => "" })
     if !paths.is_empty() { return .Files { paths } }

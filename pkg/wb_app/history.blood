@@ -4,7 +4,8 @@ namespace wb_app
 
 pub enum Job {
     Ask { command: wb_model.Command, now: i64 }
-    Save { messages: Vec<wb_model.Message> }
+    /// A quiet save gets no answer.
+    Save { messages: Vec<wb_model.Message>, quiet: bool }
     /// What the full check of the file found.
     Health { health: wb_store.Health, now: i64 }
 }
@@ -20,23 +21,29 @@ pub struct Line {
     answers: std.sync.Channel<Answer>
     /// The time at which the file has to be checked, in seconds since 1970.
     doubts: std.sync.Channel<i64>
+    errands: std.sync.Channel<Errand>
+    brought: std.sync.Channel<Brought>
 }
 
 pub fn Line.new() -> Line {
-    Line { asks: std.sync.Channel.new<Job>(0), answers: std.sync.Channel.new<Answer>(0), doubts: std.sync.Channel.new<i64>(0) }
+    Line { asks: std.sync.Channel.new<Job>(0), answers: std.sync.Channel.new<Answer>(0), doubts: std.sync.Channel.new<i64>(0)
+        errands: std.sync.Channel.new<Errand>(0), brought: std.sync.Channel.new<Brought>(0) }
 }
 
 /// Ends the threads after the job they are at.
 pub fn Line.hang_up(l: Line) {
     std.sync.Channel.close(l.asks)
     std.sync.Channel.close(l.doubts)
+    std.sync.Channel.close(l.errands)
 }
 
 pub fn Line.release(move l: Line) {
-    let Line { asks, answers, doubts } = move l
+    let Line { asks, answers, doubts, errands, brought } = move l
     std.sync.Channel.release(move asks)
     std.sync.Channel.release(move answers)
     std.sync.Channel.release(move doubts)
+    std.sync.Channel.release(move errands)
+    std.sync.Channel.release(move brought)
 }
 
 priv fn Line.say(l: Line, move events: Vec<wb_model.Event>, last: bool) { let _ = l.answers.try_send(Answer { events: move events, last }) }
@@ -57,26 +64,24 @@ priv struct Keeper {
     hunt: Option<Hunt> = .None
     /// The file is damaged, so nothing is written to it any more.
     hurt: bool = false
-    grown: u64 = 0
 }
 
 priv const HITS: u64 = 50
 /// Messages saved at once. Small, so that a question never waits long.
 priv const STEP: u64 = 50
-priv const GROW_FROM: i64 = 1_798_800_000
 
 /// What the thread does until the window hangs up. An empty `path` is a store that is gone at the end.
-/// With `grow` it also saves made-up messages whenever nobody asks, to measure a busy day.
-pub fn keep_history(path: str, l: Line, grow: bool, now: i64) needs { std.sys.Fs } {
+pub fn keep_history(path: str, l: Line, now: i64) needs { std.sys.Fs } {
     let opened = try { if path.is_empty() { wb_store.Store.memory()? } else { wb_store.Store.open(path)? } }
     match move opened {
         .Ok(s) => {
             let s = move s
             if !path.is_empty() {
-                l.say([.Chats { chats: s.chats() catch { _ => [] } }], true)
+                // An empty list would look as if all chats were gone.
+                l.say(match (try s.chats()) { .Ok(chats) => [.Chats { chats }], .Err(e) => [.Trouble { text: words.cannot_open(bsqlite.error_text(e)) }] }, true)
                 if s.needs_check(now) catch { _ => true } { let _ = l.doubts.try_send(now) }
             }
-            s.work(l, grow)
+            s.work(l)
             s.close()
         }
         .Err(e) => {
@@ -99,8 +104,8 @@ pub fn keep_health(path: str, l: Line) needs { std.sys.Fs } {
 priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job) needs { std.sys.Fs } {
     match move job {
         .Ask { command, now } => k.asks.push((move command, now))
-        .Save { messages } => {
-            k.owed += 1
+        .Save { messages, quiet } => {
+            if !quiet { k.owed += 1 }
             for m in move messages { k.saves.push(move m) }
         }
         .Health { health, now } => match health {
@@ -115,23 +120,17 @@ priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job
 }
 
 /// Questions go first, in their order; then the search; then saving.
-priv fn wb_store.Store.work(mut s: wb_store.Store, l: Line, grow: bool) needs { std.sys.Fs } {
+priv fn wb_store.Store.work(mut s: wb_store.Store, l: Line) needs { std.sys.Fs } {
     let k = Keeper {}
     loop {
-        if k.asks.is_empty() && k.hunt is .None && k.saves.is_empty() && !grow {
+        if k.asks.is_empty() && k.hunt is .None && k.saves.is_empty() {
             k.take(mut s, l, move l.asks.recv() catch { _ => return })
         }
         while l.asks.try_recv() is .Ok(job) { k.take(mut s, l, move job) }
         let done = try {
             if !k.asks.is_empty() { k.ask(mut s, l)? }
             else if k.hunt is .Some(_) { k.search(mut s, l)? }
-            else if !k.saves.is_empty() { k.save(mut s, l)? }
-            else {
-                if l.asks.is_closed() { return }
-                let batch = [wb_demo.HUGE.message(wb_demo.HUGE.count + k.grown + i, GROW_FROM) for i in 0..STEP]
-                k.grown += STEP
-                if !k.hurt { s.save(batch.view_of())? }
-            }
+            else if !k.saves.is_empty() || k.owed > 0 { k.save(mut s, l)? }
         }
         if done is .Err(e) && wb_store.is_damage(e) && !k.hurt {
             k.hurt = true

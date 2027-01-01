@@ -101,7 +101,7 @@ pub fn Bulk.message(b: Bulk, i: u64, now: i64) -> wb_model.Message {
     let mine = r / 7 % 3 == 0
     wb_model.Message {
         id: "bulk-${i}", chat: "bulk-${chat}", from: if mine { wb_model.ME.clone() } else { "p${chat}" }
-        name: if mine { "You" } else { "Person ${chat}" }, at: now - (b.count - i).to_i64() * 60
+        name: if mine { "You" } else { "Person ${chat}" }, at: now + (i.to_i64() - b.count.to_i64()) * 60
         body: .Text { text }, ticks: if mine { .Read } else { .Incoming }
     }
 }

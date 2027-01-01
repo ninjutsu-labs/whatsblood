@@ -16,14 +16,14 @@ priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.
     let what = if args.is_empty() { "" } else { args[0].clone() }
     if what == "open" && args.len() == 2 { wb_desktop.open_file(args[1])?; return }
     if what == "paste" {
-        match wb_desktop.paste() {
+        match wb_desktop.paste(wb_desktop.Session.here()) {
             .Nothing => std.sys.Stdio.eprintln("nothing")
             .Files { paths } => for p in paths { std.sys.Stdio.eprintln(p) }
             .Picture { png } => std.sys.Stdio.eprintln("a picture of ${png.len()} bytes")
         }
         return
     }
-    let b = wb_desktop.Bus.session()?
+    let b = wb_desktop.Bus.of(wb_desktop.Session.here())?
     defer b.close()
     std.sys.Stdio.eprintln("on the bus as ${b.name}")
     if what == "notify" && args.len() == 3 { b.notify("Demo", args[1], args[2])? }

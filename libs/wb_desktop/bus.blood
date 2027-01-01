@@ -32,10 +32,22 @@ pub fn socket_path(address: str) -> Option<str> {
     .None
 }
 
-pub fn Bus.session() -> Bus needs { std.sys.Env, std.sys.Unix, std.sys.Net } fails { Trouble } {
+/// What this library needs to know from the environment. Read it on the main thread, because reading
+/// the environment is not safe on others; the value can go anywhere.
+pub struct Session {
+    /// The socket of the message bus, empty when there is none.
+    pub bus: str
+    pub wayland: bool
+}
+
+pub fn Session.here() -> Session needs { std.sys.Env } {
     let address = std.sys.Env.var_non_empty("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=${std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") ?? "/nowhere"}/bus"
-    let .Some(path) = socket_path(address) else { fail bad("The desktop's message bus was not found.") }
-    Bus.at(path)?
+    Session { bus: socket_path(address) ?? "", wayland: std.sys.Env.var_non_empty("WAYLAND_DISPLAY") is .Some(_) }
+}
+
+pub fn Bus.of(s: Session) -> Bus needs { std.sys.Unix, std.sys.Net } fails { Trouble } {
+    if s.bus.is_empty() { fail bad("The desktop's message bus was not found.") }
+    Bus.at(s.bus)?
 }
 
 pub fn Bus.at(path: str) -> Bus needs { std.sys.Unix, std.sys.Net } fails { Trouble } {

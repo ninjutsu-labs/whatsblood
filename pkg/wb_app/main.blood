@@ -24,14 +24,20 @@ pub fn main() -> u8 {
         let args = std.os.args()
         let line = Line.new()
         defer Line.release(move line)
+        let session = wb_desktop.Session.here()
         scope {
             let now = std.time.wall_ns() / 1_000_000_000
-            let history = fork { keep_history(option(args, "--store"), line, args.contains("--grow"), now) }
+            let history = fork { keep_history(option(args, "--store"), line, now) }
             let health = fork { keep_health(option(args, "--store"), line) }
+            let errands = fork { run_errands(line, session) }
+            let busy = fork { if args.contains("--grow") { keep_busy(line, now) } }
             let code = run(args, line)
             line.hang_up()
+            // It may still wait for a person in front of a dialog.
+            std.tasks.Task.cancel(move errands)
             let _ = std.tasks.Task.join(move history)
             let _ = std.tasks.Task.join(move health)
+            let _ = std.tasks.Task.join(move busy)
             code
         }
     }
@@ -43,7 +49,15 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
         std.sys.Stdio.eprintln("Only the demo works so far: start with --demo")
         return 2
     }
-    let look = Look.from_word(option(args, "--look"))
+    let settings = std.path.join(std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? std.path.join(std.sys.Env.var_non_empty("HOME") ?? ".", ".config"), words.APP_ID)
+    let look_file = std.path.join(settings, "look")
+    let wanted = option(args, "--look")
+    // A look given on the command line is for this time only.
+    if wanted.is_empty() {
+        wanted = std.sys.Fs.read_text(look_file) catch { _ => "" }
+        std.sys.Fs.make_dir_all(settings) catch { _ => std.sys.Stdio.eprintln("Cannot write to the settings folder; the theme will not be kept.") }
+    } else { look_file = "" }
+    let look = Look.from_word(wanted.trim())
     let shot = option(args, "--shot")
     let now = std.time.wall_ns() / 1_000_000
     let first: Vec<wb_model.Event> = []
@@ -68,7 +82,7 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     }
     defer sh.close()
     let _ = sh.set_min_size(820.0, 520.0)
-    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, WIDTH, HEIGHT), demo: move demo, files, stored, owed: if stored { 1 } else { 0 } }
+    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, WIDTH, HEIGHT), demo: move demo, files, look_file, stored, owed: if stored { 1 } else { 0 } }
     if stored { d.first_chat(chat, line) }
     d.a.logo = logo(mut sh)
     if args.contains("--pace") { d.pace(mut sh, line, std.num.parse_i64(option(args, "--pace")) catch { _ => now * 1_000_000 }); return 0 }
@@ -95,8 +109,10 @@ priv fn Desk.rest(d: Desk) -> u64 {
     if d.scene.wants_frame_now() { return 8 }
     // An answer of the database is a matter of milliseconds.
     if d.owed > 0 { return 2 }
+    if d.away > 0 { return 60 }
     let now = d.a.state.now_ms
     let wake = now - now % 60_000 + 60_000
+    if !d.a.state.notice.is_empty() && d.a.state.notice_until < wake { wake = d.a.state.notice_until }
     if !d.stored && d.demo.next_due() is .Some(at) && at < wake { wake = at }
     if wake <= now { 1 } else { (wake - now).to_u64() }
 }

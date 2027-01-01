@@ -14,6 +14,11 @@ pub struct Desk {
     pub owed: u64 = 0
     /// The demo's messages were handed to the database, which happens at the first search.
     priv indexed: bool = false
+    pub errands: Vec<Errand> = []
+    /// Errands that are not back yet.
+    pub away: u64 = 0
+    /// Where the chosen look is kept, empty for nowhere.
+    pub look_file: str = ""
 }
 
 priv fn rows_id() -> ui.Id { ui.key("window").child("parts").child("main").child("talk").child("rows") }
@@ -98,7 +103,7 @@ pub fn Desk.talk(mut d: Desk) needs { std.sys.Fs } {
             else if d.stored || c is .Search { .. } {
                 if !d.stored && !d.indexed {
                     d.indexed = true
-                    d.jobs.push(.Save { messages: d.demo.messages() })
+                    d.jobs.push(.Save { messages: d.demo.messages(), quiet: false })
                 }
                 d.jobs.push(.Ask { command: c.clone(), now: d.a.state.now_ms / 1000 })
             }
@@ -107,7 +112,7 @@ pub fn Desk.talk(mut d: Desk) needs { std.sys.Fs } {
         if events.is_empty() { break }
         let batch = std.mem.replace(mut events, [])
         for e in move batch {
-            if d.indexed && e is .Arrived { message } { d.jobs.push(.Save { messages: [message.clone()] }) }
+            if d.indexed && e is .Arrived { message } { d.jobs.push(.Save { messages: [message.clone()], quiet: false }) }
             d.a.state.take(move e)
         }
         d.scene.invalidate()
@@ -193,13 +198,41 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
     }
 }
 
+/// Sends errands out and takes in what they brought.
+pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost } {
+    let errands = std.mem.replace(mut d.errands, [])
+    for e in move errands { if l.errands.try_send(move e) is .Ok(_) { d.away += 1 } }
+    while l.brought.try_recv() is .Ok(b) {
+        d.away = d.away.saturating_sub(1)
+        match move b {
+            .Nothing => {}
+            .Files { paths } => d.a.state.update(.Chosen { paths })
+            .Text => if sh.clipboard_read() is .Some(text) { d.write(text, false); d.a.state.update(.Typed) }
+            .Sorry { text } => d.a.state.say(text)
+        }
+        d.scene.invalidate()
+    }
+    if !d.a.state.notice.is_empty() && d.a.state.now_ms >= d.a.state.notice_until {
+        d.a.state.notice = ""
+        d.scene.invalidate()
+    }
+}
+
 /// Carries out the wishes only the computer can fulfil.
-pub fn Desk.serve(mut d: Desk) {
+pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
     for ask in std.mem.replace(mut d.a.state.asks, []) {
         match ask {
             .SetText { text } => d.write(text, true)
             .Insert { text } => d.write(text, false)
-            .PickFiles | .PasteFiles | .OpenFile { .. } | .SaveLook { .. } | .FocusSearch => {}
+            .PickFiles => d.errands.push(.Pick)
+            .PasteFiles => d.errands.push(.Paste { into: d.files.clone(), stamp: d.a.state.now_ms })
+            .OpenFile { path } => d.errands.push(.Open { path: path.clone() })
+            .SaveLook { look } => {
+                if !d.look_file.is_empty() {
+                    std.sys.Fs.write(d.look_file, std.bytes.of_str(look.word())) catch { _ => d.a.state.say(words.NO_LOOK) }
+                }
+            }
+            .FocusSearch => {}
         }
         d.scene.invalidate()
     }
@@ -209,6 +242,7 @@ pub fn Desk.serve(mut d: Desk) {
 pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     d.a.state.now_ms = std.time.wall_ns() / 1_000_000
     d.serve()
+    d.errands_(sh, l)
     d.talk()
     d.exchange(l)
     d.photos(mut sh)

@@ -48,6 +48,7 @@ pub fn Desk.pace(mut d: Desk, mut sh: ui.Window, line: Line, start: i64) needs {
 
     let open = Times {}
     let n = d.a.state.model.chats.len()
+    if n == 0 { std.sys.Stdio.eprintln("NOT OK: no chats, ${d.a.state.model.trouble}"); return }
     for k in 0..40 {
         let id = d.a.state.model.chats[(k * 71 + 1) % n].id.clone()
         open.all.push(d.wish(mut sh, line, .OpenChat { id }))
@@ -84,4 +85,15 @@ pub fn Desk.pace(mut d: Desk, mut sh: ui.Window, line: Line, start: i64) needs {
         keys.all.push(d.beat(mut sh, line, mut show))
     }
     keys.line("a frame while typing, our work")
+}
+
+/// Sends new messages all the time, as on a very busy day or while an old history comes in. Only for
+/// measuring, and only into a store made for it.
+pub fn keep_busy(l: Line, now: i64) needs { std.sys.Clock } {
+    let made: u64 = 0
+    while !l.asks.is_closed() {
+        if l.asks.len() > 2 { std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 }); continue }
+        let _ = l.asks.try_send(.Save { messages: [wb_demo.REAL.message(wb_demo.REAL.count + made + i, now) for i in 0..50], quiet: true })
+        made += 50
+    }
 }

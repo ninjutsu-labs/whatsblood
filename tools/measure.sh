@@ -11,6 +11,13 @@ trap 'kill $p $x 2>/dev/null || true' EXIT
 sleep 1
 export DISPLAY=$screen
 
+if [[ " $* " == *" --grow "* ]]; then
+  echo "== waiting times while new messages are saved without a pause"
+  timeout 30 "$prog" --store "$store" --pace "$(date +%s%N)" "$@"
+  echo "OK: measured, next: the same without --grow for the memory"
+  exit 0
+fi
+
 # This one only waits, so it does not disturb the timings. They are over long before its memory is read.
 "$prog" --store "$store" "$@" & p=$!
 since=$SECONDS
