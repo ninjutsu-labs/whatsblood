@@ -1,4 +1,6 @@
-libs/wb_protocol/schema/whatsapp.pb.blood linguist-generated
+# The same line ends on every computer, or the tests that compare files fail on Windows.
+* text=auto eol=lf
+libs/wb_protocol/schema/*.pb.blood linguist-generated
 libs/wb_protocol/schema/whatsapp.proto linguist-generated
 libs/wb_protocol/schema_tests.blood linguist-generated
 libs/wb_protocol/schema/bproto.manifest linguist-generated

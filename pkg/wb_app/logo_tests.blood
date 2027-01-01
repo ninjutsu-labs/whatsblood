@@ -6,3 +6,8 @@ test "the logo in the program is the one in assets" {
         assert file.trim() == LOGO.trim()
     }
 }
+
+test "the icon of the Windows program is the one of the project" {
+    // Blood takes an icon only from inside the package, so it is a copy.
+    provide { std.sys.Host } { assert std.sys.Fs.read("assets/icon.ico")? == std.sys.Fs.read("pkg/wb_app/icon.ico")? }
+}

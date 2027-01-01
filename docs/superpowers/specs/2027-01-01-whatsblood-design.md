@@ -63,6 +63,34 @@ Whats4Linux reports 111 to 206 MB for this kind of measurement in its usual sett
 also when we miss them. Graphics memory is reported separately, because Blood's window library reserves it in
 large blocks on Linux.
 
+### Motion (the owner's wish)
+
+**Using the app should feel great: smooth, clean and alive.** Motion shows where something comes from and where it goes. It is
+never decoration that a person has to wait for.
+
+| Where | What moves |
+|---|---|
+| New message | Rises softly into its place, and the others make room |
+| Sending | The bubble leaves the text field and lands in the chat. Ticks change softly |
+| Reaction | Pops up with a small bounce, the count changes in place |
+| Chat list | A chat with a new message slides to the top, the others move aside |
+| Opening a chat | The marked row glides to the new chat. **The messages are there at once** |
+| Photo | Grows out of its bubble to full size, and back into it |
+| Emoji, menus, hints | Open from the button that was pressed, close faster than they open |
+| Going to a message | The list glides there when it is near. The message lights up for a moment |
+| Themes | The colours blend |
+| Signature | One small drop of blood, only in rare moments, such as a linked phone. Never while writing |
+
+Rules:
+
+- **Motion never delays anything.** Typing, clicking and opening a chat take effect at once, and every movement can be interrupted.
+- **Short:** about 100 to 250 ms. Something done a hundred times a day moves the least.
+- **Springs from Blood's own motion system**, with three named settings in one file (quick, soft, bouncy). No number elsewhere.
+- **Every frame in time:** no frame over 16 ms on a computer with a graphics card, also with 2 million messages and while history
+  loads. Many messages at once appear without a show.
+- **At rest nothing runs:** no endless movement in the window, so the idle CPU stays close to 0.
+- **The system's "reduce motion" setting counts**, and the app has its own switch: full, reduced, off.
+
 ## Not in version 1
 
 Recording voice notes and playing them in the app (Blood has no Opus codec), sending stickers, video playback inside the
