@@ -61,9 +61,11 @@ messages and no blue ticks. Unlinking and deleting everything is one button. The
 
 ## Later
 
+- Communities, first of these: their groups together in the chat list, with the announcements. Until then the groups of a
+  community appear as normal groups
 - Keep running in the tray, with the number of unread chats at the icon (Blood has no tray yet)
 - Play videos and voice notes inside the app, record voice notes
-- Status, channels, communities
+- Status, channels
 - Administration of groups, several accounts at once, locked chats
 
 ## Not planned now
