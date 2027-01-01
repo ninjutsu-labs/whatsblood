@@ -202,6 +202,9 @@ test "a bad network never breaks a session" (seed: u64) {
         assert read(mut bob, hello)?.eq(b"hello")
         let flying: Vec<(bool, Sealed, Vec<u8>, bool)> = []
         for step in 0..pick(60)? {
+            // The programs end and start again at any time.
+            if pick(3)? == 0 { alice.record = Record.load(alice.record.save())? }
+            if pick(3)? == 0 { bob.record = Record.load(bob.record.save())? }
             let to_bob = pick(2)? == 0
             if flying.len() == 0 || pick(2)? == 0 {
                 let text: Vec<u8> = Vec.filled(pick(40)?, step.to_u8())
@@ -323,4 +326,45 @@ test "a message with an unknown key costs at most a few sessions" {
         assert outcome(mut bob, sides[12 - MAX_TRIED - 1].seal(1, [5])?) is .Err(.BadMac)
         assert read(mut bob, sides[12 - MAX_TRIED].seal(1, [6])?)?.eq([6])
     }
+}
+
+test "a saved record is read back whole or not at all" {
+    provide { TestRandom(26) } {
+        assert Record.load(Record.new().save())?.identity() is .None
+        let bob = person()?
+        let sides = many_sessions(person()?, mut bob, 3)?
+        // Bob writes three times before he sees her next key, so his last chain was not empty.
+        for i in 0..3u8 { let _ = sides[2].open(bytes_of(bob.record.seal(2, [i])?))? }
+        // Leave a gap, so that there are skipped keys as well.
+        let _ = sides[2].seal(1, [1])?
+        assert read(mut bob, sides[2].seal(1, [2])?)?.eq([2])
+        let saved = bob.record.save()
+        assert Record.load(saved)?.save().eq(saved)
+        // The next message is the same to the last byte, in a running session and in one just begun.
+        let carol = person()?
+        carol.record.add(Session.start(carol.identity, bundle(bob, true)?)?)
+        let again = Record.load(carol.record.save())?
+        let direct = bytes_of(carol.record.seal(1, [9])?)
+        assert bytes_of(again.seal(1, [9])?).eq(direct)
+        let after = Record.load(bob.record.save())?
+        assert bytes_of(after.seal(1, [9])?).eq(bytes_of(bob.record.seal(1, [9])?))
+        let first = PreKeyMessage.parse(direct)?
+        assert first.prekey == .Some(77) && first.signed_prekey == 1
+        for size in 0..saved.len() { assert (try Record.load(saved[0..size])) is .Err(.Malformed) }
+        let longer = saved.clone()
+        longer.push(0)
+        assert (try Record.load(longer)) is .Err(.Malformed)
+        let newer = saved.clone()
+        newer[0] = 2
+        assert (try Record.load(newer)) is .Err(.Version)
+    }
+}
+
+test "any bytes are a record or refused, never a crash" (seed: u64, mut t: std.Tape) {
+    let size = t.pick(300)
+    let data = draw_bytes(mut t, size)
+    if size > 0 && t.pick(4) != 0 { data[0] = 1 }
+    if size > 1 && t.pick(4) != 0 { data[1] = t.pick(3).to_u8() }
+    if (try Record.load(data)) is .Ok(r) { assert r.save().eq(data) }
+    assert data.len() == size
 }

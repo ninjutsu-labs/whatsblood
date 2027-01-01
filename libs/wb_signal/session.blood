@@ -368,3 +368,96 @@ pub fn Record.open_first(mut r: Record, ours: OurKeys, first: PreKeyMessage) -> 
     r.add(s)
     plain
 }
+
+// --- on disk ---
+
+/// The first byte of a saved record. A change of the format below needs a new number.
+priv const SAVED: u8 = 1
+
+/// The whole record as bytes, to be kept secret: whoever has them can read the messages to come.
+pub fn Record.save(r: Record) -> Vec<u8> {
+    let out: Vec<u8> = [SAVED, r.sessions.len().to_u8()]
+    for s in r.sessions {
+        out.push_bytes(s.ours)
+        out.push_bytes(s.theirs)
+        out.push_bytes(s.base)
+        out.push_bytes(s.root)
+        out.push_bytes(s.ratchet.private)
+        out.push_bytes(s.ratchet.public)
+        s.sending.save(mut out)
+        out.push_u32_le(s.previous)
+        match s.pending {
+            .None => out.push(0),
+            .Some(p) => {
+                out.push(if p.prekey is .Some(_) { 2 } else { 1 })
+                out.push_u32_le(p.signed_prekey)
+                if p.prekey is .Some(id) { out.push_u32_le(id) }
+            },
+        }
+        out.push(s.receiving.len().to_u8())
+        for c in s.receiving {
+            out.push_bytes(c.ratchet)
+            c.chain.save(mut out)
+            out.push_u32_le(c.skipped.len().to_u32())
+            for k in c.skipped {
+                out.push_u32_le(k.index)
+                out.push_bytes(k.seed)
+            }
+        }
+    }
+    out
+}
+
+priv fn Chain.save(c: Chain, mut out: Vec<u8>) {
+    out.push_bytes(c.key)
+    out.push_u32_le(c.index)
+}
+
+/// Reads what `save` wrote. Fails `Version` for a newer format and `Malformed` for anything else.
+pub fn Record.load(data: [u8]) -> Record fails { SignalError } {
+    let from = std.bytes.Reader.new(data)
+    if saved_byte(mut from)? != SAVED { fail SignalError.Version }
+    let sessions: Vec<Session> = []
+    let count = saved_byte(mut from)?.to_u64()
+    if count > MAX_OLD + 1 { fail SignalError.Malformed }
+    for _i in 0..count {
+        let ours = saved_key(mut from)?
+        let theirs = saved_key(mut from)?
+        let base = saved_key(mut from)?
+        let root = saved_key(mut from)?
+        let ratchet = KeyPair { private: saved_key(mut from)?, public: saved_key(mut from)? }
+        let sending = saved_chain(mut from)?
+        let previous = saved_number(mut from)?
+        let pending: Option<Pending> = match saved_byte(mut from)? {
+            0 => .None,
+            1 => .Some(Pending { signed_prekey: saved_number(mut from)?, prekey: .None }),
+            2 => .Some(Pending { signed_prekey: saved_number(mut from)?, prekey: .Some(saved_number(mut from)?) }),
+            _ => fail SignalError.Malformed,
+        }
+        let receiving: Vec<Receiving> = []
+        let chains = saved_byte(mut from)?.to_u64()
+        if chains > MAX_CHAINS { fail SignalError.Malformed }
+        for _c in 0..chains {
+            let shown = saved_key(mut from)?
+            let chain = saved_chain(mut from)?
+            let skipped: Vec<Skipped> = []
+            let missing = saved_number(mut from)?
+            if missing > MAX_SKIP { fail SignalError.Malformed }
+            for _k in 0..missing { skipped.push(Skipped { index: saved_number(mut from)?, seed: saved_key(mut from)? }) }
+            receiving.push(Receiving { ratchet: shown, chain, skipped })
+        }
+        sessions.push(Session { ours, theirs, base, root, ratchet, sending, previous, receiving, pending })
+    }
+    if !from.is_empty() { fail SignalError.Malformed }
+    Record { sessions }
+}
+
+priv fn saved_byte(mut r: std.bytes.Reader) -> u8 fails { SignalError } { r.u8() ?? fail SignalError.Malformed }
+
+priv fn saved_number(mut r: std.bytes.Reader) -> u32 fails { SignalError } { r.u32_le() ?? fail SignalError.Malformed }
+
+priv fn saved_key(mut r: std.bytes.Reader) -> [u8; 32] fails { SignalError } {
+    key32(r.take(32) ?? fail SignalError.Malformed) ?? fail SignalError.Malformed
+}
+
+priv fn saved_chain(mut r: std.bytes.Reader) -> Chain fails { SignalError } { Chain { key: saved_key(mut r)?, index: saved_number(mut r)? } }
