@@ -61,7 +61,9 @@ function Invoke-Test {
   blood test libs/wb_drop
   "drop: $LASTEXITCODE"
   blood build wb_media.probe.main -o build\probe.exe
+  Install-WindowsFeature Server-Media-Foundation | Format-List Success, RestartNeeded, ExitCode
   Get-WindowsFeature *Media-Foundation* | Format-Table Name, InstallState
+  Get-Item C:\Windows\System32\mfplat.dll, C:\Windows\System32\mfreadwrite.dll, C:\Windows\System32\msmpeg2vdec.dll, C:\Windows\System32\MSAudDecMFT.dll, C:\Windows\System32\opusdec.dll -ErrorAction Continue | Format-Table Name, Length
   .\build\probe.exe
   "probe: $LASTEXITCODE"
 }
