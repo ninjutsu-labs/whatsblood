@@ -175,6 +175,10 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
     if n.tag == "iq" {
         c.on_iq(n)?
     } else if n.tag == "success" {
+        if c.device.jid is .None {
+            c.events.push(.Refused("the server accepts a login of a device that is not linked"))
+            return
+        }
         c.ready = false
         c.low = false
         if n.address("lid") is .Some(lid) {
@@ -219,13 +223,17 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
 priv fn Client.on_iq(mut c: Client, n: Node) needs { Vault, std.sys.Random } fails { VaultError } {
     let kind = n.text("type") ?? ""
     if n.child("pair-device") is .Some(asked) {
+        if c.device.link_secret is .None {
+            c.events.push(.Refused("the server wants to link a device that is linked"))
+            return
+        }
         c.answer(n, "result", .Empty)
         let codes: Vec<str> = []
         if asked.content is .Nodes(all) {
             for r in all {
                 if r.tag != "ref" { continue }
                 let text = std.bytes.to_str(r.bytes()) ?? ""
-                if text.len() > 0 { codes.push(c.device.qr(text)) }
+                if text.len() > 0 && c.device.qr(text) is .Some(code) { codes.push(code) }
             }
         }
         c.events.push(.Codes(codes))
@@ -260,6 +268,7 @@ priv fn Client.on_linked(mut c: Client, n: Node, success: Node) needs { std.sys.
         c.events.push(.Refused("linking failed: $why"))
         return
     }
+    c.device.link_secret = .None
     c.device.jid = jid
     c.device.lid = who.address("lid")
     c.put(DEVICE_KEY, .Some(c.device.save()))
@@ -386,9 +395,13 @@ priv fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random 
                 .Some(text) => c.events.push(.Text { id, from, name, text }),
                 .None => c.events.push(.Unsupported { id, from }),
             }
-            if !grouped { c.receipt(n) }
+            if !grouped { c.receipt(n); return }
         },
-        .Err(.Repeated) => c.events.push(.Repeated(id)),
+        .Err(.Repeated) => {
+            c.events.push(.Repeated(id))
+            // Perhaps we ended before the first receipt went out, and the sender still waits for it.
+            if !grouped { c.receipt(n); return }
+        },
         .Err(.NewIdentity) => match known {
             .Some(owner) => c.events.push(.WrongName { id, from, owner }),
             .None => c.events.push(.Untrusted { id, from }),
@@ -401,6 +414,7 @@ priv fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random 
     c.acknowledge(n)
 }
 
+/// Tells the sender that the message has arrived. The server takes it as the confirmation too.
 priv fn Client.receipt(mut c: Client, n: Node) { c.out.push(Node { tag: "receipt", attrs: reply_attrs(n) }) }
 
 /// Tells the sender that we could not read a message, at most four times.

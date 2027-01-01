@@ -49,6 +49,7 @@ type meow struct {
 	qr       chan string
 	ready    chan struct{}
 	messages chan string
+	out      chan events.ConnectFailureReason // logged out
 	lock     sync.Mutex
 	unread   int
 }
@@ -72,7 +73,8 @@ func newMeow(t *testing.T, s *Server) *meow {
 	}
 	t.Cleanup(func() { _ = container.Close() })
 
-	m := &meow{qr: make(chan string, 10), ready: make(chan struct{}, 10), messages: make(chan string, 10)}
+	m := &meow{qr: make(chan string, 10), ready: make(chan struct{}, 10), messages: make(chan string, 10),
+		out: make(chan events.ConnectFailureReason, 1)}
 	m.Client = whatsmeow.NewClient(container.NewDevice(), waLog.Noop)
 	m.EnableAutoReconnect = false
 	toServer := func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -87,6 +89,8 @@ func newMeow(t *testing.T, s *Server) *meow {
 			m.qr <- e.Codes[0]
 		case *events.Connected:
 			m.ready <- struct{}{}
+		case *events.LoggedOut:
+			m.out <- e.Reason
 		case *events.Message:
 			m.messages <- e.Info.PushName + ": " + e.Message.GetConversation()
 		case *events.UndecryptableMessage:

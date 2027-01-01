@@ -29,9 +29,9 @@ pub struct Device {
     pub registration: u32
     /// The number of the next one-time key.
     pub next_prekey: u32 = 1
-    /// Shared with the phone through the QR code, proves that the phone answers. Only for linking,
-    /// not saved.
-    pub link_secret: [u8; 32]
+    /// Shared with the phone through the QR code, proves that the phone answers. Only there until the
+    /// device is linked: a linked device can never be linked to another account.
+    link_secret: Option<[u8; 32]>
     /// Our address, once linked: with the phone number, and the one without.
     pub jid: Option<Jid> = .None
     pub lid: Option<Jid> = .None
@@ -51,7 +51,7 @@ pub fn Device.create(name: str) -> Device needs { std.sys.Random } fails { wb_si
         signature,
         // Signal allows 1 to 16380.
         registration: (number[0].to_u32() << 8 | number[1].to_u32()) % 16380 + 1,
-        link_secret: wb_signal.key32(wb_signal.random_bytes(32)?) ?? fail wb_signal.CryptoError.NoRandom,
+        link_secret: .Some(wb_signal.key32(wb_signal.random_bytes(32)?) ?? fail wb_signal.CryptoError.NoRandom),
     }
 }
 
@@ -90,7 +90,7 @@ fn saved_pair(private: [u8]) -> wb_signal.KeyPair fails { VaultError } {
 
 fn Device.load(data: [u8]) -> Device fails { VaultError } {
     let s = try { schema.SavedDevice.decode(data, proto.Options {})? } catch { _ => fail VaultError.Damaged }
-    if s.signature.len() != 64 || s.next_prekey == 0 { fail VaultError.Damaged }
+    if s.signature.len() != 64 || s.next_prekey == 0 || s.jid is .None { fail VaultError.Damaged }
     let signature: [u8; 64] = [0; 64]
     for i in 0..64 { signature[i] = s.signature[i] }
     Device {
@@ -101,7 +101,7 @@ fn Device.load(data: [u8]) -> Device fails { VaultError } {
         signature,
         registration: s.registration,
         next_prekey: s.next_prekey,
-        link_secret: [0; 32],
+        link_secret: .None,
         jid: loaded_jid(s.jid),
         lid: loaded_jid(s.lid),
     }
@@ -116,13 +116,13 @@ priv fn big_endian(n: u32, size: u64) -> Vec<u8> {
 
 priv fn base64(data: [u8]) -> str { std.enc.base64_str(data, .Standard) }
 
-/// The text of the QR code for one of the server's references.
-pub fn Device.qr(d: Device, reference: str) -> str {
+/// The text of the QR code for one of the server's references. `.None` when the device is linked.
+pub fn Device.qr(d: Device, reference: str) -> Option<str> {
+    let secret = base64(d.link_secret ?? return .None)
     let noise = base64(d.noise.public)
     let identity = base64(d.identity.public)
-    let secret = base64(d.link_secret)
     // 9 says "another web client".
-    "https://wa.me/settings/linked_devices#$reference,$noise,$identity,$secret,9"
+    .Some("https://wa.me/settings/linked_devices#$reference,$noise,$identity,$secret,9")
 }
 
 /// What the client says about itself at the end of the handshake: a registration when it is not
@@ -194,12 +194,14 @@ pub enum LinkError {
     WrongSecret
     /// The phone's signature over our identity key is wrong.
     WrongSignature
+    AlreadyLinked
     NoRandom
 }
 
 /// Checks the phone's answer and adds our own signature. Gives the number of our key, and the signed
 /// identity for the server.
 pub fn Device.accept(d: Device, answer: [u8]) -> (u32, Vec<u8>) needs { std.sys.Random } fails { LinkError } {
+    let secret = d.link_secret ?? fail LinkError.AlreadyLinked
     let options = proto.Options {}
     let outer = try { schema.ADVSignedDeviceIdentityHMAC.decode(answer, options)? } catch { _ => fail LinkError.Malformed }
     let inner: Vec<u8> = outer.details ?? []
@@ -208,7 +210,7 @@ pub fn Device.accept(d: Device, answer: [u8]) -> (u32, Vec<u8>) needs { std.sys.
     let hosted = (outer.accountType ?? 0) == 1
     if hosted { proven.push_bytes(b"\x06\x05") }
     proven.push_bytes(inner)
-    if !wb_signal.same_secret(wb_signal.hmac_sha256(d.link_secret, proven), outer.HMAC ?? []) { fail LinkError.WrongSecret }
+    if !wb_signal.same_secret(wb_signal.hmac_sha256(secret, proven), outer.HMAC ?? []) { fail LinkError.WrongSecret }
 
     let signed = try { schema.ADVSignedDeviceIdentity.decode(inner, options)? } catch { _ => fail LinkError.Malformed }
     let details: Vec<u8> = signed.details ?? []

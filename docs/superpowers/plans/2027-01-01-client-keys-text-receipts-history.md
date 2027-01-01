@@ -88,6 +88,7 @@ Files: `message.blood` (what a message says), `people.blood` (LID and phone numb
 - [ ] My own messages from the phone land in the right chat as mine.
 - [ ] The same person under both numbers is one chat and one session. A number that suddenly belongs to another LID is not believed silently.
 - [ ] An edit or a delete counts only when it comes from the author of that message.
+- [ ] After a person trusts a new identity key, the messages that came with it are asked for again. Today they are lost.
 
 ### 4. Send text
 

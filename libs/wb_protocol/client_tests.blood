@@ -12,7 +12,7 @@ priv fn phone_answer(d: Device, flaw: u64) -> Vec<u8> needs { std.sys.Random } f
         accountSignatureKey: .Some(account.public.to_vec()),
         accountSignature: .Some(account.sign(message)?.to_vec()),
     }).encode()
-    let secret = if flaw == 1 { account.public } else { d.link_secret }
+    let secret = if flaw == 1 { account.public } else { d.link_secret ?? [0; 32] }
     let mac = wb_signal.hmac_sha256(secret, signed).to_vec()
     (schema.ADVSignedDeviceIdentityHMAC { details: .Some(signed), HMAC: .Some(mac) }).encode()
 }
@@ -92,7 +92,7 @@ priv fn App.count(a: App, prefix: str) -> u64 {
 test "the QR text holds the reference and our public keys" {
     provide { std.sys.Host } {
         let d = Device.create("Test")?
-        let text = d.qr("2@abc")
+        let text = d.qr("2@abc") ?? ""
         assert text.starts_with("https://wa.me/settings/linked_devices#2@abc,")
         assert text.ends_with(",9")
         assert text.split(",").len() == 5
@@ -132,6 +132,32 @@ test "an answer with another secret or signature links nothing" {
             assert s.nodes.len() == 1 && s.nodes[0].text("type") == .Some("error")
             assert a.c.device.jid is .None && a.disk.len() == 0
         }
+    }
+}
+
+test "a linked device cannot be linked to another account" {
+    for restart in [false, true] {
+        provide { std.sys.Host } {
+            let a = new_app()?
+            let _ = a.on(pair_success(phone_answer(a.c.device, 0)?))?
+            if restart { a.restart()? }
+            let before = a.disk.get("device")?.clone()
+            // The secret is gone, so this answer is made with zeros.
+            let s = a.on(pair_success(phone_answer(a.c.device, 0)?))?
+            assert s.events.len() == 1 && s.events[0] is .Refused(_)
+            let asked = Node { tag: "pair-device", content: .Nodes([Node { tag: "ref", content: .Bytes(b"2@x".to_vec()) }]) }
+            let codes = a.on(Node { tag: "iq", attrs: [attr("id", "1"), attr("type", "set")], content: .Nodes([asked]) })?
+            assert codes.events.len() == 1 && codes.events[0] is .Refused(_)
+            assert a.disk.get("device")?.eq(before)
+        }
+    }
+}
+
+test "a login without a link is refused and saves nothing" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let s = a.on(Node { tag: "success" })?
+        assert s.events[0] is .Refused(_) && s.nodes.len() == 0 && s.changes.len() == 0
     }
 }
 
@@ -220,7 +246,7 @@ test "the phone or the server can end the link, and then no key is left" {
         for end in [removed, Node { tag: "failure", attrs: [attr("reason", "401")] }, Node { tag: "failure", attrs: [attr("reason", "403")] }] {
             let a = linked_app()?
             let p = peer(a, true)?
-            assert outcome(mut a, message("1", mina(), p.writes("x", 1)?))? == "Mina: x | receipt ack"
+            assert outcome(mut a, message("1", mina(), p.writes("x", 1)?))? == "Mina: x | receipt"
             assert a.disk.len() > 2
             let s = a.on(end)?
             assert s.events.len() == 1 && s.events[0] is .LoggedOut
@@ -356,12 +382,12 @@ test "messages are read once, confirmed once, and answered" {
         a.restless = restless
         let p = peer(a, true)?
         let one = message("1", mina(), p.writes("one", 7)?)
-        assert outcome(mut a, one)? == "Mina: one | receipt ack"
+        assert outcome(mut a, one)? == "Mina: one | receipt"
         assert a.count("prekey/") == 0
         let two = message("2", mina(), p.writes("two", 16)?)
-        assert outcome(mut a, two)? == "Mina: two | receipt ack"
-        assert outcome(mut a, one)? == "repeated | ack"
-        assert outcome(mut a, two)? == "repeated | ack"
+        assert outcome(mut a, two)? == "Mina: two | receipt"
+        assert outcome(mut a, one)? == "repeated | receipt"
+        assert outcome(mut a, two)? == "repeated | receipt"
 
         let sent = a.writes(mina(), "back")?.nodes
         let enc = sent[0].child("enc") ?? Node { tag: "" }
@@ -372,8 +398,8 @@ test "messages are read once, confirmed once, and answered" {
         // After an answer the peer sends the short form.
         let three = p.writes("three", 1)?
         assert three is .Later(_)
-        assert outcome(mut a, message("3", mina(), three))? == "Mina: three | receipt ack"
-        assert outcome(mut a, message("3", mina(), three))? == "repeated | ack"
+        assert outcome(mut a, message("3", mina(), three))? == "Mina: three | receipt"
+        assert outcome(mut a, message("3", mina(), three))? == "repeated | receipt"
     } }
 }
 
@@ -390,7 +416,7 @@ test "a changed message is asked for again, at most four times" {
         assert outcome(mut a, message("1", mina(), .First(bad)))? == "unreadable SignalError.BadMac | ack"
         // Nothing of it was kept: the real message still opens.
         assert a.count("prekey/") == 1
-        assert outcome(mut a, message("2", mina(), good))? == "Mina: good | receipt ack"
+        assert outcome(mut a, message("2", mina(), good))? == "Mina: good | receipt"
     }
 }
 
@@ -402,7 +428,7 @@ test "a message with bad padding changes nothing" {
             let bad = message("1", mina(), p.writes("bad", pad)?)
             assert outcome(mut a, bad)? == "unreadable SignalError.Malformed | receipt:retry ack"
             assert a.count("prekey/") == 1 && a.count("session/") == 0
-            assert outcome(mut a, message("2", mina(), p.writes("good", 3)?))? == "Mina: good | receipt ack"
+            assert outcome(mut a, message("2", mina(), p.writes("good", 3)?))? == "Mina: good | receipt"
         }
     }
 }
@@ -423,7 +449,7 @@ test "another identity key needs a person's yes" {
         a.keep(a.c.trust(mina()))
         let early: Option<Step> = try a.writes(mina(), "too early")
         assert early is .None
-        assert outcome(mut a, claim)? == "Mina: it is me | receipt ack"
+        assert outcome(mut a, claim)? == "Mina: it is me | receipt"
     } }
 }
 
@@ -433,7 +459,7 @@ test "a message cannot be shown again under another name" {
         a.restless = restless
         let p = peer(a, false)?
         let sealed = p.writes("I owe you", 4)?
-        assert outcome(mut a, message("1", mina(), sealed))? == "Mina: I owe you | receipt ack"
+        assert outcome(mut a, message("1", mina(), sealed))? == "Mina: I owe you | receipt"
         let other = jid("100000000000003", "lid", 0)
         assert outcome(mut a, message("2", other, sealed))? == "wrong name | ack"
         a.keep(a.c.trust(other))
@@ -451,9 +477,9 @@ test "a message without text is not lost in silence" {
         let others: Vec<Vec<u8>> = [b"\x01".to_vec(), b"\xfa\x01\x01x\x01".to_vec(), b"\xff\xff\xff\x01".to_vec()]
         for i in 0..others.len() {
             let sealed = p.record.seal(4711, others[i])?
-            assert outcome(mut a, message("$i", mina(), sealed))? == "unsupported | receipt ack"
+            assert outcome(mut a, message("$i", mina(), sealed))? == "unsupported | receipt"
         }
-        assert outcome(mut a, message("9", mina(), p.writes("text", 2)?))? == "Mina: text | receipt ack"
+        assert outcome(mut a, message("9", mina(), p.writes("text", 2)?))? == "Mina: text | receipt"
     }
 }
 
@@ -517,7 +543,7 @@ test "a disk that fails changes nothing and sends nothing" {
         // Nothing of it turns up in a later step.
         let s = a.on(Node { tag: "nothing" })?
         assert s.changes.len() == 0 && s.events.len() == 0 && s.nodes.len() == 0
-        assert outcome(mut a, one)? == "Mina: one | receipt ack"
+        assert outcome(mut a, one)? == "Mina: one | receipt"
         // A damaged session is an error too, and not "unknown sender".
         for (key, value) in a.disk.clone().entries() { if key.starts_with("session/") { a.disk.insert(key.clone(), value[0..40].to_vec()) } }
         let two = message("2", mina(), p.writes("two", 1)?)
@@ -545,7 +571,7 @@ test "a crash at any moment loses no message and shows none twice" (seed: u64) {
                 a.keep(s)
                 for e in s.events { if e is .Text { text, .. } { shown.push(text.clone()) } }
                 if when == 1 { a.restart()?; continue }
-                for out in s.nodes { if out.tag == "ack" { confirmed = true } }
+                for out in s.nodes { if out.tag == "receipt" { confirmed = true } }
             }
             // Several in a row, so that a key used twice would be noticed.
             for _k in 0..dice.below(4) {

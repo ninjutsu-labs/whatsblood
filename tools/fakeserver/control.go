@@ -8,6 +8,7 @@ import (
 	_ "image/png" // screenshots are PNG files
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/liyue201/goqr"
 )
@@ -55,6 +56,14 @@ func controlHandler(s *Server) http.Handler {
 			return err
 		}
 		return s.Scan(text)
+	})
+	post("/unlink", func([]byte) error { return s.Unlink() })
+	post("/use-prekeys", func(body []byte) error {
+		left, err := strconv.Atoi(string(bytes.TrimSpace(body)))
+		if err != nil {
+			return err
+		}
+		return s.UsePreKeys(left)
 	})
 	post("/send", func(body []byte) error { return s.SendText(string(body)) })
 	mux.HandleFunc("GET /state", func(w http.ResponseWriter, _ *http.Request) {

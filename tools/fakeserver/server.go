@@ -89,6 +89,7 @@ type Server struct {
 	pairing *pairing // the client that shows a QR code now
 	linked  *linkedDevice
 	online  *noiseConn
+	waiting []waBinary.Node // messages the client has not confirmed, the oldest first
 	lastID  int
 }
 
@@ -492,8 +493,9 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 			if err := conn.WriteNode(ctx, result(id)); err != nil {
 				return err
 			}
-			s.setPhase("ready")
-			return nil
+			return s.startSending(ctx, conn)
+		case space == "md" && kind == "set":
+			return s.logOut(ctx, conn, node)
 		default:
 			return s.answerPing(ctx, conn, node)
 		}
@@ -504,6 +506,7 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 		return conn.WriteNode(ctx, waBinary.Node{Tag: "ack", Attrs: waBinary.Attrs{
 			"class": "message", "id": id, "from": node.Attrs["to"], "t": time.Now().Unix()}})
 	case "receipt":
+		s.confirmed(id)
 		s.update(func(st *State) {
 			if kind == "retry" {
 				st.Retried = append(st.Retried, id)
@@ -514,7 +517,96 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 		return conn.WriteNode(ctx, waBinary.Node{Tag: "ack", Attrs: waBinary.Attrs{
 			"class": "receipt", "id": id, "from": node.Attrs["to"]}})
 	}
-	return nil // acks, presence and the like need no answer
+	if node.Tag == "ack" && node.Attrs["class"] == "message" {
+		s.confirmed(id)
+	}
+	return nil // presence and the like need no answer
+}
+
+// confirmed notes that the client has a message. A client confirms with a
+// receipt or, when it has none to give, with an ack.
+func (s *Server) confirmed(id string) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.waiting = slices.DeleteFunc(s.waiting, func(n waBinary.Node) bool { return n.Attrs["id"] == id })
+}
+
+// startSending sends what has come in while the client was away, or what it
+// did not confirm the last time.
+func (s *Server) startSending(ctx context.Context, conn *noiseConn) error {
+	s.setPhase("ready")
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	for i, node := range s.waiting {
+		node.Attrs["offline"] = strconv.Itoa(i)
+		if err := conn.WriteNode(ctx, node); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// logOut ends the link because the client asks for it.
+func (s *Server) logOut(ctx context.Context, conn *noiseConn, node *waBinary.Node) error {
+	id, _ := node.Attrs["id"].(string)
+	child := node.GetChildByTag("remove-companion-device")
+	if jid, _ := child.Attrs["jid"].(types.JID); jid != devicePN {
+		return fmt.Errorf("the client wants to unlink %v", child.Attrs["jid"])
+	}
+	s.lock.Lock()
+	s.forget()
+	s.lock.Unlock()
+	return conn.WriteNode(ctx, result(id))
+}
+
+// forget removes the linked device. The caller holds the lock.
+func (s *Server) forget() {
+	s.linked, s.online, s.waiting = nil, nil, nil
+	s.state.Phase, s.state.PreKeys = "waiting", 0
+	// The next linked device has the same address and another identity key.
+	delete(s.mina.store.known, deviceLID.SignalAddress().String())
+}
+
+// Unlink has the phone remove the linked device.
+func (s *Server) Unlink() error {
+	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
+	defer cancel()
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.linked == nil {
+		return errors.New("no client is linked")
+	}
+	conn := s.online
+	s.forget()
+	if conn == nil {
+		return nil // it hears of it at the next login
+	}
+	return conn.WriteNode(ctx, waBinary.Node{
+		Tag: "stream:error", Attrs: waBinary.Attrs{"code": "401"},
+		Content: []waBinary.Node{{Tag: "conflict", Attrs: waBinary.Attrs{"type": "device_removed"}}},
+	})
+}
+
+// UsePreKeys plays many strangers who each take a one-time key, until only
+// left remain, and tells the client.
+func (s *Server) UsePreKeys(left int) error {
+	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
+	defer cancel()
+	id := s.newID()
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.online == nil || s.state.Phase != "ready" {
+		return fmt.Errorf("no client is ready (phase %s)", s.state.Phase)
+	}
+	if left < 0 || left > len(s.linked.once) {
+		return fmt.Errorf("there are only %d prekeys", len(s.linked.once))
+	}
+	s.linked.once = s.linked.once[len(s.linked.once)-left:]
+	s.state.PreKeys = left
+	return s.online.WriteNode(ctx, waBinary.Node{
+		Tag: "notification", Attrs: waBinary.Attrs{"from": types.ServerJID, "type": "encrypt", "id": id, "t": time.Now().Unix()},
+		Content: []waBinary.Node{{Tag: "count", Attrs: waBinary.Attrs{"value": left}}},
+	})
 }
 
 // answerPing answers every other question with an empty result.
@@ -596,14 +688,15 @@ func (s *Server) takeMessage(ctx context.Context, device *linkedDevice, node *wa
 	return nil
 }
 
-// SendText has Mina write a text message to the linked device.
+// SendText has Mina write a text message to the linked device. When it is
+// away, the message waits for it.
 func (s *Server) SendText(text string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
 	defer cancel()
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	if s.online == nil || s.state.Phase != "ready" {
-		return fmt.Errorf("no client is ready for messages (phase %s)", s.state.Phase)
+	if s.linked == nil {
+		return fmt.Errorf("no client is linked (phase %s)", s.state.Phase)
 	}
 	to, device := deviceLID.SignalAddress(), s.linked
 	if !device.session {
@@ -636,16 +729,20 @@ func (s *Server) SendText(text string) error {
 	for range times {
 		s.lastID++
 		id := fmt.Sprintf("FAKE%06d", s.lastID)
-		err = s.online.WriteNode(ctx, waBinary.Node{
+		node := waBinary.Node{
 			Tag: "message",
 			Attrs: waBinary.Attrs{"from": minaLID, "sender_pn": minaPN, "id": id, "type": "text",
 				"t": time.Now().Unix(), "notify": "Mina"},
 			Content: []waBinary.Node{{Tag: "enc", Attrs: waBinary.Attrs{"v": "2", "type": kind}, Content: body}},
-		})
-		if err != nil {
+		}
+		s.waiting = append(s.waiting, node)
+		s.state.Sent = append(s.state.Sent, id)
+		if s.online == nil || s.state.Phase != "ready" {
+			continue
+		}
+		if err = s.online.WriteNode(ctx, node); err != nil {
 			return err
 		}
-		s.state.Sent = append(s.state.Sent, id)
 	}
 	return nil
 }
