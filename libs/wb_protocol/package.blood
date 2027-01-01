@@ -1,0 +1,11 @@
+/// WhatsApp's web protocol: the connection, linking a device and reading messages, as plain state
+/// that takes bytes in and gives bytes out. EARLY. No network, no disk, no clock.
+Package {
+    name: "wb_protocol"
+    caps: [.Random]
+    test_caps: [.Random, .Stdio]
+    deps: [
+        Dep { name: "proto", source: .Blood }
+        Dep { name: "wb_signal", caps: [.Random] }
+    ]
+}

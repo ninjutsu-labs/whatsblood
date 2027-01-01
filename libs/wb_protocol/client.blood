@@ -1,0 +1,400 @@
+// Copyright (c) 2021 Tulir Asokan
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// Ported from whatsmeow, pair.go, connectionevents.go, prekeys.go, message.go, receipt.go and
+// retry.go at commit 64f7de68a738.
+
+/// What the client does with each node from the server. Nodes go in, events and nodes to send come
+/// out; the caller owns the network, the clock and the disk.
+namespace wb_protocol
+
+/// How many prekeys the server gets when it has none of ours.
+priv const FIRST_PREKEYS: u32 = 812
+/// Below this many on the server we upload more.
+priv const LOW_PREKEYS: u64 = 5
+priv const MAX_RETRIES: u64 = 4
+/// For so many unreadable messages we count the retries. Then the counting starts anew.
+priv const MAX_COUNTED: u64 = 1000
+
+pub enum Event {
+    /// Show these as a QR code, one after the other: each is good for about 20 seconds, the first for 60.
+    Codes(Vec<str>)
+    /// The phone accepted us. Save the device now. The server closes the connection next.
+    Linked
+    /// Connect again with the same device.
+    Reconnect
+    /// Logged in, messages arrive from here on.
+    Ready
+    Text { id: str, from: Jid, name: str, text: str }
+    /// A genuine message of a kind we do not read yet: a picture, say, but also WhatsApp's own
+    /// messages between devices, which nobody needs to see.
+    Unsupported { id: str, from: Jid }
+    /// A message we could not decrypt. The sender was asked to send it again.
+    Unreadable { id: str, why: wb_signal.SignalError }
+    /// The message comes with another key than this device had before. It is not shown and not
+    /// answered. Either the contact has a new phone, or somebody plays its part: ask the person, and
+    /// after a yes call `trust`.
+    Untrusted { id: str, from: Jid }
+    /// The message comes with a key that we know as `owner`, the name of another device. It is not
+    /// shown, and `trust` changes nothing: it is an old message under a wrong name, or the same
+    /// device under its phone number and its hidden number.
+    WrongName { id: str, from: Jid, owner: str }
+    /// A message we had already read came again. It gets no receipt, because this is known before
+    /// it is known who sent it.
+    Repeated(str)
+    /// The server or the phone does not want us, or we do not trust its answer.
+    Refused(str)
+}
+
+/// What we wait for from the server.
+@derive(std.Eq, std.Show, Copy)
+enum Waiting {
+    Nothing
+    Count
+    Upload
+    Active
+}
+
+pub struct Client {
+    pub device: Device
+    priv prekeys: Map<u32, wb_signal.KeyPair>
+    priv next_prekey: u32
+    priv sessions: Map<str, wb_signal.Record>
+    /// Which device has this identity key.
+    priv owners: Map<str, str>
+    priv retries: Map<str, u64>
+    priv waiting: Waiting
+    priv question: u64
+    priv events: Vec<Event>
+    priv out: Vec<Node>
+}
+
+pub fn Client.new(move device: Device) -> Client {
+    Client {
+        device,
+        prekeys: Map.new(),
+        next_prekey: 1,
+        sessions: Map.new(),
+        owners: Map.new(),
+        retries: Map.new(),
+        waiting: .Nothing,
+        question: 0,
+        events: [],
+        out: [],
+    }
+}
+
+/// The events since the last call.
+pub fn Client.take_events(mut c: Client) -> Vec<Event> { std.mem.replace(mut c.events, []) }
+
+/// The nodes to send since the last call, in this order.
+pub fn Client.take_nodes(mut c: Client) -> Vec<Node> { std.mem.replace(mut c.out, []) }
+
+/// Sends a question and remembers which answer we wait for.
+priv fn Client.ask(mut c: Client, waiting: Waiting, kind: str, space: str, children: Vec<Node>) {
+    c.question += 1
+    c.waiting = waiting
+    c.out.push(Node {
+        tag: "iq",
+        attrs: [attr("id", "wb-${c.question}"), attr("xmlns", space), attr("type", kind), address("to", server_jid())],
+        content: .Nodes(children.clone()),
+    })
+}
+
+priv fn Client.answer(mut c: Client, question: Node, kind: str, content: Content) {
+    let attrs: Vec<Attr> = [attr("id", question.text("id") ?? ""), attr("type", kind), address("to", server_jid())]
+    c.out.push(Node { tag: "iq", attrs, content: content.clone() })
+}
+
+/// Handles one node from the server.
+pub fn Client.on_node(mut c: Client, n: Node) needs { std.sys.Random } {
+    if n.tag == "iq" {
+        c.on_iq(n)
+    } else if n.tag == "success" {
+        if n.address("lid") is .Some(lid) { c.device.lid = .Some(lid) }
+        c.ask(.Count, "get", "encrypt", [Node { tag: "count" }])
+    } else if n.tag == "message" {
+        c.on_message(n)
+    } else if n.tag == "stream:error" {
+        // 515 asks for a new connection, and always comes after linking.
+        let code = n.text("code") ?? "unknown"
+        if code == "515" { c.events.push(.Reconnect) } else { c.events.push(.Refused("stream error $code")) }
+    } else if n.tag == "failure" {
+        c.events.push(.Refused("login refused, reason ${n.text("reason") ?? "unknown"}"))
+    } else if n.tag == "receipt" || n.tag == "notification" || n.tag == "call" {
+        c.acknowledge(n)
+    }
+}
+
+priv fn Client.on_iq(mut c: Client, n: Node) needs { std.sys.Random } {
+    let kind = n.text("type") ?? ""
+    if n.child("pair-device") is .Some(asked) {
+        c.answer(n, "result", .Empty)
+        let codes: Vec<str> = []
+        if asked.content is .Nodes(all) {
+            for r in all {
+                if r.tag != "ref" { continue }
+                let text = std.bytes.to_str(r.bytes()) ?? ""
+                if text.len() > 0 { codes.push(c.device.qr(text)) }
+            }
+        }
+        c.events.push(.Codes(codes))
+    } else if n.child("pair-success") is .Some(success) {
+        c.on_linked(n, success)
+    } else if kind == "result" && n.text("id") == .Some("wb-${c.question}") {
+        c.on_result(n)
+    } else if kind == "error" && n.text("id") == .Some("wb-${c.question}") {
+        c.waiting = .Nothing
+        c.events.push(.Refused("the server refused a request"))
+    } else if kind == "get" && (n.text("xmlns") == .Some("urn:xmpp:ping") || n.child("ping") is .Some(_)) {
+        c.answer(n, "result", .Empty)
+    }
+}
+
+priv fn Client.on_linked(mut c: Client, n: Node, success: Node) needs { std.sys.Random } {
+    let who = success.child("device") ?? Node { tag: "device" }
+    let identity = success.child("device-identity") ?? Node { tag: "device-identity" }
+    let jid = who.address("jid")
+    let refused: Option<str> = try {
+        if jid is .None { fail LinkError.Malformed }
+        let (index, signed) = c.device.accept(identity.bytes())?
+        c.answer(n, "result", .Nodes([Node {
+            tag: "pair-device-sign",
+            content: .Nodes([Node { tag: "device-identity", attrs: [attr("key-index", "$index")], content: .Bytes(signed) }]),
+        }]))
+        .None
+    } catch { e => .Some("$e") }
+    if refused is .Some(why) {
+        let fault = Node { tag: "error", attrs: [attr("code", "401"), attr("text", "signature-mismatch")] }
+        c.answer(n, "error", .Nodes([fault]))
+        c.events.push(.Refused("linking failed: $why"))
+        return
+    }
+    c.device.jid = jid
+    c.device.lid = who.address("lid")
+    c.events.push(.Linked)
+}
+
+priv fn Client.on_result(mut c: Client, n: Node) needs { std.sys.Random } {
+    let was = c.waiting
+    c.waiting = .Nothing
+    match was {
+        .Nothing => (),
+        .Count => {
+            let count = n.child("count") ?? Node { tag: "count" }
+            let value = std.text.parse_u64(count.text("value") ?? "0") ?? 0
+            if value < LOW_PREKEYS { c.upload_prekeys() } else { c.go_active() }
+        },
+        .Upload => c.go_active(),
+        .Active => c.events.push(.Ready),
+    }
+}
+
+priv fn Client.go_active(mut c: Client) { c.ask(.Active, "set", "passive", [Node { tag: "active" }]) }
+
+priv fn key_node(tag: str, id: u32, public: [u8; 32]) -> Node {
+    Node {
+        tag: tag.clone(),
+        content: .Nodes([
+            Node { tag: "id", content: .Bytes(big_endian(id, 3)) },
+            Node { tag: "value", content: .Bytes(public.to_vec()) },
+        ]),
+    }
+}
+
+priv fn Client.upload_prekeys(mut c: Client) needs { std.sys.Random } {
+    let keys: Vec<Node> = []
+    for _i in 0..FIRST_PREKEYS {
+        let pair = try { wb_signal.KeyPair.generate()? } catch { e => {
+            c.events.push(.Refused("no new keys: $e"))
+            return
+        } }
+        keys.push(key_node("key", c.next_prekey, pair.public))
+        c.prekeys.insert(c.next_prekey, pair)
+        // The number has three bytes.
+        c.next_prekey = c.next_prekey % 0xffffff + 1
+    }
+    let signed = key_node("skey", c.device.signed_prekey.id, c.device.signed_prekey.pair.public)
+    if signed.content is .Nodes(parts) {
+        let all = parts.clone()
+        all.push(Node { tag: "signature", content: .Bytes(c.device.signature.to_vec()) })
+        signed.content = .Nodes(all)
+    }
+    c.ask(.Upload, "set", "encrypt", [
+        Node { tag: "registration", content: .Bytes(big_endian(c.device.registration, 4)) },
+        Node { tag: "type", content: .Bytes([5]) },
+        Node { tag: "identity", content: .Bytes(c.device.identity.public.to_vec()) },
+        Node { tag: "list", content: .Nodes(keys) },
+        signed,
+    ])
+}
+
+/// The attributes that say whom an answer is for.
+priv fn reply_attrs(n: Node) -> Vec<Attr> {
+    let out: Vec<Attr> = [attr("id", n.text("id") ?? "")]
+    if n.address("from") is .Some(from) { out.push(address("to", from)) }
+    if n.address("participant") is .Some(who) { out.push(address("participant", who)) }
+    if n.address("recipient") is .Some(who) { out.push(address("recipient", who)) }
+    out
+}
+
+priv fn Client.acknowledge(mut c: Client, n: Node) {
+    let attrs = reply_attrs(n)
+    attrs.push(attr("class", n.tag))
+    if n.tag != "message" { if n.text("type") is .Some(kind) { attrs.push(attr("type", kind)) } }
+    c.out.push(Node { tag: "ack", attrs })
+}
+
+/// The address of one device, as the name of its session.
+priv fn session_name(j: Jid) -> str { "${j.user}:${j.device}@${j.server}" }
+
+priv fn Client.on_message(mut c: Client, n: Node) needs { std.sys.Random } {
+    let id = n.text("id") ?? ""
+    let from = n.address("participant") ?? n.address("from") ?? server_jid()
+    let sealed = n.child("enc") ?? Node { tag: "enc" }
+    // We cannot read groups yet, and nobody can help by sending the message again.
+    let grouped = false
+    if n.content is .Nodes(parts) {
+        for p in parts { if p.tag == "enc" && p.text("type") == .Some("skmsg") { grouped = true } }
+    }
+    if sealed.text("type") == .Some("skmsg") {
+        c.events.push(.Unsupported { id, from })
+        c.acknowledge(n)
+        return
+    }
+    let known: Option<str> = .None
+    let result: Result<Vec<u8>, wb_signal.SignalError> = try { .Ok(c.decrypt(from, sealed)?) } catch {
+        KnownAs { name } => {
+            known = .Some(name)
+            .Err(.NewIdentity)
+        },
+        e => .Err(e),
+    }
+    match result {
+        .Ok(plain) => {
+            let name = n.text("notify") ?? ""
+            match message_text(plain) {
+                .Some(text) => c.events.push(.Text { id, from, name, text }),
+                .None => c.events.push(.Unsupported { id, from }),
+            }
+            if !grouped { c.receipt(n) }
+        },
+        .Err(.Repeated) => c.events.push(.Repeated(id)),
+        .Err(.NewIdentity) => match known {
+            .Some(owner) => c.events.push(.WrongName { id, from, owner }),
+            .None => c.events.push(.Untrusted { id, from }),
+        },
+        .Err(why) => {
+            c.events.push(.Unreadable { id, why })
+            c.ask_again(n)
+        },
+    }
+    c.acknowledge(n)
+}
+
+priv fn Client.receipt(mut c: Client, n: Node) { c.out.push(Node { tag: "receipt", attrs: reply_attrs(n) }) }
+
+/// Tells the sender that we could not read a message, at most four times.
+priv fn Client.ask_again(mut c: Client, n: Node) {
+    let id = n.text("id") ?? ""
+    let count = (c.retries.get(id) ?? 0) + 1
+    if count > MAX_RETRIES { return }
+    if c.retries.len() >= MAX_COUNTED { c.retries = Map.new() }
+    c.retries.insert(id.clone(), count)
+    let attrs = reply_attrs(n)
+    attrs.push(attr("type", "retry"))
+    let retry: Vec<Attr> = [attr("count", "$count"), attr("id", id), attr("t", n.text("t") ?? "0"), attr("v", "1")]
+    c.out.push(Node {
+        tag: "receipt",
+        attrs,
+        content: .Nodes([
+            Node { tag: "retry", attrs: retry },
+            Node { tag: "registration", content: .Bytes(big_endian(c.device.registration, 4)) },
+        ]),
+    })
+}
+
+/// Forgets the key and the sessions of this device, so that its next first message is accepted
+/// with the key it brings. Only after the person has said so.
+pub fn Client.trust(mut c: Client, from: Jid) {
+    let name = session_name(from)
+    c.sessions.insert(name, wb_signal.Record.new())
+}
+
+/// The key of a first message belongs to another device, the one of this name.
+priv struct KnownAs { name: str }
+
+priv fn Client.decrypt(mut c: Client, from: Jid, sealed: Node) -> Vec<u8> needs { std.sys.Random } fails { wb_signal.SignalError, KnownAs } {
+    let name = session_name(from)
+    let record = c.sessions.get(name) ?? wb_signal.Record.new()
+    let kind = sealed.text("type") ?? ""
+    let plain: Vec<u8> = []
+    let used: Option<u32> = .None
+    let owner: Option<str> = .None
+    if kind == "msg" {
+        plain = record.open(sealed.bytes())?
+    } else if kind == "pkmsg" {
+        let first = wb_signal.PreKeyMessage.parse(sealed.bytes())?
+        // A first message without a one-time key could be shown a second time under another name.
+        let key = base64(first.identity)
+        let holder = c.owners.get(key) ?? name
+        if holder != name { fail KnownAs { name: holder.clone() } }
+        owner = .Some(key)
+        used = first.prekey
+        let prekey: Option<wb_signal.KeyPair> = .None
+        if first.prekey is .Some(id) { prekey = try { .Some(c.prekeys.get(id)?) } catch { std.NotFound {} => .None } }
+        let ours = wb_signal.OurKeys {
+            identity: c.device.identity.clone(),
+            signed_prekey: c.device.signed_prekey.pair.clone(),
+            prekey,
+        }
+        plain = record.open_first(ours, first)?
+    } else {
+        fail wb_signal.SignalError.Version
+    }
+    // One to sixteen bytes of padding, each holding their number.
+    let pad = (if plain.len() > 0 { plain[plain.len() - 1] } else { 0 }).to_u64()
+    if pad == 0 || pad > 16 || pad > plain.len() { fail wb_signal.SignalError.Malformed }
+    plain.truncate(plain.len() - pad)
+    // Only a message that is good to the last byte changes anything.
+    if used is .Some(id) { let _ = c.prekeys.remove(id) }
+    if owner is .Some(key) { c.owners.insert(key, name.clone()) }
+    c.sessions.insert(name, record)
+    plain
+}
+
+/// The text of a message, or nothing when it is of another kind or cannot be read.
+priv fn message_text(plain: [u8]) -> Option<str> {
+    let .Ok(m) = try schema.Message.decode(plain, proto.Options {}) else { return .None }
+    if m.conversation is .Some(text) { return .Some(text.clone()) }
+    if m.extendedTextMessage is .Some(long) { return long.text.clone() }
+    .None
+}
+
+/// Writes to a device and returns the id of the message. Fails `NoSession` when there is no session
+/// with it yet.
+pub fn Client.send_text(mut c: Client, to: Jid, text: str) -> str needs { std.sys.Random } fails { wb_signal.SignalError } {
+    let name = session_name(to)
+    let record = c.sessions.get(name) ?? fail wb_signal.SignalError.NoSession
+    let plain = (schema.Message { conversation: .Some(text.clone()) }).encode()
+    let random = try { wb_signal.random_bytes(9)? } catch { _ => fail wb_signal.SignalError.NoRandom }
+    let pad = random[8] % 16 + 1
+    for _i in 0..pad { plain.push(pad) }
+    let sealed = record.seal(c.device.registration, plain)?
+    c.sessions.insert(name, record)
+    let id = "3EB0"
+    for i in 0..8 { std.text.push_hex_u64_upper(mut id, random[i].to_u64(), 2) }
+    let (kind, body) = match sealed {
+        .First(data) => ("pkmsg", data.clone()),
+        .Later(data) => ("msg", data.clone()),
+    }
+    c.out.push(Node {
+        tag: "message",
+        attrs: [attr("id", id), attr("type", "text"), address("to", to)],
+        content: .Nodes([Node { tag: "enc", attrs: [attr("v", "2"), attr("type", kind)], content: .Bytes(body) }]),
+    })
+    id
+}

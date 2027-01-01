@@ -1,0 +1,153 @@
+namespace wb_signal
+
+priv fn unhex(text: str) -> Vec<u8> {
+    let bytes = std.bytes.of_str(text)
+    let out: Vec<u8> = []
+    for i in 0..bytes.len() / 2 {
+        let high = std.enc.hex_nibble(bytes[2 * i]) ?? 0
+        let low = std.enc.hex_nibble(bytes[2 * i + 1]) ?? 0
+        out.push(high << 4 | low)
+    }
+    out
+}
+
+priv fn hex16(text: str) -> [u8; 16] {
+    let bytes = unhex(text)
+    let out: [u8; 16] = [0; 16]
+    for i in 0..16 { out[i] = bytes[i] }
+    out
+}
+
+priv fn hex32(text: str) -> [u8; 32] {
+    let bytes = unhex(text)
+    let out: [u8; 32] = [0; 32]
+    for i in 0..32 { out[i] = bytes[i] }
+    out
+}
+
+priv fn draw_bytes(mut t: std.Tape, n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _i in 0..n { out.push(t.pick(256).to_u8()) }
+    out
+}
+
+// NIST SP 800-38A, F.2.5 and F.2.6. NIST gives no padding, so only the first 64 bytes are its.
+test "AES-256-CBC gives NIST's example" {
+    let key = hex32("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4")
+    let iv = hex16("000102030405060708090a0b0c0d0e0f")
+    let plain = unhex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710")
+    let want = unhex("f58c4c04d6e5f1ba779eabfb5f7bfbd69cfc4e967edb808d679f777bc6702c7d39f23369a9d9bacfa530e26304231461b2eb05e2c39be9fcda6c19078c6a9d1b")
+    let secret = aes_cbc_encrypt(key, iv, plain)
+    assert secret.len() == 80
+    assert secret[0..64].eq(want)
+    assert aes_cbc_decrypt(key, iv, secret)?.eq(plain)
+}
+
+test "AES-256-CBC agrees with Go at every interesting length" {
+    for v in CBC_VECTORS {
+        let key = hex32(v[0])
+        let iv = hex16(v[1])
+        assert aes_cbc_encrypt(key, iv, unhex(v[2])).eq(unhex(v[3]))
+        assert aes_cbc_decrypt(key, iv, unhex(v[3]))?.eq(unhex(v[2]))
+    }
+}
+
+test "AES-256-CBC gives back any text" (seed: u64, mut t: std.Tape) {
+    let key: [u8; 32] = [0; 32]
+    for i in 0..32 { key[i] = t.pick(256).to_u8() }
+    let iv: [u8; 16] = [0; 16]
+    for i in 0..16 { iv[i] = t.pick(256).to_u8() }
+    let size = t.pick(600)
+    let plain = draw_bytes(mut t, size)
+    let secret = aes_cbc_encrypt(key, iv, plain)
+    assert secret.len() == (plain.len() / 16 + 1) * 16
+    assert aes_cbc_decrypt(key, iv, secret)?.eq(plain)
+}
+
+/// Encrypts exactly these blocks, so that a test can choose the padding itself.
+priv fn with_padding(last: [u8; 16]) -> Vec<u8> {
+    let key: [u8; 32] = [7; 32]
+    let iv: [u8; 16] = [9; 16]
+    let secret = aes_cbc_encrypt(key, iv, last)
+    let _ = secret.truncate(16)
+    secret
+}
+
+priv fn opens(data: [u8]) -> Result<u64, CbcError> {
+    let key: [u8; 32] = [7; 32]
+    let iv: [u8; 16] = [9; 16]
+    try { .Ok(aes_cbc_decrypt(key, iv, data)?.len()) } catch { e => .Err(e) }
+}
+
+test "AES-256-CBC refuses every wrong padding" {
+    for pad in 0..256 {
+        let last: [u8; 16] = [pad.to_u8(); 16]
+        let good = pad >= 1 && pad <= 16
+        assert opens(with_padding(last)) == (if good { .Ok(16 - pad) } else { .Err(.BadPadding) })
+        if good {
+            // Each padding byte counts, and the byte before the padding does not.
+            for i in 0..16 {
+                let changed = last
+                changed[i] = changed[i] ^ 0x40
+                let in_pad = i >= 16 - pad
+                assert opens(with_padding(changed)) == (if in_pad { .Err(.BadPadding) } else { .Ok(16 - pad) })
+            }
+        }
+    }
+}
+
+test "AES-256-CBC refuses a wrong length" {
+    for n in 0..40 {
+        let data: Vec<u8> = Vec.filled(n, 1)
+        assert (opens(data) == .Err(.BadLength)) == (n == 0 || n % 16 != 0)
+    }
+}
+
+test "XEdDSA accepts libsignal's signatures and none that was changed" {
+    for v in SIGNATURE_VECTORS {
+        let public = hex32(v[1])
+        let message = unhex(v[2])
+        let signature = unhex(v[3])
+        assert std.crypto.x25519_public(hex32(v[0])).eq(public)
+        assert xeddsa_verify(public, message, signature)
+        // 511 is the sign of the key, 504 to 510 make the number too large.
+        for bit in [0u64, 7, 100, 255, 256, 300, 503, 504, 510, 511] {
+            let changed = signature.clone()
+            changed[bit / 8] = changed[bit / 8] ^ (1u8 << (bit % 8).to_u8())
+            assert !xeddsa_verify(public, message, changed)
+        }
+        let other = public
+        other[3] = other[3] ^ 1
+        assert !xeddsa_verify(other, message, signature)
+        message.push(0)
+        assert !xeddsa_verify(public, message, signature)
+        assert !xeddsa_verify(public, message, signature[0..63])
+    }
+}
+
+test "XEdDSA checks what it signed" (seed: u64, mut t: std.Tape) {
+    let private: [u8; 32] = [0; 32]
+    for i in 0..32 { private[i] = t.pick(256).to_u8() }
+    let random: [u8; 64] = [0; 64]
+    for i in 0..64 { random[i] = t.pick(256).to_u8() }
+    let size = t.pick(200)
+    let message = draw_bytes(mut t, size)
+    let signature = xeddsa_sign_with(private, message, random)
+    let public = std.crypto.x25519_public(private)
+    assert signature[63] < 128
+    assert xeddsa_verify(public, message, signature)
+    let bit = t.pick(512)
+    signature[bit / 8] = signature[bit / 8] ^ (1u8 << (bit % 8).to_u8())
+    assert !xeddsa_verify(public, message, signature)
+}
+
+test "XEdDSA refuses a public key in another spelling" {
+    provide { std.sys.Host } {
+        let pair = KeyPair.generate()?
+        let signature = pair.sign(b"text")?
+        assert xeddsa_verify(pair.public, b"text", signature)
+        let other = pair.public
+        other[31] |= 0x80
+        assert !xeddsa_verify(other, b"text", signature)
+    }
+}

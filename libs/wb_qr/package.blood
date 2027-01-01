@@ -1,0 +1,5 @@
+/// Draws QR codes from text. Plain Blood, needs nothing.
+Package {
+    name: "wb_qr"
+    test_caps: [.Stdio]
+}

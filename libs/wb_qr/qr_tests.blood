@@ -1,0 +1,37 @@
+namespace wb_qr
+
+priv fn alphabet(n: u64) -> str {
+    let out = ""
+    let letters = "abcdefghijklmnopqrstuvwxyz"
+    while out.len() + 26 <= n { out.push(letters) }
+    out.push(letters[0..n - out.len()])
+    out
+}
+
+priv fn squares_hash(c: Code) -> str {
+    let text: Vec<u8> = []
+    for y in 0..c.size { for x in 0..c.size { text.push(if c.is_dark(x, y) { 0x31 } else { 0x30 }) } }
+    let out = ""
+    for b in std.crypto.sha256(text) { out.push(std.text.fmt_hex_u64(b.to_u64(), 2)) }
+    out
+}
+
+test "all forty sizes are drawn square by square like gozxing's" {
+    for (length, size, mask, hash) in QR_VECTORS {
+        let (version, words) = codewords(std.bytes.of_str(alphabet(length)))?
+        assert version * 4 + 17 == size
+        assert squares_hash(draw(version, words, mask)) == hash
+    }
+}
+
+test "a text that is too long is refused" {
+    let most = Code.encode(alphabet(2331))?
+    assert most.size == 177
+    let got: bool = try { let _ = Code.encode(alphabet(2332))?; true } catch { TooLong { bytes } => bytes != 2332 }
+    assert !got
+}
+
+test "an empty text and one in other scripts give a code" {
+    assert Code.encode("")?.size == 21
+    assert Code.encode("Grüße 🩸")?.size == 21
+}

@@ -26,25 +26,26 @@ tools/measure.sh build/whatsblood build/real.db --cold      # like the first sta
 ## The window, with 2 million messages
 
 "On screen" means from the key or click until the answer was drawn and shown. Each number is the worst of all runs.
-"Cold" is like the first start after the computer was switched on: nothing of the file is in the system's memory yet (six runs).
+"Cold" is like the first start after the computer was switched on: nothing of the file is in the system's memory yet (nine runs).
 
 | What | Goal | Warm | Cold | While saving without a pause |
 |---|---|---|---|---|
-| Chat list and newest messages on screen after the start | under 1 s | **0.15 s** | **0.16 s** | **0.16 s** |
-| Open a chat, slowest of 40 | under 50 ms | **27 ms** | **33 ms** | **46 ms** |
+| Chat list and newest messages on screen after the start | under 1 s | **0.15 s** | **0.17 s** | **0.16 s** |
+| Open a chat, slowest of 40 | under 50 ms | **27 ms** | **39 ms** | **49 ms** |
 | Open the biggest chat | under 50 ms | **12 ms** | **20 ms** | **25 ms** |
-| The very first search, one letter | under 100 ms | **34 ms** | 126 ms, **missed** | **31 ms** |
-| The other searches, slowest of 7 | under 100 ms | **39 ms** | **48 ms** | **44 ms** |
-| A frame while scrolling, our own work, slowest of 600 | under 16 ms | **6 ms** | **8 ms** | **9 ms** |
-| A frame while scrolling, showing it, 99 of 100 | | 17 ms | 21 ms | 17 ms |
-| A frame while scrolling, showing it, slowest of 600 | | 24 ms | 43 ms | 21 ms |
-| A frame while typing, our own work, slowest of 100 | under 16 ms | **1.6 ms** | **2.3 ms** | **1.0 ms** |
+| The very first search, one letter | under 100 ms | **34 ms** | 137 ms, **missed** | **58 ms** |
+| The other searches, slowest of 7 | under 100 ms | **39 ms** | **49 ms** | **49 ms** |
+| A frame while scrolling, our own work, slowest of 600 | under 16 ms | **6 ms** | **11 ms** | **9 ms** |
+| A frame while scrolling, showing it, 99 of 100 | | 17 ms | 21 ms | 20 ms |
+| A frame while scrolling, showing it, slowest of 600 | | 24 ms | 43 ms | 25 ms |
+| A frame while typing, our own work, slowest of 100 | under 16 ms | **1.6 ms** | **2.3 ms** | **4.0 ms** |
 | Processor time in 10 s of doing nothing | close to 0 | **0 ms** | | |
 
 **Missed:**
 
-- The first one-letter search after the computer was switched on: 106 to 126 ms. In one run of the database alone it
+- The first one-letter search after the computer was switched on: 106 to 137 ms. In one run of the database alone it
   took 257 ms. The search has to read its part of the file from the disk first. Every later search is fast.
+- Opening a chat while messages are saved without a pause takes up to 49 ms, so there is no room left under the 50 ms.
 - The slowest frames go over 16 ms in showing them, which is software drawing here. This has to be measured again on a
   computer with a graphics card.
 
@@ -107,10 +108,10 @@ keeps no checksum of the content.
 
 ## Tests
 
-94 tests, among them a power cut at every single write while saving:
+146 tests of all packages, among them a power cut at every single write while saving, and a full disk:
 
 | `blood test --all-reaching` | |
 |---|---|
-| all of them run | 20 s |
-| again without a change | 11 s (the tests of the window always run, because Blood cannot prove that its C libraries stayed the same) |
-| `make check`, all of the gate | 22 s |
+| all of them run | 18 s |
+| again without a change | 16 s (the tests of the window always run, because Blood cannot prove that its C libraries stayed the same) |
+| `make check`, all of the gate, with the Go tests | 20 to 35 s |

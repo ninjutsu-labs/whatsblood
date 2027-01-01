@@ -5,7 +5,7 @@ export BLOOD_CC ?= $(WB_UI_PREFIX)/bin/wgpu-clang
 export PATH := $(HOME)/.blood/bin:$(PATH)
 APP := build/whatsblood
 
-.PHONY: help setup check lint test build run-demo
+.PHONY: help setup check lint test test-go build run-demo
 
 help:            ## Show this list
 	@grep -hE '^[a-z-]+: *.*##' $(MAKEFILE_LIST) | sed -E 's/: *[^#]*## /\t/' | expand -t 14
@@ -13,9 +13,9 @@ help:            ## Show this list
 setup:           ## Fetch what the window library needs on Linux (about 20 s, no root)
 	tools/linux-ui-setup.sh "$(WB_UI_PREFIX)"
 
-check:           ## The gate: blood check, lint and all tests
+check:           ## The gate: blood check, lint and all tests, Go's too
 	blood check
-	@$(MAKE) --no-print-directory -j2 -O lint test
+	@$(MAKE) --no-print-directory -j3 -O lint test test-go
 	@echo "OK: check, lint and tests passed, next: make run-demo"
 
 lint:            ## Only the linter
@@ -23,6 +23,9 @@ lint:            ## Only the linter
 
 test:            ## Only the tests
 	blood test --all-reaching
+
+test-go:         ## Only the tests of the fake server
+	cd tools/fakeserver && go vet ./... && go test -race ./...
 
 $(BLOOD_CC):
 	@$(MAKE) --no-print-directory setup

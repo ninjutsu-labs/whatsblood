@@ -1,0 +1,354 @@
+/// One-to-one sessions: X3DH to start, the Double Ratchet from then on.
+///
+/// Written from Signal's public specifications, https://signal.org/docs/specifications/x3dh/ and
+/// https://signal.org/docs/specifications/doubleratchet/ (the variant without header encryption).
+/// The specifications leave the exact constants to the application; the ones here are those of
+/// protocol version 3, which WhatsApp uses.
+///
+/// Nothing here touches disk or network. A `Record` only changes when an operation succeeds, so a
+/// damaged or invented message cannot break a session.
+namespace wb_signal
+
+/// How many missing messages in a row we work out keys for.
+pub const MAX_SKIP: u32 = 2000
+/// How many of the sender's earlier ratchet keys stay usable for late messages.
+priv const MAX_CHAINS: u64 = 5
+/// How many replaced sessions stay usable for late messages.
+priv const MAX_OLD: u64 = 40
+
+/// A chain gives each message its own key and forgets how it got there.
+priv struct Chain {
+    priv key: [u8; 32]
+    priv index: u32
+}
+
+priv struct Skipped {
+    priv index: u32
+    priv seed: [u8; 32]
+}
+
+priv struct Receiving {
+    priv ratchet: [u8; 32]
+    priv chain: Chain
+    priv skipped: Vec<Skipped>
+}
+
+/// What the other side needs to start the session, sent along until it answers.
+@derive(Copy)
+priv struct Pending {
+    priv prekey: Option<u32>
+    priv signed_prekey: u32
+}
+
+pub struct Session {
+    priv ours: [u8; 32]
+    priv theirs: [u8; 32]
+    /// The key that began this session; tells two sessions with the same person apart.
+    priv base: [u8; 32]
+    priv root: [u8; 32]
+    priv ratchet: KeyPair
+    priv sending: Chain
+    priv previous: u32
+    priv receiving: Vec<Receiving>
+    priv pending: Option<Pending>
+}
+
+/// Our keys for a session that someone else starts.
+pub struct OurKeys {
+    pub identity: KeyPair
+    pub signed_prekey: KeyPair
+    /// Use each only once: delete it as soon as the first message was read.
+    pub prekey: Option<KeyPair>
+}
+
+/// Someone's public keys, as the server hands them out.
+pub struct Bundle {
+    pub identity: [u8; 32]
+    pub signed_prekey: u32
+    pub signed_key: [u8; 32]
+    pub signature: [u8; 64]
+    pub prekey: Option<(u32, [u8; 32])>
+}
+
+/// A message ready to send.
+pub enum Sealed {
+    /// The first messages, until the other side answers.
+    First(Vec<u8>)
+    Later(Vec<u8>)
+}
+
+/// All sessions with one device: the current one and replaced ones for late messages.
+pub struct Record {
+    /// The newest is last.
+    priv sessions: Vec<Session>
+}
+
+priv fn agree(ours: KeyPair, theirs: [u8; 32]) -> [u8; 32] fails { SignalError } {
+    try { ours.agree(theirs)? } catch { _ => fail SignalError.WeakKey }
+}
+
+priv fn new_pair() -> KeyPair needs { std.sys.Random } fails { SignalError } {
+    try { KeyPair.generate()? } catch { _ => fail SignalError.NoRandom }
+}
+
+/// Two new keys from a secret.
+priv fn derive(secret: [u8], salt: [u8; 32], info: str) -> ([u8; 32], [u8; 32]) {
+    let both = hkdf_sha256(secret, salt, std.bytes.of_str(info), 64)
+    let a: [u8; 32] = [0; 32]
+    let b: [u8; 32] = [0; 32]
+    for i in 0..32 {
+        a[i] = both[i]
+        b[i] = both[32 + i]
+    }
+    std.mem.volatile_zero(mut both)
+    (a, b)
+}
+
+/// The start of X3DH: root key and first chain key. `secrets` are DH1 to DH3, and DH4 if there is one.
+priv fn x3dh(secrets: [[u8; 32]]) -> ([u8; 32], [u8; 32]) {
+    let all: Vec<u8> = Vec.filled(32, 0xff)
+    for s in secrets { all.push_bytes(s) }
+    let zero: [u8; 32] = [0; 32]
+    let out = derive(all, zero, "WhisperText")
+    std.mem.volatile_zero(mut all)
+    out
+}
+
+/// Takes the seed of the next message key and moves the chain on.
+priv fn Chain.next(mut c: Chain) -> [u8; 32] {
+    let one: [u8; 1] = [1]
+    let two: [u8; 1] = [2]
+    let seed = hmac_sha256(c.key, one)
+    c.key = hmac_sha256(c.key, two)
+    c.index += 1
+    seed
+}
+
+priv struct MessageKeys {
+    priv cipher: [u8; 32]
+    priv mac: [u8; 32]
+    priv iv: [u8; 16]
+}
+
+priv fn MessageKeys.from_seed(seed: [u8; 32]) -> MessageKeys {
+    let zero: [u8; 32] = [0; 32]
+    let all = hkdf_sha256(seed, zero, std.bytes.of_str("WhisperMessageKeys"), 80)
+    let k = MessageKeys { cipher: [0; 32], mac: [0; 32], iv: [0; 16] }
+    for i in 0..32 {
+        k.cipher[i] = all[i]
+        k.mac[i] = all[32 + i]
+    }
+    for i in 0..16 { k.iv[i] = all[64 + i] }
+    std.mem.volatile_zero(mut all)
+    k
+}
+
+/// The MAC binds the message to both people's identity keys.
+priv fn message_mac(key: [u8; 32], sender: [u8; 32], receiver: [u8; 32], body: [u8]) -> [u8; 32] {
+    let all = public_key_bytes(sender)
+    all.push_bytes(public_key_bytes(receiver))
+    all.push_bytes(body)
+    hmac_sha256(key, all)
+}
+
+/// Starts a session with someone from their public keys.
+pub fn Session.start(ours: KeyPair, bundle: Bundle) -> Session needs { std.sys.Random } fails { SignalError } {
+    if !xeddsa_verify(bundle.identity, public_key_bytes(bundle.signed_key), bundle.signature) {
+        fail SignalError.BadSignature
+    }
+    let base = new_pair()?
+    let secrets: Vec<[u8; 32]> = [
+        agree(ours, bundle.signed_key)?,
+        agree(base, bundle.identity)?,
+        agree(base, bundle.signed_key)?,
+    ]
+    let prekey: Option<u32> = .None
+    if bundle.prekey is .Some(p) {
+        secrets.push(agree(base, p.1)?)
+        prekey = .Some(p.0)
+    }
+    let (root, chain) = x3dh(secrets)
+    let ratchet = new_pair()?
+    let (next_root, sending) = derive(agree(ratchet, bundle.signed_key)?, root, "WhisperRatchet")
+    Session {
+        ours: ours.public,
+        theirs: bundle.identity,
+        base: base.public,
+        root: next_root,
+        ratchet,
+        sending: Chain { key: sending, index: 0 },
+        previous: 0,
+        receiving: [Receiving { ratchet: bundle.signed_key, chain: Chain { key: chain, index: 0 }, skipped: [] }],
+        pending: .Some(Pending { prekey, signed_prekey: bundle.signed_prekey }),
+    }
+}
+
+/// Joins a session that someone else started.
+priv fn Session.join(ours: OurKeys, first: PreKeyMessage) -> Session fails { SignalError } {
+    let secrets: Vec<[u8; 32]> = [
+        agree(ours.signed_prekey, first.identity)?,
+        agree(ours.identity, first.base)?,
+        agree(ours.signed_prekey, first.base)?,
+    ]
+    if ours.prekey is .Some(pair) { secrets.push(agree(pair, first.base)?) }
+    let (root, chain) = x3dh(secrets)
+    Session {
+        ours: ours.identity.public,
+        theirs: first.identity,
+        base: first.base,
+        root,
+        ratchet: ours.signed_prekey.clone(),
+        sending: Chain { key: chain, index: 0 },
+        previous: 0,
+        receiving: [],
+        pending: .None,
+    }
+}
+
+/// The Diffie-Hellman ratchet: the other side showed a new key, so both chains start anew.
+priv fn Session.turn(mut s: Session, theirs: [u8; 32]) needs { std.sys.Random } fails { SignalError } {
+    let (middle, receiving) = derive(agree(s.ratchet, theirs)?, s.root, "WhisperRatchet")
+    let next = new_pair()?
+    let (root, sending) = derive(agree(next, theirs)?, middle, "WhisperRatchet")
+    s.receiving.push(Receiving { ratchet: theirs, chain: Chain { key: receiving, index: 0 }, skipped: [] })
+    if s.receiving.len() > MAX_CHAINS { s.receiving.drop_front(1) }
+    s.previous = if s.sending.index > 0 { s.sending.index - 1 } else { 0 }
+    s.root = root
+    s.ratchet = next
+    s.sending = Chain { key: sending, index: 0 }
+}
+
+/// The seed for message number `counter`, keeping those of the messages it jumps over.
+priv fn Receiving.seed(mut r: Receiving, counter: u32) -> [u8; 32] fails { SignalError } {
+    if counter < r.chain.index {
+        for i in 0..r.skipped.len() {
+            if r.skipped[i].index == counter {
+                let found = r.skipped[i].seed
+                let _ = r.skipped.remove(i) ?? fail SignalError.Repeated
+                return found
+            }
+        }
+        fail SignalError.Repeated
+    }
+    if counter - r.chain.index > MAX_SKIP { fail SignalError.TooFarAhead }
+    while r.chain.index < counter {
+        let index = r.chain.index
+        r.skipped.push(Skipped { index, seed: r.chain.next() })
+    }
+    while r.skipped.len() > MAX_SKIP.to_u64() { r.skipped.drop_front(1) }
+    r.chain.next()
+}
+
+/// Decrypts in place. On failure `s` is half changed, so callers work on a copy.
+priv fn Session.open(mut s: Session, data: [u8]) -> Vec<u8> needs { std.sys.Random } fails { SignalError } {
+    let m = SignalMessage.parse(data)?
+    let at: Option<u64> = .None
+    for i in 0..s.receiving.len() { if s.receiving[i].ratchet == m.ratchet { at = .Some(i) } }
+    if at is .None {
+        // A new chain starts at 0. Say no before the costly step.
+        if m.counter > MAX_SKIP { fail SignalError.TooFarAhead }
+        s.turn(m.ratchet)?
+    }
+    let chain = at ?? s.receiving.len() - 1
+    let seed = s.receiving[chain].seed(m.counter)?
+    let keys = MessageKeys.from_seed(seed)
+    let body = data[0..data.len() - MAC_SIZE]
+    let mac = message_mac(keys.mac, s.theirs, s.ours, body)
+    if !same_secret(mac[0..MAC_SIZE], data[data.len() - MAC_SIZE..]) { fail SignalError.BadMac }
+    let plain = try { aes_cbc_decrypt(keys.cipher, keys.iv, m.secret)? } catch { _ => fail SignalError.Malformed }
+    s.pending = .None
+    plain
+}
+
+priv fn Session.seal(mut s: Session, registration: u32, plain: [u8]) -> Sealed {
+    let counter = s.sending.index
+    let keys = MessageKeys.from_seed(s.sending.next())
+    let m = SignalMessage {
+        ratchet: s.ratchet.public,
+        counter,
+        previous: s.previous,
+        secret: aes_cbc_encrypt(keys.cipher, keys.iv, plain),
+    }
+    let out = signal_message_body(m)
+    let mac = message_mac(keys.mac, s.ours, s.theirs, out)
+    out.push_bytes(mac[0..MAC_SIZE])
+    if s.pending is .Some(p) {
+        let first = PreKeyMessage {
+            registration,
+            prekey: p.prekey,
+            signed_prekey: p.signed_prekey,
+            base: s.base,
+            identity: s.ours,
+            message: out,
+        }
+        .First(first.encode())
+    } else {
+        .Later(out)
+    }
+}
+
+pub fn Record.new() -> Record { Record { sessions: [] } }
+
+/// Makes `s` the current session and keeps the ones before for late messages.
+pub fn Record.add(mut r: Record, move s: Session) {
+    r.sessions.push(s)
+    if r.sessions.len() > MAX_OLD + 1 { r.sessions.drop_front(1) }
+}
+
+/// The identity key of the other side, once there is a session.
+pub fn Record.identity(r: Record) -> Option<[u8; 32]> {
+    if r.sessions.len() == 0 { return .None }
+    .Some(r.sessions[r.sessions.len() - 1].theirs)
+}
+
+/// Encrypts `plain` for the other side. `registration` is our own registration id.
+pub fn Record.seal(mut r: Record, registration: u32, plain: [u8]) -> Sealed fails { SignalError } {
+    if r.sessions.len() == 0 { fail SignalError.NoSession }
+    let last = r.sessions.len() - 1
+    r.sessions[last].seal(registration, plain)
+}
+
+/// Tries one session and keeps its new state only if the message was good.
+priv fn Record.try_open(mut r: Record, i: u64, data: [u8]) -> Vec<u8> needs { std.sys.Random } fails { SignalError } {
+    let copy = r.sessions[i].clone()
+    let plain = copy.open(data)?
+    r.sessions[i] = copy
+    // The session in use becomes the current one.
+    for k in i + 1..r.sessions.len() { r.sessions.swap(k - 1, k) }
+    plain
+}
+
+/// Decrypts a message of an existing session, looking through the newest first.
+pub fn Record.open(mut r: Record, data: [u8]) -> Vec<u8> needs { std.sys.Random } fails { SignalError } {
+    let _ = SignalMessage.parse(data)?
+    let newest: SignalError = .NoSession
+    for back in 1..r.sessions.len() + 1 {
+        let at = r.sessions.len() - back
+        try { return r.try_open(at, data)? } catch {
+            SignalError.Repeated => fail SignalError.Repeated,
+            e => if back == 1 { newest = e },
+        }
+    }
+    fail newest
+}
+
+/// Decrypts one of the first messages, starting the session if it is a new one.
+///
+/// `ours` holds the keys the message names with `signed_prekey` and `prekey`. Another identity key
+/// than before fails `NewIdentity`: the other side has a new phone, or somebody plays its part. To
+/// accept it, start with an empty record. With an empty record any key is taken, so the caller must
+/// make sure that it does not know `first.identity` as somebody else.
+pub fn Record.open_first(mut r: Record, ours: OurKeys, first: PreKeyMessage) -> Vec<u8> needs { std.sys.Random } fails { SignalError } {
+    if r.identity() is .Some(known) { if known != first.identity { fail SignalError.NewIdentity } }
+    for i in 0..r.sessions.len() {
+        if r.sessions[i].base == first.base && r.sessions[i].theirs == first.identity {
+            return r.try_open(i, first.message)?
+        }
+    }
+    // Both name a one-time key, or neither does.
+    if (first.prekey is .Some(_)) != (ours.prekey is .Some(_)) { fail SignalError.NoSession }
+    let s = Session.join(ours, first)?
+    let plain = s.open(first.message)?
+    r.add(s)
+    plain
+}

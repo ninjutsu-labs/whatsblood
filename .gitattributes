@@ -1,0 +1,5 @@
+libs/wb_protocol/schema/login.pb.blood linguist-generated
+libs/wb_protocol/schema/bproto.manifest linguist-generated
+libs/wb_protocol/tokens.blood linguist-generated
+libs/*/vectors_tests.blood linguist-generated
+package.lock linguist-generated

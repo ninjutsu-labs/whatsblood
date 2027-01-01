@@ -1,38 +1,95 @@
 # Notes on Blood
 
-What we met in Blood 0.0.30 while building the window and the database, and our way round. Nothing of this was reported
-anywhere yet. "Seen" says how we know.
+Gaps and surprises we met, with our way round. Found with Blood 0.0.30 unless it says otherwise. Check them at every upgrade: when one is
+gone, the way round can go too.
 
-## Faults
+## Encryption
 
-**1. Mixed lines with right-to-left text come out in the wrong order on Linux.**
+**No AES instructions for packages.** `@intrinsic` is allowed only inside the standard library, and 0.0.30 has no public function for an
+AES round. So AES in a package runs in plain code: 55 MB/s for CBC encryption.
+Way round: eight blocks at a time where the mode allows it, which makes decryption 500 MB/s. Wait for `simd_aes_round`; it is in Blood's
+source after 0.0.30.
+
+**No AES decryption and no CBC.** `std.crypto` has AES only as GCM. Way round: `libs/wb_signal/aes_cbc.blood`.
+
+**X25519 and AES internals are private.** Ed25519 arithmetic for XEdDSA needs the field and curve functions that `std.crypto` keeps to
+itself. Way round: `aes.blood` and `curve.blood` in `libs/wb_signal` are copies with their notice; in `curve.blood` three types are no
+longer `Copy`. Compare them with the original at every upgrade.
+
+## Protocol buffers
+
+**Only proto3.** `bproto` answers a proto2 file with "only proto3 schemas are supported". Way round: a small proto3 file by hand,
+`libs/wb_protocol/schema/login.proto`. What a converter must do is in [spike-result.md](spike-result.md).
+
+## Window
+
+**Another thread cannot wake the window directly.** `Window.post_event` is described as thread-safe, but the service behind it is not
+marked `shareable`:
+
+```blood
+let net = fork { ui.WindowHost.post_event(window, 1, 0, 0, 0) }   // refused: worker_violation
+```
+
+Way round: `std.sys.Unix.pair_nonblocking()`, `sh.watch_fd(…)` on one end, and the thread writes one byte to the other. Empty the
+socket first and the channel second, or an event can be missed. `watch_fd` does not work on Windows.
+
+**Mixed lines with right-to-left text come out in the wrong order on Linux.**
 The whole line is laid out in the direction of its first letter. A Hebrew line with "cake 23:30" in it shows "ekac 03:32".
 Smallest example: `v.text("t", "שלום cake 23:30", style)`. Seen in a picture.
-Our way: `pkg/wb_app/bidi.blood` puts the letters into the order of the screen before drawing.
+Way round: `pkg/wb_app/bidi.blood` puts the letters into the order of the screen before drawing.
 
-**2. Arabic is not joined when the line begins with another script.**
+**Arabic is not joined when the line begins with another script.**
 The line is shaped with the script of its first letter, so Arabic letters after Hebrew or Latin stand alone.
 Seen in the header of the "Cousins" chat. No way round yet.
-
-**3. A full-text search with very many hits fails.**
-`SELECT … WHERE words MATCH '"b"*' ORDER BY rowid DESC LIMIT 50` on 2 million messages ends with "query exceeds resource
-limit" (128 MiB for one query), although only 50 rows are wanted.
-Our way: the month in front of each word (`pkg/wb_store/words.blood`).
-
-**4. "The newest rows of one group" reads the whole group.**
-With an index on `(chat, n)`, `WHERE chat = ? AND n < ? ORDER BY n DESC LIMIT 61` takes 10 to 20 ms in a chat of 300,000 messages
-and 0.4 ms in a small one. `SELECT max(n) … WHERE chat = ?` takes 164 ms.
-Our way: ask for one day first, then 16, 256, and then all (`SPANS` in `pkg/wb_store/store.blood`).
-
-## Missing
 
 - **Dropping files** on the window does nothing on Linux; the window library refuses them.
 - **File picker, notifications, pasting files or pictures:** not there on Linux. `libs/wb_desktop` does it over D-Bus and with
   `wl-paste` or `xclip`.
 - **Embedding a file** into the program: not possible, so the logo is a copy in the code, and a test compares the two.
+- **The rule for brackets** in lines of both directions (Unicode UAX 9, N0) is missing in Blood's own order of letters. Ours leaves it out too.
+
+## Database (bsqlite)
+
+**A full-text search with very many hits fails.**
+`SELECT … WHERE words MATCH '"b"*' ORDER BY rowid DESC LIMIT 50` on 2 million messages ends with "query exceeds resource
+limit" (128 MiB for one query), although only 50 rows are wanted.
+Way round: the month in front of each word (`pkg/wb_store/words.blood`).
+
+**"The newest rows of one group" reads the whole group.**
+With an index on `(chat, n)`, `WHERE chat = ? AND n < ? ORDER BY n DESC LIMIT 61` takes 10 to 20 ms in a chat of 300,000 messages
+and 0.4 ms in a small one. `SELECT max(n) … WHERE chat = ?` takes 164 ms.
+Way round: ask for one day first, then 16, 256, and then all (`SPANS` in `pkg/wb_store/store.blood`).
+
+**After a write that failed, a connection is finished.** On a full disk `save` fails, and from then on every question on that
+`Database` fails too, also when there is room again. Opening the file again helps, but opening in WAL mode writes a small index file, also
+for reading. So on a full disk nothing can be read either.
+Way round: `Store.revive` opens the file again, and the app keeps all new messages and tries once a second.
+
 - **`EXPLAIN`** in bsqlite: not there. Our test that no question reads everything counts the bytes read instead.
 - **`PRAGMA quick_check`** in bsqlite: not there, only the full `integrity_check`.
-- **The rule for brackets** in lines of both directions (Unicode UAX 9, N0) is missing in Blood's own order of letters. Ours leaves it out too.
+
+## Tests
+
+**Tests that draw from a `std.Tape` run only in the slow VM.** A test over a whole session took 28 seconds there. Way round: when a test
+needs only random numbers, take `seed: u64` and make them yourself. It runs natively, 0.1 seconds.
+
+**`--fuzz` refuses a test that uses the real random numbers** ("host effects require native execution"). Way round:
+`--release --seeds 0:3000`.
+
+**`--fuzz` wants one file and one test:** `blood test FILE -k "part of the name" --fuzz 30s`.
+
+## Packages
+
+- A package with an `entry` cannot be a dependency. Shared code goes into a package of its own.
+- The rights of indirect dependencies (`grants`) may stand only in the root file, not in the member that needs them.
+- A program that uses `http`, also just for a websocket, must allow it `.Process` and `.Scheduler` too.
+- Members of a workspace must lie inside its folder.
+
+## Language
+
+- A closure that captures something cannot be kept in a variable. Write a function.
+- `xs.remove(i)` and `map.get(k)` fail with `NotFound` instead of giving an `Option`. `map.get(k) ?? other` reads well.
+- `///` is only for declarations. In front of a parameter it is an error, use `//`.
 
 ## Good to know
 

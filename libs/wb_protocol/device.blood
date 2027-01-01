@@ -1,0 +1,175 @@
+// Copyright (c) 2021 Tulir Asokan
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// Ported from whatsmeow, store/clientpayload.go, pair.go and prekeys.go at commit 64f7de68a738.
+
+/// This device: its keys, and how it introduces itself to WhatsApp.
+namespace wb_protocol
+
+/// The version of WhatsApp Web we speak the protocol of.
+pub const WEB_VERSION: [u32; 3] = [2, 3000, 1060380832]
+
+/// A key that others use to start a session with us.
+pub struct PreKey {
+    pub id: u32
+    pub pair: wb_signal.KeyPair
+}
+
+/// What belongs to one linked device for good. Keep it secret: whoever has it is this device.
+pub struct Device {
+    /// What the phone shows in its list of linked devices.
+    pub name: str
+    pub noise: wb_signal.KeyPair
+    pub identity: wb_signal.KeyPair
+    pub signed_prekey: PreKey
+    pub signature: [u8; 64]
+    pub registration: u32
+    /// Shared with the phone through the QR code, proves that the phone answers.
+    pub link_secret: [u8; 32]
+    /// Our address, once linked: with the phone number, and the one without.
+    pub jid: Option<Jid> = .None
+    pub lid: Option<Jid> = .None
+}
+
+/// A device with new random keys, not linked yet. The phone will list it as `name`.
+pub fn Device.create(name: str) -> Device needs { std.sys.Random } fails { wb_signal.CryptoError } {
+    let identity = wb_signal.KeyPair.generate()?
+    let signed = wb_signal.KeyPair.generate()?
+    let signature = identity.sign(wb_signal.public_key_bytes(signed.public))?
+    let number = wb_signal.random_bytes(2)?
+    Device {
+        name: name.clone(),
+        noise: wb_signal.KeyPair.generate()?,
+        identity,
+        signed_prekey: PreKey { id: 1, pair: signed },
+        signature,
+        // Signal allows 1 to 16380.
+        registration: (number[0].to_u32() << 8 | number[1].to_u32()) % 16380 + 1,
+        link_secret: wb_signal.key32(wb_signal.random_bytes(32)?) ?? fail wb_signal.CryptoError.NoRandom,
+    }
+}
+
+/// `n` in the last `size` bytes of four, the largest first.
+priv fn big_endian(n: u32, size: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..size { out.push((n >> (8 * (size - 1 - i)).to_u32()).to_u8()) }
+    out
+}
+
+priv fn base64(data: [u8]) -> str { std.enc.base64_str(data, .Standard) }
+
+/// The text of the QR code for one of the server's references.
+pub fn Device.qr(d: Device, reference: str) -> str {
+    let noise = base64(d.noise.public)
+    let identity = base64(d.identity.public)
+    let secret = base64(d.link_secret)
+    // 9 says "another web client".
+    "https://wa.me/settings/linked_devices#$reference,$noise,$identity,$secret,9"
+}
+
+/// What the client says about itself at the end of the handshake: a registration when it is not
+/// linked yet, a login when it is.
+pub fn Device.payload(d: Device) -> Vec<u8> fails { LinkError } {
+    let version = schema.AppVersion {
+        primary: .Some(WEB_VERSION[0]),
+        secondary: .Some(WEB_VERSION[1]),
+        tertiary: .Some(WEB_VERSION[2]),
+    }
+    let p = schema.ClientPayload {
+        userAgent: .Some(schema.ClientPayload_UserAgent {
+            platform: .Some(14),
+            appVersion: .Some(version),
+            mcc: .Some("000"),
+            mnc: .Some("000"),
+            osVersion: .Some("0.1"),
+            manufacturer: .Some(""),
+            device: .Some("Desktop"),
+            osBuildNumber: .Some("0.1"),
+            releaseChannel: .Some(0),
+            localeLanguageIso6391: .Some("en"),
+            localeCountryIso31661Alpha2: .Some("US"),
+        }),
+        webInfo: .Some(schema.ClientPayload_WebInfo { webSubPlatform: .Some(0) }),
+        connectType: .Some(1),
+        connectReason: .Some(1),
+    }
+    if d.jid is .Some(jid) {
+        p.username = .Some(std.text.parse_u64(jid.user) ?? fail LinkError.Malformed)
+        p.device = .Some(jid.device.to_u32())
+        p.passive = .Some(true)
+        p.pull = .Some(true)
+        p.lidDbMigrated = .Some(true)
+        p.lc = .Some(1)
+        return p.encode()
+    }
+    let props = schema.DeviceProps {
+        os: .Some(d.name.clone()),
+        version: .Some(schema.AppVersion { primary: .Some(0), secondary: .Some(1), tertiary: .Some(0) }),
+        platformType: .Some(0),
+        requireFullSync: .Some(false),
+        historySyncConfig: .Some(schema.DeviceProps_HistorySyncConfig {
+            storageQuotaMb: .Some(10240),
+            inlineInitialPayloadInE2EeMsg: .Some(true),
+        }),
+    }
+    p.passive = .Some(false)
+    p.pull = .Some(false)
+    let number = "${WEB_VERSION[0]}.${WEB_VERSION[1]}.${WEB_VERSION[2]}"
+    p.devicePairingData = .Some(schema.ClientPayload_DevicePairingRegistrationData {
+        eRegid: .Some(big_endian(d.registration, 4)),
+        eKeytype: .Some([5]),
+        eIdent: .Some(d.identity.public.to_vec()),
+        eSkeyID: .Some(big_endian(d.signed_prekey.id, 3)),
+        eSkeyVal: .Some(d.signed_prekey.pair.public.to_vec()),
+        eSkeySig: .Some(d.signature.to_vec()),
+        buildHash: .Some(wb_signal.md5(std.bytes.of_str(number)).to_vec()),
+        deviceProps: .Some(props.encode()),
+    })
+    p.encode()
+}
+
+/// Why we do not accept the phone's answer to the QR code.
+@derive(std.Eq, std.Show, Copy)
+pub enum LinkError {
+    Malformed
+    /// The answer was not made with the secret in our QR code.
+    WrongSecret
+    /// The phone's signature over our identity key is wrong.
+    WrongSignature
+    NoRandom
+}
+
+/// Checks the phone's answer and adds our own signature. Gives the number of our key, and the signed
+/// identity for the server.
+pub fn Device.accept(d: Device, answer: [u8]) -> (u32, Vec<u8>) needs { std.sys.Random } fails { LinkError } {
+    let options = proto.Options {}
+    let outer = try { schema.ADVSignedDeviceIdentityHMAC.decode(answer, options)? } catch { _ => fail LinkError.Malformed }
+    let inner: Vec<u8> = outer.details ?? []
+    let proven: Vec<u8> = []
+    // A hosted account, WhatsApp's own servers for a company, signs with other prefixes.
+    let hosted = (outer.accountType ?? 0) == 1
+    if hosted { proven.push_bytes(b"\x06\x05") }
+    proven.push_bytes(inner)
+    if !wb_signal.same_secret(wb_signal.hmac_sha256(d.link_secret, proven), outer.HMAC ?? []) { fail LinkError.WrongSecret }
+
+    let signed = try { schema.ADVSignedDeviceIdentity.decode(inner, options)? } catch { _ => fail LinkError.Malformed }
+    let details: Vec<u8> = signed.details ?? []
+    let facts = try { schema.ADVDeviceIdentity.decode(details, options)? } catch { _ => fail LinkError.Malformed }
+    let account = wb_signal.key32(signed.accountSignatureKey ?? []) ?? fail LinkError.Malformed
+    let message: Vec<u8> = [6, if (facts.deviceType ?? 0) == 1 { 5 } else { 0 }]
+    message.push_bytes(details)
+    message.push_bytes(d.identity.public)
+    if !wb_signal.xeddsa_verify(account, message, signed.accountSignature ?? []) { fail LinkError.WrongSignature }
+
+    let ours: Vec<u8> = [6, 1]
+    ours.push_bytes(details)
+    ours.push_bytes(d.identity.public)
+    ours.push_bytes(account)
+    signed.deviceSignature = .Some(try { d.identity.sign(ours)?.to_vec() } catch { _ => fail LinkError.NoRandom })
+    // The server knows the account's key, so it is left out.
+    signed.accountSignatureKey = .None
+    (facts.keyIndex ?? 0, signed.encode())
+}
