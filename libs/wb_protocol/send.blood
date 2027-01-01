@@ -26,6 +26,8 @@ pub enum NotSent {
     NoKeys
     /// The server refused the message, with this number.
     Refused(str)
+    /// It went out several times, and the server never said that it has it.
+    NoAnswer
     /// We cannot write to groups yet.
     Group
     /// The device was unlinked before the message went out.
@@ -157,14 +159,15 @@ fn Client.pump(mut c: Client) needs { Vault, std.sys.Random } fails { VaultError
     let i: u64 = 0
     while i < c.desk.errands.len() {
         if c.desk.inquiry is .Some(_) { return }
-        if c.desk.errands[i].stage == .Waiting && c.behind_another(i) { c.desk.errands[i].stage = .Later }
+        if c.desk.errands[i].stage == .Waiting && c.behind_another(i)? { c.desk.errands[i].stage = .Later }
         if c.desk.errands[i].stage != .Waiting || c.advance(i)? { i += 1 }
     }
 }
 
 /// Does an earlier message to the same person wait for later?
-priv fn Client.behind_another(c: Client, at: u64) -> bool {
-    for i in 0..at { if c.desk.errands[i].stage == .Later && c.desk.errands[i].to == c.desk.errands[at].to { return true } }
+priv fn Client.behind_another(c: Client, at: u64) -> bool needs { Vault } fails { VaultError } {
+    let to = c.canonical(c.desk.errands[at].to)?
+    for i in 0..at { if c.desk.errands[i].stage == .Later && c.canonical(c.desk.errands[i].to)? == to { return true } }
     false
 }
 
@@ -190,6 +193,12 @@ pub fn Client.owed(c: Client) -> Option<Owed> {
 /// The server does not answer our question. Messages to other people go on.
 pub fn Client.give_up(mut c: Client) -> Step needs { Vault, std.sys.Random } fails { VaultError } {
     try { c.postpone()? } catch { e => { c.undo(); fail e } }
+    c.finish()
+}
+
+/// Gives up a message that the server never confirms, so that it does not go out for ever.
+pub fn Client.abandon(mut c: Client, id: str) -> Step {
+    if c.desk.errands.find_index({ e => e.id == id && e.again is .None }) is .Some(at) { let _ = c.fail_errand(at, .NoAnswer) }
     c.finish()
 }
 

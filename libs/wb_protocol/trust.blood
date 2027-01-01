@@ -52,6 +52,11 @@ fn Client.remember_account(mut c: Client, device: Jid, account: [u8; 32]) needs 
 /// A device that has written to us, and its account has not vouched for it.
 fn unproven_key(device: Jid) -> str { "unproven/${session_name(device)}" }
 
+fn Client.knows_account(c: Client, device: Jid, old: Option<Jid>) -> bool needs { Vault } fails { VaultError } {
+    if c.entry(account_key(person_name(device)))? is .Some(_) { return true }
+    match old { .Some(o) => c.entry(account_key(person_name(o)))? is .Some(_), .None => false }
+}
+
 fn Client.proven(mut c: Client, device: Jid) needs { Vault } fails { VaultError } {
     if c.entry(unproven_key(device))? is .Some(_) { c.put(unproven_key(device), .None) }
 }

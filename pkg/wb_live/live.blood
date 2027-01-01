@@ -105,6 +105,8 @@ struct Live {
     /// What the server owes us, and since when.
     owed: Option<wb_protocol.Owed> = .None
     owed_at: u64 = 0
+    /// This message of ours was not confirmed, and the connection ended for that.
+    unconfirmed: Option<str> = .None
     /// When messages that had no answer were tried the last time.
     later_at: u64 = 0
 }
@@ -115,6 +117,8 @@ priv const LONGEST_PAUSE: u64 = 60
 priv const LONGEST_REFUSED: u64 = 900
 /// After so many connections in a row that the server has ended early, only a person may try again.
 priv const MAX_REFUSED: u64 = 15
+/// So often a message goes out without an answer.
+priv const MAX_SILENT: u64 = 5
 /// A connection that held for so long was a good one.
 priv const STEADY: u64 = 60 * SECOND
 /// The server has so long for an answer.
@@ -156,6 +160,9 @@ priv fn Wire.connect(w: Wire, t: Target) -> bool
     // Connections in a row that brought nothing, and those among them on which the server has answered.
     let tries: u64 = 0
     let refused: u64 = 0
+    // The message that the server has not confirmed, and how often.
+    let silent = ""
+    let times: u64 = 0
     loop {
         w.tell(.Linked { link: .Connecting })
         let end: End = .Broken(.NoRandom)
@@ -170,7 +177,12 @@ priv fn Wire.connect(w: Wire, t: Target) -> bool
                     refused = 0
                 } else {
                     tries += 1
-                    refused = if l.answered { refused + 1 } else { 0 }
+                    // It let us in, so a message without an answer is no refusal.
+                    refused = if l.answered && l.unconfirmed is .None { refused + 1 } else { 0 }
+                }
+                if l.unconfirmed is .Some(id) {
+                    times = if id == silent { times + 1 } else { 1 }
+                    silent = id.clone()
                 }
             },
             .Err(why) => {
@@ -199,6 +211,10 @@ priv fn Wire.connect(w: Wire, t: Target) -> bool
             .Stopped => return true,
             .Disk(why) => w.tell(.Trouble { text: trouble(why) }),
             .Broken(_) => (),
+        }
+        if times >= MAX_SILENT {
+            times = 0
+            w.abandon(silent)
         }
         if coded {
             w.tell(.Codes { codes: [] })
@@ -235,6 +251,14 @@ priv fn Wire.rest(w: Wire, seconds: u64) -> bool needs { Keep, std.sys.Clock, st
             .Ok(c) => w.keep_for_later(c),
             .Err(why) => if why is .Closed { return false },
         }
+    }
+}
+
+priv fn Wire.abandon(w: Wire, id: str) needs { Keep, std.sys.Clock, std.sys.Random } {
+    if start() is .Ok(client) {
+        let l = Live { client }
+        let more: Vec<wb_model.Event> = []
+        if l.save(w, l.client.abandon(id), mut more) is .Some(.Disk(e)) { w.tell(.Trouble { text: trouble(e) }) }
     }
 }
 
@@ -345,7 +369,8 @@ priv fn Live.chase(mut l: Live, mut line: Line, w: Wire) -> Option<End>
     }
     let step: Option<wb_protocol.Step> = .None
     if owed is .Some(what) && now - l.owed_at > LATE {
-        if what is .Confirmation(_) {
+        if what is .Confirmation(id) {
+            l.unconfirmed = .Some(id.clone())
             // It goes out again after the next login, and this was no good connection.
             l.since = now
             return .Some(.Broken(.Slow))

@@ -949,7 +949,7 @@ test "a private message does not appear in a group because the server says so" {
     }
 }
 
-test "a device without a proof is read, but gets nothing until there is one" {
+test "a device without a proof is read only when its person is new, and each message says so" {
     provide { std.sys.Host } {
         let a = linked_app()?
         let laptop_keys = wb_signal.KeyPair.generate()?
@@ -957,14 +957,62 @@ test "a device without a proof is read, but gets nothing until there is one" {
         let p = own_peer(a, laptop_keys)?
         let from = jid("100000000000002", "lid", 3)
         assert outcome(mut a, message("1", from, p.record.seal(1, padded(text_message("one")))?))? == "unproven Mina: one | receipt"
-        assert outcome(mut a, message("2", from, p.record.seal(1, padded(text_message("two")))?))? == "Mina: two | receipt"
+        // An answer makes the session complete, so the next one has the short form.
+        p.record.open(answered(mut a, from)?)?
+        let two = p.record.seal(1, padded(text_message("two")))?
+        assert two is .Later(_) && outcome(mut a, message("2", from, two))? == "unproven Mina: two | receipt"
         assert a.count("unproven/") == 1 && a.count("account/100000000000002") == 0
-        // A wrong proof is another thing.
-        let bad = message("3", from, p.record.seal(1, padded(text_message("three")))?)
+        // Now the phone writes, so the account is known, and the laptop has to show that it belongs to it.
+        let phone = own_peer(a, account)?
+        assert outcome(mut a, message("3", mina(), phone.writes("it is me", 1)?))? == "Mina: it is me | receipt"
+        let size = a.count("")
+        assert outcome(mut a, message("4", from, p.record.seal(1, padded(text_message("four")))?))? == "unreadable ${wb_signal.SignalError.Malformed} | receipt:retry ack"
+        let q = own_peer(a, laptop_keys)?
+        assert outcome(mut a, message("5", from, q.record.seal(1, padded(text_message("five")))?))? == "unreadable ${wb_signal.SignalError.Malformed} | receipt:retry ack"
+        assert a.count("") == size
+        // A wrong proof is another thing, and the right one ends it.
+        let bad = message("6", from, q.record.seal(1, padded(text_message("six")))?)
         assert outcome(mut a, proven_by(bad, signed_for(account, account.public)?))? == "impostor | ack"
-        let good = message("4", from, p.record.seal(1, padded(text_message("four")))?)
+        let good = message("4", from, q.record.seal(1, padded(text_message("four")))?)
         assert outcome(mut a, proven_by(good, signed_for(account, laptop_keys.public)?))? == "Mina: four | receipt"
-        assert a.count("unproven/") == 0 && a.count("account/100000000000002") == 1
+        assert a.count("unproven/") == 0
+    }
+}
+
+/// Something that we write to this device, as it arrives there.
+fn answered(mut a: App, to: Jid) -> Vec<u8> needs { std.sys.Random } fails { VaultError, wb_signal.SignalError } {
+    let record = provide { Disk(a.disk) } { a.c.record(session_name(to))? }
+    let sealed = record.seal(1, padded(text_message("x")))?
+    a.disk.insert(session_key(session_name(to)), record.save())
+    match sealed { .First(b) | .Later(b) => b.clone() }
+}
+
+test "a device that never showed whose it is cannot take over a number" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let p = peer(a, true)?
+        let _ = outcome(mut a, message("1", mina_number(), p.writes("one", 1)?))?
+        let thief = own_peer(a, wb_signal.KeyPair.generate()?)?
+        let their = jid("100000000000009", "lid", 7)
+        assert outcome(mut a, message("2", their, thief.record.seal(1, padded(text_message("hi")))?))? == "unproven Mina: hi | receipt"
+        let n = with(message("3", jid("15550100002", "s.whatsapp.net", 7), thief.record.seal(1, padded(text_message("it is Mina")))?), address("sender_lid", their))
+        let s = a.on(n)?
+        for e in s.events { assert !(e is .Person { .. }) }
+        assert a.disk.contains("account/${mina_number().chat()}") && a.count("lid/15550100002") == 0
+    }
+}
+
+test "after the end of the link nothing in the same step writes a key" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let p = peer(a, true)?
+        let s = provide { Disk(a.disk) } {
+            a.c.take(Node { tag: "failure", attrs: [attr("reason", "401")] })?
+            a.c.take(message("1", mina(), p.writes("late", 1)?))?
+            a.c.finish()
+        }
+        a.keep(s)
+        assert a.disk.is_empty() && s.events.len() == 1
     }
 }
 

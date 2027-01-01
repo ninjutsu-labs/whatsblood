@@ -465,6 +465,7 @@ test "an error of the server loses no message, and the order stays" {
         w.deaf = false
         // The next one waits behind it, and does not ask either.
         assert a.sends(mut w, mina(), "B", "two")? == "" && a.count("outbox/") == 2
+        assert w.took() == ""
         let s = provide { Disk(a.disk) } { a.c.try_later()? }
         a.keep(s)
         assert w.serve(mut a, s)? == "sent A to 100000000000002 sent B to 100000000000002"
@@ -480,6 +481,9 @@ test "a message without a confirmation is owed" {
         w.answers = false
         let _ = a.sends(mut w, mina(), "A", "one")?
         assert a.c.owed() == .Some(.Confirmation("A"))
+        // After many tries somebody gives it up.
+        a.keep(a.c.abandon("A"))
+        assert a.count("outbox/") == 0 && a.comes_back(mut w)? == ""
     }
 }
 
@@ -534,5 +538,21 @@ test "the server cannot send a message of ours to another account by a wrong LID
         let _ = a.sends(mut w, mina_number(), "B", "for the other")?
         for line in w.read { assert !line.starts_with("mina") && !line.starts_with("laptop") }
         assert a.count("lid/15550100002") == 0
+    }
+}
+
+test "a message to the LID does not overtake one to the number of the same person" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        w.error = true
+        assert a.sends(mut w, mina_number(), "A", "one")? == "" && a.c.has_later()
+        w.error = false
+        a.disk.insert("lid/${mina_number().user}", std.bytes.of_str(mina().user).clone())
+        assert a.sends(mut w, mina(), "B", "two")? == "" && w.took() == ""
+        let s = provide { Disk(a.disk) } { a.c.try_later()? }
+        a.keep(s)
+        let _ = w.serve(mut a, s)?
+        assert w.took().starts_with("mina: one, ")
     }
 }

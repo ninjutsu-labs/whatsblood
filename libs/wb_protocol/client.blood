@@ -100,6 +100,8 @@ pub struct Client {
     priv question: u64
     /// Logged in, and the server sends messages.
     priv ready: bool
+    /// The link has ended, and all keys are gone. Nothing may write a new one.
+    priv over: bool
     /// The server has few of our one-time keys, and we are busy with another question.
     priv low: bool
     /// The one-time key that goes out with a request to send again. It is used until somebody has used
@@ -119,6 +121,7 @@ pub fn Client.new(move device: Device) -> Client {
         waiting: .Nothing,
         question: 0,
         ready: false,
+        over: false,
         low: false,
         spare: .None,
         desk: Desk.new(),
@@ -235,10 +238,12 @@ priv fn Client.forget(mut c: Client) needs { Vault } fails { VaultError } {
     c.changes = Map.new()
     c.drop_outbox()
     for key in Vault.keys("")? { c.put(key, .None) }
+    c.over = true
     c.events.push(.LoggedOut)
 }
 
 priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fails { VaultError } {
+    if c.over { return }
     if n.tag == "iq" {
         c.on_iq(n)?
     } else if n.tag == "success" {

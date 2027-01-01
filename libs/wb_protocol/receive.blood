@@ -68,6 +68,13 @@ fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random } fai
             c.acknowledge(n)
             return
         },
+        // The first message of a new session always brings the proof along, so we ask for one.
+        Unproved {} => {
+            let more = c.ask_again(n)?
+            c.events.push(.Unreadable { id, chat: s.chat.clone(), from, mine: s.mine, name, at, why: .Malformed, more })
+            c.acknowledge(n)
+            return
+        },
         e => .Err(e),
     }
     match result {
@@ -182,7 +189,11 @@ priv struct KnownAs { name: str }
 @derive(Copy)
 priv struct Impostor {}
 
-priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u8> needs { Vault, std.sys.Random } fails { wb_signal.SignalError, KnownAs, Impostor, VaultError } {
+/// We know the account of this person, and the device shows nothing from it.
+@derive(Copy)
+priv struct Unproved {}
+
+priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u8> needs { Vault, std.sys.Random } fails { wb_signal.SignalError, KnownAs, Impostor, Unproved, VaultError } {
     let name = session_name(s.from)
     let record = c.record(name)?
     // A session from the time when only the phone number was known goes on under the LID.
@@ -199,6 +210,10 @@ priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u
     let unproven = false
     if kind == "msg" {
         plain = record.open(sealed.bytes())?
+        if c.entry(unproven_key(s.from))? is .Some(_) {
+            if c.knows_account(s.from, s.alias)? { fail Unproved {} }
+            unproven = true
+        }
     } else if kind == "pkmsg" {
         let first = wb_signal.PreKeyMessage.parse(sealed.bytes())?
         // A first message without a one-time key could be shown a second time under another name.
@@ -210,9 +225,9 @@ priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u
             .Ok(key) => account = .Some(key),
             .Err(.NewAccount) => if s.mine { fail Impostor {} } else { fail wb_signal.SignalError.NewIdentity },
             .Err(.NotSigned) => fail Impostor {},
-            // Losing a message is worse than an open question. But nobody writes in our name this way, and
-            // the device gets nothing from us before its account has vouched for it.
-            .Err(.NoProof) => if s.mine { fail Impostor {} } else { unproven = true },
+            // From somebody new this is no worse than any first key, which we have to believe anyway. Who is
+            // known has to show the proof, and is asked for it. The device gets nothing from us before that.
+            .Err(.NoProof) => if s.mine { fail Impostor {} } else if c.knows_account(s.from, s.alias)? { fail Unproved {} } else { unproven = true },
         }
         owner = .Some(first.identity)
         used = first.prekey
@@ -243,7 +258,7 @@ priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u
         c.proven(s.from)?
     }
     if unproven {
-        if c.entry(unproven_key(s.from))? is .None { c.events.push(.Unproven { id: n.text("id") ?? "", from: s.from.clone() }) }
+        c.events.push(.Unproven { id: n.text("id") ?? "", from: s.from.clone() })
         c.put(unproven_key(s.from), .Some([1]))
     }
     plain

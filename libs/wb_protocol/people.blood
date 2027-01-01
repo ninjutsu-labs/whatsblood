@@ -94,8 +94,10 @@ priv fn Client.both(c: Client, j: Jid, beside: Option<Jid>) -> Both needs { Vaul
 fn Client.may_pair(c: Client, number: Jid, lid: Jid) -> bool needs { Vault } fails { VaultError } {
     if c.is_me(number) != c.is_me(lid) { return false }
     let a = c.entry(account_key(person_name(number)))? ?? return true
-    let b = c.entry(account_key(person_name(lid)))? ?? return true
-    a == b
+    if c.entry(account_key(person_name(lid)))? is .Some(b) { return a == b }
+    // A device that never showed whose it is must not get somebody's name this way.
+    for name in c.names("session/${lid.user}:")? { if name.ends_with("@${lid.server}") { return false } }
+    true
 }
 
 /// From now on this phone number and this LID are one person.
