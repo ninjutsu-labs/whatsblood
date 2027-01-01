@@ -44,4 +44,8 @@ pub const PLAY: str = "Play in your video player"
 pub fn damaged(why: str) -> str {
     "The message file on this computer is damaged (${why}). Nothing more is saved to it. Your phone still has your messages."
 }
+pub fn cannot_save(why: str) -> str {
+    "New messages cannot be saved on this computer (${why}). It is tried again all the time. Your phone still has your messages."
+}
+pub fn cannot_use(why: str) -> str { "The message file on this computer could not be used (${why}). Your phone still has your messages." }
 pub fn cannot_open(why: str) -> str { "The message file on this computer cannot be opened (${why}). Your phone still has your messages." }

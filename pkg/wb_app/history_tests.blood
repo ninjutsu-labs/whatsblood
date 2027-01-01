@@ -99,3 +99,160 @@ test "a file that is no database gives a message and no endless waiting" {
         assert std.sys.Fs.read_text(path)?.starts_with("this is no")
     }
 }
+
+/// A disk that is full as long as the switch is on.
+priv layer FullDisk(full: std.sync.Shared<std.sync.Mutex<bool>>): std.sys.Fs needs { std.sys.Fs } {
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        if (full.with_mutex { mut f => f }) { fail std.sys.io_of(std.os.ENOSPC, "/full.db") }
+        std.sys.Fs.write_at(fd, at, bytes)?
+    }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        if (full.with_mutex { mut f => f }) { fail std.sys.io_of(std.os.ENOSPC, "/full.db") }
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    ..
+}
+
+/// What the thread says next, answer or not.
+priv fn news(l: Line) -> Vec<wb_model.Event> {
+    let got = l.answers.recv() catch { std.sync.ChannelClosed => return [] }
+    let Answer { events, .. } = move got
+    events
+}
+
+/// The next message for the person, whatever else comes before it.
+priv fn trouble(l: Line) -> str {
+    loop {
+        let got = l.answers.recv() catch { std.sync.ChannelClosed => return "the thread ended" }
+        for e in got.events { if e is .Trouble { text } { return text.clone() } }
+    }
+    ""
+}
+
+/// How many of `some(count)` are in the file.
+priv fn kept(path: str, count: u64) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let s = wb_store.Store.open(path)?
+    defer s.close()
+    let found: u64 = 0
+    let before = ""
+    loop {
+        let (page, more) = s.page("a", before, 60)?
+        found += page.len()
+        if !more || page.is_empty() || found > count { return found }
+        before = page[0].id.clone()
+    }
+    found
+}
+
+test "a full disk loses no message: it is said, tried again by itself, and everything is saved" {
+    provide { std.sys.MemFs, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let full = std.sync.Shared.new_mutex<bool>(false)
+        defer std.sync.Shared.release_mutex(move full)
+        let l = Line.new()
+        defer Line.release(move l)
+        provide { FullDisk(full) } {
+            scope {
+                let t = fork { keep_history("/full.db", l, 0) }
+                let _ = answer(l)
+                let _ = l.asks.try_send(.Save { messages: [text("old", "c", "anna", 9, "cape")], quiet: false })
+                let _ = answer(l)
+                full.with_mutex { mut f => f = true }
+                let _ = l.asks.try_send(.Save { messages: some(120), quiet: true })
+                assert trouble(l).contains("cannot be saved")
+                // What the person writes now stays in the chat, marked as failed.
+                ask(l, .SendText { chat: "b", id: "mine", text: "garlic", reply: .None })
+                let sent = answer(l)
+                assert sent[sent.len() - 1] is .Arrived { message } && message.id == "mine" && message.ticks is .Failed
+                // The database cannot even read on a full disk. Every question still gets an answer.
+                ask(l, .Open { chat: "c" })
+                ask(l, .Search { serial: 1, text: "cape" })
+                let _ = answer(l)
+                assert answer(l)[0] is .Found { serial, .. } && serial == 1
+                // Nobody sends anything more, and still it goes on when there is room again.
+                full.with_mutex { mut f => f = false }
+                assert trouble(l).is_empty()
+                ask(l, .Search { serial: 2, text: "cape" })
+                assert answer(l)[0] is .Found { hits, .. } && hits.len() == 1
+                l.hang_up()
+                let _ = std.tasks.Task.join(move t)
+            }
+        }
+        assert kept("/full.db", 120)? == 120
+        let s = wb_store.Store.open("/full.db")?
+        defer s.close()
+        assert s.search("garlic", 10)?.len() == 1
+    }
+}
+
+test "the window closes while the disk is full: one more try, and no endless waiting" {
+    provide { std.sys.MemFs, std.tasks.Tasks = std.tasks.PoolTasks } {
+        for room in [true, false] {
+            let path = "/close-${room}.db"
+            let full = std.sync.Shared.new_mutex<bool>(false)
+            defer std.sync.Shared.release_mutex(move full)
+            let l = Line.new()
+            defer Line.release(move l)
+            provide { FullDisk(full) } {
+                scope {
+                    let t = fork { keep_history(path, l, 0) }
+                    let _ = answer(l)
+                    full.with_mutex { mut f => f = true }
+                    let _ = l.asks.try_send(.Save { messages: some(70), quiet: true })
+                    assert trouble(l).contains("cannot be saved")
+                    if room { full.with_mutex { mut f => f = false } }
+                    l.hang_up()
+                    let _ = std.tasks.Task.join(move t)
+                }
+            }
+            assert kept(path, 70)? == (if room { 70 } else { 0 })
+        }
+    }
+}
+
+test "without a file only questions get an answer, and what the person writes is not lost silently" {
+    provide { std.sys.MemFs, std.tasks.Tasks = std.tasks.PoolTasks } {
+        std.sys.Fs.write("/bad.db", std.bytes.of_str("this is no database, only some text that somebody put here by accident"))?
+        let l = Line.new()
+        defer Line.release(move l)
+        scope {
+            let t = fork { keep_history("/bad.db", l, 0) }
+            let _ = answer(l)
+            let _ = l.asks.try_send(.Save { messages: some(3), quiet: true })
+            let _ = l.asks.try_send(.Health { health: .Fine, now: 7 })
+            ask(l, .SendText { chat: "a", id: "mine", text: "garlic", reply: .None })
+            let first = answer(l)
+            assert first.len() == 1 && first[0] is .Arrived { message } && message.ticks is .Failed
+            l.hang_up()
+            let _ = std.tasks.Task.join(move t)
+        }
+    }
+}
+
+test "the app starts with a full disk: it says so, and shows the chats as soon as there is room" {
+    provide { std.sys.MemFs, std.tasks.Tasks = std.tasks.PoolTasks } {
+        {
+            let s = wb_store.Store.open("/start.db")?
+            defer s.close()
+            s.save(some(3).view_of())?
+        }
+        let full = std.sync.Shared.new_mutex<bool>(true)
+        defer std.sync.Shared.release_mutex(move full)
+        let l = Line.new()
+        defer Line.release(move l)
+        provide { FullDisk(full) } {
+            scope {
+                let t = fork { keep_history("/start.db", l, 0) }
+                assert trouble(l).contains("cannot be opened")
+                let _ = l.asks.try_send(.Save { messages: some(9), quiet: true })
+                ask(l, .Open { chat: "a" })
+                let _ = answer(l)
+                full.with_mutex { mut f => f = false }
+                assert news(l)[0] is .Chats { chats } && chats.len() == 1
+                assert trouble(l).is_empty()
+                l.hang_up()
+                let _ = std.tasks.Task.join(move t)
+            }
+        }
+        assert kept("/start.db", 9)? == 9
+    }
+}

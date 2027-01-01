@@ -281,6 +281,13 @@ test "the file is checked after a bad end and once a week" {
             defer again.die()
             assert !again.unsure && !again.needs_check(1001)?
         }
+        {
+            // Who only read cannot have broken anything.
+            let reader = Store.open("/a.db")?
+            defer reader.die()
+            assert !reader.unsure
+            reader.set_unread("a", 1)?
+        }
         let last = Store.open("/a.db")?
         defer last.close()
         assert last.unsure && last.needs_check(1001)?

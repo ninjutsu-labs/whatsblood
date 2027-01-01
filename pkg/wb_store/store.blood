@@ -4,6 +4,12 @@ pub struct Store {
     priv db: bsqlite.Database
     /// The program ended without closing the file last time.
     pub unsure: bool = false
+    /// Empty for a store in memory.
+    priv path: str = ""
+    /// The file says that somebody writes to it.
+    priv marked: bool = false
+    /// The file could not be opened again yet, so `db` is only an empty stand-in.
+    priv lost: bool = false
 }
 
 /// A message's row number is its time in seconds times this, plus a counter. So rows lie in the
@@ -34,11 +40,10 @@ priv fn ready(move db: bsqlite.Database, script: str) -> Store needs { std.sys.F
     let unsure = try {
         let _ = db.exec(script)?
         let was = db.query_params("SELECT value FROM note WHERE what = 'open'", [])?
-        let _ = db.exec("INSERT OR REPLACE INTO note VALUES ('open', 1)")?
         !was.is_empty() && int(was, 0, 0) != 0
     }
     match unsure {
-        .Ok(x) => Store { db: move db, unsure: x }
+        .Ok(x) => Store { db: move db, unsure: x, marked: x }
         .Err(e) => {
             bsqlite.Database.close(move db)
             fail e
@@ -49,7 +54,38 @@ priv fn ready(move db: bsqlite.Database, script: str) -> Store needs { std.sys.F
 /// The file is our own, so it is not read through at each start, which took 30 ms for each 100,000
 /// messages.
 pub fn Store.open(path: str) -> Store needs { std.sys.Fs } fails { bsqlite.Error } {
-    ready(move bsqlite.Database.open_rw_trusted(path)?, "PRAGMA journal_mode=WAL;${SCHEMA}")?
+    let s = ready(move bsqlite.Database.open_rw_trusted(path)?, "PRAGMA journal_mode=WAL;${SCHEMA}")?
+    s.path = path.clone()
+    s
+}
+
+/// A store whose file cannot be opened now, for example because the disk is full. `revive` opens it
+/// later. Until then every question fails.
+pub fn Store.waiting(path: str) -> Store needs { std.sys.Fs } fails { bsqlite.Error } {
+    Store { db: move bsqlite.Database.open_memory_rw()?, path: path.clone(), lost: true }
+}
+
+/// Opens the file again when that is needed: after a write that failed bsqlite refuses everything,
+/// also reading. Call it before each use. It costs nothing when all is well.
+pub fn Store.revive(mut s: Store) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if s.path.is_empty() || !(s.lost || s.db.is_poisoned()) { return }
+    if !s.lost {
+        // The old one has to let go of the file first, so an empty one takes its place.
+        let none = bsqlite.Database.open_memory_rw()?
+        bsqlite.Database.close(std.mem.replace(mut s.db, move none))
+        s.lost = true
+    }
+    let Store { db, unsure, marked, .. } = move Store.open(s.path)?
+    bsqlite.Database.close(std.mem.replace(mut s.db, move db))
+    s.unsure = unsure
+    s.marked = marked
+    s.lost = false
+}
+
+/// The note that the file is being written to. It is part of the first change, so that reading alone
+/// needs no room on the disk.
+priv fn claim(mut db: bsqlite.Database, marked: bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !marked { let _ = db.exec("INSERT OR REPLACE INTO note VALUES ('open', 1)")? }
 }
 
 /// A store that is gone when it closes, for the demo and for tests.
@@ -58,9 +94,9 @@ pub fn Store.memory() -> Store needs { std.sys.Fs } fails { bsqlite.Error } {
 }
 
 pub fn Store.close(move s: Store) needs { std.sys.Fs } {
-    let Store { db, .. } = move s
+    let Store { db, marked, .. } = move s
     // When this fails, the next start checks the file, which is right.
-    let _ = try db.exec("INSERT OR REPLACE INTO note VALUES ('open', 0)")
+    if marked { let _ = try db.exec("INSERT OR REPLACE INTO note VALUES ('open', 0)") }
     bsqlite.Database.close(move db)
 }
 
@@ -88,7 +124,9 @@ priv fn state_from(x: i64) -> wb_model.FileState { match x { 1 => .Ready, 2 => .
 
 /// Saves messages, all or none. A message that is already there is replaced.
 pub fn Store.save(mut s: Store, messages: [wb_model.Message]) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let was = s.marked
     s.db.transaction({ mut db =>
+        claim(mut db, was)?
         let newest: Map<str, u64> = Map.new<str, u64>()
         let numbers: Map<str, i64> = Map.new<str, i64>()
         for i in 0..messages.len() {
@@ -103,6 +141,7 @@ pub fn Store.save(mut s: Store, messages: [wb_model.Message]) needs { std.sys.Fs
         }
         for (_, i) in newest.entries() { follow(mut db, messages[i])? }
     })?
+    s.marked = true
 }
 
 /// The number of a message's chat in the index. Makes the chat when it is new.
@@ -130,7 +169,12 @@ pub fn Store.chats(mut s: Store) -> Vec<wb_model.Chat> needs { std.sys.Fs } fail
 }
 
 pub fn Store.set_unread(mut s: Store, chat: str, count: u64) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let _ = s.db.exec_params("UPDATE chat SET unread = ? WHERE id = ?", [n(count), t(chat)])?
+    let was = s.marked
+    s.db.transaction({ mut db =>
+        claim(mut db, was)?
+        let _ = db.exec_params("UPDATE chat SET unread = ? WHERE id = ?", [n(count), t(chat)])?
+    })?
+    s.marked = true
 }
 
 priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64) needs { std.sys.Fs } fails { bsqlite.Error } {

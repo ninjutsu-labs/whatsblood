@@ -11,7 +11,9 @@ pub fn Bus.pick_files(mut b: Bus, title: str) -> Vec<str> needs { std.sys.Net } 
         .Text { x: "" }, .Text { x: title.clone() }, options([option("multiple", .Bool { x: true })])
     ])?
     let path = if !answer.is_empty() && answer[0] is .Path { x } { x.clone() } else { "" }
-    paths_in(b.signal(path, "org.freedesktop.portal.Request", "Response")?)
+    // Any program of this person can send such a signal, so only the portal's own counts.
+    let portal = b.owner_of(PORTAL)?
+    paths_in(b.signal(portal, path, "org.freedesktop.portal.Request", "Response")?)
 }
 
 /// The files in the dialog's answer: a number, 0 when the person chose, and the details.
@@ -49,22 +51,46 @@ pub fn Bus.notify(mut b: Bus, app: str, title: str, body: str) needs { std.sys.N
 /// Notifications may hold a little HTML, so the signs of a message are made harmless.
 pub fn plain(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
 
-priv const PROGRAMS: [str; 22] = [
-    "desktop", "sh", "bash", "zsh", "csh", "fish", "run", "bin", "appimage", "py", "pl", "rb", "js", "jar", "deb", "rpm", "flatpakref", "exe", "msi", "bat", "cmd", "ps1"
+/// Pictures, video, sound, and documents that carry no macros. No SVG and no HTML: they can hold scripts.
+priv const HARMLESS: [str; 29] = [
+    "pdf", "txt", "csv", "docx", "xlsx", "pptx", "odt", "ods", "odp", "jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "tif", "tiff"
+    "mp4", "mov", "mkv", "webm", "avi", "3gp", "mp3", "ogg", "opus", "m4a", "wav"
 ]
 
-/// A file that could do something when it is opened. Somebody sent it, so it is never started.
-pub fn is_program(path: str) -> bool {
-    let name = path.lower()
-    for p in PROGRAMS { if name.ends_with(".${p}") { return true } }
+/// A kind of file that does nothing but show itself. All others, also unknown ones, are not harmless.
+pub fn is_harmless(path: str) -> bool {
+    let kind = (std.path.extension(path) ?? "").lower()
+    for x in HARMLESS { if kind == x { return true } }
     false
 }
 
-/// Opens a file with the program the person chose for its kind. A program is not started: its folder
-/// opens instead. `path` has to be absolute.
-pub fn open_file(path: str) needs { std.sys.Process } fails { Trouble } {
+/// The desktop may look at the first bytes of a file instead of its name, so we do that too.
+pub fn begins_like_program(head: [u8]) -> bool {
+    let at: u64 = if head.len() >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF { 3 } else { 0 }
+    let text = head[at..head.len()]
+    for x in ["MZ", "\u{7f}ELF", "#!"] { if starts_with(text, std.bytes.of_str(x).view_of()) { return true } }
+    let entry = std.bytes.of_str("[Desktop Entry]")
+    for i in 0..text.len() { if starts_with(text[i..text.len()], entry.view_of()) { return true } }
+    false
+}
+
+priv fn starts_with(text: [u8], x: [u8]) -> bool { text.len() >= x.len() && text[0..x.len()] == x }
+
+/// The first bytes of a file.
+priv fn head_of(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+    defer { let _ = try std.sys.Fs.close(move fd) }
+    let head = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, 0, 1024, mut head)?
+    head
+}
+
+/// Opens a file with the program the person chose for its kind. Somebody sent it, so only a harmless
+/// kind is opened; for everything else its folder opens instead. `path` has to be absolute.
+pub fn open_file(path: str) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
     if !path.starts_with("/") { fail bad("This file cannot be opened.") }
-    let target = if is_program(path) { std.path.parent(path) ?? "/" } else { path.clone() }
+    let head = head_of(path) catch { std.sys.IoError { .. } => fail bad("This file cannot be read.") }
+    let target = if is_harmless(path) && !begins_like_program(head.view_of()) { path.clone() } else { std.path.parent(path) ?? "/" }
     let cmd = std.sys.command("xdg-open")
     std.sys.arg(mut cmd, target)
     // On its own: the program may stay open longer than ours.

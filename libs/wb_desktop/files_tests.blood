@@ -11,11 +11,19 @@ test "the dialog's answer gives paths, also odd ones" {
     assert uri_list("# files\r\nfile:///a%20b\r\n\r\nfile:///c") == ["/a b", "/c"]
 }
 
-test "a file somebody sent is never started as a program" {
-    for p in ["/a/Invoice.pdf.desktop", "/a/x.SH", "/a/game.AppImage", "/a/setup.exe"] { assert is_program(p) }
-    for p in ["/a/x.pdf", "/a/desktop", "/a/show.mp4", "/a/sh.txt"] { assert !is_program(p) }
-    assert plain("<b>1 & 2</b>") == "&lt;b&gt;1 &amp; 2&lt;/b&gt;"
+test "only files that are known to be harmless are opened, everything else opens its folder" {
+    for p in ["/a/x.pdf", "/a/X.JPG", "/a/show.mp4", "/a/sh.txt", "/a/a.b/v.ogg", "/a/letter.docx"] { assert is_harmless(p) }
+    let others = ["/a/Invoice.pdf.desktop", "/a/x.SH", "/a/game.AppImage", "/a/setup.exe", "/a/x", "/a/x.desktop.", "/a/x.scr", "/a/x.com"
+        "/a/x.jnlp", "/a/x.pdf.", "/a/x.pdf ", "/a/b.pdf/x", "/a/.pdf", "/a/page.html", "/a/x.svg", "/a/macro.docm", "/a/"]
+    for p in others { assert !is_harmless(p) }
 }
+
+test "a program that calls itself a picture is known by its first bytes" {
+    for x in ["MZ\u{1}", "\u{7f}ELF", "#!/bin/sh", "\n# hi\n[Desktop Entry]\nExec=x", "\u{feff}#!/bin/sh"] { assert begins_like_program(std.bytes.of_str(x).view_of()) }
+    for x in ["%PDF-1.7", "", "M", "hello # ! MZ"] { assert !begins_like_program(std.bytes.of_str(x).view_of()) }
+}
+
+test "a notification shows the signs of a message as they are" { assert plain("<b>1 & 2</b>") == "&lt;b&gt;1 &amp; 2&lt;/b&gt;" }
 
 test "the bus address is read" {
     assert socket_path("unix:path=/run/user/1/bus,guid=ab") == .Some("/run/user/1/bus")

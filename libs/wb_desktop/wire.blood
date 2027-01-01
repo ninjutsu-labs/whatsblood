@@ -205,6 +205,8 @@ pub struct Message {
     pub kind: u8 = 1
     pub serial: u32 = 0
     pub to: str = ""
+    /// Who sent it. The bus writes this itself, so nobody can claim to be another.
+    pub from: str = ""
     pub path: str = ""
     pub face: str = ""
     pub member: str = ""
@@ -227,6 +229,7 @@ pub fn Message.to_bytes(m: Message) -> Vec<u8> {
     if !m.trouble.is_empty() { fields.push(field(4, .Text { x: m.trouble.clone() })) }
     if m.answers != 0 { fields.push(field(5, .Num { x: m.answers })) }
     if !m.to.is_empty() { fields.push(field(6, .Text { x: m.to.clone() })) }
+    if !m.from.is_empty() { fields.push(field(7, .Text { x: m.from.clone() })) }
     if !m.body.is_empty() { fields.push(field(8, .Signature { x: kinds(m.body) })) }
     let out: Vec<u8> = ['l', m.kind, 0, 1]
     out.push_u32_le(body.len().to_u32())
@@ -262,7 +265,7 @@ pub fn Message.of(move bytes: Vec<u8>) -> Message fails { Broken } {
             if f is .Group { items: pair } && pair.len() == 2 && pair[0] is .Byte { x: code } {
                 let text = text_in(pair[1])
                 match code {
-                    1 => m.path = text, 2 => m.face = text, 3 => m.member = text, 4 => m.trouble = text, 8 => kinds = text
+                    1 => m.path = text, 2 => m.face = text, 3 => m.member = text, 4 => m.trouble = text, 7 => m.from = text, 8 => kinds = text
                     5 => if pair[1] is .Any { items: one } && !one.is_empty() && one[0] is .Num { x } { m.answers = x }
                     _ => {}
                 }

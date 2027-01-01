@@ -20,7 +20,9 @@ let paths = b.pick_files("Send files")?      // waits until the person has chose
 
 - Every call waits for its answer, so use a thread of its own, not the one that draws.
 - What goes wrong comes as `Trouble`, with a text for a person.
-- `open_file` never starts a program somebody sent: it opens the folder instead.
+- `open_file` opens only kinds of files that do nothing but show themselves, and looks at their first bytes too. For all others it
+  opens the folder.
+- `signal` takes only signals of the program you name, because every program of the person can send one.
 - D-Bus here knows the types that these calls need, not all of them, and no file descriptors.
 
 Tests: `blood test libs/wb_desktop`. Against a real bus with a made-up file dialog and notification service:

@@ -20,7 +20,7 @@ test "every kind of value comes back as it went" {
         options([option("multiple", .Bool { x: true }), option("n", .List { of: "(su)", items: [.Group { items: [.Text { x: "k" }, .Num { x: 1 }] }] })])
         .Path { x: "/a/b" }, .Signature { x: "a{sv}" }, .List { of: "t", items: [] }
     ]
-    let m = Message { kind: SIGNAL, serial: 9, path: "/p", face: "i.f", member: "M", answers: 3, body: move body }
+    let m = Message { kind: SIGNAL, serial: 9, path: "/p", face: "i.f", member: "M", from: ":1.5", answers: 3, body: move body }
     assert Message.of(m.to_bytes())? == m
 }
 

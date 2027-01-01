@@ -7,12 +7,14 @@ import subprocess
 import sys
 
 import dbus
+import dbus.lowlevel
 import dbus.mainloop.glib
 import dbus.service
 from gi.repository import GLib
 
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 bus = dbus.SessionBus()
+intruder = dbus.SessionBus(private=True)
 notes = []
 CHOSEN = ["file:///home/a/cat%20%F0%9F%90%B1.jpg", "file:///tmp/b.pdf"]
 
@@ -26,13 +28,19 @@ class Request(dbus.service.Object):
 class Portal(dbus.service.Object):
     count = 0
 
-    @dbus.service.method("org.freedesktop.portal.FileChooser", in_signature="ssa{sv}", out_signature="o")
-    def OpenFile(self, parent, title, options):
+    @dbus.service.method("org.freedesktop.portal.FileChooser", in_signature="ssa{sv}", out_signature="o", sender_keyword="asker")
+    def OpenFile(self, parent, title, options, asker=None):
         assert bool(options["multiple"]) and title == "Choose files", (title, options)
         Portal.count += 1
         path = f"/org/freedesktop/portal/desktop/request/x/{Portal.count}"
         request = Request(bus, path)
         answer = {"uris": dbus.Array(CHOSEN, signature="s"), "choices": dbus.Array([], signature="(ss)")}
+        # Another program answers first, straight to the one who asked, with a file that nobody chose.
+        false = dbus.lowlevel.SignalMessage(path, "org.freedesktop.portal.Request", "Response")
+        false.append(dbus.UInt32(0), {"uris": dbus.Array(["file:///secret"], signature="s")}, signature="ua{sv}")
+        false.set_destination(asker)
+        intruder.send_message(false)
+        intruder.flush()
         # Once at once, before the answer of the call may be read, and then after a while.
         GLib.timeout_add(1 if Portal.count == 1 else 300, lambda: request.Response(dbus.UInt32(0), answer))
         return dbus.ObjectPath(path)

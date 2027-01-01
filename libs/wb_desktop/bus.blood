@@ -145,11 +145,17 @@ pub fn Bus.listen(mut b: Bus, face: str, member: str) needs { std.sys.Net } fail
     let _ = b.call(BUS, "/org/freedesktop/DBus", BUS, "AddMatch", [.Text { x: "type='signal',interface='${face}',member='${member}'" }])?
 }
 
-/// Waits for a signal, also if it came already.
-pub fn Bus.signal(mut b: Bus, path: str, face: str, member: str) -> Vec<Value> needs { std.sys.Net } fails { Trouble } {
+/// The bus's own name for the program behind a well-known name. Signals come from this one.
+pub fn Bus.owner_of(mut b: Bus, name: str) -> str needs { std.sys.Net } fails { Trouble } {
+    let got = b.call(BUS, "/org/freedesktop/DBus", BUS, "GetNameOwner", [.Text { x: name.clone() }])?
+    if !got.is_empty() && got[0] is .Text { x } { x.clone() } else { fail bad("The desktop's message bus talks nonsense.") }
+}
+
+/// Waits for a signal of the program `from` (see `owner_of`), also if it came already.
+pub fn Bus.signal(mut b: Bus, from: str, path: str, face: str, member: str) -> Vec<Value> needs { std.sys.Net } fails { Trouble } {
     loop {
         let next = if b.early.is_empty() { b.read()? } else { b.early.remove(0) catch { NotFound {} => continue } }
-        if next.kind == SIGNAL && next.path == path && next.face == face && next.member == member {
+        if next.kind == SIGNAL && next.from == from && next.path == path && next.face == face && next.member == member {
             let Message { body, .. } = move next
             return body
         }

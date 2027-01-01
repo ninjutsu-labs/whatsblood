@@ -12,7 +12,7 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Stdio } fails { wb_desktop.Trouble } {
+priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Stdio } fails { wb_desktop.Trouble } {
     let what = if args.is_empty() { "" } else { args[0].clone() }
     if what == "open" && args.len() == 2 { wb_desktop.open_file(args[1])?; return }
     if what == "paste" {
