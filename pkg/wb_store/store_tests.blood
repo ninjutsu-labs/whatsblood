@@ -157,3 +157,83 @@ test "search goes through the months, newest first, and stops when it has enough
         assert first.len() == 1 && next == .Some(13)
     }
 }
+
+/// Counts the bytes read from files.
+priv layer Counted(total: std.sync.Shared<std.sync.Mutex<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        total.with_mutex { mut t => t += len }
+        std.sys.Fs.read_at(fd, at, len, mut into)?
+    }
+    ..
+}
+
+/// Kilobytes that each question reads from a freshly opened store with `count` messages, half of
+/// them in one chat.
+priv fn costs(count: u64) -> Vec<(str, u64)> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let path = "/c${count}.db"
+    let hour: i64 = 3600
+    {
+        let s = Store.open(path)?
+        defer s.close()
+        let all = [wb_model.Message { chat: if i % 2 == 0 { "big" } else { "c${i % 40}" }, ..msg("m${i}", i.to_i64() * hour, "the bat number ${i}") } for i in 0..count]
+        s.save(all.view_of())?
+    }
+    let mid = "m${count / 2 / 2 * 2}"
+    let asks: Vec<(str, wb_model.Command)> = [
+        ("open", .Open { chat: "big" }), ("older", .LoadOlder { chat: "big", before: mid.clone() }), ("newer", .LoadNewer { chat: "big", after: mid.clone() })
+        ("around", .OpenAt { chat: "big", id: mid.clone() }), ("common word", .Search { serial: 1, text: "the" }), ("letter", .Search { serial: 1, text: "b" })
+        ("read", .MarkRead { chat: "big" })
+    ]
+    let out: Vec<(str, u64)> = []
+    for (name, ask) in asks {
+        let total = std.sync.Shared.new_mutex<u64>(0)
+        defer std.sync.Shared.release_mutex(move total)
+        provide { Counted(total) } {
+            let s = Store.open(path)?
+            defer s.close()
+            let _ = s.answer(ask)?
+        }
+        out.push((name.clone(), total.with_mutex { mut t => t } / 1024))
+    }
+    out
+}
+
+test "no question reads through all messages" {
+    provide { std.sys.MemFs } {
+        let few = costs(1000)?
+        let many = costs(10_000)?
+        for i in 0..few.len() {
+            let _ = dbg("${few[i].0}: ${few[i].1} kB, with ten times as many messages ${many[i].1} kB")
+            assert many[i].1 <= few[i].1 * 2 + 64
+        }
+    }
+}
+
+test "a chat opens in the middle and goes on in both directions" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([msg("m${i}", i.to_i64(), "hi") for i in 0..500].view_of())?
+        let .Some(.Around { messages, more, newer, .. }) = s.answer(.OpenAt { chat: "a", id: "m250" })? else { assert false; return }
+        assert messages[0].id == "m191" && messages[messages.len() - 1].id == "m310" && more && newer
+        let .Some(.Later { messages: next, more: on, .. }) = s.answer(.LoadNewer { chat: "a", after: "m470" })? else { assert false; return }
+        assert next[0].id == "m471" && next.len() == 29 && !on
+        // A message that is gone opens the end of the chat.
+        let .Some(.Around { messages: end, newer: after, .. }) = s.answer(.OpenAt { chat: "a", id: "gone" })? else { assert false; return }
+        assert end[end.len() - 1].id == "m499" && !after
+    }
+}
+
+test "the chat list follows the newest message" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([msg("1", 50, "new"), msg("2", 10, "old"), wb_model.Message { chat: "b", ..msg("3", 90, "other") }])?
+        s.save([msg("4", 20, "older page")])?
+        s.set_unread("a", 3)?
+        let c = s.chats()?
+        assert c.len() == 2 && c[0].id == "b" && c[1].last == "new" && c[1].last_at == 50 && c[1].name == "Anna" && c[1].unread == 3
+        let _ = s.answer(.MarkRead { chat: "a" })?
+        assert s.chats()?[1].unread == 0
+    }
+}

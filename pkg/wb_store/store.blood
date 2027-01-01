@@ -15,6 +15,10 @@ priv const SCHEMA: str = "
     );
     CREATE UNIQUE INDEX IF NOT EXISTS msg_id ON msg (chat, id);
     CREATE INDEX IF NOT EXISTS msg_time ON msg (chat, n);
+    CREATE TABLE IF NOT EXISTS chat (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, many INTEGER NOT NULL DEFAULT 0, last TEXT NOT NULL DEFAULT '',
+        last_at INTEGER NOT NULL DEFAULT 0, last_ticks INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0
+    );
     CREATE TABLE IF NOT EXISTS reaction (msg INTEGER NOT NULL, who TEXT NOT NULL, emoji TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS reaction_msg ON reaction (msg);
     CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(text, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
@@ -69,7 +73,38 @@ priv fn state_from(x: i64) -> wb_model.FileState { match x { 1 => .Ready, 2 => .
 
 /// Saves messages, all or none. A message that is already there is replaced.
 pub fn Store.save(mut s: Store, messages: [wb_model.Message]) needs { std.sys.Fs } fails { bsqlite.Error } {
-    s.db.transaction({ mut db => for m in messages { put(mut db, m)? } })?
+    s.db.transaction({ mut db =>
+        let newest: Map<str, u64> = Map.new<str, u64>()
+        for i in 0..messages.len() {
+            put(mut db, messages[i])?
+            let best = newest.get(messages[i].chat) catch { NotFound {} => i }
+            if messages[i].at >= messages[best].at { let _ = newest.insert(messages[i].chat.clone(), i) }
+        }
+        for (_, i) in newest.entries() { follow(mut db, messages[i])? }
+    })?
+}
+
+/// Makes the row of the chat list follow its newest message.
+priv fn follow(mut db: bsqlite.Database, m: wb_model.Message) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let mine = m.from == wb_model.ME
+    let _ = db.exec_params("INSERT OR IGNORE INTO chat(id, name) VALUES (?, ?)", [t(m.chat), t(if mine { m.chat.clone() } else { m.name.clone() })])?
+    let row = db.query_params("SELECT many, last_at FROM chat WHERE id = ?", [t(m.chat)])?
+    if int(row, 0, 1) > m.at { return }
+    let _ = db.exec_params("UPDATE chat SET last = ?, last_at = ?, last_ticks = ? WHERE id = ?",
+        [t(wb_model.chat_line(m, int(row, 0, 0) != 0)), .Int(m.at), n(tick_code(m.ticks)), t(m.chat)])?
+}
+
+/// All chats, the newest first.
+pub fn Store.chats(mut s: Store) -> Vec<wb_model.Chat> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT id, name, many, last, last_at, last_ticks, unread FROM chat ORDER BY last_at DESC", [])?
+    [wb_model.Chat {
+        id: word(rows, r, 0), name: word(rows, r, 1), group: int(rows, r, 2) != 0, last: word(rows, r, 3)
+        last_at: int(rows, r, 4), last_ticks: tick_from(int(rows, r, 5)), unread: count(rows, r, 6)
+    } for r in 0..rows.len()]
+}
+
+pub fn Store.set_unread(mut s: Store, chat: str, count: u64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = s.db.exec_params("UPDATE chat SET unread = ? WHERE id = ?", [n(count), t(chat)])?
 }
 
 priv fn put(mut db: bsqlite.Database, m: wb_model.Message) needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -133,17 +168,59 @@ priv fn body_from(rows: bsqlite.RowSet, r: u64) -> wb_model.Body {
     }
 }
 
+/// The row of a message, `.None` when it is not here.
+priv fn Store.row_of(mut s: Store, chat: str, id: str) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT n FROM msg WHERE chat = ? AND id = ?", [t(chat), t(id)])?
+    if rows.is_empty() { .None } else { .Some(int(rows, 0, 0)) }
+}
+
+/// A day, in row numbers.
+priv const DAY: i64 = 86_400 * PER_SECOND
+
+/// bsqlite walks through every row that fits before it gives the first ones. So a page is looked for
+/// in one day, then in more, and only at the end (0) in the whole chat.
+priv const SPANS: [i64; 4] = [1, 16, 256, 0]
+
 /// Up to `limit` messages of `chat` older than message `before` (the newest when it is empty or
 /// unknown), oldest first, and whether older ones exist.
 pub fn Store.page(mut s: Store, chat: str, before: str, limit: u64) -> (Vec<wb_model.Message>, bool) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let edge = s.db.query_params("SELECT n FROM msg WHERE chat = ? AND id = ?", [t(chat), t(before)])?
-    let below = if edge.is_empty() { std.i64.MAX } else { int(edge, 0, 0) }
-    let rows = s.db.query_params("SELECT * FROM msg WHERE chat = ? AND n < ? ORDER BY n DESC LIMIT ?", [t(chat), .Int(below), n(limit + 1)])?
-    let more = rows.len() > limit
+    let below = if before.is_empty() { std.i64.MAX } else { s.row_of(chat, before)? ?? std.i64.MAX }
+    s.below(chat, below, limit)?
+}
+
+priv fn Store.below(mut s: Store, chat: str, edge: i64, limit: u64) -> (Vec<wb_model.Message>, bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+    for days in SPANS {
+        let from = if edge == std.i64.MAX { s.newest_at(chat)? } else { edge }
+        let low = if days == 0 { std.i64.MIN } else { from - days * DAY }
+        let rows = s.db.query_params("SELECT * FROM msg WHERE chat = ? AND n < ? AND n > ? ORDER BY n DESC LIMIT ?", [t(chat), .Int(edge), .Int(low), n(limit + 1)])?
+        if rows.len() <= limit && days != 0 { continue }
+        let out = s.messages(rows, limit)?
+        out.reverse()
+        return (out, rows.len() > limit)
+    }
+    ([], false)
+}
+
+/// The row after the newest message of a chat.
+priv fn Store.newest_at(mut s: Store, chat: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT last_at FROM chat WHERE id = ?", [t(chat)])?
+    if rows.is_empty() { 0 } else { (int(rows, 0, 0) + 1) * PER_SECOND }
+}
+
+/// The same towards now: the messages after row `edge`, oldest first, and whether newer ones exist.
+priv fn Store.above(mut s: Store, chat: str, edge: i64, limit: u64) -> (Vec<wb_model.Message>, bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+    for days in SPANS {
+        let high = if days == 0 || edge > std.i64.MAX - days * DAY { std.i64.MAX } else { edge + days * DAY }
+        let rows = s.db.query_params("SELECT * FROM msg WHERE chat = ? AND n > ? AND n < ? ORDER BY n LIMIT ?", [t(chat), .Int(edge), .Int(high), n(limit + 1)])?
+        if rows.len() <= limit && days != 0 { continue }
+        return (s.messages(rows, limit)?, rows.len() > limit)
+    }
+    ([], false)
+}
+
+priv fn Store.messages(mut s: Store, rows: bsqlite.RowSet, limit: u64) -> Vec<wb_model.Message> needs { std.sys.Fs } fails { bsqlite.Error } {
     let out: Vec<wb_model.Message> = []
-    let r = std.num.min<u64>(rows.len(), limit)
-    while r > 0 {
-        r -= 1
+    for r in 0..std.num.min<u64>(rows.len(), limit) {
         let marks = s.db.query_params("SELECT who, emoji FROM reaction WHERE msg = ? ORDER BY rowid", [.Int(int(rows, r, 0))])?
         out.push(wb_model.Message {
             chat: word(rows, r, 1), id: word(rows, r, 2), from: word(rows, r, 3), name: word(rows, r, 4), at: int(rows, r, 5)
@@ -154,7 +231,42 @@ pub fn Store.page(mut s: Store, chat: str, before: str, limit: u64) -> (Vec<wb_m
             reactions: [wb_model.Reaction { from: word(marks, k, 0), emoji: word(marks, k, 1) } for k in 0..marks.len()]
         })
     }
-    (out, more)
+    out
+}
+
+/// How many messages come at once. Two to three screens.
+pub const PAGE: u64 = 60
+
+/// The answer to everything the window asks about the past. `.None` for what a store cannot do.
+pub fn Store.answer(mut s: Store, c: wb_model.Command) -> Option<wb_model.Event> needs { std.sys.Fs } fails { bsqlite.Error } {
+    match c {
+        .Open { chat } => {
+            let (messages, more) = s.page(chat, "", PAGE)?
+            .Some(.History { chat: chat.clone(), messages, more })
+        }
+        .LoadOlder { chat, before } => {
+            let (messages, more) = s.page(chat, before, PAGE)?
+            .Some(.History { chat: chat.clone(), messages, more })
+        }
+        .LoadNewer { chat, after } => {
+            let edge = s.row_of(chat, after)? ?? std.i64.MAX
+            let (messages, more) = s.above(chat, edge, PAGE)?
+            .Some(.Later { chat: chat.clone(), messages, more })
+        }
+        .OpenAt { chat, id } => {
+            let edge = s.row_of(chat, id)? ?? std.i64.MAX - 1
+            let (messages, more) = s.below(chat, edge + 1, PAGE)?
+            let (after, newer) = s.above(chat, edge, PAGE)?
+            messages.append_move(move after)
+            .Some(.Around { chat: chat.clone(), messages, more, newer })
+        }
+        .Search { serial, text } => .Some(.Found { serial, hits: s.search(text, 50)? })
+        .MarkRead { chat } => {
+            s.set_unread(chat, 0)?
+            .Some(.Unread { chat: chat.clone(), count: 0 })
+        }
+        .SendText { .. } | .SendFiles { .. } | .React { .. } | .Typing { .. } | .Fetch { .. } => .None
+    }
 }
 
 /// The newest messages that hold every word of `typed`. Names of chats are left empty.

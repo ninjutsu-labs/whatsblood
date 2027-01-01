@@ -236,6 +236,13 @@ priv fn Demo.remember(mut d: Demo, e: wb_model.Event) {
     }
 }
 
+/// Every message of every chat, for the search.
+pub fn Demo.messages(d: Demo) -> Vec<wb_model.Message> {
+    let out: Vec<wb_model.Message> = []
+    for c in d.chatters { for m in c.messages { out.push(m.clone()) } }
+    out
+}
+
 priv fn Demo.find(d: Demo, chat: str, id: str) -> Option<(u64, u64)> {
     let c = d.at(chat)?
     let m = d.chatters[c].messages.find_index({ m => m.id == id })?
@@ -287,6 +294,17 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
         .LoadOlder { chat, before } => {
             let .Some((i, m)) = d.find(chat, before) else { return }
             d.page(i, m, mut out)
+        }
+        .LoadNewer { chat, after } => {
+            let .Some((i, m)) = d.find(chat, after) else { return }
+            let end = d.chatters[i].messages.len()
+            out.push(.Later { chat: chat.clone(), messages: [d.chatters[i].messages[k].clone() for k in m + 1..end], more: false })
+        }
+        .OpenAt { chat, id } => {
+            let .Some((i, m)) = d.find(chat, id) else { return }
+            let from = m.saturating_sub(PAGE)
+            let end = d.chatters[i].messages.len()
+            out.push(.Around { chat: chat.clone(), messages: [d.chatters[i].messages[k].clone() for k in from..end], more: from > 0, newer: false })
         }
         .SendText { chat, id, text, reply } => {
             if d.at(chat) is .None { return }

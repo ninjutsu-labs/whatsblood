@@ -157,15 +157,63 @@ test "a late message that belongs above does not move the view" {
     assert s.rows.len() == 61 && s.rows.anchor.row == anchor.row + 1 && s.rows.anchor.within == anchor.within
 }
 
-test "a search result opens its chat and loads older pages until it is there" {
+test "a search result opens its chat around the message, however old it is" {
     let s = opened()
     s.update(.Search { text: "bat" })
-    s.take(.Found { serial: 1, hits: [hit("a", "m50")] })
+    s.take(.Found { serial: 1, hits: [hit("a", "m50"), hit("a", "m120"), hit("b", "m9")] })
+    assert s.model.hits[0].chat_name == "Anna" && s.model.hits[2].chat_name == "Bert"
     s.out = []
     s.update(.OpenHit { index: 0 })
-    assert s.out == [wb_model.Command.LoadOlder { chat: "a", before: "m100" }]
-    s.take(.History { chat: "a", messages: page("a", 40, 60), more: true })
-    assert s.rows.anchor.row == 10 && !s.stick
+    assert s.out == [wb_model.Command.OpenAt { chat: "a", id: "m50" }]
+    s.take(.Around { chat: "a", messages: page("a", 0, 90), more: false, newer: true })
+    let at = s.rows.rows.top(50) - s.rows.offset()
+    assert s.model.messages.len() == 90 && !s.stick && at >= 0 && at <= ui.engine.units(121.0)
+    // What is loaded already needs no question.
+    s.out = []
     s.update(.OpenHit { index: 7 })
-    assert s.model.current == "a"
+    s.take(.Found { serial: 2, hits: [hit("a", "m60")] })
+    s.update(.OpenHit { index: 0 })
+    assert s.out.is_empty() && !s.stick
+}
+
+test "a chat opened in the middle goes on downwards, and Newest jumps to its end" {
+    let s = opened()
+    s.take(.Around { chat: "a", messages: page("a", 0, 90), more: false, newer: true })
+    s.out = []
+    s.update(.Scroll { dy: 9000.0 })
+    assert s.out == [wb_model.Command.LoadNewer { chat: "a", after: "m89" }]
+    // What arrives now belongs far below and must not stand next to old messages.
+    s.take(.Arrived { message: text("now", "a", "anna", 900_000, "new") })
+    assert s.model.messages.len() == 90 && s.model.chats[0].last == "new"
+    let before = s.rows.offset()
+    s.take(.Later { chat: "a", messages: page("a", 90, 60), more: true })
+    assert s.rows.len() == 150 && s.rows.offset() == before && s.model.newer
+    s.out = []
+    s.update(.Newest)
+    assert s.out == [wb_model.Command.Open { chat: "a" }] && !s.model.newer && s.model.messages.is_empty()
+}
+
+test "a long walk through a chat keeps the memory small and the place on screen" {
+    let s = opened()
+    let first: u64 = 100_000
+    s.take(.Around { chat: "a", messages: page("a", first, 60), more: true, newer: false })
+    for _ in 0..40 {
+        let _ = s.rows.scroll_to(0)
+        let top = s.model.messages[0].id.clone()
+        first -= 60
+        s.take(.History { chat: "a", messages: page("a", first, 60), more: true })
+        assert s.model.messages.len() <= 860 && s.rows.len() == s.model.messages.len()
+        assert s.model.messages[s.rows.anchor.row].id == top
+    }
+    assert s.model.newer
+    for _ in 0..40 {
+        s.to_end()
+        let row = s.rows.anchor.row
+        let id = s.model.messages[row].id.clone()
+        let end = s.model.messages.len()
+        let next: u64 = first + (s.model.messages[end - 1].at - 1000).to_u64() / 60 - first + 1
+        s.take(.Later { chat: "a", messages: page("a", next, 60), more: true })
+        assert s.model.messages.len() <= 860 && s.rows.len() == s.model.messages.len()
+        assert s.model.messages[s.rows.anchor.row].id == id
+    }
 }

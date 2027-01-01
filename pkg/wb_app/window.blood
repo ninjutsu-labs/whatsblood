@@ -7,6 +7,13 @@ pub struct Desk {
     pub demo: wb_demo.Demo
     /// Where files of the demo are written when somebody opens them.
     pub files: str
+    /// All chats come from the database, none from the demo.
+    pub stored: bool = false
+    /// Jobs for the thread with the database, and how many answers it still owes.
+    pub jobs: Vec<Job> = []
+    pub owed: u64 = 0
+    /// The demo's messages were handed to the database, which happens at the first search.
+    priv indexed: bool = false
 }
 
 priv fn rows_id() -> ui.Id { ui.key("window").child("parts").child("main").child("talk").child("rows") }
@@ -83,17 +90,45 @@ pub fn Desk.step(mut d: Desk, mut sh: ui.Window) -> ui.engine.FrameKind needs { 
 /// Gives the backend what the window asked for and takes its answers in, until both are quiet.
 pub fn Desk.talk(mut d: Desk) needs { std.sys.Fs } {
     let events: Vec<wb_model.Event> = []
-    d.demo.tick(d.a.state.now_ms, mut events)
+    if !d.stored { d.demo.tick(d.a.state.now_ms, mut events) }
     for _ in 0..50 {
         let out = std.mem.replace(mut d.a.state.out, [])
         for c in out {
             if c is .Fetch { chat, id } { events.push(d.fetch(chat, id)) }
+            else if d.stored || c is .Search { .. } {
+                if !d.stored && !d.indexed {
+                    d.indexed = true
+                    d.jobs.push(.Save { messages: d.demo.messages() })
+                }
+                d.jobs.push(.Ask { command: c.clone(), now: d.a.state.now_ms / 1000 })
+            }
             else { d.demo.command(c, d.a.state.now_ms, mut events) }
         }
         if events.is_empty() { break }
         let batch = std.mem.replace(mut events, [])
-        for e in move batch { d.a.state.take(move e) }
+        for e in move batch {
+            if d.indexed && e is .Arrived { message } { d.jobs.push(.Save { messages: [message.clone()] }) }
+            d.a.state.take(move e)
+        }
         d.scene.invalidate()
+    }
+}
+
+/// Hands jobs to the thread with the database and takes its answers in. Never waits.
+pub fn Desk.exchange(mut d: Desk, l: Line) {
+    let jobs = std.mem.replace(mut d.jobs, [])
+    for job in move jobs {
+        if l.asks.try_send(move job) is .Ok(_) { d.owed += 1 }
+    }
+    loop {
+        match l.answers.try_recv() {
+            .Ok(batch) => {
+                d.owed = d.owed.saturating_sub(1)
+                if !batch.is_empty() { d.scene.invalidate() }
+                for e in move batch { d.a.state.take(move e) }
+            }
+            .Err(_) => break
+        }
     }
 }
 
@@ -170,11 +205,13 @@ pub fn Desk.serve(mut d: Desk) {
 }
 
 /// Everything between two looks at the keyboard.
-pub fn Desk.turn(mut d: Desk, mut sh: ui.Window) -> ui.engine.FrameKind needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
     d.a.state.now_ms = std.time.wall_ns() / 1_000_000
     d.serve()
     d.talk()
+    d.exchange(l)
     d.photos(mut sh)
     d.talk()
+    d.exchange(l)
     d.step(mut sh)
 }

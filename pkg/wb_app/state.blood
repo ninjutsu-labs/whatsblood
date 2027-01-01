@@ -94,6 +94,9 @@ pub const CHAT_ROW: f32 = 68.0
 /// Longer messages are cut until the person asks for the rest.
 pub const LONG: u64 = 1200
 priv const ROOM: u64 = 4096
+/// More messages than this are not kept; those far away are loaded again when somebody goes there.
+priv const KEEP: u64 = 800
+priv const CUT: u64 = 300
 
 priv fn blank(front: u64) -> ui.VList { ui.VList.from(ROOM, front, [], [], 600.0, 300.0) }
 
@@ -157,17 +160,24 @@ priv fn State.insert_row(mut s: State, index: u64) {
     if s.stick { s.to_end() }
 }
 
-/// Goes to the message a search result named, loading older pages until it is there.
+/// Goes to the message a search result named, once it is there.
 priv fn State.seek(mut s: State) {
     if s.goal.is_empty() || s.model.loading { return }
     if s.model.message_at(s.goal) is .Some(i) {
-        let _ = s.rows.scroll_to(s.rows.rows.top(i))
+        // A little above it, so that one sees what it answers.
+        let _ = s.rows.scroll_to(s.rows.rows.top(i) - ui.engine.units(120.0))
         s.stick = false
-        s.goal = ""
-    } else if s.model.more && !s.model.messages.is_empty() {
-        s.model.loading = true
-        s.out.push(.LoadOlder { chat: s.model.current.clone(), before: s.model.messages[0].id.clone() })
-    } else if !s.model.messages.is_empty() { s.goal = "" }
+    }
+    s.goal = ""
+}
+
+/// Lets go of messages far from the screen, which keeps its place.
+priv fn State.trim(mut s: State, newest: bool) {
+    if s.model.messages.len() <= KEEP { return }
+    let anchor = s.rows.anchor
+    s.model.cut(CUT, newest)
+    s.rebuild_rows()
+    s.rows.anchor = if newest { anchor } else { ui.Anchor { row: anchor.row.saturating_sub(CUT), within: anchor.within } }
 }
 
 /// Takes an event of the backend in and keeps the place in the conversation.
@@ -184,6 +194,13 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
                 fits = s.rows.prepend(guess(s.model.messages[i]), false)
             }
             if !fits { s.rebuild_rows() }
+            s.trim(true)
+        }
+        .Extended { count } => {
+            s.stick = false
+            let n = s.model.messages.len()
+            for i in n - count..n { if !s.rows.push(guess(s.model.messages[i]), false) { s.rebuild_rows(); break } }
+            s.trim(false)
         }
         .Appended => {
             let last = s.model.messages.len() - 1
@@ -241,12 +258,29 @@ priv fn State.open(mut s: State, id: str) {
     s.seen()
 }
 
-/// Asks for older messages when the top comes near.
+/// Asks for more messages when one end comes near.
 pub fn State.fill(mut s: State) {
-    if !s.model.more || s.model.loading || s.model.messages.is_empty() { return }
+    if s.model.loading || s.model.messages.is_empty() { return }
+    if s.model.newer && s.rows.offset() + s.rows.view + ui.engine.units(600.0) >= s.rows.rows.total() {
+        s.model.loading = true
+        s.out.push(.LoadNewer { chat: s.model.current.clone(), after: s.model.messages[s.model.messages.len() - 1].id.clone() })
+        return
+    }
+    if !s.model.more { return }
     if s.rows.offset() > ui.engine.units(600.0) { return }
     s.model.loading = true
     s.out.push(.LoadOlder { chat: s.model.current.clone(), before: s.model.messages[0].id.clone() })
+}
+
+/// Shows the end of the chat, and loads it when the chat was opened in the middle.
+priv fn State.newest(mut s: State) {
+    if s.model.newer {
+        let chat = s.model.current.clone()
+        s.model.open(chat)
+        s.rebuild_rows()
+        s.out.push(.Open { chat })
+    }
+    s.to_end()
 }
 
 priv fn State.send(mut s: State) {
@@ -261,7 +295,7 @@ priv fn State.send(mut s: State) {
     s.draft = ""
     s.asks.push(.SetText { text: "" })
     s.over = .None
-    s.to_end()
+    s.newest()
 }
 
 /// The reaction I gave to a message, empty when none.
@@ -301,7 +335,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.seen()
         }
         .ScrollChats { dy } => { let _ = s.chats.scroll_by(dy) }
-        .Newest => { s.to_end(); s.seen() }
+        .Newest => { s.newest(); s.seen() }
         .Search { text } => {
             s.query = move text
             s.serial += 1
@@ -311,9 +345,15 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .OpenHit { index } => {
             if index >= s.model.hits.len() { return }
             let id = s.model.hits[index].id.clone()
-            s.open(s.model.hits[index].chat.clone())
-            s.goal = move id
-            s.seek()
+            let chat = s.model.hits[index].chat.clone()
+            s.open(chat)
+            if s.model.current != chat { return }
+            s.goal = id.clone()
+            if s.model.message_at(id) is .Some(_) { s.seek(); return }
+            // Not the newest page but the one around it.
+            s.out.retain({ c => !(c is .Open { .. }) })
+            s.model.loading = true
+            s.out.push(.OpenAt { chat, id })
         }
         .Send => s.send()
         .Edit { change } => s.edits.push(move change)

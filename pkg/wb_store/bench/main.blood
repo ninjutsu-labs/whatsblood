@@ -1,6 +1,8 @@
 namespace wb_store.bench
 
 priv const NOW: i64 = 1_798_800_000
+/// Messages in one save. Bigger steps fill faster.
+priv const STEP: u64 = 10_000
 
 priv fn ms(took: i64) -> str { "${took / 1_000_000}.${took / 100_000 % 10} ms" }
 
@@ -20,9 +22,9 @@ priv fn fill(path: str, b: wb_demo.Bulk) needs { std.sys.Fs, std.sys.Clock, std.
     let start = std.time.wall_ns()
     let i: u64 = 0
     while i < b.count {
-        let batch: Vec<wb_model.Message> = [b.message(k, NOW) for k in i..i + 1000]
+        let batch: Vec<wb_model.Message> = [b.message(k, NOW) for k in i..i + STEP]
         s.save(batch.view_of())?
-        i += 1000
+        i += STEP
         if i % 100_000 == 0 { std.sys.Stdio.eprintln("${i} messages after ${ms(std.time.wall_ns() - start)}") }
     }
 }

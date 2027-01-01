@@ -1,0 +1,109 @@
+/// The database has a thread of its own, so that no search and no saving can hold up a frame. The
+/// window puts jobs on a line and looks for answers between two frames.
+namespace wb_app
+
+pub enum Job {
+    Ask { command: wb_model.Command, now: i64 }
+    Save { messages: Vec<wb_model.Message> }
+}
+
+pub struct Line {
+    asks: std.sync.Channel<Job>
+    /// One answer for each job, empty when there is nothing to say.
+    answers: std.sync.Channel<Vec<wb_model.Event>>
+}
+
+pub fn Line.new() -> Line { Line { asks: std.sync.Channel.new<Job>(0), answers: std.sync.Channel.new<Vec<wb_model.Event>>(0) } }
+
+/// Ends the thread after the job it is at.
+pub fn Line.hang_up(l: Line) { std.sync.Channel.close(l.asks) }
+
+pub fn Line.release(move l: Line) {
+    let Line { asks, answers } = move l
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move answers)
+}
+
+/// What the thread does until the window hangs up. An empty `path` is a store that is gone at the end.
+/// With `grow` it also saves made-up messages whenever nobody asks, to measure a busy day.
+pub fn keep_history(path: str, l: Line, grow: bool) needs { std.sys.Fs } {
+    let opened = try { if path.is_empty() { wb_store.Store.memory()? } else { wb_store.Store.open(path)? } }
+    match move opened {
+        .Ok(s) => {
+            let s = move s
+            s.work(l, grow, !path.is_empty())
+            s.close()
+        }
+        // Without a store every question gets an empty answer, so that the window never waits.
+        .Err(_) => {
+            loop {
+                let job = l.asks.recv() catch { _ => return }
+                let _ = l.answers.try_send(no_answer(job))
+            }
+        }
+    }
+}
+
+priv fn no_answer(job: Job) -> Vec<wb_model.Event> {
+    match job {
+        .Ask { command, .. } => match command { .Search { serial, .. } => [.Found { serial, hits: [] }], _ => [] }
+        .Save { .. } => []
+    }
+}
+
+priv fn wb_store.Store.work(mut s: wb_store.Store, l: Line, grow: bool, tell: bool) needs { std.sys.Fs } {
+    if tell { let _ = l.answers.try_send([.Chats { chats: s.chats() catch { _ => [] } }]) }
+    let waiting: Vec<Job> = []
+    let grown: u64 = 0
+    loop {
+        if waiting.is_empty() && !grow { waiting.push(move l.asks.recv() catch { _ => return }) }
+        while l.asks.try_recv() is .Ok(job) { waiting.push(move job) }
+        if waiting.is_empty() {
+            if l.asks.is_closed() { return }
+            let batch: Vec<wb_model.Message> = [wb_demo.HUGE.message(wb_demo.HUGE.count + grown + k, GROW_FROM) for k in 0..STEP]
+            grown += STEP
+            let _ = try s.save(batch.view_of())
+            continue
+        }
+        let at = next_job(waiting)
+        let job = waiting.remove(at) catch { _ => continue }
+        let out = match move job {
+            .Save { messages } => {
+                // A big save goes in steps, so that a question never waits long.
+                let now: Vec<wb_model.Message> = []
+                let later: Vec<wb_model.Message> = []
+                for m in move messages { if now.len() < STEP { now.push(move m) } else { later.push(move m) } }
+                let _ = try s.save(now.view_of())
+                if !later.is_empty() {
+                    waiting.insert(0, .Save { messages: move later }) catch { NotFound {} => {} }
+                    continue
+                }
+                []
+            }
+            .Ask { command, now } => {
+                // Somebody typed on: only the newest search counts.
+                if command is .Search { .. } && waiting.any({ w => match w { .Ask { command: c, .. } => c is .Search { .. }, _ => false } }) { [] }
+                else { s.reply(command, now) catch { _ => no_answer(.Ask { command: command.clone(), now }) } }
+            }
+        }
+        let _ = l.answers.try_send(move out)
+    }
+}
+
+priv const STEP: u64 = 50
+priv const GROW_FROM: i64 = 1_798_800_000
+
+/// Questions go before saving, in the order in which they came.
+priv fn next_job(waiting: Vec<Job>) -> u64 { waiting.find_index({ w => w is .Ask { .. } }) ?? 0 }
+
+priv fn wb_store.Store.reply(mut s: wb_store.Store, c: wb_model.Command, now: i64) -> Vec<wb_model.Event> needs { std.sys.Fs } fails { bsqlite.Error } {
+    if c is .SendText { chat, id, text, reply } {
+        let m = wb_model.Message {
+            id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: now, body: .Text { text: text.clone() }
+            quote: reply.clone(), ticks: .Sent
+        }
+        s.save([m.clone()])?
+        return [.Arrived { message: move m }]
+    }
+    match s.answer(c)? { .Some(e) => [move e], .None => [] }
+}

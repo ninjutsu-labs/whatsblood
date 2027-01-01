@@ -10,7 +10,9 @@ Package {
         Dep { name: "ui.doc", source: .Blood }
         Dep { name: "image", source: .Blood }
         Dep { name: "svg", source: .Blood }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "wb_model" }
+        Dep { name: "wb_store", caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "wb_demo" }
     ]
     windows: Windows { product: "Whatsblood", description: "Unofficial desktop client for WhatsApp" }

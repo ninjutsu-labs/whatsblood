@@ -103,6 +103,10 @@ pub enum Event {
     Chats { chats: Vec<Chat> }
     /// A page of older messages, oldest first. `more` is false when nothing older exists.
     History { chat: str, messages: Vec<Message>, more: bool }
+    /// Messages around one that was asked for. `newer` says that the chat goes on after them.
+    Around { chat: str, messages: Vec<Message>, more: bool, newer: bool }
+    /// The page after the loaded ones, oldest first. `more` is false when it reaches the end.
+    Later { chat: str, messages: Vec<Message>, more: bool }
     Arrived { message: Message }
     Ticked { chat: str, id: str, ticks: Ticks }
     /// An empty `emoji` takes the reaction back.
@@ -123,6 +127,9 @@ pub enum Event {
 pub enum Command {
     Open { chat: str }
     LoadOlder { chat: str, before: str }
+    LoadNewer { chat: str, after: str }
+    /// Open the chat in the middle, at this message.
+    OpenAt { chat: str, id: str }
     /// `id` is made by the window, so the message can show at once as `Waiting`.
     SendText { chat: str, id: str, text: str, reply: Option<Quote> }
     SendFiles { chat: str, paths: Vec<str>, caption: str }
