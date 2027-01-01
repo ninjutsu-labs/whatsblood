@@ -80,7 +80,7 @@ One page, opened by a gear at the bottom left or Ctrl+comma. Every change works 
 | Notifications | On or off, with or without the text of the message, sound |
 | Chats | Enter sends or makes a new line, read receipts, which media load by themselves and up to which size |
 | Storage | How much space chats and media need, where they are, and a way to remove downloaded media |
-| Start | Start with the computer, keep running when the window is closed |
+| Start | Start with the computer. Later, when Blood can do a tray icon: keep running when the window is closed |
 | Account | The linked phone, and unlink |
 | About | Version, licences, credits, "unofficial" |
 
@@ -115,6 +115,8 @@ Rules:
 - **The system's "reduce motion" setting counts**, and the app has its own switch: full, reduced, off.
 
 ## Not in version 1
+
+The order of everything, version by version: [the roadmap](../../roadmap.md).
 
 Recording voice notes and playing them in the app (Blood has no Opus codec), sending stickers, video playback inside the
 app, status, channels, communities, polls, managing groups and calls. They follow later in roughly that order; calls

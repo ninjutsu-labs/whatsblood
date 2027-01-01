@@ -9,7 +9,7 @@ Chats and groups, text, emoji, replies, reactions, photos and files to look at, 
 
 ## 0.2: a demo one likes to use
 
-- Paste, choose, drop and open files, with a look and a caption before sending
+- Paste, choose and open files, with a look and a caption before sending; dropping them where Blood can do it (not on Linux yet)
 - Search inside one chat, with the hits marked
 - Picture viewer: left and right, small pictures below, zoom
 - Settings, size of the text
@@ -28,19 +28,21 @@ Chats and groups, text, emoji, replies, reactions, photos and files to look at, 
 
 ## 1.0: every day
 
-- All media: photos, videos, documents, audio and voice notes to listen to, received stickers and GIFs
+- All media: photos, videos, GIFs, documents, audio, voice notes and received stickers. Videos and sound open in the system's own
+  player, because Blood cannot decode them yet
 - Notifications, with an answer right there where the system can do it
 - Disappearing and view-once messages treated as their sender wants
 - Starred messages; all media, links and files of a chat in one place; contact and group info
-- Polls: see and vote
 - Link previews, which never load anything without being asked
-- Start with the computer, tray icon, number of unread chats at the icon
+- Start with the computer
 - Windows, Linux and macOS, with updates
 
 ## Later
 
 - Import of an old history from a phone backup
-- Record voice notes, send stickers and GIFs, make polls
+- Keep running in the tray, with the number of unread chats at the icon (Blood has no tray yet)
+- Play videos and voice notes inside the app, record voice notes
+- Send stickers, polls
 - Status, channels, communities
 - Administration of groups, several accounts at once, locked chats
 
