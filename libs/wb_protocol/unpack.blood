@@ -1,0 +1,87 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+/// Unpacks zlib data piece by piece, so that a big history never lies in memory as a whole.
+///
+/// Blood has a decoder that takes pieces, but only for gzip. Inside, both are the same: only the first
+/// bytes and the check at the end differ. So this puts gzip's first bytes in front, and makes gzip's
+/// check from what came out. What zlib itself checks is compared here.
+namespace wb_protocol
+
+@derive(std.Eq, std.Show, Copy)
+pub enum UnpackError {
+    /// Not zlib, damaged, or cut off.
+    Damaged
+    /// More came out than the caller allows.
+    TooMuch
+}
+
+/// The first bytes of a gzip file without a name.
+priv const GZIP: [u8; 10] = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff]
+/// zlib has two bytes in front and a checksum of four at the end.
+priv const TAIL: u64 = 4
+
+pub struct Unpacker {
+    priv inner: std.compress.gzip.Decoder
+    priv head: Vec<u8> = []
+    /// The last bytes so far. They may be the checksum.
+    priv tail: Vec<u8> = []
+    priv sum: u32 = 1
+    priv crc: u32 = 0
+    priv size: u64 = 0
+    priv limit: u64
+}
+
+/// `limit` is the most that may come out in total.
+pub fn Unpacker.new(limit: u64) -> Unpacker {
+    Unpacker { inner: std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX }), limit }
+}
+
+/// Takes the next piece in, and adds to `out` what fits into `step` bytes. Call `more` until it gives
+/// nothing, before the next piece.
+pub fn Unpacker.add(mut u: Unpacker, piece: [u8], step: u64, mut out: Vec<u8>) fails { UnpackError } {
+    let at: u64 = 0
+    while at < piece.len() && u.head.len() < 2 {
+        u.head.push(piece[at])
+        at += 1
+        if u.head.len() == 2 {
+            let (a, b) = (u.head[0].to_u64(), u.head[1].to_u64())
+            // The method, the window, the check of both bytes, and no dictionary.
+            if a % 16 != 8 || a / 16 > 7 || (a * 256 + b) % 31 != 0 || b / 32 % 2 != 0 { fail UnpackError.Damaged }
+            u.pass(GZIP, step, mut out)?
+        }
+    }
+    if at == piece.len() { return }
+    u.tail.push_bytes(piece[at..piece.len()])
+    if u.tail.len() <= TAIL { return }
+    let ready = u.tail.len() - TAIL
+    u.pass(u.tail[0..ready].to_vec(), step, mut out)?
+    u.tail = u.tail[ready..u.tail.len()].to_vec()
+}
+
+/// Gives up to `step` bytes more of what was added. False when there is nothing left.
+pub fn Unpacker.more(mut u: Unpacker, step: u64, mut out: Vec<u8>) -> bool fails { UnpackError } { u.pass([], step, mut out)? > 0 }
+
+/// After the last piece, and after `more` gave nothing. Fails when the data was cut off or damaged.
+pub fn Unpacker.finish(mut u: Unpacker) fails { UnpackError } {
+    if u.tail.len() != TAIL || std.bytes.load_u32_be(u.tail, 0) != u.sum { fail UnpackError.Damaged }
+    let end: Vec<u8> = []
+    for v in [u.crc, (u.size % 0x1_0000_0000).to_u32()] { for i in 0u32..4 { end.push((v >> (8 * i)).to_u8()) } }
+    let rest: Vec<u8> = []
+    try {
+        let _ = u.inner.push_bounded(end, 1, mut rest)?
+        let _ = u.inner.finish_bounded(1, mut rest)?
+    } catch { _ => fail UnpackError.Damaged }
+    if !rest.is_empty() || !u.inner.is_finished() { fail UnpackError.Damaged }
+}
+
+priv fn Unpacker.pass(mut u: Unpacker, data: [u8], step: u64, mut out: Vec<u8>) -> u64 fails { UnpackError } {
+    let from = out.len()
+    let (_, made) = try { u.inner.push_bounded(data, step, mut out)? } catch { _ => fail UnpackError.Damaged }
+    u.size += made
+    if u.size > u.limit { fail UnpackError.TooMuch }
+    u.sum = std.compress.deflate.adler32_from(u.sum, out[from..out.len()])
+    u.crc = std.hash.crc32_from(u.crc, out[from..out.len()])
+    made
+}

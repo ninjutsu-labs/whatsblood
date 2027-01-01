@@ -1,0 +1,64 @@
+namespace wb_protocol
+
+priv const STEP: u64 = 3000
+
+/// Unpacks `data` in pieces of random size.
+priv fn unpacked(data: [u8], mut dice: std.rand.Rng, limit: u64) -> Result<Vec<u8>, UnpackError> {
+    let u = Unpacker.new(limit)
+    let out: Vec<u8> = []
+    try {
+        let at: u64 = 0
+        while at < data.len() {
+            let n = std.num.min(data.len() - at, dice.below(if dice.below(2) == 0 { 9 } else { 9000 }) + 1)
+            let before = out.len()
+            u.add(data[at..at + n], STEP, mut out)?
+            // Once for the first bytes, once for the piece.
+            assert out.len() <= before + 2 * STEP
+            loop {
+                let now = out.len()
+                if !u.more(STEP, mut out)? { break }
+                assert out.len() <= now + STEP
+            }
+            at += n
+        }
+        u.finish()?
+        out
+    }
+}
+
+priv fn some_text(mut dice: std.rand.Rng, n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let kind = dice.below(3)
+    while out.len() < n {
+        match kind {
+            0 => out.push(dice.below(256).to_u8()),
+            1 => out.push_bytes(std.bytes.of_str("word ${dice.below(50)} ")),
+            _ => for _ in 0..dice.below(900) { out.push(7) },
+        }
+    }
+    out
+}
+
+test "what was packed comes out again, in pieces of any size" (seed: u64) {
+    let dice = std.rand.seeded(seed)
+    let text = some_text(mut dice, dice.below(200_000))
+    let packed = std.compress.deflate.deflate_zlib_level(text, dice.below(10).to_u8())
+    assert unpacked(packed, mut dice, text.len())? == text
+    if text.len() > 0 { assert unpacked(packed, mut dice, text.len() - 1) == .Err(.TooMuch) }
+}
+
+test "damaged data is an error, never other text and never a crash" (seed: u64) {
+    let dice = std.rand.seeded(seed)
+    let text = some_text(mut dice, 1 + dice.below(5000))
+    let packed = std.compress.deflate.deflate_zlib_level(text, dice.below(10).to_u8())
+    let cut = packed[0..dice.below(packed.len())].to_vec()
+    assert unpacked(cut, mut dice, 100_000) is .Err(_)
+    let longer = packed.clone()
+    longer.push(dice.below(256).to_u8())
+    assert unpacked(longer, mut dice, 100_000) is .Err(_)
+    let at = dice.below(packed.len())
+    packed[at] = packed[at] ^ (1u64 << dice.below(8).to_u32()).to_u8()
+    // A few bits at the end of the packed part have no meaning. Then the text is the same.
+    if unpacked(packed, mut dice, 100_000) is .Ok(other) { assert other == text }
+    let _ = unpacked(some_text(mut dice, dice.below(300)), mut dice, 100_000)
+}

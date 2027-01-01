@@ -40,3 +40,18 @@ message SavedMessage {
   // A Message, without padding.
   bytes message = 3;
 }
+
+// A part of the history that the phone has announced, until all of it is saved.
+message SavedHistory {
+  int32 kind = 1;
+  uint32 chunk = 2;
+  uint32 progress = 3;
+  // Where the encrypted file is, its hash and the key for it.
+  string path = 4;
+  bytes hash = 5;
+  bytes key = 6;
+  // A small part, packed, in place of a file.
+  bytes inside = 7;
+  // So many of its messages are saved.
+  uint64 done = 8;
+}

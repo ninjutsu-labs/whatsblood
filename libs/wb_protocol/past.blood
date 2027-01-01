@@ -1,0 +1,185 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// The answers to the phone and the question for the media servers follow whatsmeow, message.go, mediaretry.go and mediaconn.go at
+// commit 64f7de68a738.
+
+/// The history in the hands of the client: what was announced, what is saved already, and whom the old
+/// messages belong to.
+///
+/// The app does this for each part: fetch the file, `check`, `outline`, then `Client.meet`, then
+/// `Client.keep_past` for every few hundred messages, and `Client.part_saved` at the end. Each of them is
+/// a step like any other. After a crash it begins again with the part and goes on at `HistoryPart.done`.
+namespace wb_protocol
+
+priv fn part_key(id: str) -> str { "history/$id" }
+priv fn name_key(who: Jid) -> str { "name/${who.chat()}" }
+/// Counts how often the phone was asked to send a part again.
+priv const ASKED: str = "again/history"
+priv const MAX_ASKED: u32 = 5
+const MEDIA_QUESTION: str = "wb-media-"
+
+/// Our own phone has a part for us.
+fn Client.announced(mut c: Client, id: str, h: schema.HistorySyncNotification) {
+    let part = HistoryPart.from(id, h) ?? return
+    c.put(part_key(id), .Some(part.save()))
+    c.tell_phone(id, "hist_sync", [], .Empty)
+    c.events.push(.History)
+}
+
+/// The announcement came again, so perhaps our answer was lost.
+fn Client.confirm_part(mut c: Client, id: str) needs { Vault } fails { VaultError } {
+    if c.entry(part_key(id))? is .Some(_) { c.tell_phone(id, "hist_sync", [], .Empty) }
+}
+
+priv fn Client.tell_phone(mut c: Client, id: str, kind: str, more: [Attr], content: Content) {
+    let phone = c.device.jid ?? return
+    let attrs: Vec<Attr> = [attr("id", id), attr("type", kind), address("to", without_device(phone))]
+    for a in more { attrs.push(a.clone()) }
+    c.out.push(Node { tag: "receipt", attrs, content: content.clone() })
+}
+
+/// What has been announced and is not saved yet, in the order in which it is good to have it.
+pub fn Client.history(c: Client) -> Vec<HistoryPart> needs { Vault } fails { VaultError } {
+    let out: Vec<HistoryPart> = []
+    for key in c.names("history/")? {
+        let data = c.entry(key)? ?? continue
+        out.push(HistoryPart.load(key["history/".len()..key.len()].clone(), data)?)
+    }
+    out.sort_by { a, b => place(a).cmp(place(b)) }
+    out
+}
+
+/// What somebody has asked for, then the first look, names, the last months, and everything else.
+priv fn place(p: HistoryPart) -> u64 {
+    let first: u64 = match p.kind { 6 => 0, 0 => 1, 4 | 5 => 2, 3 => 3, _ => 4 }
+    first << 32 | p.chunk.to_u64()
+}
+
+/// Asks where files are fetched from. `MediaHosts` follows.
+pub fn Client.ask_hosts(mut c: Client) -> Step {
+    c.question += 1
+    c.out.push(Node {
+        tag: "iq", attrs: [attr("id", "$MEDIA_QUESTION${c.question}"), attr("xmlns", "w:m"), attr("type", "set"), address("to", server_jid())]
+        content: .Nodes([Node { tag: "media_conn" }])
+    })
+    c.finish()
+}
+
+fn media_hosts(n: Node) -> Vec<str> {
+    let out: Vec<str> = []
+    let answer = n.child("media_conn") ?? return out
+    if answer.content is .Nodes(all) {
+        for h in all { if h.tag == "host" { if h.text("hostname") is .Some(name) { if is_host(name) { out.push(name.clone()) } } } }
+    }
+    out
+}
+
+/// Only letters, digits, points and lines: nothing that could change the meaning of an address.
+priv fn is_host(name: str) -> bool {
+    for b in std.bytes.of_str(name) {
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '-' || b == ':') { return false }
+    }
+    !name.is_empty()
+}
+
+/// Learns who is who from a part, and tells about its chats. Before its first message.
+pub fn Client.meet(mut c: Client, o: Outline) -> Step needs { Vault } fails { VaultError } {
+    try { c.met(o)? } catch { e => { c.undo(); fail e } }
+    c.finish()
+}
+
+priv fn Client.met(mut c: Client, o: Outline) needs { Vault } fails { VaultError } {
+    // What we know already stays. The phone may have learned it long ago.
+    for (lid, number) in o.people {
+        if c.entry("lid/${number.user}")? is .None && c.may_pair(number, lid)? { c.pair_up(number.user, lid.user) }
+    }
+    let names: Vec<(Jid, str)> = []
+    for (who, name) in o.names {
+        let now = c.canonical(who)?
+        c.put(name_key(now), .Some(std.bytes.of_str(name).clone()))
+        names.push((now, name.clone()))
+    }
+    let chats: Vec<PastChat> = []
+    for p in o.chats {
+        if !shown(p.chat) { continue }
+        let now = PastChat { chat: c.canonical(p.chat)?, name: p.name.clone(), unread: p.unread, other: .None, messages: p.messages, complete: p.complete }
+        if now.name == "" { if c.entry(name_key(now.chat))? is .Some(name) { now.name = (std.bytes.to_str(name) ?? "").clone() } }
+        chats.push(now)
+    }
+    if !chats.is_empty() { c.events.push(.PastChats(chats)) }
+    if !names.is_empty() { c.events.push(.Names(names)) }
+}
+
+/// What this person is called, as far as the history has said.
+pub fn Client.name_of(c: Client, who: Jid) -> Option<str> needs { Vault } fails { VaultError } {
+    let name = c.entry(name_key(c.canonical(without_device(who))?))? ?? return .None
+    .Some((std.bytes.to_str(name) ?? fail VaultError.Damaged).clone())
+}
+
+/// Status updates, channels and bots are no chats.
+priv fn shown(chat: Jid) -> bool { chat.server == USER_SERVER || chat.server == LID_SERVER || chat.server == GROUP_SERVER }
+
+/// Keeps these messages of a part. `done` is the number of all that were read so far, also those that gave
+/// nothing. `o` comes from the same part.
+pub fn Client.keep_past(mut c: Client, mut p: HistoryPart, o: Outline, messages: [PastMessage], done: u64) -> Step needs { Vault } fails { VaultError } {
+    try { c.past(o, messages)? } catch { e => { c.undo(); fail e } }
+    p.done = done
+    c.put(part_key(p.id), .Some(p.save()))
+    c.finish()
+}
+
+priv fn Client.past(mut c: Client, o: Outline, messages: [PastMessage]) needs { Vault } fails { VaultError } {
+    // The same few people write most of them.
+    let known: Map<str, Jid> = Map.new()
+    let all: Vec<PastMessage> = []
+    for i in 0..messages.len() {
+        let m = messages[i].clone()
+        if o.chats[m.chat].chat.server == GROUP_SERVER { if m.from is .Some(j) { m.from = .Some(c.now_called(j, mut known)?) } }
+        else { m.from = .None }
+        for r in mut m.reactions { if r.from is .Some(j) { r.from = .Some(c.now_called(j, mut known)?) } }
+        all.push(m)
+        if i + 1 < messages.len() && messages[i + 1].chat == messages[i].chat { continue }
+        let chat = o.chats[messages[i].chat].chat.clone()
+        let now = std.mem.replace(mut all, [])
+        if shown(chat) { c.events.push(.Past { chat: c.now_called(chat, mut known)?, messages: now }) }
+    }
+}
+
+priv fn Client.now_called(c: Client, j: Jid, mut known: Map<str, Jid>) -> Jid needs { Vault } fails { VaultError } {
+    if j.server != USER_SERVER { return j.clone() }
+    if (try known.get(j.user)) is .Ok(k) { return k.clone() }
+    let now = c.canonical(j)?
+    let _ = known.insert(j.user.clone(), now.clone())
+    now
+}
+
+/// All of this part is saved.
+pub fn Client.part_saved(mut c: Client, p: HistoryPart) -> Step needs { Vault } fails { VaultError } {
+    // The phone does help, so the next broken part has all its tries again.
+    if c.entry(ASKED)? is .Some(_) { c.put(ASKED, .None) }
+    c.put(part_key(p.id), .None)
+    c.events.push(.PartSaved { progress: p.progress })
+    c.finish()
+}
+
+/// The file is gone from the server, or it is not the one that the phone has made. Asks the phone to send
+/// this part again. It comes as a new one, so this one is forgotten.
+pub fn Client.part_broken(mut c: Client, p: HistoryPart) -> Step needs { Vault, std.sys.Random } fails { VaultError } {
+    let before = c.entry(ASKED)? ?? [0]
+    let asked = if before.len() == 1 { before[0].to_u32() } else { MAX_ASKED }
+    c.put(part_key(p.id), .None)
+    if asked < MAX_ASKED && p.address() is .Some(_) {
+        if p.plea() is .Some((text, iv)) {
+            c.put(ASKED, .Some([(asked + 1).to_u8()]))
+            c.tell_phone(p.id, "server-error", [attr("category", PEER)], .Nodes([
+                Node { tag: "encrypt", content: .Nodes([Node { tag: "enc_p", content: .Bytes(text) }, Node { tag: "enc_iv", content: .Bytes(iv) }]) }
+            ]))
+            c.events.push(.PartBroken { lost: false })
+            return c.finish()
+        }
+    }
+    c.events.push(.PartBroken { lost: true })
+    c.finish()
+}

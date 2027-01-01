@@ -18,6 +18,7 @@ priv const MAX_RETRIES: u64 = 4
 /// For so many unreadable messages we count the retries. Then the counting starts anew.
 priv const MAX_COUNTED: u64 = 1000
 
+@derive(std.Eq, std.Show)
 pub enum Event {
     /// Show these as a QR code, one after the other: each is good for about 20 seconds, the first for 60.
     Codes(Vec<str>)
@@ -74,6 +75,20 @@ pub enum Event {
     /// So it gets one now. That proves nothing about its sender, and no receipt ever does: the server
     /// can make them up.
     Repeated(str)
+    /// The phone has a part of the history for us: see `Client.history`.
+    History
+    /// Where files are fetched from. Any of them will do. None when the server has refused.
+    MediaHosts(Vec<str>)
+    /// Chats as the phone knows them. Nothing in them is new.
+    PastChats(Vec<PastChat>)
+    /// What people call themselves. It names those who have no name yet.
+    Names(Vec<(Jid, str)>)
+    /// Old messages of one chat. Some of them may be here already.
+    Past { chat: Jid, messages: Vec<PastMessage> }
+    /// All of a part is saved. So much of the history is here, in percent, as the phone counts.
+    PartSaved { progress: u32 }
+    /// A part could not be read. The phone was asked to send it again, or with `lost` we have given up.
+    PartBroken { lost: bool }
     /// The server or the phone does not want us, or we do not trust its answer.
     Refused(str)
     /// The server does not let us in, and trying again by ourselves makes it worse. Only a person may
@@ -322,6 +337,8 @@ priv fn Client.on_iq(mut c: Client, n: Node) needs { Vault, std.sys.Random } fai
         c.events.push(.Codes(codes))
     } else if n.child("pair-success") is .Some(success) {
         c.on_linked(n, success)
+    } else if (n.text("id") ?? "").starts_with(MEDIA_QUESTION) {
+        c.events.push(.MediaHosts(media_hosts(n)))
     } else if (kind == "result" || kind == "error") && c.on_answer(n)? {
         ()
     } else if kind == "result" && n.text("id") == .Some("wb-${c.question}") {

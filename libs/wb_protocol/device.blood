@@ -190,10 +190,25 @@ pub fn Device.payload(d: Device) -> Vec<u8> fails { LinkError } {
         os: .Some(d.name.clone()),
         version: .Some(schema.DeviceProps_AppVersion { primary: .Some(0), secondary: .Some(1), tertiary: .Some(0) }),
         platformType: .Some(0),
-        requireFullSync: .Some(false),
+        // As much as the phone gives: whatsmeow's own answers, but for everything and not for the last months.
+        requireFullSync: .Some(true),
         historySyncConfig: .Some(schema.DeviceProps_HistorySyncConfig {
+            fullSyncDaysLimit: .Some(3650),
+            fullSyncSizeMbLimit: .Some(10240),
             storageQuotaMb: .Some(10240),
             inlineInitialPayloadInE2EeMsg: .Some(true),
+            supportCallLogHistory: .Some(true),
+            supportBotUserAgentChatHistory: .Some(true),
+            supportCagReactionsAndPolls: .Some(true),
+            supportBizHostedMsg: .Some(true),
+            supportRecentSyncChunkMessageCountTuning: .Some(true),
+            supportHostedGroupMsg: .Some(true),
+            supportFbidBotChatHistory: .Some(true),
+            supportMessageAssociation: .Some(true),
+            supportGroupHistory: .Some(true),
+            thumbnailSyncDaysLimit: .Some(60),
+            supportManusHistory: .Some(true),
+            supportHatchHistory: .Some(true),
         }),
     }
     p.passive = .Some(false)
