@@ -5,7 +5,8 @@ who writes to it and reads the answers. It is a test tool and no part of the app
 
 It is built on the original [whatsmeow](https://github.com/tulir/whatsmeow) and
 [libsignal-protocol-go](https://github.com/tulir/libsignal-protocol-go), so it judges our client by a working implementation.
-Its own tests use whatsmeow as the client. It listens on 127.0.0.1 only and never contacts WhatsApp.
+Its own tests use whatsmeow as the client, and then our own client, `pkg/wb_live/probe`, which they build with Blood and kill at
+any moment. Without Blood on the `PATH` that second part is skipped. It listens on 127.0.0.1 only and never contacts WhatsApp.
 
 ```sh
 go test ./...

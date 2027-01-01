@@ -1,0 +1,50 @@
+namespace wb_live
+
+/// Waits on a queue on which nothing ever happens, and tells how that ended.
+priv fn waits(b: Bell, timeout_ns: u64) -> str needs { std.sys.Poll } {
+    provide { Wakeful(b.ring) } {
+        let p = std.sys.Poll.open() catch { e => return "$e" }
+        let out: Vec<std.sys.PollEvent> = []
+        let told = try { "${std.sys.Poll.wait(mut p, mut out, .Some(timeout_ns))?} ready" } catch { std.sys.IoError { kind, .. } => "$kind" }
+        std.sys.Poll.close(mut p) ?? ()
+        told
+    }
+}
+
+test "a bell that rang before the wait ends it at once" {
+    provide { std.sys.Host } {
+        let b = Bell.new()
+        defer Bell.release(move b)
+        b.set_idle(true)
+        assert waits(b, 1_000_000) == "0 ready"
+        b.ring()
+        let begin = std.sys.Clock.now()
+        assert waits(b, 5 * SECOND) == "${std.sys.IoKind.TimedOut}"
+        assert std.sys.Clock.now() - begin < SECOND
+        // Once it was heard, the next wait is a whole one again.
+        b.heard()
+        assert waits(b, 1_000_000) == "0 ready"
+    }
+}
+
+test "a bell does not disturb a node that is being sent" {
+    provide { std.sys.Host } {
+        let b = Bell.new()
+        defer Bell.release(move b)
+        b.ring()
+        assert waits(b, 1_000_000) == "0 ready"
+    }
+}
+
+test "the pauses grow up to a minute" {
+    let all: Vec<u64> = [pause_after(n) for n in 0..10]
+    assert all == [0, 1, 2, 4, 8, 16, 32, 60, 60, 60]
+}
+
+test "a chat's name is read back as it was written" {
+    for text in ["100000000000002@lid", "15550100002@s.whatsapp.net", "1234-5678@g.us"] {
+        let jid = wb_protocol.Jid.from_chat(text) ?? return
+        assert jid.chat() == text
+    }
+    for bad in ["", "@", "x", "x@", "@lid"] { assert wb_protocol.Jid.from_chat(bad) is .None }
+}

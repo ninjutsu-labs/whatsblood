@@ -1,0 +1,231 @@
+/// The thread of the real client. Commands go in, events come out, and it connects again by itself.
+namespace wb_live
+
+/// Where chats and keys are kept. The app joins this with its store.
+pub service Keep {
+    fn secret(key: str) -> Option<Vec<u8>> fails { wb_protocol.VaultError };
+    /// The names of all secrets that begin with `prefix`.
+    fn secret_keys(prefix: str) -> Vec<str> fails { wb_protocol.VaultError };
+    /// Saves both in one transaction, and returns when they are safe on the disk.
+    fn commit(secrets: [wb_protocol.Change], events: [wb_model.Event]) fails { wb_protocol.VaultError };
+}
+
+layer KeepVault: wb_protocol.Vault needs { Keep } {
+    fn read(key: str) -> Option<Vec<u8>> fails { wb_protocol.VaultError } { Keep.secret(key)? }
+    fn keys(prefix: str) -> Vec<str> fails { wb_protocol.VaultError } { Keep.secret_keys(prefix)? }
+}
+
+@derive(Eq, Show)
+pub enum News {
+    Event(wb_model.Event)
+    /// Show these as a QR code, one after the other: the first for 60 seconds, the others for 20.
+    /// An empty list takes the code away.
+    Codes(Vec<str>)
+    /// Another program uses this device now. The client has stopped.
+    Replaced
+}
+
+/// Between the window and the client. Both sides may use it at the same time.
+pub struct Wire {
+    priv asks: std.sync.Channel<wb_model.Command>
+    pub news: std.sync.Channel<News>
+    priv bell: Bell
+}
+
+pub fn Wire.new() -> Wire {
+    Wire { asks: std.sync.Channel.unbounded<wb_model.Command>(), news: std.sync.Channel.unbounded<News>(), bell: Bell.new() }
+}
+
+pub fn Wire.ask(w: Wire, move c: wb_model.Command) {
+    let _ = w.asks.try_send(move c)
+    w.bell.ring()
+}
+
+/// Ends the client, also in the middle of a wait.
+pub fn Wire.hang_up(w: Wire) {
+    w.asks.close()
+    w.bell.ring()
+}
+
+pub fn Wire.release(move w: Wire) {
+    let Wire { asks, news, bell } = move w
+    asks.release()
+    news.release()
+    bell.release()
+}
+
+priv fn Wire.tell(w: Wire, move e: wb_model.Event) { let _ = w.news.try_send(.Event(move e)) }
+
+/// How a connection ended.
+enum End {
+    /// The server wants us to come again at once.
+    Again
+    HungUp
+    LoggedOut
+    Replaced
+    Outdated
+    Disk(wb_protocol.VaultError)
+    Broken(LineFault)
+}
+
+struct Live {
+    client: wb_protocol.Client
+    /// Commands that wait until we are logged in.
+    later: Vec<wb_model.Command> = []
+    ready: bool = false
+    /// The phone accepted us just now. The server ends this connection and waits for a new one.
+    linked: bool = false
+    /// Connections in a row that did not get us logged in.
+    tries: u64 = 0
+}
+
+priv const LONGEST_PAUSE: u64 = 60
+
+/// Seconds to wait before the next try, without the part that is left to chance.
+fn pause_after(tries: u64) -> u64 {
+    if tries == 0 { return 0 }
+    if tries > 6 { LONGEST_PAUSE } else { std.num.min(1u64 << (tries - 1), LONGEST_PAUSE) }
+}
+
+priv fn trouble(e: wb_protocol.VaultError) -> str {
+    match e {
+        .Unreadable => "The chats cannot be saved or read. Is the disk full?",
+        .Damaged => "The saved keys are damaged. Whatsblood cannot connect with them.",
+    }
+}
+
+/// Runs until `Wire.hang_up`, or until only the person can help.
+pub fn run(w: Wire, t: Target)
+    needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let later: Vec<wb_model.Command> = []
+    let tries: u64 = 0
+    loop {
+        w.tell(.Linked { link: .Connecting })
+        let end: End = .Broken(.NoRandom)
+        match start() {
+            .Ok(client) => {
+                let l = Live { client, later: std.mem.replace(mut later, []), tries }
+                end = provide { Wakeful(w.bell.ring) } { l.talk(w, t) }
+                later = std.mem.replace(mut l.later, [])
+                tries = l.tries
+            },
+            .Err(why) => end = why,
+        }
+        match end {
+            .Again => continue,
+            .HungUp => return,
+            .LoggedOut => {
+                w.tell(.Linked { link: .LoggedOut })
+                later = []
+                tries = 0
+                continue
+            },
+            .Replaced => {
+                let _ = w.news.try_send(.Replaced)
+                return
+            },
+            .Outdated => {
+                w.tell(.Trouble { text: "WhatsApp does not accept this version of Whatsblood any more. Please update it." })
+                return
+            },
+            .Disk(why) => {
+                w.tell(.Trouble { text: trouble(why) })
+                tries += 1
+            },
+            .Broken(_) => tries += 1,
+        }
+        if !w.rest(pause_after(tries), mut later) { return }
+    }
+}
+
+/// The client as it was saved after the last step, or a new one.
+priv fn start() -> Result<wb_protocol.Client, End> needs { Keep, std.sys.Random } {
+    let saved = try { provide { KeepVault } { wb_protocol.Client.open()? } } catch { e => return .Err(.Disk(e)) }
+    if saved is .Some(client) { return .Ok(client) }
+    .Ok(wb_protocol.Client.new(try { wb_protocol.Device.create("Whatsblood")? } catch { _ => return .Err(.Broken(.NoRandom)) }))
+}
+
+/// Waits before the next try. False when the window has hung up.
+priv fn Wire.rest(w: Wire, seconds: u64, mut later: Vec<wb_model.Command>) -> bool needs { std.sys.Clock, std.sys.Random } {
+    // Not every program in the world shall come back in the same second.
+    let chance: u64 = 0
+    let bytes: Option<Vec<u8>> = try wb_signal.random_bytes(1)
+    if bytes is .Some(b) { chance = b[0].to_u64() }
+    let until = std.sys.Clock.now() + seconds * SECOND + seconds * SECOND / 4 * chance / 255
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= until { return !w.asks.is_closed() }
+        let got = w.asks.recv_timeout(until - now)
+        match move got {
+            .Ok(c) => later.push(move c),
+            .Err(why) => if why is .Closed { return false },
+        }
+    }
+}
+
+/// One connection, from dialling to its end.
+priv fn Live.talk(mut l: Live, w: Wire, t: Target) -> End
+    needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let line = try { Line.open(t, l.client.device)? } catch { e => return .Broken(e) }
+    let end = l.serve(mut line, w)
+    line.close()
+    end
+}
+
+priv fn Live.serve(mut l: Live, mut line: Line, w: Wire) -> End
+    needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    loop {
+        // First the bell, then the commands: what comes in between rings again.
+        w.bell.heard()
+        let _ = w.asks.drain(mut l.later)
+        if w.asks.is_closed() { return .HungUp }
+        if l.ready {
+            for c in std.mem.replace(mut l.later, []) {
+                if l.command(mut line, w, c) is .Some(end) { return end }
+            }
+        }
+        let heard = try { line.listen(w.bell)? } catch { e => return .Broken(e) }
+        let node = match heard {
+            .Bell => continue,
+            .Silence => {
+                if (try line.send(l.client.ping())) is .Err(e) { return .Broken(e) }
+                continue
+            },
+            .Node(n) => n,
+        }
+        let step = try { provide { KeepVault } { l.client.on_node(node)? } } catch { e => return .Disk(e) }
+        let more: Vec<wb_model.Event> = []
+        if l.perform(mut line, w, step, mut more) is .Some(end) { return end }
+    }
+}
+
+/// Saves, tells the window, sends; in this order. `events` come before those of the step.
+fn Live.perform(mut l: Live, mut line: Line, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_model.Event>) -> Option<End>
+    needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    let end: Option<End> = .None
+    for e in step.events {
+        match e {
+            .Codes(all) => { let _ = w.news.try_send(.Codes(all.clone())) },
+            .Linked => {
+                let _ = w.news.try_send(.Codes([]))
+                l.linked = true
+            },
+            .Ready => {
+                l.ready = true
+                l.tries = 0
+                events.push(.Linked { link: .Connected })
+            },
+            .Reconnect => if end is .None { end = .Some(if l.linked { .Again } else { .Broken(.Closed) }) },
+            .LoggedOut => end = .Some(.LoggedOut),
+            .Replaced => end = .Some(.Replaced),
+            .Outdated => end = .Some(.Outdated),
+            _ => if event_of(e) is .Some(shown) { events.push(shown) },
+        }
+    }
+    if step.changes.len() > 0 || events.len() > 0 {
+        if (try Keep.commit(step.changes, events)) is .Err(why) { return .Some(.Disk(why)) }
+    }
+    for e in std.mem.replace(mut events, []) { w.tell(e.clone()) }
+    for n in step.nodes { if (try line.send(n)) is .Err(why) { return if end is .None { .Some(.Broken(why)) } else { end } } }
+    end
+}

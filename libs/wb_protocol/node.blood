@@ -20,6 +20,16 @@ pub struct Jid {
     pub integrator: u16 = 0
 }
 
+/// The person or group without the device, as text: "100000000000002@lid". It names a chat.
+pub fn Jid.chat(j: Jid) -> str { "${j.user}@${j.server}" }
+
+/// Reads what `chat` wrote.
+pub fn Jid.from_chat(text: str) -> Option<Jid> {
+    let at = text.find("@") catch { std.NotFound {} => return .None }
+    if at == 0 || at + 1 == text.len() { return .None }
+    .Some(Jid { user: text[0..at].clone(), server: text[at + 1..text.len()].clone() })
+}
+
 pub const USER_SERVER: str = "s.whatsapp.net"
 pub const LID_SERVER: str = "lid"
 

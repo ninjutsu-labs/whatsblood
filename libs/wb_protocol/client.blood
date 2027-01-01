@@ -35,7 +35,8 @@ pub enum Event {
     Outdated
     /// Logged in, messages arrive from here on.
     Ready
-    Text { id: str, from: Jid, name: str, text: str }
+    /// `at` is in seconds since 1970, as the server says.
+    Text { id: str, from: Jid, name: str, text: str, at: i64 }
     /// A genuine message of a kind we do not read yet: a picture, say, but also WhatsApp's own
     /// messages between devices, which nobody needs to see.
     Unsupported { id: str, from: Jid }
@@ -49,8 +50,9 @@ pub enum Event {
     /// shown, and `trust` changes nothing: it is an old message under a wrong name, or the same
     /// device under its phone number and its hidden number.
     WrongName { id: str, from: Jid, owner: str }
-    /// A message we had already read came again. It gets no receipt, because this is known before
-    /// it is known who sent it.
+    /// A message we had already read came again, perhaps because we ended before its receipt went out.
+    /// So it gets one now. That proves nothing about its sender, and no receipt ever does: the server
+    /// can make them up.
     Repeated(str)
     /// The server or the phone does not want us, or we do not trust its answer.
     Refused(str)
@@ -154,6 +156,17 @@ pub fn Client.on_node(mut c: Client, n: Node) -> Step needs { Vault, std.sys.Ran
         },
     }
     c.finish()
+}
+
+/// A question without a meaning. The server answers it, so we see that the connection still lives.
+pub fn Client.ping(mut c: Client) -> Node {
+    c.question += 1
+    // Another beginning than in `ask`: an answer to it must not pass for the one we wait for.
+    Node {
+        tag: "iq",
+        attrs: [attr("id", "wb-ping-${c.question}"), attr("xmlns", "w:p"), attr("type", "get"), address("to", server_jid())],
+        content: .Nodes([Node { tag: "ping" }]),
+    }
 }
 
 /// Tells the server that this device is no longer used. `LoggedOut` follows.
@@ -392,7 +405,7 @@ priv fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random 
         .Ok(plain) => {
             let name = n.text("notify") ?? ""
             match message_text(plain) {
-                .Some(text) => c.events.push(.Text { id, from, name, text }),
+                .Some(text) => c.events.push(.Text { id, from, name, text, at: std.text.parse_i64(n.text("t") ?? "") ?? 0 }),
                 .None => c.events.push(.Unsupported { id, from }),
             }
             if !grouped { c.receipt(n); return }

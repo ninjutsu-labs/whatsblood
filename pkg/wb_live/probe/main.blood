@@ -1,0 +1,156 @@
+/// probe --url ws://… --root HEX --file KEEP
+///
+/// Keeps keys and messages in the file KEEP and prints each event as one line. It reads commands from
+/// the standard input: "send CHAT ID TEXT" and "quit". Tests may kill it at any moment.
+namespace wb_live.probe
+
+/// Everything in one file, which is replaced as a whole. Slow and simple.
+struct Box {
+    path: str
+    secrets: Map<str, Vec<u8>> = Map.new()
+    /// The saved messages, one line each.
+    lines: Vec<str> = []
+}
+
+layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs { std.sys.Fs } {
+    fn secret(key: str) -> Option<Vec<u8>> {
+        std.sync.Shared.with_mutex<Box, Option<Vec<u8>>>(shared, |mut box: Box| {
+            try { .Some(box.secrets.get(key)?.clone()) } catch { std.NotFound {} => .None }
+        })
+    }
+    fn secret_keys(prefix: str) -> Vec<str> {
+        std.sync.Shared.with_mutex<Box, Vec<str>>(shared, |mut box: Box| {
+            let out: Vec<str> = []
+            for (key, _) in box.secrets.entries() { if key.starts_with(prefix) { out.push(key.clone()) } }
+            out
+        })
+    }
+    fn commit(secrets: [wb_protocol.Change], events: [wb_model.Event]) fails { wb_protocol.VaultError } {
+        let (path, text) = std.sync.Shared.with_mutex<Box, (str, str)>(shared, |mut box: Box| {
+            for c in secrets {
+                match c.value {
+                    .Some(v) => { box.secrets.insert(c.key.clone(), v.clone()) },
+                    .None => { let _ = box.secrets.remove(c.key) },
+                }
+            }
+            for e in events { if e is .Arrived { message } { box.lines.push(line_of(message)) } }
+            (box.path.clone(), box.text())
+        })
+        try {
+            std.sys.write_text("$path.new", text)?
+            std.sys.Fs.rename("$path.new", path)?
+        } catch { _ => fail wb_protocol.VaultError.Unreadable }
+    }
+}
+
+priv fn Box.text(b: Box) -> str {
+    let out = ""
+    for (key, value) in b.secrets.entries() { 
+        out.push("key $key ")
+        for byte in value { std.text.push_hex_u64_upper(mut out, byte.to_u64(), 2) }
+        out.push("\n")
+     }
+    for l in b.lines { out.push("$l\n") }
+    out
+}
+
+priv fn line_of(m: wb_model.Message) -> str {
+    let body = match m.body { .Text { text } => text.clone(), other => "$other" }
+    "message ${m.chat} ${m.from} ${m.id} ${m.ticks} $body"
+}
+
+priv fn load(path: str) -> Box needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b = Box { path: path.clone() }
+    if !std.sys.Fs.exists(path)? { return b }
+    let text = std.sys.Fs.read_text(path) ?? ""
+    for l in text.split("\n") {
+        let parts = l.split(" ")
+        if parts.len() == 3 && parts[0] == "key" {
+            if from_hex(parts[2]) is .Some(value) { b.secrets.insert(parts[1].clone(), value) }
+        } else if l.len() > 0 { b.lines.push(l.clone()) }
+    }
+    b
+}
+
+priv fn option(args: Vec<str>, name: str) -> str {
+    for i in 0..args.len() { if args[i] == name && i + 1 < args.len() { return args[i + 1].clone() } }
+    ""
+}
+
+priv fn root_key(text: str) -> Option<[u8; 32]> {
+    let b = from_hex(text) ?? return .None
+    if b.len() != 32 { return .None }
+    let out: [u8; 32] = [0; 32]
+    for i in 0..32 { out[i] = b[i] }
+    .Some(out)
+}
+
+priv fn from_hex(text: str) -> Option<Vec<u8>> {
+    let b = std.bytes.of_str(text)
+    let out: Vec<u8> = []
+    for i in 0..b.len() / 2 { out.push((std.enc.hex_nibble(b[2 * i]) ?? return .None) << 4 | (std.enc.hex_nibble(b[2 * i + 1]) ?? return .None)) }
+    .Some(out)
+}
+
+priv fn news_line(n: wb_live.News) -> str {
+    match n {
+        .Codes(all) => "codes ${if all.len() > 0 { all[0].clone() } else { "" }}",
+        .Replaced => "replaced",
+        .Event(.Arrived { message }) => line_of(message),
+        .Event(.Linked { link }) => "link $link",
+        .Event(.Trouble { text }) => "trouble $text",
+        .Event(e) => "$e",
+    }
+}
+
+priv fn print_news(w: wb_live.Wire) needs { std.sys.Stdio } {
+    loop {
+        let n = w.news.recv() catch { std.sync.ChannelClosed => return }
+        std.sys.Stdio.write_out(std.bytes.of_str("${news_line(n)}\n")) ?? ()
+    }
+}
+
+priv fn read_commands(w: wb_live.Wire) needs { std.sys.Stdio } {
+    let waiting = ""
+    loop {
+        let data = std.bytes.Bytes.new()
+        let n = std.sys.Stdio.read_in(mut data) catch { std.sys.IoError { .. } => 0 }
+        if n > 0 { waiting.push(std.bytes.to_str(data.view_of()) ?? "") }
+        loop {
+            let at = waiting.find("\n") catch { std.NotFound {} => break }
+            let line = waiting[0..at].clone()
+            waiting = waiting[at + 1..waiting.len()].clone()
+            let parts = line.split(" ")
+            if parts.len() > 3 && parts[0] == "send" {
+                let skip = parts[0].len() + parts[1].len() + parts[2].len() + 3
+                w.ask(.SendText { chat: parts[1].clone(), id: parts[2].clone(), text: line[skip..line.len()].clone(), reply: .None })
+            } else if line == "quit" { n = 0; break }
+        }
+        if n == 0 {
+            w.hang_up()
+            return
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, http.DnsLookup, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let root = root_key(option(args, "--root")) ?? { std.sys.Stdio.eprintln("--root needs 64 hex digits"); return 2 }
+        let box = load(option(args, "--file")) catch { e => { std.sys.Stdio.eprintln("$e"); return 2 } }
+        let shared = std.sync.Shared.new_mutex<Box>(box)
+        defer std.sync.Shared.release_mutex<Box>(move shared)
+        let target = wb_live.Target { url: option(args, "--url"), root }
+        let w = wb_live.Wire.new()
+        defer wb_live.Wire.release(move w)
+        scope {
+            let printer = fork { print_news(w) }
+            let reader = fork { read_commands(w) }
+            provide { FileKeep(shared) } { wb_live.run(w, target) }
+            w.news.close()
+            let _ = std.tasks.Task.join(move printer)
+            std.tasks.Task.cancel(move reader)
+        }
+        0
+    }
+}

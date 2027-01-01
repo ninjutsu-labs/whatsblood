@@ -1,0 +1,42 @@
+/// Between the words of the protocol and the words of the window.
+namespace wb_live
+
+/// What the window shows for an event, if anything.
+fn event_of(e: wb_protocol.Event) -> Option<wb_model.Event> {
+    match e {
+        .Text { id, from, name, text, at } => .Some(.Arrived { message: wb_model.Message {
+            id: id.clone(), chat: from.chat(), from: from.chat(), name: name.clone(), at, body: .Text { text: text.clone() }
+        } }),
+        .Untrusted { from, .. } => .Some(.Trouble { text: "${from.user} writes with a new security key, so the message is not shown. Did this contact get a new phone?" }),
+        .Refused(why) => .Some(.Trouble { text: "WhatsApp refused: $why" }),
+        _ => .None,
+    }
+}
+
+/// Does what the window asks for. `.Some` when the connection is over.
+fn Live.command(mut l: Live, mut line: Line, w: Wire, c: wb_model.Command) -> Option<End>
+    needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    match c {
+        .SendText { chat, id, text, reply } => {
+            let mine = wb_model.Message {
+                id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: std.time.wall_ns() / 1_000_000_000
+                body: .Text { text: text.clone() }, quote: reply.clone(), ticks: .Waiting
+            }
+            let to = wb_protocol.Jid.from_chat(chat) ?? return .None
+            let events: Vec<wb_model.Event> = []
+            let step = try { provide { KeepVault } { l.client.send_text(to, id, text)? } } catch {
+                wb_protocol.VaultError.Unreadable => return .Some(.Disk(.Unreadable)),
+                wb_protocol.VaultError.Damaged => return .Some(.Disk(.Damaged)),
+                e => {
+                    mine.ticks = .Failed
+                    events.push(.Trouble { text: "The message could not be sent: $e" })
+                    wb_protocol.Step { changes: [], events: [], nodes: [] }
+                },
+            }
+            events.push(.Arrived { message: mine })
+            l.perform(mut line, w, step, mut events)
+        },
+        // The store answers the others, or they are still to come.
+        _ => .None,
+    }
+}
