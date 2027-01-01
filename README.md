@@ -76,15 +76,35 @@ Whatsblood would not be possible without the people who worked all this out firs
 |---|---|---|
 | [Whats4Linux](https://github.com/lugvitc/whats4linux) | Our reference for a native client: features, behaviour and the idea of a demo mode | AGPL-3.0 |
 | [whatsmeow](https://github.com/tulir/whatsmeow) | The WhatsApp protocol: linking, messages, groups, sync, media | MPL-2.0 |
-| [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust) | The end-to-end encryption | MIT, parts BSD-3-Clause |
+| [Signal's specifications](https://signal.org/docs/) | The end-to-end encryption, which we write from these documents | Public domain |
+| [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust) | Showed us how a fast client can be built. We copy no code from it | MIT, parts BSD-3-Clause |
 | [libsignal-protocol-go](https://github.com/tulir/libsignal-protocol-go) | A second source to check our encryption against | GPL-3.0 |
 | [Blood](https://github.com/anomalyco/blood) | The language, its window library and its database | MIT |
 
-A file ported from one of these projects keeps that project's copyright notice and licence, and names the file it came from.
-
 ## Licence
 
-[GNU Affero General Public License v3.0](LICENSE), except for ported files that carry their own licence notice.
+Everything here is open source. The folder tells you which licence applies:
+
+| Part | Licence | In short |
+|---|---|---|
+| The app (`pkg/` and everything not listed below) | [AGPL-3.0](LICENSE) | Use, change and share it. Every version you share stays open source |
+| WhatsApp protocol (`libs/wb_protocol`) | [MPL-2.0](libs/wb_protocol/LICENSE) | Use it in any program. Share your changes to our files |
+| Encryption (`libs/wb_signal`) | [MIT](libs/wb_signal/LICENSE) | Use it for anything, keep the notice |
+| QR code (`libs/wb_qr`) | [MIT](libs/wb_qr/LICENSE) | The same |
+| Desktop parts (`libs/wb_desktop`) | [MIT](libs/wb_desktop/LICENSE) | The same |
+| Fake server for tests (`tools/fakeserver`) | [GPL-3.0](tools/fakeserver/LICENSE) | A test tool, no part of the app |
+
+**Why not one licence for everything?**
+
+- **The app is AGPL** because it should stay open: whoever shares a changed version, or runs one as a service, shares the
+  code too.
+- **The libraries are as open as their sources allow.** Blood is young and has few libraries, so we want everybody to be able
+  to use ours, in any program.
+- **The protocol library is MPL** because we port it from whatsmeow, which is MPL. We keep the licence its authors chose.
+- **The fake server is GPL** because it uses libsignal-protocol-go, which is GPL.
+
+A file ported from another project keeps that project's notice and licence. The library folders hold only their licences until
+the code arrives.
 
 ---
 
