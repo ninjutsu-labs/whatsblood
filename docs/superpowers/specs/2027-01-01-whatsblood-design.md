@@ -66,7 +66,7 @@ system tray comes later, because Blood's window library has no tray support.
 
 - WhatsApp does not approve unofficial clients and may restrict or ban an account. The readme and the login screen
   say so. Development uses a spare number.
-- Our encryption code is a new port and has had no outside audit. The readme says so until that changes. An
+- Our encryption code is new and has had no outside audit. The readme says so until that changes. An
   independent internal security review must pass before the first release.
 - WhatsApp can demand a passkey when linking. A client like ours cannot answer that without a large extra piece of
   work, so version 1 shows a clear "not supported for this account yet" screen. We do not know how many accounts this
@@ -89,7 +89,7 @@ owner decides.
 | Part | Ported from | Their licence |
 |---|---|---|
 | Connection, login, messages, groups, sync, media | [whatsmeow](https://github.com/tulir/whatsmeow) | MPL-2.0 |
-| End-to-end encryption | [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust) (`wacore/libsignal`) | MIT and BSD-3-Clause |
+| End-to-end encryption | Not ported: written from [Signal's specifications](https://signal.org/docs/) | Public domain |
 | Second opinion for encryption tests | [libsignal-protocol-go](https://github.com/tulir/libsignal-protocol-go) | GPL-3.0 |
 | App features, screen behaviour, demo mode idea | [Whats4Linux](https://github.com/lugvitc/whats4linux) | AGPL-3.0 |
 
@@ -105,13 +105,15 @@ One repository, two folders. **The folder decides the licence:**
 | Library | Job | Licence |
 |---|---|---|
 | `wb_protocol` | WhatsApp's protocol: the parts `wire`, `proto` and `client` below | MPL-2.0, like whatsmeow |
-| `wb_signal` | Message encryption: the parts `crypto` and `signal` below | MIT, with the BSD-3-Clause notices of ported files |
+| `wb_signal` | Message encryption: the parts `crypto` and `signal` below | MIT, with the notices of files taken from Blood (MIT) or curve25519-dalek (BSD-3-Clause) |
 | `wb_qr` | QR codes | MIT |
 | `wb_desktop` | Notifications, file picker and what else Blood lacks on a desktop | MIT |
 
 Rules:
 
 - A library never depends on anything in `pkg/`, and has its own readme, tests and `LICENSE` file.
+- **No code from whatsapp-rust's `wacore/libsignal`.** It is marked MIT, but until commit `1017f263` (2026-11-05) it held
+  Signal's own AGPL files, and how they were replaced is not written down. So we do not build on it.
 - **A library never contains code from Whats4Linux (AGPL) or libsignal-protocol-go (GPL).** Testing against them is fine. The
   app may port code from Whats4Linux, with its notice.
 - A ported file keeps the other project's notice and licence at its top and names the source file and commit.
