@@ -79,7 +79,7 @@ pub fn keep_history(path: str, l: Line, now: i64) needs { std.sys.Fs } {
             if !path.is_empty() {
                 // An empty list would look as if all chats were gone.
                 l.say(match (try s.chats()) { .Ok(chats) => [.Chats { chats }], .Err(e) => [.Trouble { text: words.cannot_open(bsqlite.error_text(e)) }] }, true)
-                if s.needs_check(now) catch { _ => true } { let _ = l.doubts.try_send(now) }
+                if !((try s.needs_check(now)) is .Ok(x) && !x) { let _ = l.doubts.try_send(now) }
             }
             s.work(l)
             s.close()
@@ -88,7 +88,7 @@ pub fn keep_history(path: str, l: Line, now: i64) needs { std.sys.Fs } {
             l.say([.Trouble { text: words.cannot_open(bsqlite.error_text(e)) }], true)
             // Every job still gets its answer, so that the window never waits for one.
             loop {
-                let job = l.asks.recv() catch { _ => return }
+                let job = l.asks.recv() catch { std.sync.ChannelClosed => return }
                 l.say(match job { .Ask { command: .Search { serial, .. }, .. } => [.Found { serial, hits: [] }], _ => [] }, true)
             }
         }
@@ -97,7 +97,7 @@ pub fn keep_history(path: str, l: Line, now: i64) needs { std.sys.Fs } {
 
 /// The thread that reads the whole file through when there is reason to.
 pub fn keep_health(path: str, l: Line) needs { std.sys.Fs } {
-    let now = l.doubts.recv() catch { _ => return }
+    let now = l.doubts.recv() catch { std.sync.ChannelClosed => return }
     let _ = l.asks.try_send(.Health { health: wb_store.check(path), now })
 }
 
@@ -124,7 +124,7 @@ priv fn wb_store.Store.work(mut s: wb_store.Store, l: Line) needs { std.sys.Fs }
     let k = Keeper {}
     loop {
         if k.asks.is_empty() && k.hunt is .None && k.saves.is_empty() {
-            k.take(mut s, l, move l.asks.recv() catch { _ => return })
+            k.take(mut s, l, move l.asks.recv() catch { std.sync.ChannelClosed => return })
         }
         while l.asks.try_recv() is .Ok(job) { k.take(mut s, l, move job) }
         let done = try {
@@ -140,7 +140,7 @@ priv fn wb_store.Store.work(mut s: wb_store.Store, l: Line) needs { std.sys.Fs }
 }
 
 priv fn Keeper.ask(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let (command, now) = k.asks.remove(0) catch { _ => return }
+    let (command, now) = k.asks.remove(0) catch { NotFound {} => return }
     if command is .Search { serial, text } {
         // Somebody typed on: the older search ends here.
         if k.hunt is .Some(_) { l.say([], true) }

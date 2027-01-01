@@ -15,8 +15,7 @@ setup:           ## Fetch what the window library needs on Linux (about 20 s, no
 
 check:           ## The gate: blood check, lint and all tests
 	blood check
-	blood lint
-	blood test --all-reaching
+	@$(MAKE) --no-print-directory -j2 -O lint test
 	@echo "OK: check, lint and tests passed, next: make run-demo"
 
 lint:            ## Only the linter

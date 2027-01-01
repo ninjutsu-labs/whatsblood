@@ -8,7 +8,7 @@ priv fn ms(took: i64) -> str { "${took / 1_000_000}.${took / 100_000 % 10} ms" }
 
 /// `bench fill FILE [huge|real]` writes a set of messages into a new file. `bench ask FILE` measures
 /// opening, pages and searches in it, each question ten times, and shows the first and the slowest.
-pub fn main() fails { bsqlite.Error, std.sys.IoError } {
+pub fn main() fails { bsqlite.Error } {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() < 2 { std.sys.Stdio.eprintln("bench fill FILE [huge|real] | bench ask FILE"); return }

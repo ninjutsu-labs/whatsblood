@@ -69,7 +69,7 @@ pub fn open_file(path: str) needs { std.sys.Process } fails { Trouble } {
     std.sys.arg(mut cmd, target)
     // On its own: the program may stay open longer than ours.
     let alone = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, detached: true, reset_sigpipe: true }
-    let child = std.sys.spawn_io(cmd, alone) catch { _ => fail bad("No program was found to open this file.") }
+    let child = std.sys.spawn_io(cmd, alone) catch { std.sys.IoError { .. } => fail bad("No program was found to open this file.") }
     match std.sys.IoChild.detach(move child) {
         .Ok(_) => {}
         .Err(e) => { let std.sys.IoDetachError { child: c, .. } = move e; let _ = try std.sys.IoChild.close(move c) }
@@ -91,7 +91,7 @@ priv fn clip(program: str, args: [str]) -> Vec<u8> needs { std.sys.Process } {
     let cmd = std.sys.command(program)
     for a in args { std.sys.arg(mut cmd, a) }
     cmd.timeout_ns = 5_000_000_000
-    let out = std.sys.run_bytes(cmd, MOST) catch { _ => return [] }
+    let out = std.sys.run_bytes(cmd, MOST) catch { std.sys.IoError { .. } => return [] }
     if !(out.status is .Code { code } && code == 0) || out.truncated { return [] }
     let std.sys.BytesOutput { stdout, .. } = move out
     stdout
@@ -101,7 +101,8 @@ priv fn clip(program: str, args: [str]) -> Vec<u8> needs { std.sys.Process } {
 pub fn paste(s: Session) -> Pasted needs { std.sys.Process } {
     let wayland = s.wayland
     let list = if wayland { clip("wl-paste", ["--no-newline", "--type", "text/uri-list"]) } else { clip("xclip", ["-selection", "clipboard", "-o", "-t", "text/uri-list"]) }
-    let paths = uri_list(std.text.from_utf8(list) catch { _ => "" })
+    let text = try std.text.from_utf8(list)
+    let paths = if text is .Ok(x) { uri_list(x) } else { [] }
     if !paths.is_empty() { return .Files { paths } }
     let png = if wayland { clip("wl-paste", ["--type", "image/png"]) } else { clip("xclip", ["-selection", "clipboard", "-o", "-t", "image/png"]) }
     if png.len() > 8 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G' { .Picture { png } } else { .Nothing }

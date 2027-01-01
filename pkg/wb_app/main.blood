@@ -54,8 +54,10 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     let wanted = option(args, "--look")
     // A look given on the command line is for this time only.
     if wanted.is_empty() {
-        wanted = std.sys.Fs.read_text(look_file) catch { _ => "" }
-        std.sys.Fs.make_dir_all(settings) catch { _ => std.sys.Stdio.eprintln("Cannot write to the settings folder; the theme will not be kept.") }
+        // At the first start there is no such file.
+        let saved: Option<str> = try std.sys.Fs.read_text(look_file)
+        if saved is .Some(word) { wanted = word.clone() }
+        std.sys.Fs.make_dir_all(settings) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the settings folder; the theme will not be kept.") }
     } else { look_file = "" }
     let look = Look.from_word(wanted.trim())
     let shot = option(args, "--shot")
@@ -64,7 +66,7 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     let demo = if args.contains("--quiet") || !shot.is_empty() { wb_demo.Demo.quiet(now, mut first) } else { wb_demo.Demo.start(now, mut first) }
     let state = State.new(look, true)
     state.now_ms = now
-    state.zone = std.sys.Clock.zone_offset(std.time.Timestamp { ns: now * 1_000_000 }) catch { _ => 0 }
+    state.zone = std.sys.Clock.zone_offset(std.time.Timestamp { ns: now * 1_000_000 }) catch { std.sys.IoError { .. } => 0 }
     if !stored { for e in move first { state.take(move e) } }
     let chat = option(args, "--chat")
     if chat.is_empty() && !state.model.chats.is_empty() { chat = state.model.chats[0].id.clone() }
@@ -72,7 +74,7 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     let .Some(a) = scenery(move state) else { return 1 }
 
     let files = std.path.join(std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? std.path.join(std.sys.Env.var_non_empty("HOME") ?? ".", ".cache"), "${words.APP_ID}/demo")
-    std.sys.Fs.make_dir_all(files) catch { _ => std.sys.Stdio.eprintln("Cannot write to the cache folder; files will not open.") }
+    std.sys.Fs.make_dir_all(files) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the cache folder; files will not open.") }
 
     let mode = if shot.is_empty() { ui.SurfaceMode.Standard {} } else { ui.SurfaceMode.Headless { scale: .Retina2x } }
     let sh = ui.Window.open(WIDTH, HEIGHT, words.APP, look.base(), mode)
@@ -85,18 +87,20 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, WIDTH, HEIGHT), demo: move demo, files, look_file, stored, owed: if stored { 1 } else { 0 } }
     if stored { d.first_chat(chat, line) }
     d.a.logo = logo(mut sh)
-    if args.contains("--pace") { d.pace(mut sh, line, std.num.parse_i64(option(args, "--pace")) catch { _ => now * 1_000_000 }); return 0 }
+    let start: Option<i64> = try std.num.parse_i64(option(args, "--pace"))
+    if start is .Some(at) { d.pace(mut sh, line, at); return 0 }
     if shot.is_empty() { d.live(mut sh, line); 0 } else { d.picture(mut sh, line, option(args, "--over"), shot) }
 }
 
 priv fn logo(mut sh: ui.Window) -> ui.ImageId needs { ui.WindowHost } {
-    let s = svg.render(std.bytes.of_str(LOGO), 108, 108) catch { _ => return ui.ImageId.none() }
+    // The test of the logo makes sure that it can be drawn.
+    let .Ok(s) = (try svg.render(std.bytes.of_str(LOGO), 108, 108)) else { return ui.ImageId.none() }
     sh.upload_image(s.pixels.view_of(), s.width, s.height)
 }
 
 /// Waits for the chat list of the database, which takes a few milliseconds, and opens a chat.
 priv fn Desk.first_chat(mut d: Desk, chat: str, line: Line) {
-    let got = line.answers.recv() catch { _ => return }
+    let got = line.answers.recv() catch { std.sync.ChannelClosed => return }
     let Answer { events, .. } = move got
     d.owed = 0
     for e in move events { d.a.state.take(move e) }

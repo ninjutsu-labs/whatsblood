@@ -51,7 +51,7 @@ pub fn Bus.of(s: Session) -> Bus needs { std.sys.Unix, std.sys.Net } fails { Tro
 }
 
 pub fn Bus.at(path: str) -> Bus needs { std.sys.Unix, std.sys.Net } fails { Trouble } {
-    let fd = std.sys.Unix.connect(path) catch { _ => fail bad("The desktop's message bus does not answer.") }
+    let fd = std.sys.Unix.connect(path) catch { std.sys.IoError { .. } => fail bad("The desktop's message bus does not answer.") }
     let b = Bus { fd: move fd, into: std.bytes.Bytes.new(), serial: 0, name: "", early: [] }
     match (try b.greet()) {
         .Ok(_) => b
@@ -65,12 +65,12 @@ pub fn Bus.close(move b: Bus) needs { std.sys.Net } {
 }
 
 priv fn Bus.send(b: Bus, bytes: [u8]) needs { std.sys.Net } fails { Trouble } {
-    std.sys.Net.send(b.fd, bytes) catch { _ => fail bad("The desktop's message bus hung up.") }
+    std.sys.Net.send(b.fd, bytes) catch { std.sys.IoError { .. } => fail bad("The desktop's message bus hung up.") }
 }
 
 /// Waits for more bytes.
 priv fn Bus.more(mut b: Bus) needs { std.sys.Net } fails { Trouble } {
-    let n = std.sys.Net.recv(b.fd, mut b.into) catch { _ => 0 }
+    let n = std.sys.Net.recv(b.fd, mut b.into) catch { std.sys.IoError { .. } => 0 }
     if n == 0 { fail bad("The desktop's message bus hung up.") }
 }
 
@@ -111,11 +111,11 @@ priv const BUS: str = "org.freedesktop.DBus"
 /// The next message of the bus, whatever it is.
 priv fn Bus.read(mut b: Bus) -> Message needs { std.sys.Net } fails { Trouble } {
     loop {
-        let len = message_len(b.into.view_of()) catch { _ => fail bad("The desktop's message bus talks nonsense.") }
+        let len = message_len(b.into.view_of()) catch { Broken {} => fail bad("The desktop's message bus talks nonsense.") }
         if len is .Some(n) && b.into.len() >= n {
             let one: Vec<u8> = [b.into.byte(i) for i in 0..n]
             b.drop_front(n)
-            return Message.of(move one) catch { _ => fail bad("The desktop's message bus talks nonsense.") }
+            return Message.of(move one) catch { Broken {} => fail bad("The desktop's message bus talks nonsense.") }
         }
         b.more()?
     }
@@ -148,7 +148,7 @@ pub fn Bus.listen(mut b: Bus, face: str, member: str) needs { std.sys.Net } fail
 /// Waits for a signal, also if it came already.
 pub fn Bus.signal(mut b: Bus, path: str, face: str, member: str) -> Vec<Value> needs { std.sys.Net } fails { Trouble } {
     loop {
-        let next = if b.early.is_empty() { b.read()? } else { b.early.remove(0) catch { _ => continue } }
+        let next = if b.early.is_empty() { b.read()? } else { b.early.remove(0) catch { NotFound {} => continue } }
         if next.kind == SIGNAL && next.path == path && next.face == face && next.member == member {
             let Message { body, .. } = move next
             return body

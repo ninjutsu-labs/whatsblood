@@ -133,7 +133,7 @@ priv fn Reader.text(mut r: Reader, n: u64) -> str fails { Broken } {
     let at = r.take(n)?
     let end = r.take(1)?
     if r.bytes[end] != 0 { fail Broken {} }
-    std.text.from_utf8([r.bytes[i] for i in at..at + n]) catch { _ => fail Broken {} }
+    std.text.from_utf8([r.bytes[i] for i in at..at + n]) catch { std.Malformed { .. } => fail Broken {} }
 }
 
 /// Reads one value of type `kind`.

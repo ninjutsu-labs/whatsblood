@@ -1,5 +1,13 @@
 namespace wb_app
 
+priv fn brightness(x: ui.Color) -> f32 { 0.2126 * x.r + 0.7152 * x.g + 0.0722 * x.b }
+
+/// How well `fg` reads on `bg`, from 1 to 21 (WCAG 2).
+priv fn contrast(fg: ui.Color, bg: ui.Color) -> f32 {
+    let (a, b) = (brightness(fg), brightness(bg))
+    if a > b { (a + 0.05) / (b + 0.05) } else { (b + 0.05) / (a + 0.05) }
+}
+
 priv fn readable(name: str, fg: ui.Color, bg: ui.Color) -> bool {
     let k = contrast(fg, bg)
     if k < 4.5 { dbg("${name}: ${k}") }

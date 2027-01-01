@@ -5,7 +5,7 @@ namespace wb_app
 priv fn answer(l: Line) -> Vec<wb_model.Event> {
     let out: Vec<wb_model.Event> = []
     loop {
-        let got = l.answers.recv() catch { _ => return out }
+        let got = l.answers.recv() catch { std.sync.ChannelClosed => return out }
         let Answer { events, last } = move got
         for e in move events { out.push(move e) }
         if last { return out }

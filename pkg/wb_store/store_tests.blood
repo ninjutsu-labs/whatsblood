@@ -87,14 +87,13 @@ test "no search text makes an error" {
             let signs = ["\"", "*", "(", ")", "-", ":", "^", " ", "a", "é", "א", "🦇", "AND", "OR", "NOT", "NEAR", "\n", "'", ";", "\u{0}"]
             let typed = ""
             for _ in 0..t.pick(8) { typed.push(signs[t.pick(20)]) }
-            let ok = try {
+            let done = try {
                 let s = Store.memory()?
                 defer s.close()
                 s.save([msg("1", 1, typed)])?
                 let _ = s.search(typed, 5)?
-                true
-            } catch { _ => false }
-            ok
+            }
+            done is .Ok(_)
         }
     }
 }
@@ -115,13 +114,14 @@ priv layer PowerCut: std.sim.CutSweepTarget needs { std.sys.Fs } {
     fn setup() fails { std.sys.IoError } { two(1)? }
     fn run() fails { std.sys.IoError } { two(3)? }
     fn verify() -> bool fails { std.sys.IoError } {
-        try {
+        let whole = try {
             let s = Store.open(CUT)?
             defer s.close()
             let (page, _) = s.page("a", "", 10)?
             let found = s.search("bat", 10)?.len()
             (page.len() == 2 || page.len() == 4) && found == page.len()
-        } catch { _ => false }
+        }
+        whole is .Ok(x) && x
     }
 }
 

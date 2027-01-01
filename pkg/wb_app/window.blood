@@ -145,20 +145,21 @@ priv fn Desk.fetch(d: Desk, chat: str, id: str) -> wb_model.Event needs { std.sy
     let .Some(f) = wb_model.file_of(d.a.state.model.messages[i].body) else { return failed }
     if !wb_demo.knows(f.name) { return failed }
     let path = std.path.join(d.files, f.name)
-    let bytes = wb_demo.build_file(f.name) catch { _ => return failed }
-    std.sys.Fs.write(path, bytes) catch { _ => return failed }
+    let .Ok(bytes) = (try wb_demo.build_file(f.name)) else { return failed }
+    std.sys.Fs.write(path, bytes) catch { std.sys.IoError { .. } => return failed }
     .FileChanged { chat: chat.clone(), id: id.clone(), path, state: .Ready }
 }
 
 /// Reads a photo and makes it fit `w` by `h` pixels. A broken one gives a picture without an image.
 priv fn load_photo(mut sh: ui.Window, path: str, w: f32, h: f32) -> Picture needs { std.sys.Fs, ui.WindowHost } {
     let none = Picture { image: ui.ImageId.none(), w: 0.0, h: 0.0 }
-    let bytes = std.sys.Fs.read_regular_bounded(path, 64 * 1024 * 1024) catch { _ => return none }
-    let photo = image.decode(bytes.view_of(), image.Caps { max_pixels: 60_000_000 }) catch { _ => return none }
+    let bytes = std.sys.Fs.read_regular_bounded(path, 64 * 1024 * 1024) catch { std.sys.IoError { .. } => return none }
+    let .Ok(photo) = (try image.decode(bytes.view_of(), image.Caps { max_pixels: 60_000_000 })) else { return none }
     let size = fit(photo.w.to_f32(), photo.h.to_f32(), w, h)
     let (pw, ph) = (size.w.to_u32(), size.h.to_u32())
     if pw != photo.w || ph != photo.h {
-        photo = image.resize(photo, pw, ph) catch { _ => return none }
+        let .Ok(smaller) = (try image.resize(photo, pw, ph)) else { return none }
+        photo = move smaller
     }
     Picture { image: sh.upload_image(photo.pixels.view_of(), photo.w.to_u64(), photo.h.to_u64()), w: size.w / 2.0, h: size.h / 2.0 }
 }
@@ -229,7 +230,7 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .OpenFile { path } => d.errands.push(.Open { path: path.clone() })
             .SaveLook { look } => {
                 if !d.look_file.is_empty() {
-                    std.sys.Fs.write(d.look_file, std.bytes.of_str(look.word())) catch { _ => d.a.state.say(words.NO_LOOK) }
+                    std.sys.Fs.write(d.look_file, std.bytes.of_str(look.word())) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_LOOK) }
                 }
             }
             .FocusSearch => {}
