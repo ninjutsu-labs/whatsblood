@@ -13,9 +13,12 @@ help:            ## Show this list
 setup:           ## Fetch what the window library needs on Linux (about 20 s, no root)
 	tools/linux-ui-setup.sh "$(WB_UI_PREFIX)"
 
+# How many parts of the gate run side by side.
+JOBS ?= 3
+
 check:           ## The gate: blood check, lint and all tests, Go's too
 	blood check
-	@$(MAKE) --no-print-directory -j3 -O lint test test-go
+	@$(MAKE) --no-print-directory -j$(JOBS) -O lint test test-go
 	@echo "OK: check, lint and tests passed, next: make run-demo"
 
 lint:            ## Only the linter
