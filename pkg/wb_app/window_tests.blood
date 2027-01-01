@@ -485,3 +485,22 @@ test "a file on its way shows how far it is, and real clicks cancel it and send 
         assert b.d.a.state.model.message_at("up3") is .Some(i) && !b.d.a.state.model.messages[i].unsent()
     }
 }
+
+test "the small pictures come back after a look into a chat with files of its own" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = bench()?
+        std.sys.Fs.write("/castle.jpg", wb_demo.build_file("castle.jpg") catch { _ => fail NotFound {} })?
+        std.sys.Fs.write("/cat.jpg", wb_demo.build_file("cat.jpg") catch { _ => fail NotFound {} })?
+        b.d.a.state.update(.Chosen { paths: ["/castle.jpg"] })
+        b.settle()
+        let first = b.d.a.state.tray.files[0].id
+        assert b.d.a.thumbs.contains(first)
+        b.d.a.state.update(.OpenChat { id: "helsing" })
+        b.d.a.state.update(.Chosen { paths: ["/cat.jpg"] })
+        b.settle()
+        assert !b.d.a.thumbs.contains(first) && b.d.a.thumbs.len() == 1
+        b.d.a.state.update(.OpenChat { id: "owls" })
+        b.settle()
+        assert b.d.a.thumbs.contains(first) && b.d.a.thumbs.len() == 1
+    }
+}

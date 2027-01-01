@@ -24,6 +24,8 @@ priv shareable extern service Try {
     @target(os: "windows")
     @indirect fn enter(f: u64, me: u64, data: u64, keys: u32, place: u64, mut effect: u32) -> i32
     @target(os: "windows")
+    @indirect fn ask(f: u64, me: u64, @ptr face: [u8], mut out: u64) -> i32
+    @target(os: "windows")
     @indirect fn over(f: u64, me: u64, keys: u32, place: u64, mut effect: u32) -> i32
     @target(os: "windows")
     @indirect fn leave(f: u64, me: u64) -> i32
@@ -57,6 +59,12 @@ priv fn drag() needs { Win, Try } {
     assert Try.clipboard(mut data) == 0 && data != 0
 
     // Now the calls that Windows makes while somebody drags.
+    let end: [u8; 8] = [0xc0, 0, 0, 0, 0, 0, 0, 0x46]
+    for (first, yes) in [(0u32, true), (0x122, true), (3, false), (0x121, false)] {
+        let got: u64 = 1
+        let how = Try.ask(word(word(t.object)), t.object, id(first, 0, 0, end).view_of(), mut got)
+        assert (how == 0) == yes && got == (if yes { t.object } else { 0 })
+    }
     let effect: u32 = 7
     assert Try.enter(word(word(t.object) + 24), t.object, data, 1, 10, mut effect) == 0 && effect == 1
     assert t.hover() is .Files { .. }

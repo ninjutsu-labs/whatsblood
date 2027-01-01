@@ -26,7 +26,7 @@ pub enum Ask {
     /// Look at a file that was chosen: whether it can be sent, and how large it is.
     Look { id: u64, path: str }
     /// Open a file with the program the system uses for it.
-    OpenFile { path: str }
+    OpenFile { path: str, foreign: bool }
     SaveLook { look: Look }
     /// Our own page, in the browser.
     OpenWebsite
@@ -111,6 +111,8 @@ pub struct State {
     /// Files to be sent with the next Send, and those that wait in other chats.
     pub tray: Tray = Tray {}
     pub trays: Map<str, Tray> = Map.new<str, Tray>()
+    /// Chats that were joined into others while the window was open: the old id, and the new one.
+    priv joined: Map<str, str> = Map.new<str, str>()
     pub reader: Reader = Reader {}
     /// Files of another program hang over the window.
     pub hanging: bool = false
@@ -220,24 +222,35 @@ priv fn State.trim(mut s: State, newest: bool) {
     s.rows.anchor = if newest { anchor } else { ui.Anchor { row: anchor.row.saturating_sub(CUT), within: anchor.within } }
 }
 
+/// The id of a chat now, also when it was joined with another one.
+priv fn State.chat_now(s: State, id: str) -> str {
+    let now = s.joined.get(id) catch { NotFound {} => return id.clone() }
+    now.clone()
+}
+
 /// Takes an event of the backend in and keeps the place in the conversation.
 pub fn State.take(mut s: State, move e: wb_model.Event) {
     let mine = match e { .Arrived { message } => message.from == wb_model.ME, _ => false }
     let joined = false
     if e is .Joined { chat, was } && chat != was && !chat.is_empty() && !was.is_empty() {
         joined = true
-        let tray = s.tray_of(was)
-        let _ = s.trays.remove(was)
-        if !tray.files.is_empty() {
-            if s.model.current == chat && s.tray.files.is_empty() { s.tray = move tray }
-            else if s.model.current != chat && s.tray_of(chat).files.is_empty() { let _ = s.trays.insert(chat.clone(), move tray) }
-        }
-        let left = s.draft_of(was)
-        let _ = s.drafts.insert(was.clone(), "")
-        if !left.is_empty() && s.model.current == chat && s.draft.is_empty() {
-            s.draft = left.clone()
-            s.asks.push(.SetText { text: left })
-        } else if !left.is_empty() && s.draft_of(chat).is_empty() { let _ = s.drafts.insert(chat.clone(), left) }
+        // The open chat keeps its place on the screen under either name.
+        let here = s.model.current == chat || s.model.current == was
+        let to = if here { s.model.current.clone() } else { chat.clone() }
+        let from = if to == was { chat.clone() } else { was.clone() }
+        // Beside files, the words of a chat are those of the chosen file, and go with it.
+        let files = !s.tray_of(from).files.is_empty() && (here || !s.tray_of(to).files.is_empty())
+        s.gather(from, to)
+        let left = if files { "" } else { s.draft_of(from) }
+        let _ = s.drafts.insert(from.clone(), "")
+        if here { s.add_words(left) } else { let _ = s.drafts.insert(chat.clone(), below(s.draft_of(chat), left)) }
+        for old in s.joined.keys() { if s.chat_now(old) == was { let _ = s.joined.insert(old.clone(), chat.clone()) } }
+        let _ = s.joined.insert(was.clone(), chat.clone())
+        let _ = s.joined.remove(chat)
+    }
+    if e is .Found { serial, hits } && !s.joined.is_empty() {
+        // The search may have begun before the two became one.
+        e = .Found { serial, hits: [wb_model.Hit { chat: s.chat_now(h.chat), ..h.clone() } for h in hits] }
     }
     match s.model.apply(move e) {
         .Nothing | .Chats | .Results => {}
@@ -400,7 +413,7 @@ priv fn State.press(mut s: State, id: str) {
         .Loading => {}
         .Ready => {
             if s.model.messages[i].body is .Photo { .. } { s.over = .Photo { id: id.clone() } }
-            else { s.asks.push(.OpenFile { path }) }
+            else { s.asks.push(.OpenFile { path, foreign: s.model.messages[i].from != wb_model.ME }) }
         }
     }
 }

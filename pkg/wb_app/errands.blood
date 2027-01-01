@@ -6,7 +6,8 @@ pub enum Errand {
     Pick
     /// `into` is a folder for a picture that has no file yet, `stamp` makes its name.
     Paste { into: str, stamp: i64 }
-    Open { path: str }
+    /// `foreign`: somebody else sent it.
+    Open { path: str, foreign: bool }
     /// Our own page, in the browser.
     Website
 }
@@ -41,9 +42,11 @@ priv fn sorry(t: wb_windows.Trouble) -> Brought { .Sorry { text: t.text.clone() 
 priv fn on_windows(e: Errand) -> Brought needs { std.sys.Fs, wb_windows.Win } {
     match e {
         .Pick => match (try wb_windows.pick_files(wb_windows.window_called(words.APP), words.PICK)) { .Ok(paths) => .Files { paths }, .Err(t) => sorry(t) }
-        .Open { path } => {
-            // What is or could be a program is never started, only shown.
-            let done = if wb_desktop.may_open(path) { try wb_windows.open_file(path) } else { try wb_windows.show_file(path) }
+        .Open { path, foreign } => {
+            // What is or could be a program is never started, only shown. The same goes for a file of
+            // somebody else that cannot carry the mark, because Office would trust it.
+            let known = !foreign || wb_windows.mark_foreign(path)
+            let done = if known && wb_desktop.may_open(path) { try wb_windows.open_file(path) } else { try wb_windows.show_file(path) }
             match done { .Ok(_) => .Nothing, .Err(t) => sorry(t) }
         }
         .Website => match (try wb_windows.open_web(WEBSITE)) { .Ok(_) => .Nothing, .Err(t) => sorry(t) }
@@ -67,7 +70,7 @@ priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { std.sys.
             defer b.close()
             .Files { paths: b.pick_files(words.PICK)? }
         }
-        .Open { path } => { wb_desktop.open_file(path)?; .Nothing }
+        .Open { path, .. } => { wb_desktop.open_file(path)?; .Nothing }
         .Website => { wb_desktop.open_web(WEBSITE)?; .Nothing }
         .Paste { into, stamp } => match wb_desktop.paste(s) {
             .Nothing => .Text

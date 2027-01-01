@@ -65,6 +65,8 @@ pub shareable extern service Win {
     fn full(@ptr path: [u16], len: u32, @ptr mut out: [u16], file: u64) -> u32 = "GetFullPathNameW"
     @target(os: "windows")
     fn speakers() -> u32 = "waveOutGetNumDevs"
+    @target(os: "windows")
+    fn sleep(ms: u32) = "Sleep"
 
     @target(os: "windows")
     @indirect fn plain(f: u64, me: u64) -> u32

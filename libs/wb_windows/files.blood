@@ -16,7 +16,7 @@ pub fn pick_files(window: u64, title: str) -> Vec<str> needs { Win } fails { Tro
     defer { let _ = Win.plain(slot(d, 2), d) }
     // Many at once, only real files, and the program stays in its folder.
     add_options(d, 0x200 | 0x40 | 0x1000 | 0x8)?
-    if Win.show(slot(d, 3), d, window) != 0 { return [] }
+    if !shown(d, window)? { return [] }
     let list: u64 = 0
     if Win.next(slot(d, 27), d, mut list) < 0 || list == 0 { fail bad("Windows did not say which files.") }
     defer { let _ = Win.plain(slot(list, 2), list) }
@@ -40,7 +40,7 @@ pub fn pick_place(window: u64, title: str, name: str) -> Option<str> needs { Win
     // It asks before it takes the place of another file.
     add_options(d, 0x2 | 0x40 | 0x8)?
     let _ = Win.say(slot(d, 15), d, wide(own(name)).view_of())
-    if Win.show(slot(d, 3), d, window) != 0 { return .None }
+    if !shown(d, window)? { return .None }
     let item: u64 = 0
     if Win.next(slot(d, 20), d, mut item) < 0 || item == 0 { return .None }
     defer { let _ = Win.plain(slot(item, 2), item) }
@@ -53,6 +53,14 @@ priv fn dialog(class: Vec<u8>, face: Vec<u8>, title: str) -> u64 needs { Win } f
     if Win.create(class.view_of(), 0, 1, face.view_of(), mut d) < 0 || d == 0 { fail bad("Windows has no dialog for files.") }
     let _ = Win.say(slot(d, 17), d, wide(title).view_of())
     d
+}
+
+/// Shows the dialog and waits. False when the person closed it without an answer.
+priv fn shown(d: u64, window: u64) -> bool needs { Win } fails { Trouble } {
+    let how = Win.show(slot(d, 3), d, window)
+    // 0x800704C7 is "cancelled by the user".
+    if how != 0 && how != -2147023673 { fail bad("Windows could not show its dialog for files.") }
+    how == 0
 }
 
 priv fn add_options(d: u64, more: u32) needs { Win } fails { Trouble } {
@@ -86,7 +94,11 @@ pub fn copied() -> Copied needs { Win } {
     if !(std.os.target() is .Windows) { return .Nothing }
     // Another program may hold it for a moment.
     let tries: u64 = 0
-    while Win.open_clipboard(0) == 0 { tries += 1; if tries > 2000 { return .Nothing } }
+    while Win.open_clipboard(0) == 0 {
+        tries += 1
+        if tries > 100 { return .Nothing }
+        Win.sleep(5)
+    }
     defer { let _ = Win.close_clipboard() }
     let files = Win.clipboard(15)
     if files != 0 {
@@ -147,6 +159,13 @@ pub fn picture_of(b: [u8]) -> Option<(u32, u32, Vec<u8>)> {
 
 /// The path as Windows writes it. Most of Windows takes `/` too, but its dialogs and its file manager do not.
 pub fn own(path: str) -> str { path.replace("/", "\\") }
+
+/// Writes "from the internet" beside a file that somebody sent, as browsers do. Office then opens it without
+/// letting it do anything, and Windows warns before it starts a program. False when the disk cannot keep it.
+pub fn mark_foreign(path: str) -> bool needs { std.sys.Fs } {
+    if !(std.os.target() is .Windows) { return false }
+    (try std.sys.Fs.write("${own(path)}:Zone.Identifier", std.bytes.of_str("[ZoneTransfer]\r\nZoneId=3\r\n"))) is .Ok(_)
+}
 
 /// Opens a file with the program for its kind. Whoever calls this has to be sure that the file is no program.
 pub fn open_file(path: str) needs { Win } fails { Trouble } {

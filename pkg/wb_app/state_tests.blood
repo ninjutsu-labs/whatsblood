@@ -145,7 +145,7 @@ test "a file is fetched first and opened when it is here" {
     assert s.out == [wb_model.Command.Fetch { chat: "a", id: "f" }]
     s.take(.FileChanged { chat: "a", id: "f", path: "/x/a.pdf", state: .Ready })
     s.update(.Press { id: "f" })
-    assert s.asks == [Ask.OpenFile { path: "/x/a.pdf" }]
+    assert s.asks == [Ask.OpenFile { path: "/x/a.pdf", foreign: true }]
 }
 
 test "a late message that belongs above does not move the view" {
@@ -243,4 +243,25 @@ test "a draft moves into the open chat when nothing is typed there" {
     s.update(.OpenChat { id: "b" })
     s.take(.Joined { chat: "b", was: "a" })
     assert s.model.current == "b" && s.draft == "for Anna" && s.asks.contains(Ask.SetText { text: "for Anna" })
+}
+
+priv fn hit_in(chat: str) -> wb_model.Hit { wb_model.Hit { chat: chat.clone(), chat_name: "", id: "1", name: "", text: "t", at: 1 } }
+
+test "hits of a search that began before two chats became one lead to the chat of now" {
+    let s = opened()
+    s.take(.Joined { chat: "x", was: "a" })
+    s.take(.Joined { chat: "y", was: "x" })
+    s.take(.Found { serial: 1, hits: [hit_in("a"), hit_in("b")] })
+    assert s.model.hits.len() == 2 && s.model.hits[0].chat == "y" && s.model.hits[1].chat == "b"
+}
+
+test "what is typed in both of two chats that become one is all kept" {
+    for open_old in [true, false] {
+        let s = opened()
+        s.draft = "one"
+        s.update(.OpenChat { id: "b" })
+        s.draft = "two"
+        if open_old { s.take(.Joined { chat: "a", was: "b" }) } else { s.take(.Joined { chat: "b", was: "a" }) }
+        assert s.draft == "two\none" && s.asks.contains(Ask.SetText { text: "two\none" })
+    }
 }

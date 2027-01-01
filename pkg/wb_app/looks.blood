@@ -101,10 +101,10 @@ priv fn Desk.drop_big(mut d: Desk, mut sh: ui.Window) needs { ui.WindowHost } {
 /// Asks for the pictures of the files that wait, and lets go of those that are not needed any more. Only
 /// the chosen one is there in full size: thirty of them would need more memory than the rest of the app.
 pub fn Desk.tray_pictures(mut d: Desk, mut sh: ui.Window) needs { ui.WindowHost } {
-    for (id, _) in d.a.thumbs.entries() { if d.a.state.tray.place_of(id) is .None { let_go(mut sh, d.a.thumbs.remove(id)) } }
+    for (id, _) in d.a.thumbs.entries() { if d.a.state.tray.place_of(id) is .None { let_go(mut sh, d.a.thumbs.remove(id)); let _ = d.asked.remove(id) } }
     let t = d.a.state.tray
     if t.files.is_empty() {
-        if !d.asked.is_empty() { d.asked = Set.new<u64>(); d.asked_big = 0; d.drop_big(mut sh) }
+        if !d.asked.is_empty() || d.asked_big != 0 { d.asked = Set.new<u64>(); d.asked_big = 0; d.drop_big(mut sh) }
         return
     }
     for i in 0..t.files.len() {

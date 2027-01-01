@@ -153,6 +153,35 @@ pub fn State.tray_of(s: State, chat: str) -> Tray {
     t.clone()
 }
 
+/// Two chats became one: the files that waited in `from` go behind those in `to`. None is lost, even if
+/// that makes more than one may choose at once.
+pub fn State.gather(mut s: State, from: str, to: str) {
+    let more = s.tray_of(from)
+    let _ = s.trays.remove(from)
+    if more.files.is_empty() { return }
+    if to != s.model.current {
+        let t = s.tray_of(to)
+        if t.files.is_empty() { t = move more } else { for f in more.files { t.files.push(f.clone()) } }
+        let _ = s.trays.insert(to.clone(), t)
+        return
+    }
+    if !s.tray.files.is_empty() { for f in more.files { s.tray.files.push(f.clone()) }; return }
+    let words = more.files[more.at].caption.clone()
+    s.tray = move more
+    s.add_words(words)
+}
+
+/// Puts words below those in the composer.
+pub fn State.add_words(mut s: State, text: str) {
+    if text.is_empty() || text == s.draft { return }
+    s.draft = below(s.draft, text)
+    s.asks.push(.SetText { text: s.draft.clone() })
+}
+
+priv fn below(first: str, second: str) -> str {
+    if first.is_empty() || first == second { second.clone() } else if second.is_empty() { first.clone() } else { "${first}\n${second}" }
+}
+
 /// Sends what can be sent. Files that cannot stay, with the reason beside them.
 pub fn State.send_files(mut s: State) {
     s.keep_words()
@@ -174,7 +203,8 @@ pub fn State.send_files(mut s: State) {
     let none = out.is_empty()
     if !none { s.out.push(.SendFiles { chat: s.model.current.clone(), files: move out, reply: std.mem.replace(mut s.reply, .None) }) }
     if !stay.is_empty() { s.say(words.cannot_send(stay.len())) }
-    s.tray = Tray { files: move stay }
+    // With nothing sent, the chosen file and its words in the composer stay as they are.
+    s.tray = Tray { files: move stay, at: if none { s.tray.at } else { 0 } }
     if none { return }
     s.show_words()
     s.over = .None

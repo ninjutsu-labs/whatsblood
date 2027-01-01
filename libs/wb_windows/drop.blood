@@ -46,12 +46,26 @@ priv fn says(object: u64, state: u64, place: u64) needs { Win } {
 /// 1 shows the pointer for "copy", 0 the one for "not here".
 priv fn answer(effect: u64, yes: bool) needs { Win } { let _ = Win.write(effect, bytes_of(if yes { 1 } else { 0 }, 4).view_of(), 4) }
 
+/// 0x80004002.
+priv const NO_INTERFACE: i32 = -2147467262
+
+/// The names of `IUnknown` and `IDropTarget`.
+priv fn is_ours(name: [u8]) -> bool {
+    let end: [u8; 8] = [0xc0, 0, 0, 0, 0, 0, 0, 0x46]
+    id(0, 0, 0, end) == name.to_vec() || id(0x122, 0, 0, end) == name.to_vec()
+}
+
 @target(os: "windows")
 @c_fn("wb_drop_query")
-pub fn query(me: u64, _face: u64, out: u64) -> i32 {
-    // Windows asks only for this object itself and for "anything".
-    provide { std.Unsafe, Win } { set(out, me) }
-    0
+pub fn query(me: u64, face: u64, out: u64) -> i32 {
+    // For a drag from another program Windows also asks for interfaces that we do not have.
+    provide { std.Unsafe, Win } {
+        let name: Vec<u8> = [0 for _ in 0..16]
+        let _ = Win.read(mut name[..], face, 16)
+        let ours = is_ours(name.view_of())
+        set(out, if ours { me } else { 0 })
+        if ours { 0 } else { NO_INTERFACE }
+    }
 }
 
 @target(os: "windows")

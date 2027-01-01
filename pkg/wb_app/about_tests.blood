@@ -25,8 +25,8 @@ test "every library of ours is named beside its licence" {
 }
 
 /// Parts of Blood's own repository, which its licence and its list of other people's parts cover.
-priv const OF_BLOOD: [str; 16] = [
-    "abi", "bsqlite", "color", "gpu", "image", "motion", "proto", "svg", "ui", "ui.authority", "ui.doc", "ui.handoff", "ui.render_plan", "ui.tokens", "verify", "xml"
+priv const OF_BLOOD: [str; 21] = [
+    "abi", "bsqlite", "color", "gpu", "html", "http", "image", "motion", "proto", "schedule", "svg", "tls", "tls.io", "ui", "ui.authority", "ui.doc", "ui.handoff", "ui.render_plan", "ui.tokens", "verify", "xml"
 ]
 
 test "a dependency without a licence in the program is noticed" {

@@ -155,6 +155,10 @@ pub fn Desk.talk(mut d: Desk) needs { std.sys.Fs } {
         let batch = std.mem.replace(mut events, [])
         for e in move batch {
             if d.indexed && e is .Arrived { message } { d.jobs.push(.Save { messages: [message.clone()], quiet: false }) }
+            // What was cancelled is not found any more.
+            if d.indexed && e is .Gone { chat, id } {
+                d.jobs.push(.Save { messages: [wb_model.Message { id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "", at: 0, body: .Deleted }], quiet: false })
+            }
             d.a.state.take(move e)
         }
         d.scene.invalidate()
@@ -267,7 +271,7 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .PickFiles => d.errands.push(.Pick)
             .PasteFiles => d.errands.push(.Paste { into: d.files.clone(), stamp: d.a.state.now_ms })
             .Look { id, path } => d.glances.push(.Check { id, path: path.clone() })
-            .OpenFile { path } => d.errands.push(.Open { path: path.clone() })
+            .OpenFile { path, foreign } => d.errands.push(.Open { path: path.clone(), foreign })
             .SaveLook { look } => {
                 if !d.look_file.is_empty() {
                     std.sys.Fs.write(d.look_file, std.bytes.of_str(look.word())) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_LOOK) }

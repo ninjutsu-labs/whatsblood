@@ -150,3 +150,49 @@ test "a reply goes with the first file" {
     for c in s.out { if c is .SendFiles { reply, .. } { ok = reply is .Some(_) } }
     assert ok && s.reply is .None
 }
+
+/// Every waiting file with its words, as they would go out.
+priv fn waiting(mut s: State) -> str {
+    s.keep_words()
+    let out = ""
+    for f in s.tray.files { out.push("${f.name}=${f.caption} ") }
+    out.trim().clone()
+}
+
+test "files that wait in two chats that become one all stay, with their words" {
+    for open_old in [true, false] {
+        let s = with_files(["/a.jpg", "/b.jpg"])
+        type_(mut s, "for a")
+        s.update(.OpenChat { id: "b" })
+        s.update(.Chosen { paths: ["/c.jpg"] })
+        type_(mut s, "for c")
+        if open_old { s.take(.Joined { chat: "a", was: "b" }) } else { s.take(.Joined { chat: "b", was: "a" }) }
+        assert waiting(mut s) == "c.jpg=for c a.jpg=for a b.jpg=" && s.trays.is_empty()
+    }
+}
+
+test "files and words find each other when two chats become one" {
+    // Files in the other chat, words in the open one.
+    let s = with_files(["/a.jpg", "/b.jpg"])
+    type_(mut s, "for a")
+    s.update(.OpenChat { id: "b" })
+    type_(mut s, "hello")
+    s.take(.Joined { chat: "b", was: "a" })
+    assert waiting(mut s) == "a.jpg=hello\nfor a b.jpg="
+    // Neither of them is open.
+    let t = with_files(["/a.jpg"])
+    type_(mut t, "for a")
+    t.update(.OpenChat { id: "b" })
+    t.take(.Joined { chat: "new", was: "a" })
+    t.update(.OpenChat { id: "new" })
+    assert waiting(mut t) == "a.jpg=for a" && t.draft == "for a"
+}
+
+test "when nothing can be sent, the words stay with their file" {
+    let s = with_files(["/one", "/two", "/three"])
+    for f in s.tray.files.clone() { s.looked(f.id, Facts { check: .Bad { why: words.IS_FOLDER } }) }
+    s.update(.Choose { index: 2 })
+    type_(mut s, "for three")
+    s.update(.Send)
+    assert s.tray.at == 2 && waiting(mut s) == "one= two= three=for three"
+}
