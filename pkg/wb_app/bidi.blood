@@ -1,0 +1,106 @@
+/// A way round a fault of Blood 0.0.30 on Linux: it lays a whole line out in the direction of its
+/// first letter, so "cake" inside Hebrew shows as "ekac", and 23:30 as 03:32. We put the parts of the
+/// other direction in backwards, so they come out right. Arabic letters in a line that
+/// starts with another script still stand apart instead of joined. See `docs/blood-notes.md`; remove this file when Blood is fixed.
+namespace wb_app
+
+/// Whether the first letter with a direction runs right to left. `.None` without any letter.
+priv fn base_of(line: str) -> Option<bool> {
+    let at: u64 = 0
+    while at < line.len() {
+        let c = std.text.decode_char(line, at)
+        let kind = ui.tokens.bidi_class(c.c)
+        if kind == ui.tokens.BIDI_L { return .Some(false) }
+        if kind == ui.tokens.BIDI_R || kind == ui.tokens.BIDI_AL { return .Some(true) }
+        at += c.len
+    }
+    .None
+}
+
+pub fn runs_left(text: str) -> bool { base_of(text) ?? false }
+
+/// Whether any letter runs right to left, which is rare, so everything else skips the work below.
+pub fn has_rtl(text: str) -> bool {
+    let at: u64 = 0
+    while at < text.len() {
+        // All of these letters start with a byte of 0xd6 or more.
+        if text.byte(at) < 0xd6u8 { at += 1; continue }
+        let c = std.text.decode_char(text, at)
+        let kind = ui.tokens.bidi_class(c.c)
+        if kind == ui.tokens.BIDI_R || kind == ui.tokens.BIDI_AL { return true }
+        at += c.len
+    }
+    false
+}
+
+priv fn mirrored(part: str) -> str {
+    match part { "(" => ")", ")" => "(", "[" => "]", "]" => "[", "{" => "}", "}" => "{", "<" => ">", ">" => "<", "«" => "»", "»" => "«", _ => part.clone() }
+}
+
+/// One line, reordered so that Linux shows it as it should be read.
+pub fn reorder_line(line: str) -> str {
+    if !has_rtl(line) { return line.clone() }
+    let left = runs_left(line)
+    let parts: Vec<str> = []
+    let levels: Vec<u8> = []
+    let at: u64 = 0
+    while at < line.len() {
+        let end = std.text.next_grapheme(line, at)
+        let cluster = ui.tokens.BidiCluster.new()
+        let k = at
+        while k < end {
+            let c = std.text.decode_char(line, k)
+            cluster.push(c.c)
+            k += c.len
+        }
+        levels.push(cluster.finish())
+        parts.push(line[at..end].clone())
+        at = end
+    }
+    ui.tokens.bidi_resolve_implicit_in_place(mut levels, left)
+    // The order from left to right (rule L2): turn round every stretch of a level or higher.
+    let order: Vec<u64> = [i for i in 0..parts.len()]
+    for level in [2u8, 1u8] {
+        let i: u64 = 0
+        while i < order.len() {
+            if levels[i] < level { i += 1; continue }
+            let end = i
+            while end < order.len() && levels[end] >= level { end += 1 }
+            let (a, b) = (i, end - 1)
+            while a < b { order.swap(a, b); a += 1; b -= 1 }
+            i = end
+        }
+    }
+    // Linux starts a right-to-left line at the right, so it gets the order from the right.
+    if left { order.reverse() }
+    let out = ""
+    for i in order {
+        let other = (levels[i] % 2 == 1) != left
+        out.push(if other { mirrored(parts[i]) } else { parts[i].clone() })
+    }
+    out
+}
+
+/// Breaks `text` into lines of at most `width`, as `measure` tells, and reorders each.
+pub fn reorder(text: str, width: f32, measure: |str| -> f32) -> str {
+    if !has_rtl(text) { return text.clone() }
+    let out = ""
+    for paragraph in text.split("\n") {
+        let line = ""
+        for word in paragraph.split(" ") {
+            let longer = if line.is_empty() { word.clone() } else { "${line} ${word}" }
+            if !line.is_empty() && measure(longer) > width {
+                out.push("${reorder_line(line)}\n")
+                line = word.clone()
+            } else { line = move longer }
+        }
+        out.push("${reorder_line(line)}\n")
+    }
+    out[0..out.len() - 1].clone()
+}
+
+/// One line of somebody's words, ready to draw.
+pub fn shown(line: str) -> str {
+    // Windows and macOS lay mixed text out themselves.
+    if std.os.target_os() == 0u8 { reorder_line(line) } else { line.clone() }
+}

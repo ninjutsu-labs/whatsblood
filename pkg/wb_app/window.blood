@@ -150,7 +150,8 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
         d.a.full = .None
     } else if d.a.full is .None {
         if d.a.state.model.message_at(want) is .Some(i) && wb_model.file_of(d.a.state.model.messages[i].body) is .Some(f) {
-            d.a.full = .Some(load_photo(mut sh, f.path, 3200.0, 2400.0))
+            let p = load_photo(mut sh, f.path, 3200.0, 2400.0)
+            d.a.full = .Some(Picture { w: p.w * 2.0, h: p.h * 2.0, ..p })
             d.scene.invalidate()
         }
     }

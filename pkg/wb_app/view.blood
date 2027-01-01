@@ -120,12 +120,12 @@ priv fn chat_row(s: State, c: wb_model.Chat, ix: u64, t: Theme, mut v: ui.View<M
         avatar(mut v, c.id, c.name, 46.0)
         v.col("middle", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
             v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-                v.text_box("name", wb_model.one_line(c.name), .Fill, .Fixed(20.0), st_name)
+                v.text_box("name", shown(wb_model.one_line(c.name)), .Fill, .Fixed(20.0), st_name)
                 v.text("time", wb_model.list_time(c.last_at, s.now_ms / 1000, s.zone), st_time)
             })
             v.row("bottom", ui.Box { w: .Fill, h: .Fixed(20.0), gap: 5.0, align: .Center }, |mut v| {
                 if c.typing.is_empty() { tick(mut v, c.last_ticks, t.muted, t) }
-                v.text_box("last", if c.typing.is_empty() { c.last.clone() } else { typing_line(c) }, .Fill, .Fixed(20.0), st_line)
+                v.text_box("last", shown(if c.typing.is_empty() { c.last.clone() } else { typing_line(c) }), .Fill, .Fixed(20.0), st_line)
                 if c.unread > 0 { badge(mut v, c.unread, t) }
             })
         })
@@ -142,10 +142,10 @@ priv fn hit_row(s: State, h: wb_model.Hit, ix: u64, t: Theme, mut v: ui.View<Msg
     let st_line = ink(mut v, 13.0, t.muted, false)
     v.col_ix(ix, ui.Box { style: st, w: .Fill, h: .Fixed(58.0), gap: 2.0 }, |mut v| {
         v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-            v.text_box("name", h.chat_name, .Fill, .Fixed(20.0), st_name)
+            v.text_box("name", shown(h.chat_name), .Fill, .Fixed(20.0), st_name)
             v.text("time", wb_model.list_time(h.at, s.now_ms / 1000, s.zone), st_line)
         })
-        v.text_box("text", "${h.name}: ${wb_model.one_line(h.text)}", .Fill, .Fixed(18.0), st_line)
+        v.text_box("text", shown("${h.name}: ${wb_model.one_line(h.text)}"), .Fill, .Fixed(18.0), st_line)
     })
     v.on_click(.OpenHit { index: ix })
 }
@@ -175,7 +175,7 @@ priv fn side(s: State, t: Theme, mut v: ui.View<Msg>) {
     let st = fill(mut v, t.side, 0.0, ui.Insets { left: 10.0, top: 16.0, right: 10.0, bottom: 0.0 })
     let st_title = ink(mut v, 21.0, t.text, true)
     let st_search = v.style(ui.Style {
-        bg: .Some(t.hover), radius: 19.0, pad: ui.Insets.xy(16.0, 8.0), color: .Some(t.text), caret_ink: .Some(t.accent)
+        bg: .Some(t.hover), radius: 19.0, pad: ui.Insets.xy(16.0, 8.0), color: .Some(if s.query.is_empty() { t.muted } else { t.text }), caret_ink: .Some(t.accent)
         font: font(14.0, ui.FACE_REGULAR)
     })
     v.col("side", ui.Box { style: st, w: .Fixed(SIDE_W), h: .Fill, gap: 12.0 }, |mut v| {
@@ -198,8 +198,8 @@ priv fn head(s: State, c: wb_model.Chat, t: Theme, mut v: ui.View<Msg>) {
     v.row("head", ui.Box { style: st, w: .Fill, h: .Fixed(63.0), gap: 12.0, align: .Center }, |mut v| {
         avatar(mut v, c.id, c.name, 40.0)
         v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
-            v.text_box("name", wb_model.one_line(c.name), .Fill, .Fixed(20.0), st_name)
-            if !c.typing.is_empty() { v.text("sub", typing_line(c), st_sub) }
+            v.text_box("name", shown(wb_model.one_line(c.name)), .Fill, .Fixed(20.0), st_name)
+            if !c.typing.is_empty() { v.text("sub", shown(typing_line(c)), st_sub) }
             else if s.demo { v.text("sub", words.DEMO, st_sub) }
         })
     })
