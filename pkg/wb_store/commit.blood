@@ -25,42 +25,48 @@ pub fn Store.secret_keys(mut s: Store, prefix: str) -> Vec<str> needs { std.sys.
 
 /// Saves first the secrets, then what the events say, all or nothing. When it returns, all of it
 /// survives a crash and a power cut. Events that have nothing to save are skipped.
-pub fn Store.commit(mut s: Store, secrets: [Secret], events: [wb_model.Event]) needs { std.sys.Fs } fails { bsqlite.Error } {
-    if secrets.is_empty() && events.is_empty() { return }
+///
+/// Returns what the window has to hear: the same events, but a message that was there already is not
+/// `Arrived` once more. It is `Changed`, or left out when it brought nothing new.
+pub fn Store.commit(mut s: Store, secrets: [Secret], events: [wb_model.Event]) -> Vec<wb_model.Event> needs { std.sys.Fs } fails { bsqlite.Error } {
+    if secrets.is_empty() && events.is_empty() { return [] }
     let was = s.marked
+    let heard: Vec<wb_model.Event> = []
     s.db.transaction({ mut db =>
         claim(mut db, was)?
         for x in secrets {
             if x.value is .Some(v) { let _ = db.exec_params("INSERT OR REPLACE INTO secret VALUES (?, ?)", [t(x.key), bsqlite.OwnedVal.blob(v.view_of())])? }
             else { let _ = db.exec_params("DELETE FROM secret WHERE key = ?", [t(x.key)])? }
         }
-        for e in events { take(mut db, e)? }
+        for e in events { if take(mut db, e)? is .Some(now) { heard.push(move now) } }
     })?
     s.marked = true
+    heard
 }
 
-priv fn take(mut db: bsqlite.Database, e: wb_model.Event) needs { std.sys.Fs } fails { bsqlite.Error } {
+/// Saves one event and returns it as the window should hear it.
+priv fn take(mut db: bsqlite.Database, e: wb_model.Event) -> Option<wb_model.Event> needs { std.sys.Fs } fails { bsqlite.Error } {
     match e {
-        .Arrived { message } => put_all(mut db, [message.clone()], true)?
-        .History { messages, .. } => put_all(mut db, messages.view_of(), true)?
-        .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } => {
-            let .Some((chat, id)) = wb_model.about(e) else { return }
-            let .Some(row) = find(mut db, chat, id)? else { return }
-            let m = message_at(mut db, row)?
-            if !m.change(e) { return }
-            if e is .Deleted { .. } {
-// The index has to be named: bsqlite does not choose it, and reads the whole chat instead.
-                let answers = db.query_params("SELECT n FROM msg INDEXED BY msg_quote WHERE chat = ? AND q_id = ? AND q_id IS NOT NULL", [t(chat), t(id)])?
-                for r in 0..answers.len() {
-                    let _ = db.exec_params("UPDATE msg SET q_text = ? WHERE n = ?", [t(wb_model.preview(.Deleted)), .Int(int(answers, r, 0))])?
-                }
+        .Arrived { message } | .Changed { message } => match put_all(mut db, [message.clone()])? {
+            .New => {}
+            .Changed => {
+                let .Some(row) = find(mut db, message.chat, message.id)? else { fail bsqlite.Error.Corrupt }
+                return .Some(.Changed { message: message_at(mut db, row)? })
             }
-            rewrite(mut db, m, row)?
+            .Known => return .None
+        }
+        .History { messages, .. } => { let _ = put_all(mut db, messages.view_of())? }
+        .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } => {
+            if wb_model.about(e) is .Some((chat, id)) && find(mut db, chat, id)? is .Some(row) {
+                let m = message_at(mut db, row)?
+                if m.change(e) { rewrite(mut db, m, row)? }
+            }
         }
         .Unread { chat, count } => { let _ = db.exec_params("UPDATE chat SET unread = ? WHERE id = ?", [n(count), t(chat)])? }
         .Chats { chats } => { for c in chats { put_chat(mut db, c)? } }
         .Around { .. } | .Later { .. } | .Typing { .. } | .Linked { .. } | .Codes { .. } | .Trouble { .. } | .Found { .. } => {}
     }
+    .Some(e.clone())
 }
 
 /// The last line stays when the file knows a newer one.
@@ -83,7 +89,15 @@ priv fn message_at(mut db: bsqlite.Database, row: i64) -> wb_model.Message needs
 /// Saves message `m` again at its row, and its line in the chat list when it is the newest one.
 priv fn rewrite(mut db: bsqlite.Database, m: wb_model.Message, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
     let chat = db.query_params("SELECT rowid, last_at, many FROM chat WHERE id = ?", [t(m.chat)])?
-    put(mut db, m, int(chat, 0, 0))?
+    put(mut db, m, int(chat, 0, 0), .Some(row))?
+    if m.body is .Deleted {
+        // Answers do not go on showing its words. The index has to be named: bsqlite does not choose it,
+        // and reads the whole chat instead.
+        let answers = db.query_params("SELECT n FROM msg INDEXED BY msg_quote WHERE chat = ? AND q_id = ? AND q_id IS NOT NULL", [t(m.chat), t(m.id)])?
+        for r in 0..answers.len() {
+            let _ = db.exec_params("UPDATE msg SET q_text = ? WHERE n = ?", [t(wb_model.preview(.Deleted)), .Int(int(answers, r, 0))])?
+        }
+    }
     // The time first: looking for newer messages takes long in the middle of a big chat.
     if m.at < int(chat, 0, 1) || !db.query_params("SELECT 1 FROM msg WHERE chat = ? AND n > ? LIMIT 1", [t(m.chat), .Int(row)])?.is_empty() { return }
     let _ = db.exec_params("UPDATE chat SET last = ?, last_ticks = ? WHERE id = ?",

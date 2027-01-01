@@ -136,36 +136,44 @@ priv fn tick_from(x: i64) -> wb_model.Ticks { match x { 1 => .Waiting, 2 => .Sen
 priv fn state_code(x: wb_model.FileState) -> u64 { match x { .Remote | .Loading => 0, .Ready => 1, .Failed => 2 } }
 priv fn state_from(x: i64) -> wb_model.FileState { match x { 1 => .Ready, 2 => .Failed, _ => .Remote } }
 
-/// Saves messages, all or none. A message that is already there is replaced.
+/// Saves messages, all or none. One that is already there only gets what is new in this one.
 pub fn Store.save(mut s: Store, messages: [wb_model.Message]) needs { std.sys.Fs } fails { bsqlite.Error } {
     let was = s.marked
     s.db.transaction({ mut db =>
         claim(mut db, was)?
-        put_all(mut db, messages, false)?
+        let _ = put_all(mut db, messages)?
     })?
     s.marked = true
 }
 
-/// With `keep`, a message that is already there keeps what happened to it since.
-priv fn put_all(mut db: bsqlite.Database, messages: [wb_model.Message], keep: bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+/// What a message in a list was.
+@derive(Copy, Eq)
+priv enum Was { New, Changed, Known }
+
+/// Saves all of them and says what the last one was.
+priv fn put_all(mut db: bsqlite.Database, messages: [wb_model.Message]) -> Was needs { std.sys.Fs } fails { bsqlite.Error } {
+    let was = Was.Known
     let newest: Map<str, u64> = Map.new<str, u64>()
     let numbers: Map<str, i64> = Map.new<str, i64>()
     for i in 0..messages.len() {
-        if keep && find(mut db, messages[i].chat, messages[i].id)? is .Some(row) {
+        if find(mut db, messages[i].chat, messages[i].id)? is .Some(row) {
             let m = message_at(mut db, row)?
-            if m.again(messages[i]) { rewrite(mut db, m, row)? }
+            was = if m.again(messages[i]) { .Changed } else { .Known }
+            if was is .Changed { rewrite(mut db, m, row)? }
             continue
         }
+        was = .New
         let chat = numbers.get(messages[i].chat) catch { NotFound {} => 0 }
         if chat == 0 {
             chat = number_of(mut db, messages[i])?
             let _ = numbers.insert(messages[i].chat.clone(), chat)
         }
-        put(mut db, messages[i], chat)?
+        put(mut db, messages[i], chat, .None)?
         let best = newest.get(messages[i].chat) catch { NotFound {} => i }
         if messages[i].at >= messages[best].at { let _ = newest.insert(messages[i].chat.clone(), i) }
     }
     for (_, i) in newest.entries() { follow(mut db, messages[i])? }
+    was
 }
 
 /// The number of a message's chat in the index. Makes the chat when it is new.
@@ -201,16 +209,16 @@ pub fn Store.set_unread(mut s: Store, chat: str, count: u64) needs { std.sys.Fs 
     s.marked = true
 }
 
-priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+/// Writes a message, as a new one or in place of the one at row `old`.
+priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64, old: Option<i64>) needs { std.sys.Fs } fails { bsqlite.Error } {
     let text = text_of(m.body)
-    let old = db.query_params("SELECT n FROM msg WHERE chat = ? AND id = ?", [t(m.chat), t(m.id)])?
-    let row = if old.is_empty() { free_row(mut db, m.at)? } else {
-        let at = int(old, 0, 0)
+    let row: i64 = 0
+    if old is .Some(at) {
+        row = at
         let _ = db.exec_params("DELETE FROM words WHERE rowid = ?", [.Int(at)])?
         let _ = db.exec_params("DELETE FROM reaction WHERE msg = ?", [.Int(at)])?
         let _ = db.exec_params("DELETE FROM msg WHERE n = ?", [.Int(at)])?
-        at
-    }
+    } else { row = free_row(mut db, m.at)? }
     let values: Vec<bsqlite.OwnedVal> = [
         .Int(row), t(m.chat), t(m.id), t(m.from), t(m.name), .Int(m.at), n(kind_of(m.body)), t(text), n(tick_code(m.ticks)), n(if m.edited { 1 } else { 0 })
     ]

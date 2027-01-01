@@ -154,3 +154,39 @@ test "a page of history is saved like messages, and an older one does not become
         assert s.page("a", "", 1000)?.0.len() == 601 && s.chats()?[0].last == "newest"
     }
 }
+
+test "what was saved survives a power cut, also after the file was opened again" {
+    provide { std.sys.MemFs } {
+        let s = Store.open("/sync.db")?
+        defer s.close()
+        assert int(s.db.query_params("PRAGMA synchronous", [])?, 0, 0) == 2
+        s.lost = true
+        s.revive()?
+        assert int(s.db.query_params("PRAGMA synchronous", [])?, 0, 0) == 2
+    }
+}
+
+test "the window hears only what is new" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let blind = wb_model.Event.Arrived { message: wb_model.Message { body: .Unsupported, ..msg("2", 20, "") } }
+        assert s.commit([], [arrive("1", 10, "one"), blind, .Typing { chat: "a", name: "Anna" }])?.len() == 3
+        let heard = s.commit([], [arrive("1", 10, "one"), arrive("2", 20, "readable"), .Unread { chat: "a", count: 2 }])?
+        assert heard.len() == 2 && heard[0] is .Changed { message } && message.body == .Text { text: "readable" } && heard[1] is .Unread { .. }
+    }
+}
+
+test "a message that comes again as deleted or edited is deleted or edited" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let answer = wb_model.Message { quote: .Some(wb_model.Quote { id: "1", name: "Anna", text: "my password", mine: false }), ..msg("3", 30, "delete that") }
+        s.save([msg("1", 10, "my password"), msg("2", 20, "tpyo"), answer])?
+        s.save([wb_model.Message { body: .Deleted, ..msg("1", 10, "") }, wb_model.Message { edited: true, ..msg("2", 20, "typo") }])?
+        let (all, _) = s.page("a", "", 9)?
+        assert all[0].body is .Deleted && all[1].body == .Text { text: "typo" } && all[1].edited
+        assert all[2].quote is .Some(q) && q.text == wb_model.preview(.Deleted)
+        assert ids(s.search("password", 9)?) == "" && ids(s.search("typo", 9)?) == "2"
+    }
+}

@@ -136,15 +136,25 @@ priv fn Model.refresh_last(mut m: Model, index: u64) {
     m.chats[c].last_ticks = m.messages[index].ticks
 }
 
-priv fn Model.arrived(mut m: Model, move msg: Message) -> Changed {
-    let mine = msg.from == ME
-    let here = msg.chat == m.current
-    if here && m.known.contains(msg.id) {
-        let .Some(i) = m.message_at(msg.id) else { return .Nothing }
+/// A message that the window may know already.
+priv fn Model.changed(mut m: Model, msg: Message) -> Changed {
+    if msg.chat == m.current && m.message_at(msg.id) is .Some(i) {
         if !m.messages[i].again(msg) { return .Nothing }
+        if m.messages[i].body is .Deleted { m.forget_quotes(i) }
         m.refresh_last(i)
         return .Row { index: i }
     }
+    let .Some(c) = m.chat_at(msg.chat) else { return .Nothing }
+    if msg.at < m.chats[c].last_at { return .Nothing }
+    m.chats[c].last = chat_line(msg, m.chats[c].group)
+    m.chats[c].last_ticks = msg.ticks
+    .Chats
+}
+
+priv fn Model.arrived(mut m: Model, move msg: Message) -> Changed {
+    let mine = msg.from == ME
+    let here = msg.chat == m.current
+    if here && m.known.contains(msg.id) { return m.changed(msg) }
     if m.chat_at(msg.chat) is .None {
         m.chats.push(Chat { id: msg.chat.clone(), name: msg.name.clone() })
     }
@@ -247,12 +257,15 @@ pub fn Message.change(mut m: Message, e: Event) -> bool {
         }
         .Reacted { from, emoji, .. } => m.react(from, emoji)
         .FileChanged { path, state, .. } => {
+            if file_of(m.body) is .Some(f) && f.path == path && f.state == state { return false }
             m.body = with_file(std.mem.replace(mut m.body, .Deleted), path, state)
             true
         }
         .Edited { text, .. } => {
             if m.body is .Deleted || m.body is .Audio { .. } { return false }
-            m.body = with_text(std.mem.replace(mut m.body, .Deleted), text)
+            let body = with_text(m.body.clone(), text)
+            if m.edited && body == m.body { return false }
+            m.body = move body
             m.edited = true
             true
         }
@@ -267,12 +280,15 @@ pub fn Message.change(mut m: Message, e: Event) -> bool {
     }
 }
 
-/// The same message came once more. What happened to it since then stays. Only ticks go on, and one
-/// that could not be read at first gets its content.
+/// The same message came once more. What happened to it since then stays. It can only bring more: later
+/// ticks, the content of one that could not be read, an edit, or that it was deleted.
 pub fn Message.again(mut m: Message, other: Message) -> bool {
+    if m.body is .Deleted { return false }
+    if other.body is .Deleted { return m.change(.Deleted { chat: m.chat.clone(), id: m.id.clone() }) }
     let changed = false
     if rank(other.ticks) > rank(m.ticks) { m.ticks = other.ticks; changed = true }
-    if m.body is .Unsupported && !(other.body is .Unsupported) {
+    if (m.body is .Unsupported || (other.edited && !m.edited)) && !(other.body is .Unsupported) {
+        m.edited = other.edited
         m.body = other.body.clone()
         m.quote = other.quote.clone()
         changed = true
@@ -350,6 +366,7 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             .All
         }
         .Arrived { message } => m.arrived(move message)
+        .Changed { message } => m.changed(message)
         .Typing { chat, name } => {
             let .Some(i) = m.chat_at(chat) else { return .Nothing }
             m.chats[i].typing = move name

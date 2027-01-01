@@ -61,7 +61,7 @@ test "search finds words by their start, in any case, without accents, newest fi
         assert ids(s.search("kase ba", 10)?) == "2" && ids(s.search("kase bat late", 10)?) == ""
         assert ids(s.search("bats kas", 10)?) == "2"
         assert ids(s.search("bat", 1)?) == "2"
-        s.save([msg("2", 30, "changed")])?
+        s.save([wb_model.Message { edited: true, ..msg("2", 30, "changed") }])?
         assert ids(s.search("bat", 10)?) == "1" && ids(s.search("changed", 10)?) == "2"
     }
 }

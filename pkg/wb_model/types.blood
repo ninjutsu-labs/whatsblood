@@ -114,6 +114,8 @@ pub enum Event {
     /// The page after the loaded ones, oldest first. `more` is false when it reaches the end.
     Later { chat: str, messages: Vec<Message>, more: bool }
     Arrived { message: Message }
+    /// A message that was there before, now with more in it. It is not unread again.
+    Changed { message: Message }
     Ticked { chat: str, id: str, ticks: Ticks }
     /// An empty `emoji` takes the reaction back.
     Reacted { chat: str, id: str, from: str, emoji: str }
@@ -122,6 +124,7 @@ pub enum Event {
     Unread { chat: str, count: u64 }
     Linked { link: Link }
     /// Texts to show as a QR code: the first for 60 seconds, each later one for 20. None takes the code away.
+    /// They hold a secret, so never print them.
     Codes { codes: Vec<str> }
     /// Something is wrong that the person has to know. Stays on screen.
     Trouble { text: str }
