@@ -118,7 +118,7 @@ priv fn make(size: u32) -> Option<Painter> needs { Win } {
 
 /// One emoji as red, green, blue and alpha for each pixel. `.None` when Windows cannot draw it.
 pub fn Painter.draw(p: Painter, emoji: str) -> Option<Vec<u8>> needs { Win } {
-    if emoji.is_empty() { return .None }
+    if !(std.os.target() is .Windows) || emoji.is_empty() { return .None }
     let pixels: Vec<u8> = [0 for _ in 0..p.size.to_u64() * p.size.to_u64() * 4]
     if !paint(p, emoji, mut pixels) { return .None }
     straighten(mut pixels)
