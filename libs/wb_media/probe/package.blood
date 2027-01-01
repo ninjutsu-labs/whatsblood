@@ -1,0 +1,7 @@
+/// Trial only.
+Package {
+    name: "wb_media.probe"
+    version: "0.1.0"
+    caps: [.Stdio]
+    deps: [Dep { name: "wb_media", allow_ffi: true }]
+}
