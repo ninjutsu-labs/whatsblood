@@ -7,11 +7,13 @@ priv const STEP: u64 = 10_000
 priv fn ms(took: i64) -> str { "${took / 1_000_000}.${took / 100_000 % 10} ms" }
 
 /// `bench fill FILE [huge|real]` writes a set of messages into a new file. `bench ask FILE` measures
-/// opening, pages and searches in it, each question ten times, and shows the first and the slowest.
+/// opening, pages and searches in it, each question ten times, and shows the first and the slowest. `bench commit FILE` measures saving keys and
+/// messages in one step, and changes the file: use a copy.
 pub fn main() fails { bsqlite.Error } {
     provide { std.sys.Host } {
         let args = std.os.args()
-        if args.len() < 2 { std.sys.Stdio.eprintln("bench fill FILE [huge|real] | bench ask FILE"); return }
+        if args.len() < 2 { std.sys.Stdio.eprintln("bench fill FILE [huge|real] | bench ask FILE | bench commit COPY"); return }
+        if args[0] == "commit" { return commit(args[1])? }
         if args[0] == "fill" { fill(args[1], if args.contains("real") { wb_demo.REAL } else if args.contains("huge") { wb_demo.HUGE } else { wb_demo.SMALL })? } else { ask(args[1])? }
     }
 }
@@ -68,4 +70,40 @@ priv fn ask(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails 
         time_search(mut s, "", q)?
     }
     for chat in ["bulk-0", "bulk-7"] { for q in ["b", "the", "pancakes", "pancakes waffles", "zanzibar"] { time_search(mut s, chat, q)? } }
+}
+
+/// Each step many times, each with two changed keys of 3 KB, like the network brings them.
+priv fn commit(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { bsqlite.Error } {
+    let a = std.time.wall_ns()
+    let s = wb_store.Store.open(path)?
+    defer s.close()
+    std.sys.Stdio.eprintln("open the file: ${ms(std.time.wall_ns() - a)}")
+    let key: Vec<u8> = [0x5A for _ in 0..3000]
+    let many: Vec<wb_store.Secret> = [wb_store.Secret { key: "session/${i}", value: .Some(key.clone()) } for i in 0..5000]
+    s.commit(many.view_of(), [])?
+    let (old, _) = s.page("bulk-0", "", 60)?
+    for _ in 0..20 { old = s.page("bulk-0", old[0].id, 60)?.0 }
+    let b = wb_demo.REAL
+    for what in ["a new message", "a tick", "a reaction", "an edit", "a deletion", "500 old messages", "the same 500 again"] {
+        let times: Vec<i64> = []
+        let turns: u64 = if what.contains("500") { 10 } else { 50 }
+        for i in 0..turns {
+            let id = old[i].id.clone()
+            let chat = "bulk-0"
+            let e: wb_model.Event = match what {
+                "a new message" => .Arrived { message: wb_model.Message { id: "new-${i}", chat, at: NOW + i.to_i64(), ..b.message(i, NOW) } }
+                "a tick" => .Ticked { chat, id: "new-${i}", ticks: .Read }
+                "a reaction" => .Reacted { chat, id, from: "x", emoji: "🩸" }
+                "an edit" => .Edited { chat, id, text: "other words in an old message" }
+                "a deletion" => .Deleted { chat, id }
+                _ => .History { chat: chat.clone(), messages: [wb_model.Message { id: "h-${i}-${k}", chat: chat.clone(), at: 1_000_000 + k.to_i64(), ..b.message(k, NOW) } for k in 0..500], more: true }
+            }
+            let keys = [wb_store.Secret { key: "session/${i * 97}", value: .Some(key.clone()) }, wb_store.Secret { key: "session/${i * 31}", value: .Some(key.clone()) }]
+            let a = std.time.wall_ns()
+            s.commit(keys, [e])?
+            times.push(std.time.wall_ns() - a)
+        }
+        times.sort()
+        std.sys.Stdio.eprintln("${what}: usually ${ms(times[times.len() / 2])}, slowest ${ms(times[times.len() - 1])}")
+    }
 }

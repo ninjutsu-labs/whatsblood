@@ -61,7 +61,7 @@ test "search finds words by their start, in any case, without accents, newest fi
         assert ids(s.search("kase ba", 10)?) == "2" && ids(s.search("kase bat late", 10)?) == ""
         assert ids(s.search("bats kas", 10)?) == "2"
         assert ids(s.search("bat", 1)?) == "2"
-        s.save([msg("2", 30, "changed")])?
+        s.save([wb_model.Message { edited: true, ..msg("2", 30, "changed") }])?
         assert ids(s.search("bat", 10)?) == "1" && ids(s.search("changed", 10)?) == "2"
     }
 }
@@ -205,6 +205,21 @@ priv fn costs(count: u64) -> Vec<(str, u64)> needs { std.sys.Fs } fails { bsqlit
             let s = Store.open(path)?
             defer s.close()
             let _ = s.answer(ask)?
+        }
+        out.push((name.clone(), total.with_mutex { mut t => t } / 1024))
+    }
+    let chat = "big"
+    let changes: Vec<(str, wb_model.Event)> = [
+        ("arrived", .Arrived { message: wb_model.Message { chat: chat.clone(), ..msg("new", count.to_i64() * hour, "the bat is new") } }), ("ticked", .Ticked { chat: chat.clone(), id: mid.clone(), ticks: .Read })
+        ("edited", .Edited { chat: chat.clone(), id: mid.clone(), text: "the other bat" }), ("deleted", .Deleted { chat: chat.clone(), id: mid.clone() })
+    ]
+    for (name, change) in move changes {
+        let total = std.sync.Shared.new_mutex<u64>(0)
+        defer std.sync.Shared.release_mutex(move total)
+        provide { Counted(total) } {
+            let s = Store.open(path)?
+            defer s.close()
+            s.commit([Secret { key: "k", value: .Some([1]) }], [change])?
         }
         out.push((name.clone(), total.with_mutex { mut t => t } / 1024))
     }

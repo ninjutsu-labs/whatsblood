@@ -31,10 +31,23 @@ pub fn folders(windows: bool) -> Folders needs { std.sys.Env } {
 
 /// On Windows the program has no console of its own, because a black window beside ours would be ugly.
 priv extern service WinStart {
+    @target(os = "linux", os = "macos")
+    fn chmod(@ptr path: [u8], mode: u32) -> i32 = "chmod"
     @target(os: "windows")
     fn message_box(window: u64, @ptr text: Option<[u16]>, @ptr title: Option<[u16]>, kind: u32) -> i32 = "MessageBoxW"
     @target(os: "windows")
     fn attach_console(process: u32) -> i32 = "AttachConsole"
+}
+
+/// Takes the rights of everybody else away from a file with messages and keys, and from the files beside
+/// it. The store makes a new one like that by itself.
+pub fn make_private(path: str) needs { std.sys.Fs, std.sys.Stdio, WinStart } {
+    if std.os.target() is .Windows { return }
+    for end in ["", "-wal", "-shm"] {
+        let .Ok(there) = (try std.sys.Fs.stat("${path}${end}")) else { continue }
+        if there.mode & 0o077 == 0 { continue }
+        if WinStart.chmod(std.bytes.of_str("${path}${end}\0").view_of(), 0o600) != 0 { std.sys.Stdio.eprintln(words.others_can_read("${path}${end}")) }
+    }
 }
 
 /// Uses the console of the program that started ours, if there is one. True when words printed there

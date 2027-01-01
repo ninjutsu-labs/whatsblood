@@ -44,6 +44,8 @@ With your real WhatsApp: nothing, ha ha. But the demo mode already does a lot.
 
 ✅ works · 🚧 being built · 🔜 planned for version 1
 
+What comes when: [the roadmap](docs/roadmap.md).
+
 ### Try the demo
 
 On Linux with [Blood](https://github.com/anomalyco/blood) 0.0.30 and Clang. It needs no account and no network:

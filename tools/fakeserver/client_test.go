@@ -65,7 +65,10 @@ func (m *meow) undecryptable() int {
 func newMeow(t *testing.T, s *Server) *meow {
 	t.Helper()
 	ctx := context.Background()
-	db := "file:" + filepath.Join(t.TempDir(), "client.db") + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
+	// After the login whatsmeow saves 812 one-time keys, each in a transaction of
+	// its own. That makes 3,300 waits for the disk, which took a slow one more
+	// than waitTime. Nobody needs this file after a crash, so it does not wait.
+	db := "file:" + filepath.Join(t.TempDir(), "client.db") + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=synchronous(0)"
 	container, err := sqlstore.New(ctx, "sqlite", db, waLog.Noop)
 	if err != nil {
 		t.Fatal(err)
