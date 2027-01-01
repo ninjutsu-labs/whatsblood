@@ -297,7 +297,8 @@ test "a file that became something else while it was closed is damage, not a rea
             full.with_mutex { mut f => f = true }
             let _ = l.asks.try_send(.Save { messages: some(70), quiet: true })
             assert trouble(l).contains("cannot be saved")
-            std.sys.Fs.write("/other.db", std.bytes.of_str("this is no database, only some text that somebody put here by accident")) catch { std.sys.IoError { .. } => {} }
+            let other = try std.sys.Fs.write("/other.db", std.bytes.of_str("this is no database, only some text that somebody put here by accident"))
+            assert other is .Ok(_)
             full.with_mutex { mut f => f = false }
             assert trouble(l).contains("damaged")
             let _ = l.asks.try_send(.Save { messages: some(3), quiet: false })
