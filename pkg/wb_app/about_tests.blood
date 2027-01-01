@@ -1,0 +1,83 @@
+namespace wb_app
+
+test "the program holds every licence word for word" {
+    provide { std.sys.Host } {
+        for l in LICENSES { assert std.sys.Fs.read_text(l.file)? == l.text }
+        let all = all_licenses()
+        for l in LICENSES { assert all.contains(l.text) }
+    }
+}
+
+test "every library of ours is named beside its licence" {
+    provide { std.sys.Host } {
+        let seen: u64 = 0
+        for e in std.sys.Fs.list("libs")? {
+            if !(e.kind is .Dir) { continue }
+            let text = std.sys.Fs.read_text("libs/${e.name}/LICENSE")?
+            let ok = false
+            for l in LICENSES { if l.about.contains("libs/${e.name}") && l.text == text { ok = true } }
+            // When this fails: add the library to tools/release/licenses.py and run it.
+            assert ok
+            seen += 1
+        }
+        assert seen >= 5
+    }
+}
+
+/// Parts of Blood's own repository, which its licence and its list of other people's parts cover.
+priv const OF_BLOOD: [str; 16] = [
+    "abi", "bsqlite", "color", "gpu", "image", "motion", "proto", "svg", "ui", "ui.authority", "ui.doc", "ui.handoff", "ui.render_plan", "ui.tokens", "verify", "xml"
+]
+
+test "a dependency without a licence in the program is noticed" {
+    provide { std.sys.Host } {
+        let lock = std.sys.Fs.read_text("package.lock")?
+        let count: u64 = 0
+        for line in lock.split("\n") {
+            let x = line.trim()
+            // When this fails: its licence belongs into assets/licenses and tools/release/licenses.py.
+            if x.starts_with("url: ") { assert x == "url: \"https://github.com/anomalyco/blood.git\"" }
+            if !x.starts_with("name: \"") { continue }
+            count += 1
+            let known = false
+            for name in OF_BLOOD { if x == "name: \"${name}\"" { known = true } }
+            assert known
+        }
+        assert count > 0
+    }
+}
+
+test "a text is taken apart between words, and nothing gets lost" {
+    assert text_lines("one two three", 7) == ["one two", "three"]
+    assert text_lines("abcdefgh", 3) == ["abc", "def", "gh"]
+    assert text_lines("a\n\n  b c", 20) == ["a", "", "  b c"]
+    for l in LICENSES {
+        let lines = text_lines(l.text, WIDE)
+        let all = ""
+        for x in lines {
+            let n: u64 = 0
+            for _ in x.chars() { n += 1 }
+            assert n <= WIDE
+            all.push(x)
+        }
+        assert all.replace(" ", "") == l.text.replace("\n", "").replace(" ", "")
+    }
+}
+
+test "the page about the app scrolls, copies and lets go of its text" {
+    let s = opened()
+    s.update(.ReadPage { page: 1 })
+    assert s.over is .About && s.reader.lines.len() > 500
+    s.update(.ScrollText { by: -3 })
+    assert s.reader.top == 0
+    s.update(.ScrollText { by: 100_000 })
+    assert s.reader.top + LINES == s.reader.lines.len()
+    s.update(.CopyText)
+    assert s.asks.contains(Ask.Copy { text: LICENSES[0].text })
+    s.update(.ReadPage { page: 99 })
+    assert s.reader.page == 1
+    s.update(.Website)
+    assert s.asks.contains(Ask.OpenWebsite)
+    s.update(.Back)
+    assert s.over is .None && s.reader.lines.is_empty()
+}

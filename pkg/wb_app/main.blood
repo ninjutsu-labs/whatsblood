@@ -1,5 +1,6 @@
 /// Starts Whatsblood. So far it shows made-up chats, and needs no account and no network.
 ///   --version         print the version, and end
+///   --licenses        print the licences of everything in the program, and end
 ///   --demo            made-up chats that write back; the same as nothing, as long as there is only this
 ///   --store FILE      chats from this database instead, see wb_store.bench
 ///   --grow            with --store: save new messages all the time
@@ -7,7 +8,7 @@
 ///   --quiet           the same chats, but nobody writes
 ///   --look NAME       blood, dark or light
 ///   --chat ID         open this chat
-///   --over NAME       emoji, keys, photo, files, throw, hanging or trouble on top
+///   --over NAME       emoji, keys, photo, files, throw, hanging, about, license or trouble on top
 ///   --shot FILE.png   draw once without a window, write the picture, and end
 namespace wb_app
 
@@ -26,6 +27,11 @@ pub fn main() -> u8 {
         if args.contains("--version") {
             let _ = join_console()
             let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${words.APP} ${VERSION}\n").view_of())
+            return 0
+        }
+        if args.contains("--licenses") {
+            let _ = join_console()
+            let _ = try std.sys.Stdio.write_out(std.bytes.of_str(all_licenses()).view_of())
             return 0
         }
         let line = Line.new()
@@ -158,6 +164,8 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
         "emoji" => d.a.state.update(.Show { over: .Emoji })
         "trouble" => d.a.state.take(.Trouble { text: words.damaged("corrupt page, cell, or record") })
         "keys" => d.a.state.update(.Show { over: .Keys })
+        "about" => d.a.state.update(.ReadPage { page: 0 })
+        "license" => d.a.state.update(.ReadPage { page: 1 })
         "hanging" => d.a.state.hanging = true
         "files" | "throw" => {
             let paths: Vec<str> = []

@@ -106,8 +106,8 @@ pub fn keep_history(path: str, l: Line, now: i64) needs { std.sys.Fs } {
         }
         .Err(e) => e
     }
-    l.say([.Trouble { text: words.cannot_open(bsqlite.error_text(trouble)) }], true)
-    if !path.is_empty() && !wb_store.is_damage(trouble) {
+    l.say([.Trouble { text: if trouble is .Unsupported { words.NEWER } else { words.cannot_open(bsqlite.error_text(trouble)) } }], true)
+    if !path.is_empty() && !wb_store.is_damage(trouble) && !(trouble is .Unsupported) {
         // A full disk, for example. It is tried again until it works.
         let later = try wb_store.Store.waiting(path)
         match move later {

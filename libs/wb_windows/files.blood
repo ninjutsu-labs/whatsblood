@@ -39,7 +39,7 @@ pub fn pick_place(window: u64, title: str, name: str) -> Option<str> needs { Win
     defer { let _ = Win.plain(slot(d, 2), d) }
     // It asks before it takes the place of another file.
     add_options(d, 0x2 | 0x40 | 0x8)?
-    let _ = Win.say(slot(d, 15), d, wide(name).view_of())
+    let _ = Win.say(slot(d, 15), d, wide(own(name)).view_of())
     if Win.show(slot(d, 3), d, window) != 0 { return .None }
     let item: u64 = 0
     if Win.next(slot(d, 20), d, mut item) < 0 || item == 0 { return .None }
@@ -145,10 +145,20 @@ pub fn picture_of(b: [u8]) -> Option<(u32, u32, Vec<u8>)> {
     .Some((w.to_u32(), h.to_u32(), out))
 }
 
+/// The path as Windows writes it. Most of Windows takes `/` too, but its dialogs and its file manager do not.
+pub fn own(path: str) -> str { path.replace("/", "\\") }
+
 /// Opens a file with the program for its kind. Whoever calls this has to be sure that the file is no program.
 pub fn open_file(path: str) needs { Win } fails { Trouble } {
     if !(std.os.target() is .Windows) { fail bad("This works on Windows only.") }
-    if Win.execute(0, wide("open").view_of(), wide(path).view_of(), .None, 0, 1) <= 32 { fail bad("No program was found to open this file.") }
+    if Win.execute(0, wide("open").view_of(), wide(own(path)).view_of(), .None, 0, 1) <= 32 { fail bad("No program was found to open this file.") }
+}
+
+/// Shows a page in the browser the person chose. Only `https`, because other addresses can start programs.
+pub fn open_web(address: str) needs { Win } fails { Trouble } {
+    if !(std.os.target() is .Windows) { fail bad("This works on Windows only.") }
+    if !address.starts_with("https://") || address.contains("\0") { fail bad("This address is not opened.") }
+    if Win.execute(0, wide("open").view_of(), wide(address).view_of(), .None, 0, 1) <= 32 { fail bad("No browser was found.") }
 }
 
 /// Shows a file in its folder, marked.
@@ -156,6 +166,6 @@ pub fn show_file(path: str) needs { Win } fails { Trouble } {
     if !(std.os.target() is .Windows) { fail bad("This works on Windows only.") }
     // No name on Windows can hold this sign, so nothing can get out of the quotes.
     if path.contains("\"") { fail bad("This is no name of a file.") }
-    let words = wide("/select,\"${path}\"")
+    let words = wide("/select,\"${own(path)}\"")
     if Win.execute(0, wide("open").view_of(), wide("explorer.exe").view_of(), .Some(words.view_of()), 0, 1) <= 32 { fail bad("The folder cannot be shown.") }
 }

@@ -100,11 +100,21 @@ pub fn open_file(path: str) needs { std.sys.Fs, std.sys.Process } fails { Troubl
     if !path.starts_with("/") { fail bad("This file cannot be opened.") }
     let _ = head_of(path) catch { std.sys.IoError { .. } => fail bad("This file cannot be read.") }
     let target = if may_open(path) { path.clone() } else { std.path.parent(path) ?? "/" }
+    start(target)?
+}
+
+/// Shows a page in the browser the person chose. Only `https`, because other addresses can start programs.
+pub fn open_web(address: str) needs { std.sys.Process } fails { Trouble } {
+    if !address.starts_with("https://") { fail bad("This address is not opened.") }
+    start(address)?
+}
+
+priv fn start(target: str) needs { std.sys.Process } fails { Trouble } {
     let cmd = std.sys.command("xdg-open")
     std.sys.arg(mut cmd, target)
     // On its own: the program may stay open longer than ours.
     let alone = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, detached: true, reset_sigpipe: true }
-    let child = std.sys.spawn_io(cmd, alone) catch { std.sys.IoError { .. } => fail bad("No program was found to open this file.") }
+    let child = std.sys.spawn_io(cmd, alone) catch { std.sys.IoError { .. } => fail bad("No program was found to open this.") }
     match std.sys.IoChild.detach(move child) {
         .Ok(_) => {}
         .Err(e) => { let std.sys.IoDetachError { child: c, .. } = move e; let _ = try std.sys.IoChild.close(move c) }

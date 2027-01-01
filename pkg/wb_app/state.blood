@@ -14,6 +14,8 @@ pub enum Over {
     Photo { id: str }
     /// Really throw all the chosen files away?
     Discard
+    /// The page about the app, with the licences.
+    About
 }
 
 /// What only the host can do.
@@ -26,6 +28,9 @@ pub enum Ask {
     /// Open a file with the program the system uses for it.
     OpenFile { path: str }
     SaveLook { look: Look }
+    /// Our own page, in the browser.
+    OpenWebsite
+    Copy { text: str }
     FocusSearch
     /// The next letters go into the message field.
     FocusText
@@ -74,6 +79,11 @@ pub enum Msg {
     AsFile
     Discard
     SetLook { look: Look }
+    /// Page 0 is about the app, 1 the first licence.
+    ReadPage { page: u64 }
+    ScrollText { by: i64 }
+    CopyText
+    Website
 }
 
 pub struct State {
@@ -98,6 +108,7 @@ pub struct State {
     /// Files to be sent with the next Send, and those that wait in other chats.
     pub tray: Tray = Tray {}
     pub trays: Map<str, Tray> = Map.new<str, Tray>()
+    pub reader: Reader = Reader {}
     /// Files of another program hang over the window.
     pub hanging: bool = false
     priv parcels: u64 = 0
@@ -346,6 +357,7 @@ pub fn State.newest(mut s: State) {
 priv fn State.send(mut s: State) {
     // Enter is no answer to "throw all away?".
     if s.over is .Discard { s.over = .None; return }
+    if s.over is .About { return }
     let text = s.draft.trim().clone()
     if s.model.current.is_empty() { return }
     if !s.tray.files.is_empty() { s.stop_typing(); s.send_files(); return }
@@ -446,7 +458,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         }
         .Show { over } => s.over = if s.over == over { .None } else { move over }
         .Back => {
-            if !(s.over is .None) { s.over = .None }
+            if !(s.over is .None) { s.over = .None; s.reader = Reader {} }
             else if s.tray.files.len() > 1 { s.over = .Discard }
             else if !s.tray.files.is_empty() { s.throw_away() }
             else if s.reply is .Some(_) { s.reply = .None }
@@ -478,6 +490,13 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.tray.files[s.tray.at].plain = !s.tray.files[s.tray.at].plain
         }
         .Discard => s.throw_away()
+        .ReadPage { page } => s.read_page(page)
+        .ScrollText { by } => s.scroll_text(by)
+        .CopyText => {
+            if s.reader.page == 0 { return }
+            s.asks.push(.Copy { text: LICENSES[s.reader.page - 1].text.clone() })
+        }
+        .Website => s.asks.push(.OpenWebsite)
         .SetLook { look } => { s.look = look; s.asks.push(.SaveLook { look }) }
     }
 }

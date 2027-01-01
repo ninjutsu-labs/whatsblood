@@ -42,7 +42,9 @@ Way round: `pkg/wb_app/bidi.blood` puts the letters into the order of the screen
 The line is shaped with the script of its first letter, so Arabic letters after Hebrew or Latin stand alone.
 Seen in the header of the "Cousins" chat. No way round yet.
 
-- **Dropping files** on the window does nothing on Linux; the window library refuses them.
+- **Dropping files** on the window does nothing on Linux; the window library refuses them. On Windows we register our own
+  drop target (`libs/wb_windows/drop.blood`).
+- **No way to take a file into the program.** We write long texts into a Blood file with a script, and a test compares them.
 - **File picker, notifications, pasting files or pictures:** not there on Linux. `libs/wb_desktop` does it over D-Bus and with
   `wl-paste` or `xclip`.
 - **Embedding a file** into the program: not possible, so the logo is a copy in the code, and a test compares the two.

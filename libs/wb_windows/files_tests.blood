@@ -72,8 +72,10 @@ priv fn answer_dialog(title: str, name: Option<str>) -> str needs { Win, Try } {
         if window_called(title) != 0 { out = "${out}, but it stayed open" }
     }
     for _ in 0..100 {
-        if window_called(title) == 0 { return out }
-        let _ = Win.post(d, 0x10, 0, 0)
+        // A message about a wrong name has the same title and comes first.
+        let now = window_called(title)
+        if now == 0 { return out }
+        let _ = Win.post(now, 0x10, 0, 0)
         Try.sleep(100)
     }
     "${out}, and it could not be closed"
@@ -82,7 +84,7 @@ priv fn answer_dialog(title: str, name: Option<str>) -> str needs { Win, Try } {
 test "the dialog of Windows gives the chosen file, or none" {
     provide { std.Unsafe, Win, Try, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         if !(std.os.target() is .Windows) { assert (try pick_files(0, "x")) is .Err(_); return }
-        let path = std.path.join(std.sys.temp_dir(), "wb windows שלום.txt")
+        let path = own(std.path.join(std.sys.temp_dir(), "wb windows שלום.txt"))
         std.sys.Fs.write(path, std.bytes.of_str("x"))?
         scope {
             let hand = fork { answer_dialog("wb never mind", .None) }

@@ -419,3 +419,32 @@ test "the pictures of chosen files are asked for before the window goes to sleep
         line.hang_up()
     }
 }
+
+test "the page about the app opens, reads, copies and closes with real clicks, also in the smallest window" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.write("half a message")
+        let before = b.d.a.state.model.messages.len()
+        for (w, h) in [(1280.0f32, 800.0f32), (820.0, 520.0)] {
+            b.put(.Resize { width: w, height: h })
+            b.click(ui.key("window").child("parts").child("rail").child("about"))
+            let page = ui.key("window").child("over").child("about")
+            assert b.d.scene.rect_of(page) is .Some(r) && r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= w && r.y + r.h <= h
+            b.click(page.child("pages").index(1))
+            assert b.d.a.state.reader.page == 1
+            let lines = page.child("page").child("body").child("lines")
+            b.put(.Key { key: .PageDown })
+            assert b.d.a.state.reader.top == 25
+            for _ in 0..40 { b.put(.Key { key: .PageDown }) }
+            let last = b.d.a.state.reader.lines.len() - 1
+            assert b.d.scene.rect_of(lines.index(last)) is .Some(r) && r.y + r.h <= h - 16.0
+            b.click(page.child("page").child("head").child("copy"))
+            assert b.d.copy == LICENSES[0].text
+            b.d.copy = ""
+            b.put(.Key { key: .Enter })
+            assert b.d.a.state.model.messages.len() == before
+            b.click(page.child("close"))
+            assert b.d.a.state.over is .None && b.d.a.state.draft == "half a message"
+        }
+    }
+}

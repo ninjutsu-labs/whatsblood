@@ -1,0 +1,162 @@
+/// The page about the app: what it is, whom we thank, and the licences of everything in it, to read
+/// without the net. A text is taken apart into lines only while it is on screen.
+namespace wb_app
+
+pub const WEBSITE: str = "https://github.com/ninjutsu-labs/whatsblood"
+
+@derive(Eq, Show)
+pub struct Reader {
+    /// 0 is the page about the app, 1 the first licence.
+    pub page: u64 = 0
+    pub lines: Vec<str> = []
+    /// The first line on screen.
+    pub top: u64 = 0
+}
+
+/// So many lines fit in the smallest window, so the last one can always be reached.
+pub const LINES: u64 = 20
+priv const LINE_H: f32 = 17.0
+priv const WIDE: u64 = 84
+
+/// Takes a text apart into lines of at most `wide` letters, if possible between two words.
+pub fn text_lines(text: str, wide: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in text.split("\n") {
+        let line = ""
+        let count: u64 = 0
+        // Where the last word of `line` begins, in bytes and in letters.
+        let (word, word_count) = (0u64, 0u64)
+        for c in raw.chars() {
+            if count == wide {
+                if word > 0 && c != ' ' {
+                    out.push(line[0..word].trim_end().clone())
+                    line = line[word..line.len()].clone()
+                    count -= word_count
+                } else { out.push(line.trim_end().clone()); line = ""; count = 0 }
+                word = 0
+                word_count = 0
+                if c == ' ' { continue }
+            }
+            line.push_char(c)
+            count += 1
+            if c == ' ' && !line.trim().is_empty() { word = line.len(); word_count = count }
+        }
+        out.push(line.trim_end().clone())
+    }
+    out
+}
+
+pub fn State.read_page(mut s: State, page: u64) {
+    if page > LICENSES.len { return }
+    s.over = .About
+    s.reader = Reader { page, lines: if page == 0 { [] } else { text_lines(LICENSES[page - 1].text, WIDE) } }
+}
+
+pub fn State.scroll_text(mut s: State, by: i64) {
+    let most = s.reader.lines.len().saturating_sub(LINES).to_i64()
+    s.reader.top = std.num.clamp<i64>(s.reader.top.to_i64() + by, 0, most).to_u64()
+}
+
+/// Everything for the command line.
+pub fn all_licenses() -> str {
+    let out = ""
+    for l in LICENSES {
+        out.push("==== ${l.name}. ${l.about}\n\n${l.text}")
+        out.push("\n")
+    }
+    out
+}
+
+priv const THANKS: [(str, str); 6] = [
+    ("Whats4Linux", "our reference for a native client, and the idea of a demo"), ("whatsmeow", "the WhatsApp protocol")
+    ("Signal", "the specifications of the encryption"), ("whatsapp-rust", "showed us how fast a client can be")
+    ("libsignal-protocol-go", "a second source to check our encryption against"), ("Blood", "the language, its window library and its database")
+]
+
+priv fn about_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let st_name = ink(mut v, 26.0, t.text, true)
+    let st = ink(mut v, 14.0, t.text, false)
+    let st_soft = ink(mut v, 13.5, t.muted, false)
+    let st_head = ink(mut v, 14.0, t.accent_text, true)
+    v.row("name", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }, |mut v| {
+        if !a.logo.is_none() { v.image("logo", ui.Size.new(54.0, 54.0), a.logo) }
+        v.col("words", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }, |mut v| {
+            v.text("app", words.APP, st_name)
+            v.text("version", words.version(VERSION), st_soft)
+        })
+    })
+    v.text("unofficial", words.UNOFFICIAL, st)
+    v.row("links", ui.Box { w: .Hug, h: .Hug, gap: 8.0, pad: ui.Insets.xy(0.0, 6.0) }, |mut v| { word_button(mut v, "web", words.SOURCE, true, t, .Website) })
+    v.text("thanks", words.THANKS, st_head)
+    for i in 0..THANKS.len {
+        let (who, why) = THANKS[i]
+        v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(22.0), align: .Center }, |mut v| {
+            v.text_box("who", who, .Fixed(170.0), .Hug, st)
+            v.text("why", why, st_soft)
+        })
+    }
+}
+
+priv fn text_page(a: Scenery, h: f32, t: Theme, mut v: ui.View<Msg>) {
+    let r = a.state.reader
+    let fits = std.num.max<f32>(h / LINE_H, 1.0).to_u64()
+    let l = LICENSES[r.page - 1]
+    let st_about = ink(mut v, 13.5, t.muted, false)
+    let st_mono = v.style(ui.Style { font: font(12.0, ui.FACE_MONO), color: .Some(t.text) })
+    v.row("head", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 8.0, align: .Center }, |mut v| {
+        v.text_box("about", l.about, .Fill, .Fixed(20.0), st_about)
+        if !a.state.notice.is_empty() { v.text("notice", a.state.notice, st_about) }
+        word_button(mut v, "copy", words.COPY_TEXT, false, t, .CopyText)
+    })
+    v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }, |mut v| {
+        v.col("lines", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+            for i in r.top..std.num.min<u64>(r.top + fits, r.lines.len()) {
+                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(LINE_H) }, |mut v| { v.text("t", r.lines[i], st_mono) })
+            }
+        })
+        // Where one is in the text.
+        if r.lines.len() > fits && r.lines.len() > LINES {
+            let tall = fits.to_f32() * LINE_H
+            let part = std.num.max<f32>(tall * fits.to_f32() / r.lines.len().to_f32(), 24.0)
+            let down = (tall - part) * r.top.to_f32() / (r.lines.len() - LINES).to_f32()
+            let st_bar = v.style(ui.Style { bg: .Some(t.line), radius: 2.0 })
+            v.col("bar", ui.Box { w: .Fixed(4.0), h: .Fixed(tall), pad: ui.Insets { left: 0.0, top: down, right: 0.0, bottom: 0.0 } }, |mut v| {
+                v.rect("part", ui.Box { style: st_bar, w: .Fixed(4.0), h: .Fixed(part) })
+            })
+        }
+    })
+}
+
+priv fn about(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let page = a.state.reader.page
+    let room = v.vp()
+    let (w, h) = (std.num.min<f32>(880.0, room.w - 32.0), std.num.min<f32>(600.0, room.h - 32.0))
+    let st_veil = fill(mut v, t.veil, 0.0, ui.Insets.zero())
+    let st = v.style(ui.Style { bg: .Some(t.side), radius: 14.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(16.0) })
+    v.rect("veil", ui.Box { style: st_veil, w: .Fill, h: .Fill })
+    v.on_click(.Back)
+    v.col("over", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+        v.row("about", ui.Box { style: st, w: .Fixed(w), h: .Fixed(h), gap: 14.0 }, |mut v| {
+            v.col("pages", ui.Box { w: .Fixed(176.0), h: .Fill, gap: 2.0 }, |mut v| {
+                for i in 0..LICENSES.len + 1 {
+                    let name = if i == 0 { words.ABOUT } else { LICENSES[i - 1].name }
+                    let st_page = v.style(ui.Style { bg: if i == page { Option<ui.Color>.Some(t.hover) } else { .None }, hover_bg: .Some(t.hover), radius: 8.0, pad: ui.Insets.xy(10.0, 0.0) })
+                    let st_name = ink(mut v, 14.0, if i == page { t.text } else { t.muted }, i == page)
+                    v.row_ix(i, ui.Box { style: st_page, w: .Fill, h: .Fixed(34.0), align: .Center }, |mut v| { v.text("t", name, st_name) })
+                    v.on_click(.ReadPage { page: i })
+                    v.describe_label(name)
+                }
+            })
+            v.col("page", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }, |mut v| {
+                if page == 0 { about_page(a, t, mut v) } else { text_page(a, h - 78.0, t, mut v) }
+            })
+            v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+                match e.kind {
+                    .Wheel { dy, .. } => .Send(Msg.ScrollText { by: if dy > 0.0 { 3 } else { -3 } })
+                    _ => .Pass
+                }
+            }
+            icon_button(mut v, "close", words.CLOSE, .Close, 34.0, t, t.muted, .Back)
+        })
+    })
+}

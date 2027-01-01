@@ -12,17 +12,15 @@ text="docs/releases/$tag.md"
 git merge-base --is-ancestor HEAD origin/main || fail "$tag is not on main" "put the tag on a commit of main"
 [ -s "$text" ] || fail "$text is missing" "write it on main: first line '# title', then the text; then make the tag again"
 head -n 1 "$text" | grep -q '^# ' || fail "the first line of $text is no title" "start it with '# '"
-[ -f "$files/whatsblood-windows/$name/whatsblood.exe" ] || fail "the Windows program does not say version ${tag#v}" "make the version in pkg/wb_app and the tag the same"
+[ "$(cat "$files/whatsblood-windows/pictures/version.txt")" = "${tag#v}" ] || fail "the Windows program does not say version ${tag#v}" "make the version in pkg/wb_app and the tag the same"
 tar -tzf "$files/whatsblood-linux/whatsblood-linux-x64.tar.gz" "$name/whatsblood" >/dev/null || fail "the Linux program does not say version ${tag#v}" "make the version in pkg/wb_app and the tag the same"
 
 out="$(mktemp -d)"
-echo "packing"
-(cd "$files/whatsblood-windows" && zip -qr "$out/whatsblood-windows-x64.zip" "$name")
-cp "$files/whatsblood-linux/whatsblood-linux-x64.tar.gz" "$out/"
+echo "collecting"
+cp "$files/whatsblood-linux/whatsblood-linux-x64.tar.gz" "$files"/whatsblood-windows/whatsblood-windows-x64-{portable,setup}.exe "$out/"
 # What not every run has.
-for extra in whatsblood-windows/whatsblood-windows-x64-setup.exe whatsblood-macos/whatsblood-macos-arm64.zip; do
-  if [ -f "$files/$extra" ]; then cp "$files/$extra" "$out/"; else echo "without $(basename "$extra")"; fi
-done
+extra="$files/whatsblood-macos/whatsblood-macos-arm64.zip"
+if [ -f "$extra" ]; then cp "$extra" "$out/"; else echo "without $(basename "$extra")"; fi
 (cd "$out" && sha256sum whatsblood-* > SHA256SUMS && cat SHA256SUMS)
 tail -n +2 "$text" > "$out/text.md"
 

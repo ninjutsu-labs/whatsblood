@@ -33,21 +33,17 @@ function Invoke-Setup {
 }
 
 function Invoke-Build {
-  New-Item -ItemType Directory -Force build, $out | Out-Null
+  New-Item -ItemType Directory -Force build, $out, "$out\pictures" | Out-Null
   blood build wb_app.main -o build/whatsblood.exe
   if ($LASTEXITCODE -ne 0) { throw "blood build failed" }
 
   $p = Start-Process build\whatsblood.exe -ArgumentList "--version" -PassThru -Wait -NoNewWindow -RedirectStandardOutput "$temp\version.txt"
   $words = "$(Get-Content "$temp\version.txt" -Raw)".Trim()
   if ($p.ExitCode -ne 0 -or $words -notmatch "^Whatsblood (\d+\.\d+\.\d+)$") { throw "--version: $($p.ExitCode) '$words'" }
-  $version = $Matches[1]
-  $top = "$out\whatsblood-$version"
-  New-Item -ItemType Directory "$top\licenses-blood" | Out-Null
-  Copy-Item build\whatsblood.exe $top
-  Copy-Item LICENSE "$top\LICENSE.txt"
-  Copy-Item libs\wb_desktop\LICENSE "$top\LICENSE-wb_desktop.txt"
-  (Get-Content tools\release\README-windows.txt -Raw).Replace("@VERSION@", $version) | Set-Content "$top\README.txt" -NoNewline
-  foreach ($name in "LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt") { Copy-Item "$temp\blood\$name" "$top\licenses-blood" }
+  # The release asks for it, and cannot start a program for Windows.
+  $Matches[1] | Set-Content "$out\pictures\version.txt" -NoNewline
+  # One file, nothing to unpack. The licences are in it.
+  Copy-Item build\whatsblood.exe "$out\whatsblood-windows-x64-portable.exe"
 }
 
 # Starts the program, lets it draw a picture of its window and end.
@@ -67,13 +63,30 @@ function Wait-Until([string]$what, [scriptblock]$done) {
 }
 
 function Invoke-Try {
-  $top = (Get-Item "$out\whatsblood-*" | Where-Object PSIsContainer).FullName
-  Test-Picture "$top\whatsblood.exe" "$out\whatsblood-windows.png"
+  $exe = "$out\whatsblood-windows-x64-portable.exe"
+  Test-Picture $exe "$out\pictures\whatsblood-windows.png"
   # The emoji come from Windows itself, so somebody should see them.
-  Test-Picture "$top\whatsblood.exe" "$out\whatsblood-windows-emoji.png" @("--over", "emoji")
+  Test-Picture $exe "$out\pictures\whatsblood-windows-emoji.png" @("--over", "emoji")
+  foreach ($name in "files", "hanging", "about", "license") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name) }
+
+  "the licences"
+  $p = Start-Process $exe -ArgumentList "--licenses" -PassThru -Wait -NoNewWindow -RedirectStandardOutput "$temp\licenses.txt"
+  if ($p.ExitCode -ne 0 -or -not (Select-String -Quiet -SimpleMatch "GNU AFFERO GENERAL PUBLIC LICENSE" "$temp\licenses.txt")) { throw "--licenses does not print them" }
+
+  "under another name, from a folder it may not write to"
+  $locked = "$temp\read only"
+  New-Item -ItemType Directory $locked | Out-Null
+  $odd = "$locked\Meine Fledermaus $([char]0x05E9)$([char]0x05DC).exe"
+  Copy-Item $exe $odd
+  icacls $locked /deny "$($env:USERNAME):(OI)(CI)(WD,AD)" | Out-Null
+  $refused = $false
+  try { Set-Content "$locked\x.txt" "x" -ErrorAction Stop } catch { $refused = $true }
+  if (-not $refused) { throw "the folder can be written to, so this proves nothing" }
+  Push-Location $locked
+  try { Test-Picture $odd "$temp\odd.png" } finally { Pop-Location }
 
   "like a double click"
-  $p = Start-Process "$top\whatsblood.exe" -PassThru
+  $p = Start-Process $exe -PassThru
   $null = $p.Handle
   if ($p.WaitForExit(8000)) { throw "the program closed by itself: $($p.ExitCode)" }
   $p.Refresh()
@@ -81,8 +94,8 @@ function Invoke-Try {
   $p.Kill()
 
   "the installer"
-  $version = (Split-Path $top -Leaf).Substring("whatsblood-".Length)
-  & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$version" "/DFiles=$top" "/DOut=$out" tools\windows\whatsblood.iss
+  $version = Get-Content "$out\pictures\version.txt" -Raw
+  & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$version" "/DProgram=$exe" "/DOut=$out" tools\windows\whatsblood.iss
   if ($LASTEXITCODE -ne 0) { throw "the installer could not be built" }
 
   "install, start, remove"
@@ -97,6 +110,8 @@ function Invoke-Try {
   if ($p.ExitCode -ne 0) { throw "installing failed: $($p.ExitCode)" }
   if (-not (Test-Path $link)) { throw "it is not in the start menu" }
   if (Test-Path "$([Environment]::GetFolderPath("Desktop"))\Whatsblood.lnk") { throw "an icon on the desktop that nobody asked for" }
+  $files = (Get-ChildItem $app -Recurse -File | Sort-Object Name).Name -join " "
+  if ($files -ne "unins000.dat unins000.exe whatsblood.exe") { throw "other files were installed: $files" }
   Test-Picture "$app\whatsblood.exe" "$temp\installed.png"
   Start-Process "$app\unins000.exe" -ArgumentList $quiet
   Wait-Until "the program is gone" { -not (Test-Path $app) -and -not (Test-Path $link) }

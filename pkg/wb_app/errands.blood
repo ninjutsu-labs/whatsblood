@@ -7,6 +7,8 @@ pub enum Errand {
     /// `into` is a folder for a picture that has no file yet, `stamp` makes its name.
     Paste { into: str, stamp: i64 }
     Open { path: str }
+    /// Our own page, in the browser.
+    Website
 }
 
 pub enum Brought {
@@ -44,6 +46,7 @@ priv fn on_windows(e: Errand) -> Brought needs { std.sys.Fs, wb_windows.Win } {
             let done = if wb_desktop.may_open(path) { try wb_windows.open_file(path) } else { try wb_windows.show_file(path) }
             match done { .Ok(_) => .Nothing, .Err(t) => sorry(t) }
         }
+        .Website => match (try wb_windows.open_web(WEBSITE)) { .Ok(_) => .Nothing, .Err(t) => sorry(t) }
         .Paste { into, stamp } => match wb_windows.copied() {
             .Nothing => .Text
             .Files { paths } => .Files { paths }
@@ -65,6 +68,7 @@ priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { std.sys.
             .Files { paths: b.pick_files(words.PICK)? }
         }
         .Open { path } => { wb_desktop.open_file(path)?; .Nothing }
+        .Website => { wb_desktop.open_web(WEBSITE)?; .Nothing }
         .Paste { into, stamp } => match wb_desktop.paste(s) {
             .Nothing => .Text
             .Files { paths } => .Files { paths }

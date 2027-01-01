@@ -17,6 +17,8 @@ pub struct Desk {
     pub errands: Vec<Errand> = []
     /// Errands that are not back yet.
     pub away: u64 = 0
+    /// Text on its way to the clipboard.
+    pub copy: str = ""
     /// Files to look at, and how many of these looks are not back yet.
     pub glances: Vec<Glance> = []
     pub looking: u64 = 0
@@ -235,6 +237,11 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
 pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost } {
     let errands = std.mem.replace(mut d.errands, [])
     for e in move errands { if l.errands.try_send(move e) is .Ok(_) { d.away += 1 } }
+    if !d.copy.is_empty() {
+        let text = std.mem.replace(mut d.copy, "")
+        d.a.state.say(if sh.clipboard_write(text) { words.COPIED } else { words.NOT_COPIED })
+        d.scene.invalidate()
+    }
     while l.brought.try_recv() is .Ok(b) {
         d.away = d.away.saturating_sub(1)
         match move b {
@@ -266,6 +273,8 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
                     std.sys.Fs.write(d.look_file, std.bytes.of_str(look.word())) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_LOOK) }
                 }
             }
+            .OpenWebsite => d.errands.push(.Website)
+            .Copy { text } => d.copy = text.clone()
             .FocusSearch => {}
             .FocusText => d.to_text = true
         }

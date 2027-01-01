@@ -87,6 +87,7 @@ priv fn rail(s: State, logo: ui.ImageId, t: Theme, mut v: ui.View<Msg>) {
         icon_button(mut v, "chats", words.CHATS, .Chats, 40.0, t, t.accent_text, .Newest)
         icon_button(mut v, "theme", words.THEME, .Theme, 40.0, t, t.muted, .SetLook { look: s.look.next() })
         icon_button(mut v, "keys", words.KEYS, .Keys, 40.0, t, t.muted, .Show { over: .Keys })
+        icon_button(mut v, "about", words.ABOUT, .Info, 40.0, t, t.muted, .ReadPage { page: 0 })
     })
 }
 
@@ -251,7 +252,7 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
         overlay(a, t, mut v)
         if a.state.hanging { hanging(a, t, mut v) }
     })
-    keys(mut v, !a.state.tray.files.is_empty())
+    keys(mut v, a.state.over is .About, !a.state.tray.files.is_empty())
 }
 
 priv fn nothing_open(t: Theme, mut v: ui.View<Msg>) {
@@ -266,14 +267,17 @@ priv fn nothing_open(t: Theme, mut v: ui.View<Msg>) {
 
 priv fn letter(ch: u8) -> ui.KeyIn { .Char { ch: ch.to_u32() } }
 
-priv fn keys(mut v: ui.View<Msg>, files: bool) {
+priv fn keys(mut v: ui.View<Msg>, reading: bool, files: bool) {
     let cmd = ui.Mods { cmd: true }
     v.key(.Escape, ui.Mods {}, .Back)
     v.key(.Up, cmd, .Step { by: -1 })
     v.key(.Down, cmd, .Step { by: 1 })
     v.key(.Tab, cmd, .Step { by: 1 })
     v.key(.Tab, ui.Mods { cmd: true, shift: true }, .Step { by: -1 })
-    if files {
+    if reading {
+        v.key(.PageUp, ui.Mods {}, .ScrollText { by: -25 })
+        v.key(.PageDown, ui.Mods {}, .ScrollText { by: 25 })
+    } else if files {
         v.key(.PageUp, ui.Mods {}, .StepFile { by: -1 })
         v.key(.PageDown, ui.Mods {}, .StepFile { by: 1 })
         v.key(.PageUp, ui.Mods { shift: true }, .MoveFile { by: -1 })

@@ -338,6 +338,7 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                 }
             }
         }
+        .About => about(a, t, mut v)
         .Discard => {
             let st = ink(mut v, 16.0, t.text, true)
             let st_veil = fill(mut v, t.veil, 0.0, ui.Insets.zero())
