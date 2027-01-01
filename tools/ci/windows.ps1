@@ -51,8 +51,8 @@ function Invoke-Build {
 }
 
 # Starts the program, lets it draw a picture of its window and end.
-function Test-Picture([string]$exe, [string]$png) {
-  $p = Start-Process $exe -ArgumentList "--demo", "--quiet", "--shot", "`"$png`"" -PassThru -RedirectStandardError "$temp\shot.txt"
+function Test-Picture([string]$exe, [string]$png, [string[]]$more = @()) {
+  $p = Start-Process $exe -ArgumentList (@("--demo", "--quiet", "--shot", "`"$png`"") + $more) -PassThru -RedirectStandardError "$temp\shot.txt"
   $null = $p.Handle # Without this the exit code is lost.
   $ended = $p.WaitForExit(60000)
   Get-Content "$temp\shot.txt"
@@ -69,6 +69,8 @@ function Wait-Until([string]$what, [scriptblock]$done) {
 function Invoke-Try {
   $top = (Get-Item "$out\whatsblood-*" | Where-Object PSIsContainer).FullName
   Test-Picture "$top\whatsblood.exe" "$out\whatsblood-windows.png"
+  # The emoji come from Windows itself, so somebody should see them.
+  Test-Picture "$top\whatsblood.exe" "$out\whatsblood-windows-emoji.png" @("--over", "emoji")
 
   "like a double click"
   $p = Start-Process "$top\whatsblood.exe" -PassThru

@@ -111,6 +111,45 @@ priv fn is_emoji_start(c: u32) -> bool {
         || (c >= 0x2300 && c <= 0x23FF) || (c >= 0x2190 && c <= 0x21FF)
 }
 
+/// Symbols below the emoji blocks that are emoji without asking. The others have to ask for it, with the
+/// invisible character U+FE0F behind them: an arrow or a tick in a text is no picture.
+priv const PLAIN_EMOJI: [(u32, u32); 37] = [
+    (0x231A, 0x231B), (0x23E9, 0x23EC), (0x23F0, 0x23F0), (0x23F3, 0x23F3), (0x25FD, 0x25FE), (0x2614, 0x2615), (0x2648, 0x2653)
+    (0x267F, 0x267F), (0x2693, 0x2693), (0x26A1, 0x26A1), (0x26AA, 0x26AB), (0x26BD, 0x26BE), (0x26C4, 0x26C5), (0x26CE, 0x26CE)
+    (0x26D4, 0x26D4), (0x26EA, 0x26EA), (0x26F2, 0x26F3), (0x26F5, 0x26F5), (0x26FA, 0x26FA), (0x26FD, 0x26FD), (0x2705, 0x2705)
+    (0x270A, 0x270B), (0x2728, 0x2728), (0x274C, 0x274C), (0x274E, 0x274E), (0x2753, 0x2755), (0x2757, 0x2757), (0x2795, 0x2797)
+    (0x27B0, 0x27B0), (0x27BF, 0x27BF), (0x2B1B, 0x2B1C), (0x2B50, 0x2B50), (0x2B55, 0x2B55), (0x1F004, 0x1F004), (0x1F0CF, 0x1F0CF)
+    (0x1F18E, 0x1F19A), (0x1F1E6, 0x1FAFF)
+]
+
+/// Whether `g`, one character as people see it, is an emoji. A family, a flag or a skin colour is one.
+pub fn is_emoji(g: str) -> bool {
+    if g.len() < 3 { return false }
+    let first: u32 = std.text.decode_char(g, 0).c
+    if g.contains("\u{FE0E}") { return false }
+    if g.contains("\u{FE0F}") { return true }
+    for (from, to) in PLAIN_EMOJI { if first >= from && first <= to { return true } }
+    false
+}
+
+/// Whether any emoji is in `text`. Almost every text says no at once.
+pub fn has_emoji(text: str) -> bool {
+    let at: u64 = 0
+    while at < text.len() {
+        // The sign that asks for a picture, and every emoji, begin with a byte of 0xe2 or more.
+        if text.byte(at) < 0xe2u8 { at += 1; continue }
+        let from = at
+        at = 0
+        while at < text.len() {
+            let end = std.text.next_grapheme(text, at)
+            if end > from && is_emoji(text[at..end]) { return true }
+            at = end
+        }
+        return false
+    }
+    false
+}
+
 /// How many emoji `text` consists of, or 0 when it holds anything else or more than three.
 pub fn emoji_count(text: str) -> u64 {
     let at: u64 = 0

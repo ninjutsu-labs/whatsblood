@@ -1,7 +1,7 @@
 # A Windows build of the demo
 
-Checked on 1 January 2027 with Blood 0.0.30. **Nobody has started the program on Windows yet.** What is proven and what is
-not is marked below.
+Checked on 1 January 2027 with Blood 0.0.30. **The program runs on Windows 11**, tried by hand and by every run of
+`.github/workflows/build.yml`, which builds it, draws a picture, installs and removes it, and runs all tests.
 
 On Windows, Blood's window library draws with Direct3D 12 and DirectWrite from Windows itself. So the program needs no
 extra DLL for drawing, unlike on Linux.
@@ -17,7 +17,7 @@ blood build wb_app.main -o whatsblood.exe
 .\whatsblood.exe --demo
 ```
 
-Not tried yet.
+This is what `tools/ci/windows.ps1` does.
 
 ## Way 2: translate on Linux, link on Windows
 
@@ -36,10 +36,10 @@ Do not publish the folder: its `MANIFEST.txt` holds paths of the computer that m
 
 | Part | On Windows today |
 |---|---|
-| Window, text, emoji, database, search | The same code; should work, not tried |
+| Emoji in colour | Blood draws text in one colour there. Direct2D paints each emoji into a picture (`libs/wb_emoji`), and we put it between the words (`pkg/wb_app/emoji.blood`). Still in one colour: while typing in the message field, and in lines with right-to-left letters. Windows has no pictures of flags and shows two letters |
 | File picker, paste files, open a file, notifications | Say that they do not work; `libs/wb_desktop` is for Linux so far |
-| Folders for settings and cache | Uses `XDG_CONFIG_HOME` or `HOME`; should become `%APPDATA%` and `%LOCALAPPDATA%` |
 | Right-to-left lines | The repair in `bidi.blood` is for Linux only. Windows lays them out itself; look at the "Cousins" chat |
+| Check for a damaged file | Does not run while the app has the file open, because Windows lets nobody else in |
 
 ## How to read the memory on Windows
 
@@ -50,8 +50,3 @@ Do not publish the folder: its `MANIFEST.txt` holds paths of the computer that m
    `bench.exe fill real.db real`, then `whatsblood.exe --store real.db` and the same again.
 
 Windows counts differently from the PSS in [measurements.md](measurements.md): shared system libraries are left out.
-
-## Next
-
-One workflow on GitHub's `windows-2025` runner that follows way 1 and keeps the program and one picture as files of the run.
-It comes as a change of its own.

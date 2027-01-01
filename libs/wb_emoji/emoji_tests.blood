@@ -1,0 +1,51 @@
+namespace wb_emoji
+
+test "premultiplied blue, green, red becomes plain red, green, blue" {
+    let pixels: Vec<u8> = [0, 0, 0, 0, 10, 20, 30, 255, 0, 64, 128, 128]
+    straighten(mut pixels)
+    assert pixels == [0, 0, 0, 0, 30, 20, 10, 255, 255, 128, 0, 128]
+}
+
+test "what has only the white of the brush counts as one colour" {
+    assert is_plain([255, 255, 255, 255, 0, 0, 0, 0, 10, 10, 10, 20]) && is_plain([])
+    assert !is_plain([255, 255, 255, 255, 255, 200, 0, 255])
+}
+
+test "the name of an interface has the bytes that Windows wants" {
+    assert id(0x06152247, 0x6f50, 0x465a, [0x92, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07]) == [0x47, 0x22, 0x15, 0x06, 0x50, 0x6f, 0x5a, 0x46, 0x92, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07]
+}
+
+/// How many pixels have a colour, and how many are not empty.
+priv fn count(pixels: [u8]) -> (u64, u64) {
+    let colored: u64 = 0
+    let used: u64 = 0
+    for i in 0..pixels.len / 4 {
+        let (r, g, b) = (pixels[i * 4].to_i64(), pixels[i * 4 + 1].to_i64(), pixels[i * 4 + 2].to_i64())
+        if pixels[i * 4 + 3] > 127 {
+            used += 1
+            if (r - g).abs() > 30 || (g - b).abs() > 30 { colored += 1 }
+        }
+    }
+    (colored, used)
+}
+
+test "Windows draws emoji in colour, and other systems say that they cannot" {
+    provide { std.Unsafe, Win } {
+        let painter = Painter.new(64)
+        if !(std.os.target() is .Windows) { assert painter is .None; return }
+        let .Some(p) = painter else { assert false; return }
+        // A drop, a laughing face, a family of three joined ones, a thumb with a skin colour, a heart.
+        for emoji in ["🩸", "😂", "👨‍👩‍👧", "👍🏽", "❤️"] {
+            let .Some(pixels) = p.draw(emoji) else { assert false; return }
+            let (colored, used) = count(pixels.view_of())
+            let _ = dbg("${emoji}: ${used} pixels, ${colored} with colour")
+            assert used > 600 && colored > used / 3
+        }
+        // Windows has no pictures of flags, so they stay text, like letters.
+        assert p.draw("🇦🇹") is .None && p.draw("A") is .None && p.draw("⚪") is .Some(_)
+        // Nothing of the one before shines through.
+        let .Some(a) = p.draw("😂") else { assert false; return }
+        let .Some(b) = p.draw("😂") else { assert false; return }
+        assert a == b
+    }
+}
