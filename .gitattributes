@@ -1,3 +1,5 @@
+# The same line ends on every computer, or the tests that compare files fail on Windows.
+* text=auto eol=lf
 libs/wb_protocol/schema/login.pb.blood linguist-generated
 libs/wb_protocol/schema/bproto.manifest linguist-generated
 libs/wb_protocol/tokens.blood linguist-generated

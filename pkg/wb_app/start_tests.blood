@@ -1,0 +1,27 @@
+namespace wb_app
+
+priv layer FewNames(names: Vec<(str, str)>): std.sys.Env needs { std.sys.Env } {
+    fn var(name: str) -> Option<str> {
+        for (n, v) in names { if n == name { return .Some(v.clone()) } }
+        .None
+    }
+    ..
+}
+
+test "the program writes where programs write on that system" {
+    provide { std.sys.Host } {
+        provide { FewNames([("APPDATA", "C:\\Users\\v\\AppData\\Roaming"), ("LOCALAPPDATA", "D:\\Local")]) } {
+            let f = folders(true)
+            assert f.settings == "C:\\Users\\v\\AppData\\Roaming\\Whatsblood" && f.cache == "D:\\Local\\Whatsblood\\cache"
+        }
+        provide { FewNames([("USERPROFILE", "C:\\Users\\v")]) } { assert folders(true).cache == "C:\\Users\\v\\AppData\\Local\\Whatsblood\\cache" }
+        provide { FewNames([("HOME", "/h"), ("XDG_CACHE_HOME", "/c")]) } {
+            let f = folders(false)
+            assert f.settings == "/h/.config/wb-desktop" && f.cache == "/c/wb-desktop"
+        }
+    }
+}
+
+test "the version that the program says is the one of the package" {
+    provide { std.sys.Host } { assert std.sys.Fs.read_text("pkg/wb_app/package.blood")?.contains("version: \"${VERSION}\"") }
+}

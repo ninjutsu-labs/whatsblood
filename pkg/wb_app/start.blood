@@ -1,0 +1,56 @@
+/// What differs between computers when the program starts: folders, and how to say that it cannot.
+namespace wb_app
+
+/// The same as in package.blood and in the tag of a release.
+pub const VERSION: str = "0.1.0"
+
+pub struct Folders {
+    /// Small settings that a person would miss.
+    pub settings: str
+    /// Files that can be made again.
+    pub cache: str
+}
+
+priv fn from_env(name: str, other: str) -> str needs { std.sys.Env } { std.sys.Env.var_non_empty(name) ?? other.clone() }
+
+/// Where the program may write.
+pub fn folders(windows: bool) -> Folders needs { std.sys.Env } {
+    if windows {
+        let home = from_env("USERPROFILE", ".")
+        return Folders {
+            settings: "${from_env("APPDATA", "${home}\\AppData\\Roaming")}\\${words.APP}"
+            cache: "${from_env("LOCALAPPDATA", "${home}\\AppData\\Local")}\\${words.APP}\\cache"
+        }
+    }
+    let home = from_env("HOME", ".")
+    Folders {
+        settings: "${from_env("XDG_CONFIG_HOME", "${home}/.config")}/${words.APP_ID}"
+        cache: "${from_env("XDG_CACHE_HOME", "${home}/.cache")}/${words.APP_ID}"
+    }
+}
+
+/// On Windows the program has no console of its own, because a black window beside ours would be ugly.
+priv extern service WinStart {
+    @target(os: "windows")
+    fn message_box(window: u64, @ptr text: Option<[u16]>, @ptr title: Option<[u16]>, kind: u32) -> i32 = "MessageBoxW"
+    @target(os: "windows")
+    fn attach_console(process: u32) -> i32 = "AttachConsole"
+}
+
+/// Uses the console of the program that started ours, if there is one. True when words printed there
+/// can be read.
+pub fn join_console() -> bool needs { WinStart } {
+    if !(std.os.target() is .Windows) { return true }
+    WinStart.attach_console(0xFFFF_FFFF) != 0
+}
+
+/// Tells why the program cannot start. After a double click nobody sees a console, so it is a box.
+pub fn cannot_start(why: str) needs { std.sys.Stdio, WinStart } {
+    std.sys.Stdio.eprintln(why)
+    if std.os.target() is .Windows {
+        let text = std.sys.utf8_to_utf16_nul(why)
+        let title = std.sys.utf8_to_utf16_nul(words.APP)
+        // 0x10 is the sign for an error.
+        let _ = WinStart.message_box(0, .Some(text.view_of()), .Some(title.view_of()), 0x10)
+    }
+}
