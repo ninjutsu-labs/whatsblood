@@ -47,6 +47,8 @@ and status come later. Calls are out for now.
 
 - **All Blood:** see [below](#how-much-of-it-is-blood) for what is and what is not.
 - **Native:** it talks to WhatsApp directly, as a linked device. It does not wrap WhatsApp Web.
+- **Fast, also with a huge history:** it should feel the same with 2 million messages as with 2,000. Goals: usable in under a
+  second, first search results in under 100 ms.
 - **Light:** the goal is under 110 MB of memory with a chat open. We will publish what we measure.
 - **Local:** your chats stay on your computer. No telemetry.
 - **Three themes:** Blood (the default), Dark and Light.

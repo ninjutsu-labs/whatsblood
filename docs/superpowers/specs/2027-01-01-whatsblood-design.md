@@ -25,7 +25,7 @@ It is open source, and contributions are welcome once the first version works.
 - Photos open in the app. Videos show a preview and play in the system's own player, because Blood has no video decoder.
   Audio files, voice notes and documents open the same way.
 - Delivery and read ticks, typing indicator, unread counts.
-- Load the recent history the phone sends after linking.
+- Load the history the phone sends after linking, and ask the phone for older messages when somebody scrolls further back.
 - Fast search over all chats, with results while you type.
 - Desktop notifications.
 - A demo mode with made-up chats that needs no phone and no network.
@@ -34,14 +34,30 @@ It is open source, and contributions are welcome once the first version works.
 - Edits, "delete for everyone" and disappearing messages are honoured, also in the local file.
 - Anything version 1 cannot show (polls, for example) appears as "Open this on your phone".
 
-**Numbers to reach**, measured in demo mode at 1280x800 after 30 seconds idle on Linux:
+### Speed comes first (the owner's most important point)
+
+The app is for people with a very long history who use it all day. **It must feel the same with 2 million messages as with
+2,000.** Every number below is measured with the big test set: **2 million messages in 3,000 chats**, one of them with
+300,000 messages. Memory at 1280x800 after 30 seconds idle, all on Linux:
 
 | What | Target |
 |---|---|
 | Memory (PSS) with a chat open | under 110 MB |
-| Window visible after start | under 1 second |
+| Window visible and usable after start | under 1 second |
+| Open any chat, also the biggest | under 50 ms |
+| Search: first results while typing | under 100 ms |
+| Scrolling and typing | no frame over 16 ms, also while history is loading |
 | CPU when idle | close to 0 |
-| Search results, with 100,000 messages stored | under 100 ms |
+
+How we get there:
+
+- Memory holds the chat list and one page of messages, never a whole history. The rest stays in the database.
+- Nothing slow runs on the thread that draws: database, network, encryption and pictures work beside it.
+- History is saved in the background in big steps. The app can be used from the first second and continues after a restart.
+- No query may walk through all messages. Each one uses an index, and a test checks that.
+- Pictures are decoded in the size shown and dropped when they leave the screen.
+- **The numbers are a gate:** a change that makes one clearly worse is not merged.
+- The app never deletes old messages to become faster.
 
 Whats4Linux reports 111 to 206 MB for this kind of measurement in its usual settings. These are goals. We publish what we measure,
 also when we miss them. Graphics memory is reported separately, because Blood's window library reserves it in
@@ -230,14 +246,16 @@ macOS waits until somebody can test it. Windows and Mac downloads start unsigned
 - The fake server (above) tests `client` without WhatsApp: linking, messages, lost connections, damaged and repeated
   messages.
 - Window: demo chats rendered to pictures and compared.
-- Memory and start time measured in demo mode before every release.
+- All speed numbers measured with the 2-million-message set after each larger batch and before every release.
 - Before a release: one manual round with a real spare number.
 
 Recorded exchanges come only from the spare account and are cleaned of numbers and names before they are committed.
 
 ## Calls made by the builder, open to correction
 
-- Recent history only, as far as the phone sends it; no import of old backups.
+- History as far as the phone sends it. The phone decides how far back that goes; how much really arrives is measured with the
+  first real account. Importing a phone backup would be the way to a complete old history. It is not in version 1, and a
+  candidate for right after it.
 - English first; texts are kept in one place so translations can follow.
 - Linux x86-64 first, as an AppImage.
 - Reviewed changes go straight to the main branch (decided by the owner); pull requests are for outside contributors.
