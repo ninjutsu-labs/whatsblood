@@ -15,6 +15,9 @@ pub const MAX_SKIP: u32 = 2000
 priv const MAX_CHAINS: u64 = 5
 /// How many replaced sessions stay usable for late messages.
 priv const MAX_OLD: u64 = 40
+/// How many sessions one message is tried with. Each costs up to half a millisecond, and anybody we
+/// have sessions with can send a message that fits none.
+priv const MAX_TRIED: u64 = 5
 
 /// A chain gives each message its own key and forgets how it got there.
 priv struct Chain {
@@ -239,6 +242,12 @@ priv fn Receiving.seed(mut r: Receiving, counter: u32) -> [u8; 32] fails { Signa
     r.chain.next()
 }
 
+/// Whether the other side has shown this ratchet key in this session.
+priv fn Session.knows(s: Session, ratchet: [u8; 32]) -> bool {
+    for r in s.receiving { if r.ratchet == ratchet { return true } }
+    false
+}
+
 /// Decrypts in place. On failure `s` is half changed, so callers work on a copy.
 priv fn Session.open(mut s: Session, data: [u8]) -> Vec<u8> needs { std.sys.Random } fails { SignalError } {
     let m = SignalMessage.parse(data)?
@@ -318,18 +327,25 @@ priv fn Record.try_open(mut r: Record, i: u64, data: [u8]) -> Vec<u8> needs { st
     plain
 }
 
-/// Decrypts a message of an existing session, looking through the newest first.
+/// Decrypts a message of an existing session. Sessions that know its ratchet key come first, then the
+/// newest ones, `MAX_TRIED` in all.
 pub fn Record.open(mut r: Record, data: [u8]) -> Vec<u8> needs { std.sys.Random } fails { SignalError } {
-    let _ = SignalMessage.parse(data)?
-    let newest: SignalError = .NoSession
-    for back in 1..r.sessions.len() + 1 {
-        let at = r.sessions.len() - back
-        try { return r.try_open(at, data)? } catch {
-            SignalError.Repeated => fail SignalError.Repeated,
-            e => if back == 1 { newest = e },
+    let m = SignalMessage.parse(data)?
+    let order: Vec<u64> = []
+    for known in [true, false] {
+        for back in 1..r.sessions.len() + 1 {
+            let at = r.sessions.len() - back
+            if order.len() < MAX_TRIED && r.sessions[at].knows(m.ratchet) == known { order.push(at) }
         }
     }
-    fail newest
+    let why: SignalError = .NoSession
+    for i in 0..order.len() {
+        try { return r.try_open(order[i], data)? } catch {
+            SignalError.Repeated => fail SignalError.Repeated,
+            e => if i == 0 { why = e },
+        }
+    }
+    fail why
 }
 
 /// Decrypts one of the first messages, starting the session if it is a new one.
