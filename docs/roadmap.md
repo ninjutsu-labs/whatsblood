@@ -21,11 +21,18 @@ Chats and groups, text, emoji, replies, reactions, photos and files to look at, 
 
 ## 0.3: real WhatsApp, for the brave, with a spare account
 
+First as a test build that only reads: link by QR code, load the history, catch up with what is new, search in it. It sends no
+messages and no blue ticks. Unlinking and deleting everything is one button. Then the rest:
+
 - Link by QR code, stay linked, unlink
 - Send and receive text, with ticks, edits and deletions
 - The history from the phone, and older messages on demand
 - Groups: read and write
 - "Typing", online and last seen, names and pictures of contacts
+
+## 0.4: the old history
+
+- Import of an old history from a phone backup
 
 ## 1.0: every day
 
@@ -40,7 +47,6 @@ Chats and groups, text, emoji, replies, reactions, photos and files to look at, 
 
 ## Later
 
-- Import of an old history from a phone backup
 - Keep running in the tray, with the number of unread chats at the icon (Blood has no tray yet)
 - Play videos and voice notes inside the app, record voice notes
 - Send stickers, polls
