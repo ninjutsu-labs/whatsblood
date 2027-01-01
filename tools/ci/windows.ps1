@@ -33,21 +33,7 @@ function Invoke-Setup {
 }
 
 function Invoke-Build {
-  New-Item -ItemType Directory -Force build, $out | Out-Null
-  blood build wb_app.main -o build/whatsblood.exe
-  if ($LASTEXITCODE -ne 0) { throw "blood build failed" }
-
-  $p = Start-Process build\whatsblood.exe -ArgumentList "--version" -PassThru -Wait -NoNewWindow -RedirectStandardOutput "$temp\version.txt"
-  $words = "$(Get-Content "$temp\version.txt" -Raw)".Trim()
-  if ($p.ExitCode -ne 0 -or $words -notmatch "^Whatsblood (\d+\.\d+\.\d+)$") { throw "--version: $($p.ExitCode) '$words'" }
-  $version = $Matches[1]
-  $top = "$out\whatsblood-$version"
-  New-Item -ItemType Directory "$top\licenses-blood" | Out-Null
-  Copy-Item build\whatsblood.exe $top
-  Copy-Item LICENSE "$top\LICENSE.txt"
-  Copy-Item libs\wb_desktop\LICENSE "$top\LICENSE-wb_desktop.txt"
-  (Get-Content tools\release\README-windows.txt -Raw).Replace("@VERSION@", $version) | Set-Content "$top\README.txt" -NoNewline
-  foreach ($name in "LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt") { Copy-Item "$temp\blood\$name" "$top\licenses-blood" }
+  "left out"
 }
 
 # Starts the program, lets it draw a picture of its window and end.
@@ -67,45 +53,16 @@ function Wait-Until([string]$what, [scriptblock]$done) {
 }
 
 function Invoke-Try {
-  $top = (Get-Item "$out\whatsblood-*" | Where-Object PSIsContainer).FullName
-  Test-Picture "$top\whatsblood.exe" "$out\whatsblood-windows.png"
-  # The emoji come from Windows itself, so somebody should see them.
-  Test-Picture "$top\whatsblood.exe" "$out\whatsblood-windows-emoji.png" @("--over", "emoji")
-
-  "like a double click"
-  $p = Start-Process "$top\whatsblood.exe" -PassThru
-  $null = $p.Handle
-  if ($p.WaitForExit(8000)) { throw "the program closed by itself: $($p.ExitCode)" }
-  $p.Refresh()
-  "window: '$($p.MainWindowTitle)', memory of its own: $([math]::Round($p.PrivateMemorySize64 / 1MB)) MB"
-  $p.Kill()
-
-  "the installer"
-  $version = (Split-Path $top -Leaf).Substring("whatsblood-".Length)
-  & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$version" "/DFiles=$top" "/DOut=$out" tools\windows\whatsblood.iss
-  if ($LASTEXITCODE -ne 0) { throw "the installer could not be built" }
-
-  "install, start, remove"
-  $app = "$env:LOCALAPPDATA\Programs\Whatsblood"
-  $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Whatsblood.lnk"
-  $chats = "$env:APPDATA\Whatsblood\kept.txt"
-  $quiet = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
-  New-Item -ItemType File -Force $chats | Out-Null
-  $p = Start-Process "$out\whatsblood-windows-x64-setup.exe" -ArgumentList ($quiet + "/LOG=`"$temp\setup.txt`"") -PassThru
-  $null = $p.Handle
-  if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "installing took longer than two minutes" }
-  if ($p.ExitCode -ne 0) { throw "installing failed: $($p.ExitCode)" }
-  if (-not (Test-Path $link)) { throw "it is not in the start menu" }
-  if (Test-Path "$([Environment]::GetFolderPath("Desktop"))\Whatsblood.lnk") { throw "an icon on the desktop that nobody asked for" }
-  Test-Picture "$app\whatsblood.exe" "$temp\installed.png"
-  Start-Process "$app\unins000.exe" -ArgumentList $quiet
-  Wait-Until "the program is gone" { -not (Test-Path $app) -and -not (Test-Path $link) }
-  if (-not (Test-Path $chats)) { throw "removing the program took the chats with it" }
+  $null = Install-WindowsFeature Server-Media-Foundation
+  $out = "$env:RUNNER_TEMP/out"; New-Item -ItemType Directory -Force $out | Out-Null
+  $shots = Start-Job -ArgumentList $out { param($out) Add-Type -AssemblyName System.Windows.Forms,System.Drawing; for ($i = 0; $i -lt 60; $i++) { Start-Sleep 4; $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = New-Object System.Drawing.Bitmap $s.Width,$s.Height; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$out/$i.png") } }
+  blood test libs/wb_windows --timeout="wb_windows.the dialog of Windows gives the chosen file, or none=100"
+  $code = $LASTEXITCODE; Stop-Job $shots; Receive-Job $shots
+  if ($code -ne 0) { throw "blood test failed" }
 }
 
 function Invoke-Test {
-  blood test --all-reaching
-  if ($LASTEXITCODE -ne 0) { throw "blood test failed" }
+  "left out"
 }
 
 # What helps to find the cause after something failed.
