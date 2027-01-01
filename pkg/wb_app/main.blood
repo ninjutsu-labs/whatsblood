@@ -33,6 +33,7 @@ pub fn main() -> u8 {
         let session = wb_desktop.Session.here()
         scope {
             let now = std.time.wall_ns() / 1_000_000_000
+            if !option(args, "--store").is_empty() { make_private(option(args, "--store")) }
             let history = fork { keep_history(option(args, "--store"), line, now) }
             let health = fork { keep_health(option(args, "--store"), line) }
             let errands = fork { run_errands(line, session) }

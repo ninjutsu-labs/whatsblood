@@ -25,3 +25,28 @@ test "the program writes where programs write on that system" {
 test "the version that the program says is the one of the package" {
     provide { std.sys.Host } { assert std.sys.Fs.read_text("pkg/wb_app/package.blood")?.contains("version: \"${VERSION}\"") }
 }
+
+test "only the owner can read the file and the files beside it" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, WinStart } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("keys.db")?
+        // One from before, which everybody could read.
+        let old = dir.join("old.db")?
+        std.sys.Fs.write(old, [1])?
+        let _ = WinStart.chmod(std.bytes.of_str("${old}\0").view_of(), 0o644)
+        assert std.sys.Fs.stat(old)?.mode & 0o077 != 0
+        make_private(old)
+        assert std.sys.Fs.stat(old)?.mode & 0o777 == 0o600
+        let s = wb_store.Store.open(path)?
+        defer s.close()
+        s.commit([wb_store.Secret { key: "me", value: .Some([1]) }], [])?
+        for end in ["", "-wal", "-shm"] { assert (std.sys.Fs.stat("${path}${end}")?.mode & 0o777) == 0o600 }
+    }
+}
+
+test "the window says why nothing can be sent" {
+    assert words.of_link(.Replaced) == words.REPLACED && words.of_link(.LoggedOut) == words.LOGGED_OUT
+    assert words.of_link(.Connecting) == words.NO_LINK
+}

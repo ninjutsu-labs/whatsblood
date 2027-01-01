@@ -83,7 +83,13 @@ pub struct Chat {
 pub const ME: str = "me"
 
 @derive(Copy, Eq, Show)
-pub enum Link { Connected, Connecting, LoggedOut }
+pub enum Link {
+    Connected
+    Connecting
+    LoggedOut
+    /// Another program uses this device now, so this one does not connect again by itself.
+    Replaced
+}
 
 /// One search result. `from` and `to` are the byte range of the first match in `text`.
 @derive(Eq, Show)
@@ -94,6 +100,14 @@ pub struct Hit {
     pub name: str
     pub text: str
     pub at: i64
+}
+
+/// The text of a QR code for linking. It holds a secret, so it never prints itself.
+@derive(Eq)
+pub struct Code { pub text: str }
+
+impl std.Show for Code {
+    fn show(_x: Self, mut s: str) { s.push("(secret)") }
 }
 
 /// What a backend tells the window.
@@ -108,6 +122,8 @@ pub enum Event {
     /// The page after the loaded ones, oldest first. `more` is false when it reaches the end.
     Later { chat: str, messages: Vec<Message>, more: bool }
     Arrived { message: Message }
+    /// A message that was there before, now with more in it. It is not unread again.
+    Changed { message: Message }
     Ticked { chat: str, id: str, ticks: Ticks }
     /// An empty `emoji` takes the reaction back.
     Reacted { chat: str, id: str, from: str, emoji: str }
@@ -115,6 +131,8 @@ pub enum Event {
     Typing { chat: str, name: str }
     Unread { chat: str, count: u64 }
     Linked { link: Link }
+    /// Texts to show as a QR code: the first for 60 seconds, each later one for 20. None takes the code away.
+    Codes { codes: Vec<Code> }
     /// Something is wrong that the person has to know. Stays on screen.
     Trouble { text: str }
     /// The answer to `Command.Search` with the same `serial`.
