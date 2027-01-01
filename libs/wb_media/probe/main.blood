@@ -1,0 +1,10 @@
+namespace wb_media.probe
+
+pub fn main() needs { std.sys.Stdio } {
+    provide { std.Unsafe, wb_media.Win } {
+        std.sys.Stdio.eprintln("speakers: ${wb_media.speakers()}")
+        for (name, what) in [("video.mp4", wb_media.What.Pictures), ("video.mp4", .Sound), ("sound.m4a", .Sound), ("sound.mp3", .Sound), ("voice.ogg", .Sound), ("missing.mp4", .Sound)] {
+            std.sys.Stdio.eprintln("${name} ${what}: ${wb_media.try_file("libs/wb_media/samples/${name}", what)}")
+        }
+    }
+}
