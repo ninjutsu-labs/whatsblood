@@ -132,8 +132,8 @@ Everything here is open source. The folder tells you which licence applies:
 - **The protocol library is MPL** because we port it from whatsmeow, which is MPL. We keep the licence its authors chose.
 - **The fake server is GPL** because it uses libsignal-protocol-go, which is GPL.
 
-A file ported from another project keeps that project's notice and licence. The library folders hold only their licences until
-the code arrives.
+A file ported from another project keeps that project's notice and licence. The protocol, the
+encryption and the QR code are here in a first version. `libs/wb_desktop` and the app follow.
 
 ---
 

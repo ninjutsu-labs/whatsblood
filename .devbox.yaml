@@ -12,4 +12,4 @@ push:
   agent-refs: "hidden"
   shared: ["main"]
 
-# No gates yet: there is no code to check. They come with the first Blood package (blood check, lint, test).
+# The gate is written down in AGENTS.md.
