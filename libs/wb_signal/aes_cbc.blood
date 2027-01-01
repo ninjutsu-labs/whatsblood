@@ -1,0 +1,174 @@
+/// AES-256 in CBC mode with PKCS#7 padding (FIPS 197, NIST SP 800-38A, RFC 5652 section 6.3).
+///
+/// EARLY and UNAUDITED. Blood 0.0.30 has no AES decryption and no CBC, so the inverse cipher here is
+/// ours. It works on bits spread over vector registers, like the encryption it builds on: there are no
+/// tables and no branches that depend on the key or the text.
+///
+/// CBC alone does not notice changed data. Check the message's MAC first, always.
+namespace wb_signal
+
+/// Why data could not be decrypted.
+@derive(std.Eq, std.Show, Copy)
+pub enum CbcError {
+    /// The length is zero or no multiple of 16.
+    BadLength
+    /// The padding at the end is wrong: wrong key, or changed data.
+    BadPadding
+}
+
+/// The linear half of the inverse S-box: bit i becomes bit i+2 ^ i+5 ^ i+7 (FIPS 197 section 5.3.2).
+@inline
+priv fn inv_linear(mut q: [simd<u8, 32>; 8]) {
+    let b = q
+    for i in 0..8 { q[i] = b[(i + 2) & 7] ^ b[(i + 5) & 7] ^ b[(i + 7) & 7] }
+}
+
+/// InvSubBytes. The S-box is "invert, then an affine map", so its inverse is the affine map undone,
+/// the same S-box circuit, and the affine map undone again. `aes_sub_core` leaves out the constant
+/// 0x63, which the second step would only cancel.
+@inline
+priv fn inv_sub(mut q: [simd<u8, 32>; 8]) {
+    let ones = std.simd.u8x32.splat(0xff)
+    inv_linear(mut q)
+    q[0] = q[0] ^ ones
+    q[2] = q[2] ^ ones
+    aes_sub_core(mut q)
+    inv_linear(mut q)
+}
+
+@inline
+priv fn inv_shift(mut q: [simd<u8, 32>; 8]) {
+    let rows = std.simd.u8x32.from_array([
+        0, 13, 10, 7, 4, 1, 14, 11, 8, 5, 2, 15, 12, 9, 6, 3,
+        0, 13, 10, 7, 4, 1, 14, 11, 8, 5, 2, 15, 12, 9, 6, 3,
+    ])
+    for i in 0..8 { q[i] = std.simd.u8x32.swizzle(q[i], rows) }
+}
+
+/// Every byte times two in AES's field.
+@inline
+priv fn double(q: [simd<u8, 32>; 8]) -> [simd<u8, 32>; 8] {
+    [q[7], q[0] ^ q[7], q[1], q[2] ^ q[7], q[3] ^ q[7], q[4], q[5], q[6]]
+}
+
+/// InvMixColumns, as 4 * (a ^ a two rows on) added to a, followed by the ordinary MixColumns.
+@inline
+priv fn inv_mix(mut q: [simd<u8, 32>; 8]) {
+    let next = std.simd.u8x32.from_array([
+        1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12,
+        1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12,
+    ])
+    let opposite = std.simd.u8x32.from_array([
+        2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13,
+        2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13,
+    ])
+    let d = q
+    for i in 0..8 { d[i] = q[i] ^ std.simd.u8x32.swizzle(q[i], opposite) }
+    d = double(double(d))
+    for i in 0..8 { q[i] = q[i] ^ d[i] }
+    let rot = q
+    for i in 0..8 {
+        rot[i] = std.simd.u8x32.swizzle(q[i], next)
+        d[i] = q[i] ^ rot[i]
+    }
+    let twice = double(d)
+    for i in 0..8 { q[i] = twice[i] ^ rot[i] ^ std.simd.u8x32.swizzle(d[i], opposite) }
+}
+
+/// The round keys as bit planes, without the constant that `aes_rk_to_planes` folds in.
+priv fn expand_inverse(key: [u8; 32], mut keys: [u8; 3840]) {
+    let _ = aes_expand(key, mut keys)
+    for round in 1..15 {
+        for bit in 0..8 {
+            if (0x63 >> bit) & 1 == 1 {
+                for i in 0..32 {
+                    let at = 256 * round + 32 * bit + i
+                    keys[at] = keys[at] ^ 0xff
+                }
+            }
+        }
+    }
+}
+
+/// Decrypts sixteen blocks in place.
+priv fn decrypt_batch(keys: [u8; 3840], mut batch: [u8; 256]) {
+    let q: [simd<u8, 32>; 8] = [std.simd.u8x32.splat(0); 8]
+    for i in 0..8 { q[i] = std.simd.u8x32.load(batch, 32 * i) }
+    aes_transpose(mut q)
+    aes_add_key(mut q, keys, 14)
+    for step in 1..14 {
+        inv_shift(mut q)
+        inv_sub(mut q)
+        aes_add_key(mut q, keys, 14 - step)
+        inv_mix(mut q)
+    }
+    inv_shift(mut q)
+    inv_sub(mut q)
+    aes_add_key(mut q, keys, 0)
+    aes_transpose(mut q)
+    for i in 0..8 { std.simd.u8x32.store(q[i], mut batch, 32 * i) }
+    aes_wipe_planes(mut q)
+}
+
+/// Encrypts `plain`. The result is 1 to 16 bytes longer. Never use a key and `iv` pair twice.
+pub fn aes_cbc_encrypt(key: [u8; 32], iv: [u8; 16], plain: [u8]) -> Vec<u8> {
+    let keys: [u8; 3840] = [0; 3840]
+    defer std.mem.volatile_zero(mut keys)
+    let rounds = aes_expand(key, mut keys)
+    let blocks = plain.len() / 16 + 1
+    let pad = (blocks * 16 - plain.len()).to_u8()
+    let out: Vec<u8> = Vec.filled(blocks * 16, pad)
+    // Each block needs the one before, so fifteen of the sixteen places stay unused.
+    let batch: [u8; 256] = [0; 256]
+    defer std.mem.volatile_zero(mut batch)
+    let chain: [u8; 16] = iv
+    for b in 0..blocks {
+        for i in 0..16 {
+            let at = 16 * b + i
+            let byte = if at < plain.len() { plain[at] } else { pad }
+            batch[i] = byte ^ chain[i]
+        }
+        aes_encrypt(keys, rounds, mut batch)
+        for i in 0..16 {
+            chain[i] = batch[i]
+            out[16 * b + i] = batch[i]
+        }
+    }
+    out
+}
+
+/// Decrypts `data` and takes the padding off.
+pub fn aes_cbc_decrypt(key: [u8; 32], iv: [u8; 16], data: [u8]) -> Vec<u8> fails { CbcError } {
+    let n = data.len()
+    if n == 0 || n % 16 != 0 { fail CbcError.BadLength }
+    let keys: [u8; 3840] = [0; 3840]
+    defer std.mem.volatile_zero(mut keys)
+    expand_inverse(key, mut keys)
+    let out: Vec<u8> = Vec.filled(n, 0)
+    let batch: [u8; 256] = [0; 256]
+    defer std.mem.volatile_zero(mut batch)
+    for b in 0..(n + 255) / 256 {
+        let at = 256 * b
+        let size = std.num.min(n - at, 256)
+        for i in 0..size { batch[i] = data[at + i] }
+        decrypt_batch(keys, mut batch)
+        for i in 0..size {
+            let before = if at + i < 16 { iv[at + i] } else { data[at + i - 16] }
+            out[at + i] = batch[i] ^ before
+        }
+    }
+    // Look at all sixteen last bytes whatever the padding says, and decide once at the end.
+    let pad = out[n - 1].to_u64()
+    let wrong = std.crypto.ct_is_zero_u64(pad) | (std.crypto.ct_borrow_u64(16, pad, 16u64.wrapping_sub(pad)))
+    for i in 0..16 {
+        let i_in_pad = std.crypto.ct_borrow_u64(i, pad, i.wrapping_sub(pad))
+        let differs = std.crypto.ct_is_zero_u64(out[n - 1 - i].to_u64() ^ pad) ^ 1
+        wrong = wrong | (i_in_pad & differs)
+    }
+    if wrong.black_box() != 0 {
+        std.mem.volatile_zero(mut out)
+        fail CbcError.BadPadding
+    }
+    while out.len() > n - pad { let _ = out.pop() ?? 0 }
+    out
+}

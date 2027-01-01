@@ -1,0 +1,178 @@
+/// The two messages of a one-to-one Signal session as bytes, version 3.
+///
+/// A message is a version byte, a protobuf and 8 bytes of a MAC. The first messages of a session are
+/// wrapped in a second one that carries the keys for X3DH.
+namespace wb_signal
+
+/// Why a message could not be read, or a session not started.
+@derive(std.Eq, std.Show, Copy)
+pub enum SignalError {
+    /// Not a Signal message, or a damaged one.
+    Malformed
+    /// A version of the protocol we do not speak.
+    Version
+    /// The message was changed on the way, or was not meant for this session.
+    BadMac
+    /// This message was decrypted before.
+    Repeated
+    /// So many messages are missing in between that we refuse to work out all their keys.
+    TooFarAhead
+    /// There is no session with this sender.
+    NoSession
+    /// The signed prekey in the bundle is not signed by its owner.
+    BadSignature
+    /// The other side has another identity key than before.
+    NewIdentity
+    /// A public key that would give a secret anyone can guess.
+    WeakKey
+    /// The operating system gave no random bytes.
+    NoRandom
+}
+
+priv const VERSION: u8 = 0x33
+priv const MAC_SIZE: u64 = 8
+/// Marks a public key as one of Curve25519.
+priv const KEY_TYPE: u8 = 5
+
+/// A public key as Signal writes it: 33 bytes, the type first.
+pub fn public_key_bytes(key: [u8; 32]) -> Vec<u8> {
+    let out: Vec<u8> = [KEY_TYPE]
+    out.push_bytes(key)
+    out
+}
+
+priv fn read_key(data: [u8]) -> [u8; 32] fails { SignalError } {
+    if data.len() != 33 || data[0] != KEY_TYPE { fail SignalError.Malformed }
+    let key = key32(data[1..]) ?? fail SignalError.Malformed
+    if !is_plain_key(key) { fail SignalError.Malformed }
+    key
+}
+
+/// Whether `key` is a number below 2^255 - 19, the only form an honest sender writes. X25519 itself
+/// takes other spellings of the same key, and then two different keys would give the same secrets.
+priv fn is_plain_key(key: [u8; 32]) -> bool {
+    if key[31] != 0x7f { return key[31] < 0x80 }
+    for i in 1..31 { if key[i] != 0xff { return true } }
+    key[0] < 0xed
+}
+
+priv fn check_version(data: [u8]) fails { SignalError } {
+    if data.len() == 0 { fail SignalError.Malformed }
+    if data[0] >> 4 != 3 { fail SignalError.Version }
+}
+
+/// A message inside a session.
+@derive(std.Eq, std.Show)
+pub struct SignalMessage {
+    pub ratchet: [u8; 32]
+    pub counter: u32
+    pub previous: u32
+    pub secret: Vec<u8>
+}
+
+/// Version and protobuf, without the MAC.
+priv fn signal_message_body(m: SignalMessage) -> Vec<u8> {
+    let w = proto.Writer.new()
+    w.present_bytes(1, public_key_bytes(m.ratchet))
+    w.present_uint32(2, m.counter)
+    w.present_uint32(3, m.previous)
+    w.present_bytes(4, m.secret)
+    let out: Vec<u8> = [VERSION]
+    out.push_bytes(w.finish())
+    out
+}
+
+/// Reads a message. Its MAC is checked later, once the session has worked out the key.
+pub fn SignalMessage.parse(data: [u8]) -> SignalMessage fails { SignalError } {
+    check_version(data)?
+    if data.len() < 1 + MAC_SIZE { fail SignalError.Malformed }
+    let body = data[1..data.len() - MAC_SIZE]
+    let ratchet: Option<[u8; 32]> = .None
+    let counter: Option<u32> = .None
+    let previous: u32 = 0
+    let secret: Vec<u8> = []
+    try {
+        let r = proto.Reader.new(body, proto.Options {})?
+        while r.next(body)? is .Some(f) {
+            match f.number() {
+                1 => ratchet = .Some(read_key(r.bytes_view(body, f)?)?),
+                2 => counter = .Some(r.uint32(body, f)?),
+                3 => previous = r.uint32(body, f)?,
+                4 => secret = r.bytes(body, f)?,
+                _ => (),
+            }
+        }
+    } catch {
+        proto.Error { .. } => fail SignalError.Malformed,
+        e => fail e,
+    }
+    if secret.len() == 0 { fail SignalError.Malformed }
+    SignalMessage {
+        ratchet: ratchet ?? fail SignalError.Malformed,
+        counter: counter ?? fail SignalError.Malformed,
+        previous,
+        secret,
+    }
+}
+
+/// The first messages of a session: a `SignalMessage` and the keys to start the session with.
+@derive(std.Eq, std.Show)
+pub struct PreKeyMessage {
+    pub registration: u32
+    /// The one-time prekey of ours that the sender used, when there was one.
+    pub prekey: Option<u32>
+    pub signed_prekey: u32
+    pub base: [u8; 32]
+    pub identity: [u8; 32]
+    pub message: Vec<u8>
+}
+
+pub fn PreKeyMessage.encode(m: PreKeyMessage) -> Vec<u8> {
+    let w = proto.Writer.new()
+    if m.prekey is .Some(id) { w.present_uint32(1, id) }
+    w.present_bytes(2, public_key_bytes(m.base))
+    w.present_bytes(3, public_key_bytes(m.identity))
+    w.present_bytes(4, m.message)
+    w.present_uint32(5, m.registration)
+    w.present_uint32(6, m.signed_prekey)
+    let out: Vec<u8> = [VERSION]
+    out.push_bytes(w.finish())
+    out
+}
+
+pub fn PreKeyMessage.parse(data: [u8]) -> PreKeyMessage fails { SignalError } {
+    check_version(data)?
+    let body = data[1..]
+    let registration: u32 = 0
+    let prekey: Option<u32> = .None
+    let signed_prekey: Option<u32> = .None
+    let base: Option<[u8; 32]> = .None
+    let identity: Option<[u8; 32]> = .None
+    let message: Vec<u8> = []
+    try {
+        let r = proto.Reader.new(body, proto.Options {})?
+        while r.next(body)? is .Some(f) {
+            match f.number() {
+                1 => prekey = .Some(r.uint32(body, f)?),
+                2 => base = .Some(read_key(r.bytes_view(body, f)?)?),
+                3 => identity = .Some(read_key(r.bytes_view(body, f)?)?),
+                4 => message = r.bytes(body, f)?,
+                5 => registration = r.uint32(body, f)?,
+                6 => signed_prekey = .Some(r.uint32(body, f)?),
+                _ => (),
+            }
+        }
+    } catch {
+        proto.Error { .. } => fail SignalError.Malformed,
+        e => fail e,
+    }
+    if message.len() == 0 { fail SignalError.Malformed }
+    PreKeyMessage {
+        registration,
+        prekey,
+        signed_prekey: signed_prekey ?? fail SignalError.Malformed,
+        base: base ?? fail SignalError.Malformed,
+        identity: identity ?? fail SignalError.Malformed,
+        message,
+    }
+}

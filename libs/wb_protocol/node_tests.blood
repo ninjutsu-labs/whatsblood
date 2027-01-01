@@ -1,0 +1,106 @@
+namespace wb_protocol
+
+priv fn unhex(text: str) -> Vec<u8> {
+    let bytes = std.bytes.of_str(text)
+    let out: Vec<u8> = []
+    for i in 0..bytes.len() / 2 {
+        out.push((std.enc.hex_nibble(bytes[2 * i]) ?? 0) << 4 | (std.enc.hex_nibble(bytes[2 * i + 1]) ?? 0))
+    }
+    out
+}
+
+priv fn hex(data: [u8]) -> str {
+    let out = ""
+    for b in data { out.push(std.text.fmt_hex_u64(b.to_u64(), 2)) }
+    out
+}
+
+/// A node as text, the way tools/fakeserver writes it: attributes in alphabetical order.
+priv fn node_text(n: Node) -> str {
+    let attrs = n.attrs.clone()
+    attrs.sort_by { a, b => a.key.cmp(b.key) }
+    let out = "<${n.tag}"
+    for a in attrs {
+        match a.value {
+            .Text(t) => out.push(" ${a.key}='$t'"),
+            .Address(j) => out.push(" ${a.key}='${j.user}:${j.device}.${j.agent}.${j.integrator}@${j.server}'"),
+        }
+    }
+    match n.content {
+        .Empty => out.push("/>"),
+        .Bytes(b) => out.push(">${hex(b)}</${n.tag}>"),
+        .Nodes(all) => {
+            out.push(">")
+            for c in all { out.push(node_text(c)) }
+            out.push("</${n.tag}>")
+        },
+    }
+    out
+}
+
+test "whatsmeow's nodes are read, and written back byte by byte the same" {
+    for v in NODE_VECTORS {
+        let data = unhex(v[1])
+        let n = Node.decode(data)?
+        assert node_text(n) == v[0]
+        if data[0] == 0 { assert hex(n.encode()) == v[1] }
+    }
+}
+
+test "a damaged node is refused" {
+    for v in NODE_VECTORS {
+        let data = unhex(v[1])
+        // Cut off anywhere, it must fail: every length is checked.
+        for cut in 0..std.num.min(data.len(), 400) {
+            let got: bool = try { let _ = Node.decode(data[0..cut])?; true } catch { BadNode { .. } => false }
+            assert !got
+        }
+    }
+}
+
+test "a node nested without end is refused" {
+    let data: Vec<u8> = [0]
+    for _i in 0..100_000 { data.push_bytes(b"\xf8\x02\x04\xf8\x01") }
+    let got: bool = try { let _ = Node.decode(data)?; true } catch { BadNode { .. } => false }
+    assert !got
+}
+
+test "any bytes give a node or an error, and a node survives being written" (seed: u64, mut t: std.Tape) {
+    let data: Vec<u8> = [0]
+    let real = false
+    if t.pick(2) == 0 {
+        // Start from a real node and change some bytes: gets much deeper than pure noise.
+        data = unhex(NODE_VECTORS[t.pick(8)][1])
+        let changes = t.pick(4)
+        real = changes == 0
+        for _i in 0..changes { data[1 + t.pick(data.len() - 1)] = t.pick(256).to_u8() }
+    } else {
+        for _i in 0..t.pick(60) { data.push(t.pick(256).to_u8()) }
+    }
+    let n: Option<Node> = try { .Some(Node.decode(data)?) } catch { BadNode { .. } => .None }
+    assert !real || n is .Some(_)
+    if n is .Some(node) {
+        let once = Node.decode(node.encode())?
+        assert once.encode().eq(node.encode())
+    }
+}
+
+test "frames come out whole however the bytes arrive" (seed: u64, mut t: std.Tape) {
+    let sent: Vec<Vec<u8>> = []
+    let stream: Vec<u8> = []
+    for i in 0..t.pick(5) + 1 {
+        let data: Vec<u8> = Vec.filled(t.pick(400), i.to_u8())
+        stream.push_bytes(frame(data)?)
+        sent.push(data)
+    }
+    let frames = Frames.new()
+    let got: Vec<Vec<u8>> = []
+    let at: u64 = 0
+    while at < stream.len() {
+        let n = std.num.min(t.pick(300) + 1, stream.len() - at)
+        frames.add(stream[at..at + n])
+        at += n
+        while frames.next() is .Some(f) { got.push(f) }
+    }
+    assert got == sent
+}

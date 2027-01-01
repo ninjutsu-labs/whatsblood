@@ -1,7 +1,7 @@
 # Libraries
 
-These libraries work without the Whatsblood app. Use them in any Blood program. The code is on its way; so far the folders
-hold only their licences.
+These libraries work without the Whatsblood app. Use them in any Blood program. All of them are early, and
+`wb_desktop` has no code yet.
 
 | Library | Job | Licence |
 |---|---|---|

@@ -1,0 +1,396 @@
+// Copyright (c) 2021 Tulir Asokan
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// Ported from whatsmeow, binary/decoder.go, encoder.go and unpack.go at commit 64f7de68a738.
+
+/// WhatsApp's nodes: small XML-like trees in a binary form.
+namespace wb_protocol
+
+/// Who or what an address names: a person, one of their devices, a group, the server.
+@derive(std.Eq, std.Show)
+pub struct Jid {
+    pub user: str
+    pub server: str
+    pub device: u16 = 0
+    /// Only read, from addresses we do not otherwise know. It is not written back.
+    pub agent: u8 = 0
+    pub integrator: u16 = 0
+}
+
+pub const USER_SERVER: str = "s.whatsapp.net"
+pub const LID_SERVER: str = "lid"
+
+@derive(std.Eq, std.Show)
+pub enum Value {
+    Text(str)
+    Address(Jid)
+}
+
+@derive(std.Eq, std.Show)
+pub struct Attr {
+    pub key: str
+    pub value: Value
+}
+
+@derive(std.Eq, std.Show)
+pub enum Content {
+    Empty
+    Bytes(Vec<u8>)
+    Nodes(Vec<Node>)
+}
+
+@derive(std.Eq, std.Show)
+pub struct Node {
+    pub tag: str
+    pub attrs: Vec<Attr> = []
+    pub content: Content = .Empty
+}
+
+/// The bytes are not a node.
+@derive(std.Eq, std.Show, Copy)
+pub struct BadNode { pub at: u64 }
+
+/// No real node comes near this; it keeps an invented one from using up the stack.
+priv const MAX_DEPTH: u64 = 32
+/// The most a compressed node may grow to.
+priv const MAX_UNPACKED: u64 = 64 << 20
+
+priv const LIST_EMPTY: u8 = 0
+priv const DICTIONARY_0: u8 = 236
+priv const INTEROP_JID: u8 = 245
+priv const FB_JID: u8 = 246
+priv const AD_JID: u8 = 247
+priv const LIST_8: u8 = 248
+priv const LIST_16: u8 = 249
+priv const JID_PAIR: u8 = 250
+priv const HEX_8: u8 = 251
+priv const BINARY_8: u8 = 252
+priv const BINARY_20: u8 = 253
+priv const BINARY_32: u8 = 254
+priv const NIBBLE_8: u8 = 255
+priv const PACKED_MAX: u64 = 127
+
+// --- looking into a node ---
+
+/// The text of an attribute, or nothing. An address gives nothing.
+pub fn Node.text(n: Node, key: str) -> Option<str> {
+    for a in n.attrs { if a.key == key { if a.value is .Text(t) { return .Some(t.clone()) } } }
+    .None
+}
+
+/// The address in an attribute, or nothing.
+pub fn Node.address(n: Node, key: str) -> Option<Jid> {
+    for a in n.attrs { if a.key == key { if a.value is .Address(j) { return .Some(j.clone()) } } }
+    .None
+}
+
+/// The first child with this tag.
+pub fn Node.child(n: Node, tag: str) -> Option<Node> {
+    if n.content is .Nodes(all) { for c in all { if c.tag == tag { return .Some(c.clone()) } } }
+    .None
+}
+
+/// The bytes inside, or none.
+pub fn Node.bytes(n: Node) -> Vec<u8> {
+    if n.content is .Bytes(b) { b.clone() } else { [] }
+}
+
+/// A short way to write an attribute.
+pub fn attr(key: str, value: str) -> Attr { Attr { key: key.clone(), value: .Text(value.clone()) } }
+
+pub fn address(key: str, value: Jid) -> Attr { Attr { key: key.clone(), value: .Address(value.clone()) } }
+
+/// The server itself.
+pub fn server_jid() -> Jid { Jid { user: "", server: USER_SERVER } }
+
+// --- reading ---
+
+priv fn take(data: [u8], mut at: u64) -> u8 fails { BadNode } {
+    if at >= data.len() { fail BadNode { at } }
+    at += 1
+    data[at - 1]
+}
+
+priv fn take_number(data: [u8], mut at: u64, size: u64) -> u64 fails { BadNode } {
+    let out: u64 = 0
+    for _i in 0..size { out = out << 8 | take(data, mut at)?.to_u64() }
+    out
+}
+
+priv fn take_bytes(data: [u8], mut at: u64, size: u64) -> Vec<u8> fails { BadNode } {
+    if size > data.len() - at { fail BadNode { at } }
+    let out: Vec<u8> = []
+    out.push_bytes(data[at..at + size])
+    at += size
+    out
+}
+
+/// Digits and a few signs, two to a byte.
+priv fn take_packed(data: [u8], mut at: u64, tag: u8) -> Vec<u8> fails { BadNode } {
+    let start = take(data, mut at)?
+    let out: Vec<u8> = []
+    for _i in 0..(start & 127) {
+        let both = take(data, mut at)?
+        for half in [both >> 4, both & 15] {
+            out.push(
+                if half < 10 { '0' + half }
+                else if tag == HEX_8 { 'A' + half - 10 }
+                else if half == 10 { '-' }
+                else if half == 11 { '.' }
+                else if half == 12 { ':' }
+                else if half == 15 { 0 }
+                else { fail BadNode { at } },
+            )
+        }
+    }
+    if start >> 7 != 0 { let _ = out.pop() ?? fail BadNode { at } }
+    for c in out { if c == 0 { fail BadNode { at } } }
+    out
+}
+
+/// One thing that is not a list: a word, text, bytes or an address.
+priv enum Item {
+    Nothing
+    Plain(Vec<u8>)
+    Who(Jid)
+}
+
+priv fn to_text(move bytes: Vec<u8>, at: u64) -> str fails { BadNode } {
+    std.bytes.to_str(bytes) ?? fail BadNode { at }
+}
+
+priv fn take_text(data: [u8], mut at: u64, depth: u64) -> str fails { BadNode } {
+    match take_item(data, mut at, depth)? {
+        .Plain(bytes) => to_text(bytes.clone(), at)?,
+        _ => fail BadNode { at },
+    }
+}
+
+priv fn take_item(data: [u8], mut at: u64, depth: u64) -> Item fails { BadNode } {
+    if depth == 0 { fail BadNode { at } }
+    let tag = take(data, mut at)?
+    if tag == LIST_EMPTY { return .Nothing }
+    if tag == BINARY_8 { let n = take_number(data, mut at, 1)?; return .Plain(take_bytes(data, mut at, n)?) }
+    if tag == BINARY_20 { let n = take_number(data, mut at, 3)? & 0xfffff; return .Plain(take_bytes(data, mut at, n)?) }
+    if tag == BINARY_32 { let n = take_number(data, mut at, 4)?; return .Plain(take_bytes(data, mut at, n)?) }
+    if tag == NIBBLE_8 || tag == HEX_8 { return .Plain(take_packed(data, mut at, tag)?) }
+    if tag >= DICTIONARY_0 && tag < DICTIONARY_0 + 4 {
+        let i = (tag - DICTIONARY_0).to_u64() * 256 + take(data, mut at)?.to_u64()
+        return .Plain(std.bytes.of_str(DOUBLE_TOKENS[i]))
+    }
+    if tag == JID_PAIR {
+        let user = match take_item(data, mut at, depth - 1)? {
+            .Nothing => "",
+            .Plain(bytes) => to_text(bytes.clone(), at)?,
+            .Who(_) => fail BadNode { at },
+        }
+        return .Who(Jid { user, server: take_text(data, mut at, depth - 1)? })
+    }
+    if tag == AD_JID {
+        let agent = take(data, mut at)?
+        let device = take(data, mut at)?.to_u16()
+        let user = take_text(data, mut at, depth - 1)?
+        return .Who(
+            if agent == 1 { Jid { user, server: LID_SERVER, device } }
+            else if agent == 128 { Jid { user, server: "hosted", device } }
+            else if agent == 129 { Jid { user, server: "hosted.lid", device } }
+            else { Jid { user, server: USER_SERVER, device, agent } },
+        )
+    }
+    if tag == FB_JID || tag == INTEROP_JID {
+        let user = take_text(data, mut at, depth - 1)?
+        let device = take_number(data, mut at, 2)?.to_u16()
+        let integrator: u16 = if tag == INTEROP_JID { take_number(data, mut at, 2)?.to_u16() } else { 0 }
+        let server = take_text(data, mut at, depth - 1)?
+        if server != (if tag == FB_JID { "msgr" } else { "interop" }) { fail BadNode { at } }
+        return .Who(Jid { user, server, device, integrator })
+    }
+    if tag.to_u64() < SINGLE_TOKENS.len() { return .Plain(std.bytes.of_str(SINGLE_TOKENS[tag.to_u64()])) }
+    fail BadNode { at }
+}
+
+priv fn take_list_size(data: [u8], mut at: u64) -> u64 fails { BadNode } {
+    let tag = take(data, mut at)?
+    if tag == LIST_EMPTY { 0 }
+    else if tag == LIST_8 { take_number(data, mut at, 1)? }
+    else if tag == LIST_16 { take_number(data, mut at, 2)? }
+    else { fail BadNode { at } }
+}
+
+priv fn take_node(data: [u8], mut at: u64, depth: u64) -> Node fails { BadNode } {
+    if depth == 0 { fail BadNode { at } }
+    let size = take_list_size(data, mut at)?
+    if size == 0 { fail BadNode { at } }
+    let node = Node { tag: take_text(data, mut at, 4)? }
+    if node.tag.len() == 0 { fail BadNode { at } }
+    for _i in 0..(size - 1) / 2 {
+        let key = take_text(data, mut at, 4)?
+        let value: Value = match take_item(data, mut at, 4)? {
+            .Nothing => .Text(""),
+            .Plain(bytes) => .Text(to_text(bytes.clone(), at)?),
+            .Who(jid) => .Address(jid.clone()),
+        }
+        node.attrs.push(Attr { key, value })
+    }
+    if size % 2 == 1 { return node }
+    if at < data.len() && (data[at] == LIST_8 || data[at] == LIST_16) {
+        let children: Vec<Node> = []
+        for _i in 0..take_list_size(data, mut at)? { children.push(take_node(data, mut at, depth - 1)?) }
+        // No children is the same as nothing inside.
+        if children.len() > 0 { node.content = .Nodes(children) }
+    } else {
+        node.content = match take_item(data, mut at, 4)? {
+            .Nothing => .Empty,
+            .Plain(bytes) => .Bytes(bytes.clone()),
+            .Who(jid) => .Bytes(std.bytes.of_str("${jid}")),
+        }
+    }
+    node
+}
+
+/// Reads a decrypted frame: a byte that says whether the rest is compressed, then one node.
+pub fn Node.decode(data: [u8]) -> Node fails { BadNode } {
+    if data.len() == 0 { fail BadNode { at: 0 } }
+    let at: u64 = 0
+    if data[0] & 2 == 0 { return take_node(data[1..], mut at, MAX_DEPTH)? }
+    let options = std.compress.deflate.Options { max_out: MAX_UNPACKED }
+    let plain = try { std.compress.deflate.inflate_zlib(data[1..], options)? } catch { _ => fail BadNode { at: 1 } }
+    take_node(plain, mut at, MAX_DEPTH)?
+}
+
+// --- writing ---
+
+/// Where `text` is in the token lists.
+priv fn token_code(text: str) -> Option<u64> {
+    let low: u64 = 0
+    let high = SORTED_TOKENS.len()
+    while low < high {
+        let middle = (low + high) / 2
+        let code = SORTED_TOKENS[middle].to_u64()
+        let found: str = if code < 256 { SINGLE_TOKENS[code] } else { DOUBLE_TOKENS[code - 256] }
+        if found == text { return .Some(code) }
+        if found < text { low = middle + 1 } else { high = middle }
+    }
+    .None
+}
+
+priv fn put_size(mut out: Vec<u8>, size: u64) requires size < 0x80000000 {
+    if size < 256 {
+        out.push(BINARY_8)
+        out.push(size.to_u8())
+    } else if size < 1 << 20 {
+        out.push(BINARY_20)
+        out.push_u24_be(size.to_u32())
+    } else {
+        out.push(BINARY_32)
+        out.push_u32_be(size.to_u32())
+    }
+}
+
+/// The half byte for `c`, or nothing when this packing has none.
+priv fn half(c: u8, hex: bool) -> Option<u8> {
+    if c >= '0' && c <= '9' { .Some(c - '0') }
+    else if hex { if c >= 'A' && c <= 'F' { .Some(c - 'A' + 10) } else { .None } }
+    else if c == '-' { .Some(10) }
+    else if c == '.' { .Some(11) }
+    else { .None }
+}
+
+priv fn put_packed(mut out: Vec<u8>, text: [u8], hex: bool) -> bool {
+    if text.len() == 0 || text.len() > PACKED_MAX { return false }
+    for c in text { if half(c, hex) is .None { return false } }
+    let odd = (text.len() % 2).to_u8()
+    out.push(if hex { HEX_8 } else { NIBBLE_8 })
+    out.push(((text.len() + 1) / 2).to_u8() | odd << 7)
+    for i in 0..(text.len() + 1) / 2 {
+        let second: u8 = if 2 * i + 1 < text.len() { half(text[2 * i + 1], hex) ?? 0 } else { 15 }
+        out.push((half(text[2 * i], hex) ?? 0) << 4 | second)
+    }
+    true
+}
+
+priv fn put_text(mut out: Vec<u8>, text: str) {
+    if token_code(text) is .Some(code) {
+        if code >= 256 { out.push(DICTIONARY_0 - 1 + (code >> 8).to_u8()) }
+        out.push((code & 255).to_u8())
+        return
+    }
+    let bytes = std.bytes.of_str(text)
+    if put_packed(mut out, bytes, false) || put_packed(mut out, bytes, true) { return }
+    put_size(mut out, bytes.len())
+    out.push_bytes(bytes)
+}
+
+priv fn put_address(mut out: Vec<u8>, j: Jid) {
+    let hosted = j.server == "hosted" || j.server == "hosted.lid"
+    if hosted || (j.device > 0 && (j.server == USER_SERVER || j.server == LID_SERVER)) {
+        out.push(AD_JID)
+        out.push(if j.server == LID_SERVER { 1 } else if j.server == "hosted" { 128 } else if hosted { 129 } else { 0 })
+        out.push(j.device.to_u8())
+        put_text(mut out, j.user)
+    } else if j.server == "msgr" || j.server == "interop" {
+        out.push(if j.server == "msgr" { FB_JID } else { INTEROP_JID })
+        put_text(mut out, j.user)
+        out.push_u16_be(j.device)
+        if j.server == "interop" { out.push_u16_be(j.integrator) }
+        put_text(mut out, j.server)
+    } else {
+        out.push(JID_PAIR)
+        if j.user.len() == 0 { out.push(LIST_EMPTY) } else { put_text(mut out, j.user) }
+        put_text(mut out, j.server)
+    }
+}
+
+priv fn put_list_size(mut out: Vec<u8>, size: u64) requires size < 65536 {
+    if size == 0 {
+        out.push(LIST_EMPTY)
+    } else if size < 256 {
+        out.push(LIST_8)
+        out.push(size.to_u8())
+    } else {
+        out.push(LIST_16)
+        out.push_u16_be(size.to_u16())
+    }
+}
+
+priv fn put_node(mut out: Vec<u8>, n: Node) {
+    // Empty attributes are left out, as whatsmeow does.
+    let used: u64 = 0
+    for a in n.attrs { if a.value != .Text("") { used += 1 } }
+    let inside: u64 = match n.content {
+        .Empty => 0,
+        .Bytes(_) => 1,
+        .Nodes(all) => if all.len() > 0 { 1 } else { 0 },
+    }
+    put_list_size(mut out, 1 + 2 * used + inside)
+    put_text(mut out, n.tag)
+    for a in n.attrs {
+        if a.value == .Text("") { continue }
+        put_text(mut out, a.key)
+        match a.value {
+            .Text(t) => put_text(mut out, t),
+            .Address(j) => put_address(mut out, j),
+        }
+    }
+    match n.content {
+        .Empty => (),
+        .Bytes(b) => {
+            put_size(mut out, b.len())
+            out.push_bytes(b)
+        },
+        .Nodes(all) => if all.len() > 0 {
+            put_list_size(mut out, all.len())
+            for c in all { put_node(mut out, c) }
+        },
+    }
+}
+
+/// Writes a node as a frame, not compressed.
+pub fn Node.encode(n: Node) -> Vec<u8> {
+    let out: Vec<u8> = [0]
+    put_node(mut out, n)
+    out
+}

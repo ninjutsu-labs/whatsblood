@@ -1,0 +1,651 @@
+package main
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"go.mau.fi/libsignal/ecc"
+	"go.mau.fi/libsignal/keys/identity"
+	"go.mau.fi/libsignal/keys/prekey"
+	"go.mau.fi/libsignal/util/optional"
+	waBinary "go.mau.fi/whatsmeow/binary"
+	"go.mau.fi/whatsmeow/proto/waWa6"
+	"go.mau.fi/whatsmeow/socket"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/util/keys"
+)
+
+// Made-up people. The numbers are from the range kept free for fiction.
+var (
+	devicePN  = types.JID{User: "15550100001", Device: 5, Server: types.DefaultUserServer}
+	deviceLID = types.JID{User: "100000000000001", Device: 5, Server: types.HiddenUserServer}
+	minaPN    = types.JID{User: "15550100002", Server: types.DefaultUserServer}
+	minaLID   = types.JID{User: "100000000000002", Server: types.HiddenUserServer}
+)
+
+const (
+	qrRefs        = 6
+	stepTimeout   = 20 * time.Second
+	maxUploadKeys = 1000
+)
+
+// Fault makes the server misbehave in one way, to see that a client notices.
+type Fault string
+
+// The faults.
+const (
+	NoFault         Fault = ""
+	WrongRoot       Fault = "wrong-root"       // the certificate is signed by another root key
+	ChangedMessage  Fault = "changed-message"  // one bit of each message is flipped
+	RepeatedMessage Fault = "repeated-message" // each message is sent twice, under two ids
+)
+
+// Options for NewServer.
+type Options struct {
+	Port  int   // 0 picks a free one
+	Root  *Root // nil makes a new one
+	Fault Fault
+	Log   *slog.Logger
+}
+
+// State is what the server knows about the client.
+type State struct {
+	Phase     string   `json:"phase"` // waiting, qr, scanned, linked, ready or closed
+	PreKeys   int      `json:"prekeys"`
+	Sent      []string `json:"sent"`      // ids of the messages sent
+	Delivered []string `json:"delivered"` // ids the client confirmed
+	Retried   []string `json:"retried"`   // ids the client could not read and asked for again
+	Received  []string `json:"received"`  // texts the client wrote to the contact
+	LastError string   `json:"last_error"`
+}
+
+// Server plays WhatsApp's server, one phone and one contact.
+type Server struct {
+	opts   Options
+	root   *Root
+	static *keys.KeyPair
+	chain  []byte
+	phone  *phone
+	mina   *contact
+	listen net.Listener
+	http   *http.Server
+	ctx    context.Context // ends when the server closes
+	stop   context.CancelFunc
+	busy   sync.WaitGroup
+
+	lock    sync.Mutex
+	state   State
+	pairing *pairing // the client that shows a QR code now
+	linked  *linkedDevice
+	online  *noiseConn
+	lastID  int
+}
+
+type scan struct {
+	qr   *qrData
+	done chan error
+}
+
+type pairing struct{ scans chan scan }
+
+// linkedDevice is the device the phone has allowed, and its public keys.
+type linkedDevice struct {
+	noise, identity [32]byte
+	registration    uint32
+	signed          *keys.PreKey
+	once            []*keys.PreKey
+	session         bool
+}
+
+// NewServer starts listening on 127.0.0.1.
+func NewServer(opts Options) (*Server, error) {
+	if !slices.Contains([]Fault{NoFault, WrongRoot, ChangedMessage, RepeatedMessage}, opts.Fault) {
+		return nil, fmt.Errorf("unknown fault %q", opts.Fault)
+	}
+	if opts.Log == nil {
+		opts.Log = slog.New(slog.DiscardHandler)
+	}
+	if opts.Root == nil {
+		opts.Root = NewRoot()
+	}
+	s := &Server{
+		opts: opts, root: opts.Root, static: keys.NewKeyPair(),
+		phone: &phone{account: keys.NewKeyPair()}, mina: newContact(),
+		state: State{Phase: "waiting"},
+	}
+	s.ctx, s.stop = context.WithCancel(context.Background())
+	signer := s.root
+	if opts.Fault == WrongRoot {
+		signer = NewRoot()
+	}
+	var err error
+	if s.chain, err = signer.Chain(*s.static.Pub, time.Now()); err != nil {
+		return nil, err
+	}
+	if s.listen, err = listenLocal(opts.Port); err != nil {
+		return nil, err
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /ws/chat", s.serveChat)
+	s.http = &http.Server{Handler: mux, ReadHeaderTimeout: stepTimeout}
+	go func() { _ = s.http.Serve(s.listen) }()
+	return s, nil
+}
+
+func listenLocal(port int) (net.Listener, error) {
+	return net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+}
+
+// Close stops listening, drops the clients and waits until they are gone.
+func (s *Server) Close() {
+	_ = s.http.Close()
+	s.lock.Lock()
+	s.stop()
+	s.lock.Unlock()
+	s.busy.Wait()
+}
+
+// URL is the address a client connects to.
+func (s *Server) URL() string { return "ws://" + s.listen.Addr().String() + "/ws/chat" }
+
+// RootKey is the root key a client must trust.
+func (s *Server) RootKey() [32]byte { return s.root.Public() }
+
+// State returns a copy of the current state.
+func (s *Server) State() State {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	out := s.state
+	out.Sent, out.Delivered, out.Retried = slices.Clone(out.Sent), slices.Clone(out.Delivered), slices.Clone(out.Retried)
+	out.Received = slices.Clone(out.Received)
+	return out
+}
+
+func (s *Server) update(change func(*State)) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	change(&s.state)
+}
+
+func (s *Server) setPhase(phase string) {
+	s.opts.Log.Info("phase", "phase", phase)
+	s.update(func(st *State) { st.Phase = phase })
+}
+
+func (s *Server) newID() string {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.lastID++
+	return fmt.Sprintf("FAKE%06d", s.lastID)
+}
+
+func (s *Server) serveChat(w http.ResponseWriter, r *http.Request) {
+	s.lock.Lock()
+	if s.ctx.Err() != nil {
+		s.lock.Unlock()
+		return
+	}
+	s.busy.Add(1)
+	s.lock.Unlock()
+	defer s.busy.Done()
+	// Clients say they come from web.whatsapp.com. A web page in a browser cannot say that.
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: []string{"web.whatsapp.com"}})
+	if err != nil {
+		return
+	}
+	defer func() { _ = ws.CloseNow() }()
+	ws.SetReadLimit(socket.FrameMaxSize)
+	err = s.talk(s.ctx, ws)
+	s.opts.Log.Info("client gone", "reason", err)
+	s.update(func(st *State) {
+		if err != nil && websocket.CloseStatus(err) == -1 {
+			st.LastError = err.Error()
+		}
+	})
+}
+
+func (s *Server) talk(ctx context.Context, ws *websocket.Conn) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	step, stop := context.WithTimeout(ctx, stepTimeout)
+	defer stop()
+	conn, payload, noise, err := acceptNoise(step, &frames{ws: ws}, s.static, s.chain)
+	if err != nil {
+		return err
+	}
+	if payload.GetDevicePairingData() != nil {
+		return s.pair(ctx, conn, payload.GetDevicePairingData(), noise)
+	}
+	return s.login(ctx, conn, payload, noise)
+}
+
+// --- linking ---
+
+func checkRegistration(data *waWa6.ClientPayload_DevicePairingRegistrationData) (*linkedDevice, error) {
+	if len(data.GetERegid()) != 4 || !slices.Equal(data.GetEKeytype(), []byte{ecc.DjbType}) ||
+		len(data.GetEIdent()) != 32 || len(data.GetESkeyID()) != 3 || len(data.GetESkeyVal()) != 32 ||
+		len(data.GetESkeySig()) != 64 || len(data.GetBuildHash()) != 16 {
+		return nil, errors.New("the registration has a field of the wrong size")
+	}
+	d := &linkedDevice{identity: [32]byte(data.GetEIdent()), registration: binary.BigEndian.Uint32(data.GetERegid())}
+	var err error
+	d.signed, err = d.checkSigned(data.GetESkeyID(), data.GetESkeyVal(), data.GetESkeySig())
+	return d, err
+}
+
+func (d *linkedDevice) checkSigned(id, pub, signature []byte) (*keys.PreKey, error) {
+	if len(id) != 3 || len(pub) != 32 || len(signature) != 64 {
+		return nil, errors.New("the signed prekey has a field of the wrong size")
+	}
+	message := append([]byte{ecc.DjbType}, pub...)
+	if !ecc.VerifySignature(ecc.NewDjbECPublicKey(d.identity), message, [64]byte(signature)) {
+		return nil, errors.New("the signature of the signed prekey is wrong")
+	}
+	sig := [64]byte(signature)
+	key := [32]byte(pub)
+	return &keys.PreKey{KeyPair: keys.KeyPair{Pub: &key}, KeyID: threeBytes(id), Signature: &sig}, nil
+}
+
+func threeBytes(b []byte) uint32 { return uint32(b[0])<<16 | uint32(b[1])<<8 | uint32(b[2]) }
+
+func (s *Server) pair(ctx context.Context, conn *noiseConn, data *waWa6.ClientPayload_DevicePairingRegistrationData, noise [32]byte) error {
+	device, err := checkRegistration(data)
+	if err != nil {
+		return err
+	}
+	device.noise = noise
+
+	me := &pairing{scans: make(chan scan)}
+	refs := make([]string, qrRefs)
+	children := make([]waBinary.Node, qrRefs)
+	for i := range refs {
+		refs[i] = fmt.Sprintf("2@fake-%s-%x", s.newID(), *keys.NewKeyPair().Pub)
+		children[i] = waBinary.Node{Tag: "ref", Content: []byte(refs[i])}
+	}
+	askID := s.newID()
+	err = conn.WriteNode(ctx, waBinary.Node{
+		Tag:     "iq",
+		Attrs:   waBinary.Attrs{"from": types.ServerJID, "type": "set", "id": askID, "xmlns": "md"},
+		Content: []waBinary.Node{{Tag: "pair-device", Content: children}},
+	})
+	if err != nil {
+		return err
+	}
+
+	// One goroutine reads, so that a scan can arrive while we wait for nodes.
+	nodes, broken := make(chan *waBinary.Node), make(chan error, 1)
+	go func() {
+		for {
+			node, err := conn.ReadNode(ctx)
+			if err != nil {
+				broken <- err
+				return
+			}
+			select {
+			case nodes <- node:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	var waiting *scan // the scan being answered
+	var signID string
+	var details []byte
+	finish := func(err error) error {
+		s.lock.Lock()
+		if s.pairing == me {
+			s.pairing = nil
+			if err != nil {
+				s.state.Phase = "waiting"
+			}
+		}
+		s.lock.Unlock()
+		if waiting != nil {
+			waiting.done <- err
+		}
+		return err
+	}
+	var timeout <-chan time.Time
+	for {
+		select {
+		case err = <-broken:
+			return finish(fmt.Errorf("while linking: %w", err))
+		case <-timeout:
+			return finish(errors.New("the client did not answer pair-success"))
+		case request := <-me.scans:
+			if waiting != nil {
+				request.done <- errors.New("this QR code was already scanned")
+				continue
+			}
+			if !slices.Contains(refs, request.qr.ref) {
+				request.done <- errors.New("this QR code is not valid any more")
+				continue
+			} else if request.qr.noise != noise || request.qr.identity != device.identity {
+				request.done <- errors.New("the QR code holds other keys than the client that shows it")
+				continue
+			}
+			var signed []byte
+			if signed, details, err = s.phone.sign(request.qr, time.Now()); err != nil {
+				return finish(err)
+			}
+			waiting, signID = &request, s.newID()
+			timeout = time.After(stepTimeout)
+			s.setPhase("scanned")
+			if err = conn.WriteNode(ctx, pairSuccess(signID, signed)); err != nil {
+				return finish(err)
+			}
+		case node := <-nodes:
+			id, _ := node.Attrs["id"].(string)
+			kind, _ := node.Attrs["type"].(string)
+			switch {
+			case node.Tag == "iq" && id == askID && kind == "result":
+				s.lock.Lock()
+				s.pairing = me
+				s.lock.Unlock()
+				s.setPhase("qr")
+			case node.Tag == "iq" && id == signID && signID != "":
+				if kind != "result" {
+					return finish(fmt.Errorf("the client refused to link: %s", node.String()))
+				}
+				answer := node.GetChildByTag("pair-device-sign", "device-identity")
+				encoded, _ := answer.Content.([]byte)
+				if err = s.phone.checkDevice(encoded, details, device.identity); err != nil {
+					return finish(err)
+				}
+				s.lock.Lock()
+				s.linked = device
+				s.lock.Unlock()
+				s.setPhase("linked")
+				err = conn.WriteNode(ctx, waBinary.Node{Tag: "stream:error", Attrs: waBinary.Attrs{"code": "515"}})
+				_ = finish(nil)
+				if err != nil {
+					return err
+				}
+				// The client hangs up and logs in on a new connection. Keep
+				// reading until then, or its goodbye gets no answer.
+				hangup := time.After(stepTimeout)
+				for {
+					select {
+					case <-nodes:
+					case <-broken:
+						return nil
+					case <-hangup:
+						return nil
+					}
+				}
+			default:
+				if err = s.answerPing(ctx, conn, node); err != nil {
+					return finish(err)
+				}
+			}
+		}
+	}
+}
+
+func pairSuccess(id string, signed []byte) waBinary.Node {
+	return waBinary.Node{
+		Tag: "iq",
+		Attrs: waBinary.Attrs{"from": types.ServerJID, "type": "set", "id": id, "xmlns": "md",
+			"t": time.Now().Unix()},
+		Content: []waBinary.Node{{Tag: "pair-success", Content: []waBinary.Node{
+			{Tag: "device-identity", Content: signed},
+			{Tag: "biz", Attrs: waBinary.Attrs{"name": ""}},
+			{Tag: "device", Attrs: waBinary.Attrs{"jid": devicePN, "lid": deviceLID}},
+			{Tag: "platform", Attrs: waBinary.Attrs{"name": "android"}},
+		}}},
+	}
+}
+
+// Scan plays the phone's camera: it reads a QR text and links the client that
+// shows it. It returns when the client has confirmed, or with the reason why
+// not.
+func (s *Server) Scan(text string) error {
+	qr, err := parseQR(text)
+	if err != nil {
+		return err
+	}
+	s.lock.Lock()
+	target, linked := s.pairing, s.linked != nil
+	s.lock.Unlock()
+	if target == nil {
+		if linked {
+			return errors.New("a client is linked already")
+		}
+		return errors.New("no client is waiting to be linked")
+	}
+	request := scan{qr: qr, done: make(chan error, 1)}
+	select {
+	case target.scans <- request:
+		return <-request.done
+	case <-time.After(stepTimeout):
+		return errors.New("the client went away")
+	}
+}
+
+// --- logged in ---
+
+func (s *Server) login(ctx context.Context, conn *noiseConn, payload *waWa6.ClientPayload, noise [32]byte) error {
+	s.lock.Lock()
+	device := s.linked
+	s.lock.Unlock()
+	if device == nil || device.noise != noise ||
+		strconv.FormatUint(payload.GetUsername(), 10) != devicePN.User || payload.GetDevice() != uint32(devicePN.Device) {
+		_ = conn.WriteNode(ctx, waBinary.Node{Tag: "failure", Attrs: waBinary.Attrs{"reason": "401"}})
+		return errors.New("login refused: this is not the linked device")
+	}
+	s.lock.Lock()
+	s.online = conn
+	s.lock.Unlock()
+	defer func() {
+		s.lock.Lock()
+		mine := s.online == conn
+		if mine {
+			s.online = nil
+			s.state.Phase = "closed"
+		}
+		s.lock.Unlock()
+	}()
+	err := conn.WriteNode(ctx, waBinary.Node{Tag: "success", Attrs: waBinary.Attrs{
+		"t": time.Now().Unix(), "lid": deviceLID, "location": "fake"}})
+	if err != nil {
+		return err
+	}
+	for {
+		node, err := conn.ReadNode(ctx)
+		if err != nil {
+			return err
+		}
+		s.opts.Log.Debug("from client", "node", node.String())
+		if err = s.handle(ctx, conn, device, node); err != nil {
+			return err
+		}
+	}
+}
+
+func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevice, node *waBinary.Node) error {
+	id, _ := node.Attrs["id"].(string)
+	kind, _ := node.Attrs["type"].(string)
+	switch node.Tag {
+	case "iq":
+		space, _ := node.Attrs["xmlns"].(string)
+		switch {
+		case space == "encrypt" && kind == "get":
+			return conn.WriteNode(ctx, result(id, waBinary.Node{Tag: "count", Attrs: waBinary.Attrs{"value": s.State().PreKeys}}))
+		case space == "encrypt" && kind == "set":
+			if err := s.takePreKeys(device, node); err != nil {
+				return err
+			}
+			return conn.WriteNode(ctx, result(id))
+		case space == "passive":
+			if err := conn.WriteNode(ctx, result(id)); err != nil {
+				return err
+			}
+			s.setPhase("ready")
+			return nil
+		default:
+			return s.answerPing(ctx, conn, node)
+		}
+	case "message":
+		if err := s.takeMessage(ctx, device, node); err != nil {
+			return err
+		}
+		return conn.WriteNode(ctx, waBinary.Node{Tag: "ack", Attrs: waBinary.Attrs{
+			"class": "message", "id": id, "from": node.Attrs["to"], "t": time.Now().Unix()}})
+	case "receipt":
+		s.update(func(st *State) {
+			if kind == "retry" {
+				st.Retried = append(st.Retried, id)
+			} else {
+				st.Delivered = append(st.Delivered, id)
+			}
+		})
+		return conn.WriteNode(ctx, waBinary.Node{Tag: "ack", Attrs: waBinary.Attrs{
+			"class": "receipt", "id": id, "from": node.Attrs["to"]}})
+	}
+	return nil // acks, presence and the like need no answer
+}
+
+// answerPing answers every other question with an empty result.
+func (s *Server) answerPing(ctx context.Context, conn *noiseConn, node *waBinary.Node) error {
+	id, _ := node.Attrs["id"].(string)
+	kind, _ := node.Attrs["type"].(string)
+	if node.Tag != "iq" || (kind != "get" && kind != "set") {
+		return nil
+	}
+	return conn.WriteNode(ctx, result(id))
+}
+
+func result(id string, children ...waBinary.Node) waBinary.Node {
+	node := waBinary.Node{Tag: "iq", Attrs: waBinary.Attrs{"from": types.ServerJID, "type": "result", "id": id}}
+	if len(children) > 0 {
+		node.Content = children
+	}
+	return node
+}
+
+func (s *Server) takePreKeys(device *linkedDevice, node *waBinary.Node) error {
+	bytesOf := func(tags ...string) []byte {
+		child := node.GetChildByTag(tags...)
+		data, _ := child.Content.([]byte)
+		return data
+	}
+	if !slices.Equal(bytesOf("identity"), device.identity[:]) {
+		return errors.New("the prekeys come with another identity key")
+	} else if !slices.Equal(bytesOf("type"), []byte{ecc.DjbType}) {
+		return errors.New("the prekeys have an unknown key type")
+	} else if reg := bytesOf("registration"); len(reg) != 4 || binary.BigEndian.Uint32(reg) != device.registration {
+		return errors.New("the prekeys come with another registration id")
+	}
+	signed, err := device.checkSigned(bytesOf("skey", "id"), bytesOf("skey", "value"), bytesOf("skey", "signature"))
+	if err != nil {
+		return err
+	}
+	list := node.GetChildByTag("list")
+	var once []*keys.PreKey
+	for _, child := range list.GetChildren() {
+		idNode, valueNode := child.GetChildByTag("id"), child.GetChildByTag("value")
+		id, _ := idNode.Content.([]byte)
+		value, _ := valueNode.Content.([]byte)
+		if child.Tag != "key" || len(id) != 3 || len(value) != 32 {
+			return errors.New("a prekey is malformed")
+		}
+		pub := [32]byte(value)
+		once = append(once, &keys.PreKey{KeyPair: keys.KeyPair{Pub: &pub}, KeyID: threeBytes(id)})
+	}
+	if len(once) == 0 || len(once) > maxUploadKeys {
+		return fmt.Errorf("%d prekeys uploaded", len(once))
+	}
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	device.signed = signed
+	device.once = append(device.once, once...)
+	s.state.PreKeys = len(device.once)
+	return nil
+}
+
+// takeMessage has Mina read a message from the linked device.
+func (s *Server) takeMessage(ctx context.Context, device *linkedDevice, node *waBinary.Node) error {
+	if to, _ := node.Attrs["to"].(types.JID); to != minaLID {
+		return fmt.Errorf("a message to %v, and there is only Mina", node.Attrs["to"])
+	}
+	enc := node.GetChildByTag("enc")
+	body, _ := enc.Content.([]byte)
+	kind, _ := enc.Attrs["type"].(string)
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if !device.session {
+		return errors.New("a message to Mina before she wrote one")
+	}
+	text, err := s.mina.decryptText(ctx, deviceLID.SignalAddress(), body, kind)
+	if err != nil {
+		return fmt.Errorf("Mina cannot read the message: %w", err)
+	}
+	s.state.Received = append(s.state.Received, text)
+	return nil
+}
+
+// SendText has Mina write a text message to the linked device.
+func (s *Server) SendText(text string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
+	defer cancel()
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.online == nil || s.state.Phase != "ready" {
+		return fmt.Errorf("no client is ready for messages (phase %s)", s.state.Phase)
+	}
+	to, device := deviceLID.SignalAddress(), s.linked
+	if !device.session {
+		if len(device.once) == 0 {
+			return errors.New("the client has uploaded no prekeys")
+		}
+		one := device.once[0]
+		device.once = device.once[1:]
+		s.state.PreKeys = len(device.once)
+		bundle := prekey.NewBundle(device.registration, uint32(deviceLID.Device),
+			optional.NewOptionalUint32(one.KeyID), device.signed.KeyID,
+			ecc.NewDjbECPublicKey(*one.Pub), ecc.NewDjbECPublicKey(*device.signed.Pub), *device.signed.Signature,
+			identity.NewKey(ecc.NewDjbECPublicKey(device.identity)))
+		if err := s.mina.startSession(ctx, to, bundle); err != nil {
+			return err
+		}
+		device.session = true
+	}
+	body, kind, err := s.mina.encryptText(ctx, to, text)
+	if err != nil {
+		return err
+	}
+	if s.opts.Fault == ChangedMessage {
+		body[len(body)-12] ^= 1 // in the encrypted text, before the 8 bytes of MAC
+	}
+	times := 1
+	if s.opts.Fault == RepeatedMessage {
+		times = 2
+	}
+	for range times {
+		s.lastID++
+		id := fmt.Sprintf("FAKE%06d", s.lastID)
+		err = s.online.WriteNode(ctx, waBinary.Node{
+			Tag: "message",
+			Attrs: waBinary.Attrs{"from": minaLID, "sender_pn": minaPN, "id": id, "type": "text",
+				"t": time.Now().Unix(), "notify": "Mina"},
+			Content: []waBinary.Node{{Tag: "enc", Attrs: waBinary.Attrs{"v": "2", "type": kind}, Content: body}},
+		})
+		if err != nil {
+			return err
+		}
+		s.state.Sent = append(s.state.Sent, id)
+	}
+	return nil
+}

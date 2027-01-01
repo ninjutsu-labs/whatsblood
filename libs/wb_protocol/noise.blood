@@ -1,0 +1,237 @@
+// Copyright (c) 2021 Tulir Asokan
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// Ported from whatsmeow, handshake.go, socket/noisehandshake.go, socket/noisesocket.go and
+// socket/framesocket.go at commit 64f7de68a738.
+
+/// The encrypted connection: frames inside a websocket, Noise_XX_25519_AESGCM_SHA256 to agree on
+/// keys, and the check that the other end really is WhatsApp's server.
+namespace wb_protocol
+
+/// WhatsApp's root key. Every server must show a certificate that leads back to it.
+pub const WHATSAPP_ROOT_KEY: [u8; 32] = [
+    0x14, 0x23, 0x75, 0x57, 0x4d, 0x0a, 0x58, 0x71, 0x66, 0xaa, 0xe7, 0x1e, 0xbe, 0x51, 0x64, 0x37,
+    0xc4, 0xa2, 0x8b, 0x73, 0xe3, 0x69, 0x5c, 0x6c, 0xe1, 0xf7, 0xf9, 0x54, 0x5d, 0xa8, 0xee, 0x6b,
+]
+
+/// "WA", the protocol version and the version of the token lists. Goes before the first frame.
+pub const HEADER: [u8; 4] = [0x57, 0x41, 6, 3]
+priv const PATTERN: [u8; 32] = b"Noise_XX_25519_AESGCM_SHA256\x00\x00\x00\x00"
+priv const MAX_FRAME: u64 = 1 << 24
+
+/// Why the connection is no good. After any of these it must be closed.
+@derive(std.Eq, std.Show, Copy)
+pub enum ConnError {
+    /// Something in the handshake is missing or malformed.
+    BadHandshake
+    /// The certificate does not lead back to the root key, belongs to another server or is not valid now.
+    BadCertificate
+    /// A frame was changed, repeated, left out or swapped.
+    BadFrame
+    /// A frame larger than the protocol allows, or too many of them.
+    TooLarge
+    /// The operating system gave no random bytes.
+    NoRandom
+}
+
+// --- frames ---
+
+/// Cuts the byte stream into frames. One websocket message may hold several frames or part of one.
+pub struct Frames { priv waiting: Vec<u8> }
+
+pub fn Frames.new() -> Frames { Frames { waiting: [] } }
+
+pub fn Frames.add(mut f: Frames, data: [u8]) { f.waiting.push_bytes(data) }
+
+/// The next whole frame, if it is there.
+pub fn Frames.next(mut f: Frames) -> Option<Vec<u8>> {
+    if f.waiting.len() < 3 { return .None }
+    let size = f.waiting[0].to_u64() << 16 | f.waiting[1].to_u64() << 8 | f.waiting[2].to_u64()
+    if f.waiting.len() < 3 + size { return .None }
+    let out: Vec<u8> = []
+    out.push_bytes(f.waiting[3..3 + size])
+    f.waiting.drop_front(3 + size)
+    .Some(out)
+}
+
+/// `data` with its length in front.
+pub fn frame(data: [u8]) -> Vec<u8> fails { ConnError } {
+    if data.len() >= MAX_FRAME { fail ConnError.TooLarge }
+    let out: Vec<u8> = []
+    out.push_u24_be(data.len().to_u32())
+    out.push_bytes(data)
+    out
+}
+
+// --- handshake ---
+
+priv fn nonce(count: u32) -> [u8; 12] {
+    let out: [u8; 12] = [0; 12]
+    for i in 0..4 { out[8 + i] = (count >> (24 - 8 * i.to_u32())).to_u8() }
+    out
+}
+
+/// The running state of a Noise handshake, for either side.
+pub struct Noise {
+    priv hash: [u8; 32]
+    priv salt: [u8; 32]
+    priv key: wb_signal.GcmKey
+    priv count: u32
+}
+
+priv fn gcm(key: [u8; 32]) -> wb_signal.GcmKey fails { ConnError } {
+    try { wb_signal.GcmKey.new(key)? } catch { _ => fail ConnError.BadHandshake }
+}
+
+pub fn Noise.start(header: [u8]) -> Noise fails { ConnError } {
+    let n = Noise { hash: PATTERN, salt: PATTERN, key: gcm(PATTERN)?, count: 0 }
+    n.mix_hash(header)
+    n
+}
+
+pub fn Noise.mix_hash(mut n: Noise, data: [u8]) {
+    let all: Vec<u8> = []
+    all.push_bytes(n.hash)
+    all.push_bytes(data)
+    n.hash = wb_signal.sha256(all)
+}
+
+priv fn two_keys(salt: [u8; 32], secret: [u8]) -> ([u8; 32], [u8; 32]) {
+    let both = wb_signal.hkdf_sha256(secret, salt, [], 64)
+    let zero: [u8; 32] = [0; 32]
+    let a = wb_signal.key32(both[0..32]) ?? zero
+    let b = wb_signal.key32(both[32..64]) ?? zero
+    std.mem.volatile_zero(mut both)
+    (a, b)
+}
+
+/// Mixes in the secret that `ours` shares with the other side's key.
+pub fn Noise.mix_key(mut n: Noise, ours: wb_signal.KeyPair, theirs: [u8; 32]) fails { ConnError } {
+    let secret = try { ours.agree(theirs)? } catch { _ => fail ConnError.BadHandshake }
+    let (salt, key) = two_keys(n.salt, secret)
+    n.salt = salt
+    n.key = gcm(key)?
+    n.count = 0
+}
+
+pub fn Noise.seal(mut n: Noise, plain: [u8]) -> Vec<u8> fails { ConnError } {
+    let out = try { n.key.seal(nonce(n.count), n.hash, plain)? } catch { _ => fail ConnError.BadHandshake }
+    n.count += 1
+    n.mix_hash(out)
+    out
+}
+
+pub fn Noise.open(mut n: Noise, sealed: [u8]) -> Vec<u8> fails { ConnError } {
+    let out = try { n.key.open(nonce(n.count), n.hash, sealed)? } catch { _ => fail ConnError.BadHandshake }
+    n.count += 1
+    n.mix_hash(sealed)
+    out
+}
+
+/// The connection after the handshake. Every frame has its number in the encryption, so a changed,
+/// repeated, missing or swapped one does not open.
+pub struct Transport {
+    priv write: wb_signal.GcmKey
+    priv read: wb_signal.GcmKey
+    priv sent: u32
+    priv received: u32
+}
+
+/// Ends the handshake. The client writes with the first key, the server with the second.
+pub fn Noise.finish(n: Noise, client: bool) -> Transport fails { ConnError } {
+    let (a, b) = two_keys(n.salt, [])
+    Transport { write: gcm(if client { a } else { b })?, read: gcm(if client { b } else { a })?, sent: 0, received: 0 }
+}
+
+pub fn Transport.seal(mut t: Transport, plain: [u8]) -> Vec<u8> fails { ConnError } {
+    if t.sent == 0xffffffff { fail ConnError.TooLarge }
+    let out = try { t.write.seal(nonce(t.sent), [], plain)? } catch { _ => fail ConnError.TooLarge }
+    t.sent += 1
+    out
+}
+
+pub fn Transport.open(mut t: Transport, sealed: [u8]) -> Vec<u8> fails { ConnError } {
+    if t.received == 0xffffffff { fail ConnError.TooLarge }
+    let out = try { t.read.open(nonce(t.received), [], sealed)? } catch { _ => fail ConnError.BadFrame }
+    t.received += 1
+    out
+}
+
+/// Our side of the handshake, waiting for the server's answer.
+pub struct Handshake {
+    priv noise: Noise
+    priv ephemeral: wb_signal.KeyPair
+}
+
+/// Starts the handshake: what to send first, the header included.
+pub fn Handshake.start() -> (Handshake, Vec<u8>) needs { std.sys.Random } fails { ConnError } {
+    let ephemeral = try { wb_signal.KeyPair.generate()? } catch { _ => fail ConnError.NoRandom }
+    let noise = Noise.start(HEADER)?
+    noise.mix_hash(ephemeral.public)
+    let hello = schema.HandshakeMessage {
+        clientHello: .Some(schema.HandshakeMessage_ClientHello { ephemeral: .Some(ephemeral.public.to_vec()) }),
+    }
+    let out: Vec<u8> = []
+    out.push_bytes(HEADER)
+    out.push_bytes(frame(hello.encode())?)
+    (Handshake { noise, ephemeral }, out)
+}
+
+/// Checks the server's answer and its certificate. Gives the last message of the handshake, which
+/// carries `payload`, and the connection to use from then on.
+///
+/// `now` is the time in seconds since 1970.
+pub fn Handshake.finish(
+    move h: Handshake,
+    answer: [u8],
+    ours: wb_signal.KeyPair,
+    payload: [u8],
+    root: [u8; 32],
+    now: u64,
+) -> (Transport, Vec<u8>) fails { ConnError } {
+    let message = try { schema.HandshakeMessage.decode(answer, proto.Options {})? } catch { _ => fail ConnError.BadHandshake }
+    let hello = message.serverHello ?? fail ConnError.BadHandshake
+    let theirs = wb_signal.key32(hello.ephemeral ?? []) ?? fail ConnError.BadHandshake
+    let noise = h.noise
+    noise.mix_hash(theirs)
+    noise.mix_key(h.ephemeral, theirs)?
+    let fixed = wb_signal.key32(noise.open(hello.r#static ?? [])?) ?? fail ConnError.BadHandshake
+    noise.mix_key(h.ephemeral, fixed)?
+    check_certificate(noise.open(hello.payload ?? [])?, fixed, root, now)?
+
+    let sealed_key = noise.seal(ours.public)?
+    noise.mix_key(ours, theirs)?
+    let finish = schema.HandshakeMessage {
+        clientFinish: .Some(schema.HandshakeMessage_ClientFinish {
+            r#static: .Some(sealed_key),
+            payload: .Some(noise.seal(payload)?),
+        }),
+    }
+    let out = frame(finish.encode())?
+    (noise.finish(true)?, out)
+}
+
+priv fn check_signature(c: schema.CertChain_NoiseCertificate, signer: [u8; 32]) -> schema.CertChain_NoiseCertificate_Details fails { ConnError } {
+    let details = c.details ?? fail ConnError.BadCertificate
+    if !wb_signal.xeddsa_verify(signer, details, c.signature ?? []) { fail ConnError.BadCertificate }
+    try { schema.CertChain_NoiseCertificate_Details.decode(details, proto.Options {})? } catch { _ => fail ConnError.BadCertificate }
+}
+
+/// The root key signs an intermediate certificate, that one signs the server's, and the server's
+/// names the key that the server just proved to hold.
+priv fn check_certificate(data: [u8], server_key: [u8; 32], root: [u8; 32], now: u64) fails { ConnError } {
+    let chain = try { schema.CertChain.decode(data, proto.Options {})? } catch { _ => fail ConnError.BadCertificate }
+    let middle = check_signature(chain.intermediate ?? fail ConnError.BadCertificate, root)?
+    let middle_key = wb_signal.key32(middle.key ?? []) ?? fail ConnError.BadCertificate
+    let leaf = check_signature(chain.leaf ?? fail ConnError.BadCertificate, middle_key)?
+    let leaf_key = wb_signal.key32(leaf.key ?? []) ?? fail ConnError.BadCertificate
+    if (middle.issuerSerial ?? 0) != 0 || (leaf.issuerSerial ?? 0) != (middle.serial ?? 0) || leaf_key != server_key {
+        fail ConnError.BadCertificate
+    }
+    for c in [middle, leaf] {
+        if now < (c.notBefore ?? 0) || now > (c.notAfter ?? 0) { fail ConnError.BadCertificate }
+    }
+}

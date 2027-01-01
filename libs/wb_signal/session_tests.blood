@@ -1,0 +1,289 @@
+namespace wb_signal
+
+priv fn counter(seed: u64) -> Atomic<u64> { Atomic.new(seed * 1_000_003) }
+
+/// Random bytes that are the same on every run.
+layer TestRandom(seed: u64): std.sys.Random {
+    let count: Atomic<u64> = counter(seed)
+    fn bytes(n: u64) -> Vec<u8> {
+        let out: Vec<u8> = []
+        while out.len() < n {
+            let block: Vec<u8> = []
+            block.push_u64_le(count.fetch_add(1, .Relaxed))
+            out.push_bytes(sha256(block))
+        }
+        out.truncate(n)
+        out
+    }
+}
+
+priv struct Person {
+    priv identity: KeyPair
+    priv signed: KeyPair
+    priv once: KeyPair
+    priv record: Record
+}
+
+priv fn person() -> Person needs { std.sys.Random } fails { CryptoError } {
+    Person { identity: KeyPair.generate()?, signed: KeyPair.generate()?, once: KeyPair.generate()?, record: Record.new() }
+}
+
+priv fn bundle(p: Person, with_prekey: bool) -> Bundle needs { std.sys.Random } fails { CryptoError } {
+    Bundle {
+        identity: p.identity.public,
+        signed_prekey: 1,
+        signed_key: p.signed.public,
+        signature: p.identity.sign(public_key_bytes(p.signed.public))?,
+        prekey: if with_prekey { .Some((77, p.once.public)) } else { .None },
+    }
+}
+
+priv fn read(mut p: Person, m: Sealed) -> Vec<u8> needs { std.sys.Random } fails { SignalError } {
+    match m {
+        .First(data) => {
+            let first = PreKeyMessage.parse(data)?
+            let ours = OurKeys {
+                identity: p.identity.clone(),
+                signed_prekey: p.signed.clone(),
+                prekey: if first.prekey is .Some(_) { .Some(p.once.clone()) } else { .None },
+            }
+            p.record.open_first(ours, first)?
+        },
+        .Later(data) => p.record.open(data)?,
+    }
+}
+
+priv fn outcome(mut p: Person, m: Sealed) -> Result<Vec<u8>, SignalError> needs { std.sys.Random } {
+    try { .Ok(read(mut p, m)?) } catch { e => .Err(e) }
+}
+
+priv fn bytes_of(m: Sealed) -> Vec<u8> { match m { .First(d) => d.clone(), .Later(d) => d.clone() } }
+
+priv fn flip(m: Sealed, bit: u64) -> Sealed {
+    let data = bytes_of(m)
+    data[bit / 8] = data[bit / 8] ^ (1u8 << (bit % 8).to_u8())
+    if m is .First(_) { .First(data) } else { .Later(data) }
+}
+
+test "two people talk in both directions" {
+    for with_prekey in [true, false] {
+        provide { TestRandom(1) } {
+            let alice = person()?
+            let bob = person()?
+            alice.record.add(Session.start(alice.identity, bundle(bob, with_prekey)?)?)
+            for i in 0..6 {
+                let text: Vec<u8> = Vec.filled(i * 11, 65)
+                let m = alice.record.seal(1, text)?
+                // Alice repeats the keys until Bob has answered.
+                assert (m is .First(_)) == (i < 3)
+                assert read(mut bob, m)?.eq(text)
+                if i >= 2 {
+                    let back = bob.record.seal(2, text)?
+                    assert back is .Later(_)
+                    assert read(mut alice, back)?.eq(text)
+                }
+            }
+            assert alice.record.identity() == .Some(bob.identity.public)
+            assert bob.record.identity() == .Some(alice.identity.public)
+        }
+    }
+}
+
+test "libsignal's first messages open, in any order" {
+    provide { TestRandom(7) } {
+        for order in [[0u64, 1, 2], [2, 0, 1], [1, 2, 0]] {
+            let record = Record.new()
+            for i in order {
+                let first = PreKeyMessage.parse(unhex(SESSION_VECTOR[3 + i]))?
+                assert first.registration == 4711 && first.signed_prekey == 5 && first.prekey == .Some(77)
+                let ours = OurKeys {
+                    identity: KeyPair.from_private(hex32(SESSION_VECTOR[0])),
+                    signed_prekey: KeyPair.from_private(hex32(SESSION_VECTOR[1])),
+                    prekey: .Some(KeyPair.from_private(hex32(SESSION_VECTOR[2]))),
+                }
+                // A protobuf with the text in field 1, then seven bytes of padding.
+                let plain = record.open_first(ours, first)?
+                let text = if i == 0 { "one" } else if i == 1 { "two" } else { "three" }
+                assert plain.len() == text.len() + 9
+                assert plain[2..2 + text.len()].eq(std.bytes.of_str(text))
+            }
+        }
+    }
+}
+
+test "a bundle with a wrong signature starts no session" {
+    provide { TestRandom(2) } {
+        let alice = person()?
+        let bob = person()?
+        let b = bundle(bob, true)?
+        b.signed_key = alice.signed.public
+        let got: Option<SignalError> = try { let _ = Session.start(alice.identity, b)?; .None } catch { e => .Some(e) }
+        assert got == .Some(.BadSignature)
+    }
+}
+
+test "a guessable key is refused" {
+    provide { TestRandom(3) } {
+        let alice = person()?
+        let bob = person()?
+        alice.record.add(Session.start(alice.identity, bundle(bob, true)?)?)
+        let first = PreKeyMessage.parse(bytes_of(alice.record.seal(1, b"x")?))?
+        let zero: [u8; 32] = [0; 32]
+        first.base = zero
+        assert outcome(mut bob, .First(first.encode())) is .Err(.WeakKey)
+    }
+}
+
+// X25519 ignores the top bit of a key and reduces numbers from 2^255 - 19 on. Without this check a
+// first message with that bit flipped starts a second session with the same secrets: a replay.
+test "a repeated first message with its key written differently is refused" {
+    provide { TestRandom(6) } {
+        let alice = person()?
+        let bob = person()?
+        alice.record.add(Session.start(alice.identity, bundle(bob, false)?)?)
+        let m = alice.record.seal(1, b"once")?
+        assert read(mut bob, m)?.eq(b"once")
+        let again = PreKeyMessage.parse(bytes_of(m))?
+        again.base[31] = again.base[31] | 128
+        assert outcome(mut bob, .First(again.encode())) == .Err(.Malformed)
+    }
+    let edge: [u8; 32] = [0xff; 32]
+    edge[31] = 0x7f
+    for low in 0..256 {
+        edge[0] = low.to_u8()
+        // 2^255 - 19 ends in 0xed; that and everything above is a second spelling.
+        assert is_plain_key(edge) == (low < 0xed)
+    }
+}
+
+test "too many missing messages are refused and change nothing" {
+    provide { TestRandom(4) } {
+        let alice = person()?
+        let bob = person()?
+        alice.record.add(Session.start(alice.identity, bundle(bob, true)?)?)
+        let first = alice.record.seal(1, b"one")?
+        for _i in 0..MAX_SKIP { let _ = alice.record.seal(1, b"lost")? }
+        let just_too_far = alice.record.seal(1, b"far")?
+        assert outcome(mut bob, just_too_far) is .Err(.TooFarAhead)
+        assert read(mut bob, first)?.eq(b"one")
+        assert read(mut bob, just_too_far)?.eq(b"far")
+    }
+}
+
+test "a new session from the same person replaces the old one, late messages still open" {
+    provide { TestRandom(5) } {
+        let alice = person()?
+        let bob = person()?
+        alice.record.add(Session.start(alice.identity, bundle(bob, true)?)?)
+        assert read(mut bob, alice.record.seal(1, b"one")?)?.eq(b"one")
+        let late = alice.record.seal(1, b"late")?
+        alice.record.add(Session.start(alice.identity, bundle(bob, false)?)?)
+        assert read(mut bob, alice.record.seal(1, b"two")?)?.eq(b"two")
+        assert read(mut bob, late)?.eq(b"late")
+        // Bob now answers in the session Alice used last, and Alice still has both.
+        assert read(mut alice, bob.record.seal(2, b"answer")?)?.eq(b"answer")
+    }
+}
+
+/// A random number below `n`. Only a seed, no tape: that runs as native code, and
+/// `blood test -k "bad network" --seeds 0:2000` is the long run.
+priv fn pick(n: u64) -> u64 needs { std.sys.Random } fails { CryptoError } {
+    let b = random_bytes(4)?
+    (b[0].to_u64() | (b[1].to_u64() << 8) | (b[2].to_u64() << 16)) % n
+}
+
+/// The network between two people may lose, delay, repeat and change messages in any order.
+test "a bad network never breaks a session" (seed: u64) {
+    provide { TestRandom(seed) } {
+        let alice = person()?
+        let bob = person()?
+        alice.record.add(Session.start(alice.identity, bundle(bob, pick(2)? == 0)?)?)
+        let hello = alice.record.seal(1, b"hello")?
+        assert read(mut bob, hello)?.eq(b"hello")
+        let flying: Vec<(bool, Sealed, Vec<u8>, bool)> = []
+        for step in 0..pick(60)? {
+            let to_bob = pick(2)? == 0
+            if flying.len() == 0 || pick(2)? == 0 {
+                let text: Vec<u8> = Vec.filled(pick(40)?, step.to_u8())
+                let m = if to_bob { alice.record.seal(1, text)? } else { bob.record.seal(2, text)? }
+                flying.push((to_bob, m, text, false))
+            } else {
+                let i = pick(flying.len())?
+                let changed = pick(4)? == 0
+                let goes_to_bob = flying[i].0
+                if changed {
+                    let bit = pick(bytes_of(flying[i].1).len() * 8)?
+                    let bad = flip(flying[i].1, bit)
+                    let got = if goes_to_bob { outcome(mut bob, bad) } else { outcome(mut alice, bad) }
+                    // Changing a number outside the MAC, like the registration id, may go unnoticed.
+                    if got is .Ok(text) { assert bad is .First(_) && text.eq(flying[i].2) }
+                    if got is .Ok(_) { flying[i].3 = true }
+                } else {
+                    let got = if goes_to_bob { outcome(mut bob, flying[i].1) } else { outcome(mut alice, flying[i].1) }
+                    if flying[i].3 {
+                        assert got == .Err(.Repeated)
+                    } else {
+                        assert got == .Ok(flying[i].2.clone())
+                        flying[i].3 = true
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "any bytes are read or refused, never a crash" (seed: u64, mut t: std.Tape) {
+    let size = t.pick(120)
+    let data = draw_bytes(mut t, size)
+    if data.len() > 0 && t.pick(4) != 0 { data[0] = VERSION }
+    // What was read must survive being written and read again.
+    let inner = try SignalMessage.parse(data)
+    if inner is .Ok(m) {
+        let again = signal_message_body(m)
+        again.push_bytes(Vec.filled<u8>(MAC_SIZE, 0))
+        assert SignalMessage.parse(again)? == m
+    }
+    let first = try PreKeyMessage.parse(data)
+    if first is .Ok(m) { assert PreKeyMessage.parse(m.encode())? == m }
+    assert data.len() == size
+}
+
+test "a first message with another identity key is refused" {
+    provide { TestRandom(21) } {
+        let bob = person()?
+        let alice = person()?
+        alice.record.add(Session.start(alice.identity, bundle(bob, false)?)?)
+        assert read(mut bob, alice.record.seal(1, [1])?)?.eq([1])
+        let eve = person()?
+        eve.record.add(Session.start(eve.identity, bundle(bob, false)?)?)
+        assert outcome(mut bob, eve.record.seal(1, [2])?) is .Err(.NewIdentity)
+        assert bob.record.identity() == .Some(alice.identity.public)
+        // The same person may start again.
+        alice.record.add(Session.start(alice.identity, bundle(bob, false)?)?)
+        assert read(mut bob, alice.record.seal(1, [3])?)?.eq([3])
+    }
+}
+
+test "a one-time key that the message does not name is refused" {
+    provide { TestRandom(22) } {
+        let bob = person()?
+        let alice = person()?
+        alice.record.add(Session.start(alice.identity, bundle(bob, false)?)?)
+        let first = PreKeyMessage.parse(bytes_of(alice.record.seal(1, [1])?))?
+        let ours = OurKeys { identity: bob.identity.clone(), signed_prekey: bob.signed.clone(), prekey: .Some(bob.once.clone()) }
+        assert (try bob.record.open_first(ours, first)) is .Err(.NoSession)
+    }
+}
+
+test "a forged message far ahead fails before any key is worked out" {
+    provide { TestRandom(23) } {
+        let bob = person()?
+        let alice = person()?
+        alice.record.add(Session.start(alice.identity, bundle(bob, false)?)?)
+        let _ = read(mut bob, alice.record.seal(1, [1])?)?
+        let forged = SignalMessage { ratchet: alice.once.public, counter: MAX_SKIP + 1, previous: 0, secret: Vec.filled(16, 0) }
+        let data = signal_message_body(forged)
+        for _i in 0..MAC_SIZE { data.push(0) }
+        assert outcome(mut bob, .Later(data)) is .Err(.TooFarAhead)
+    }
+}

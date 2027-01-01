@@ -1,0 +1,140 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// The messages needed to log in and to read a text, taken by hand from whatsmeow's proto/ folder at
+// commit 64f7de68a738 and changed from proto2 to proto3: fields we do not use are left out, every
+// field keeps `optional` and its number.
+syntax = "proto3";
+package wb_protocol.schema;
+
+message HandshakeMessage {
+  message ClientHello {
+    optional bytes ephemeral = 1;
+  }
+  message ServerHello {
+    optional bytes ephemeral = 1;
+    optional bytes static = 2;
+    optional bytes payload = 3;
+  }
+  message ClientFinish {
+    optional bytes static = 1;
+    optional bytes payload = 2;
+  }
+  optional ClientHello clientHello = 2;
+  optional ServerHello serverHello = 3;
+  optional ClientFinish clientFinish = 4;
+}
+
+message CertChain {
+  message NoiseCertificate {
+    message Details {
+      optional uint32 serial = 1;
+      optional uint32 issuerSerial = 2;
+      optional bytes key = 3;
+      optional uint64 notBefore = 4;
+      optional uint64 notAfter = 5;
+    }
+    optional bytes details = 1;
+    optional bytes signature = 2;
+  }
+  optional NoiseCertificate leaf = 1;
+  optional NoiseCertificate intermediate = 2;
+}
+
+message AppVersion {
+  optional uint32 primary = 1;
+  optional uint32 secondary = 2;
+  optional uint32 tertiary = 3;
+}
+
+message ClientPayload {
+  message WebInfo {
+    // 0 is a web browser
+    optional int32 webSubPlatform = 4;
+  }
+  message UserAgent {
+    // 14 is the web client
+    optional int32 platform = 1;
+    optional AppVersion appVersion = 2;
+    optional string mcc = 3;
+    optional string mnc = 4;
+    optional string osVersion = 5;
+    optional string manufacturer = 6;
+    optional string device = 7;
+    optional string osBuildNumber = 8;
+    // 0 is a release
+    optional int32 releaseChannel = 10;
+    optional string localeLanguageIso6391 = 11;
+    optional string localeCountryIso31661Alpha2 = 12;
+  }
+  message DevicePairingRegistrationData {
+    optional bytes eRegid = 1;
+    optional bytes eKeytype = 2;
+    optional bytes eIdent = 3;
+    optional bytes eSkeyID = 4;
+    optional bytes eSkeyVal = 5;
+    optional bytes eSkeySig = 6;
+    optional bytes buildHash = 7;
+    optional bytes deviceProps = 8;
+  }
+  optional uint64 username = 1;
+  optional bool passive = 3;
+  optional UserAgent userAgent = 5;
+  optional WebInfo webInfo = 6;
+  // 1 is "wifi unknown"
+  optional int32 connectType = 12;
+  // 1 is "the user started it"
+  optional int32 connectReason = 13;
+  optional uint32 device = 18;
+  optional DevicePairingRegistrationData devicePairingData = 19;
+  optional int32 lc = 24;
+  optional bool pull = 33;
+  optional bool lidDbMigrated = 41;
+}
+
+message DeviceProps {
+  message HistorySyncConfig {
+    optional uint32 fullSyncDaysLimit = 1;
+    optional uint32 fullSyncSizeMbLimit = 2;
+    optional uint32 storageQuotaMb = 3;
+    optional bool inlineInitialPayloadInE2EeMsg = 4;
+  }
+  optional string os = 1;
+  optional AppVersion version = 2;
+  // 7 is a desktop app
+  optional int32 platformType = 3;
+  optional bool requireFullSync = 4;
+  optional HistorySyncConfig historySyncConfig = 5;
+}
+
+message ADVDeviceIdentity {
+  optional uint32 rawID = 1;
+  optional uint64 timestamp = 2;
+  optional uint32 keyIndex = 3;
+  // 1 is a hosted account
+  optional int32 accountType = 4;
+  optional int32 deviceType = 5;
+}
+
+message ADVSignedDeviceIdentity {
+  optional bytes details = 1;
+  optional bytes accountSignatureKey = 2;
+  optional bytes accountSignature = 3;
+  optional bytes deviceSignature = 4;
+}
+
+message ADVSignedDeviceIdentityHMAC {
+  optional bytes details = 1;
+  optional bytes HMAC = 2;
+  optional int32 accountType = 3;
+}
+
+// An end-to-end encrypted message; only plain text for now.
+message Message {
+  message ExtendedTextMessage {
+    optional string text = 1;
+  }
+  optional string conversation = 1;
+  optional ExtendedTextMessage extendedTextMessage = 6;
+}

@@ -1,0 +1,124 @@
+namespace wb_protocol
+
+/// What the server in these tests gets wrong.
+@derive(std.Eq, Copy)
+enum Flaw { None, OtherRoot, Expired, NotYet, OtherKey, WrongSerial, BadSignature, CutShort }
+
+priv const NOW: u64 = 1_800_000_000
+
+priv fn certificate(signer: wb_signal.KeyPair, key: [u8; 32], serial: u32, issuer: u32, from: u64, until: u64, spoil: bool) -> schema.CertChain_NoiseCertificate needs { std.sys.Random } fails { wb_signal.CryptoError } {
+    let details = (schema.CertChain_NoiseCertificate_Details {
+        serial: .Some(serial),
+        issuerSerial: .Some(issuer),
+        key: .Some(key.to_vec()),
+        notBefore: .Some(from),
+        notAfter: .Some(until),
+    }).encode()
+    let signature = signer.sign(details)?.to_vec()
+    if spoil { signature[5] ^= 1 }
+    schema.CertChain_NoiseCertificate { details: .Some(details), signature: .Some(signature) }
+}
+
+/// Plays the server's side of a handshake: the client's connection, the server's, and the payload
+/// that the server read.
+priv fn handshake(flaw: Flaw) -> (Transport, Transport, Vec<u8>) needs { std.sys.Random } fails { ConnError, wb_signal.CryptoError, proto.Error } {
+    let root = wb_signal.KeyPair.generate()?
+    let middle = wb_signal.KeyPair.generate()?
+    let fixed = wb_signal.KeyPair.generate()?
+    let passing = wb_signal.KeyPair.generate()?
+    let ours = wb_signal.KeyPair.generate()?
+
+    let (hand, first) = Handshake.start()?
+    if first.len() < 4 || first[0..4] != HEADER { fail ConnError.BadHandshake }
+    let frames = Frames.new()
+    frames.add(first[4..])
+    let hello = schema.HandshakeMessage.decode(frames.next() ?? [], proto.Options {})?
+    let theirs = wb_signal.key32((hello.clientHello ?? schema.HandshakeMessage_ClientHello {}).ephemeral ?? []) ?? fail ConnError.BadHandshake
+
+    let noise = Noise.start(HEADER)?
+    noise.mix_hash(theirs)
+    noise.mix_hash(passing.public)
+    noise.mix_key(passing, theirs)?
+    let sealed_key = noise.seal(fixed.public)?
+    noise.mix_key(fixed, theirs)?
+    let from = if flaw == .NotYet { NOW + 1 } else { NOW - 100 }
+    let until = if flaw == .Expired { NOW - 1 } else { NOW + 100 }
+    let named = if flaw == .OtherKey { passing.public } else { fixed.public }
+    let chain = schema.CertChain {
+        intermediate: .Some(certificate(root, middle.public, 7, 0, NOW - 100, NOW + 100, false)?),
+        leaf: .Some(certificate(middle, named, 8, if flaw == .WrongSerial { 6 } else { 7 }, from, until, flaw == .BadSignature)?),
+    }
+    let answer = (schema.HandshakeMessage { serverHello: .Some(schema.HandshakeMessage_ServerHello {
+        ephemeral: .Some(passing.public.to_vec()),
+        r#static: .Some(sealed_key),
+        payload: .Some(noise.seal(chain.encode())?),
+    }) }).encode()
+    if flaw == .CutShort { answer.truncate(answer.len() / 2) }
+
+    let trusted = if flaw == .OtherRoot { WHATSAPP_ROOT_KEY } else { root.public }
+    let (client, last) = hand.finish(answer, ours, b"who I am", trusted, NOW)?
+    frames.add(last)
+    let end = schema.HandshakeMessage.decode(frames.next() ?? [], proto.Options {})?
+    let finish = end.clientFinish ?? fail ConnError.BadHandshake
+    let client_key = wb_signal.key32(noise.open(finish.r#static ?? [])?) ?? fail ConnError.BadHandshake
+    if client_key != ours.public { fail ConnError.BadHandshake }
+    noise.mix_key(passing, client_key)?
+    let payload = noise.open(finish.payload ?? [])?
+    (client, noise.finish(false)?, payload)
+}
+
+priv fn refusal(flaw: Flaw) -> Option<ConnError> needs { std.sys.Random } fails { ConnError, wb_signal.CryptoError, proto.Error } {
+    try { let _ = handshake(flaw)?; .None } catch {
+        ConnError.BadHandshake => .Some(.BadHandshake),
+        ConnError.BadCertificate => .Some(.BadCertificate),
+        e => fail e,
+    }
+}
+
+test "both ends agree on keys and can talk" {
+    provide { std.sys.Host } {
+        let (client, server, payload) = handshake(.None)?
+        assert payload == b"who I am"
+        for i in 0..20 {
+            let there: Vec<u8> = Vec.filled(i * 31, 7)
+            assert server.open(client.seal(there)?)? == there
+            assert client.open(server.seal(b"back")?)? == b"back"
+        }
+    }
+}
+
+test "a server that cannot prove it belongs to the root key is refused" {
+    provide { std.sys.Host } {
+        for flaw in [Flaw.OtherRoot, .Expired, .NotYet, .OtherKey, .WrongSerial, .BadSignature] {
+            assert refusal(flaw)? == .Some(ConnError.BadCertificate)
+        }
+        assert refusal(.CutShort)? == .Some(ConnError.BadHandshake)
+    }
+}
+
+priv fn opens(mut t: Transport, data: [u8]) -> bool {
+    (try t.open(data)) is .Ok(_)
+}
+
+test "a changed, repeated, skipped or swapped frame does not open" {
+    provide { std.sys.Host } {
+        let (client, server, _) = handshake(.None)?
+        let one = server.seal(b"one")?
+        let two = server.seal(b"two")?
+        let three = server.seal(b"three")?
+        for i in 0..one.len() {
+            let changed = one.clone()
+            changed[i] ^= 0x10
+            assert !opens(mut client, changed)
+        }
+        assert !opens(mut client, two)
+        assert opens(mut client, one)
+        assert !opens(mut client, one)
+        assert !opens(mut client, three)
+        assert opens(mut client, two)
+        assert !opens(mut client, [])
+        // The client's own frames do not open on its side either.
+        assert !opens(mut client, client.seal(b"mine")?)
+        assert opens(mut client, three)
+    }
+}
