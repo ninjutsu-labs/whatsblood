@@ -1,5 +1,6 @@
-/// Starts Whatsblood. `--demo` shows made-up chats and needs no account and no network.
-///   --demo            made-up chats that write back
+/// Starts Whatsblood. So far it shows made-up chats, and needs no account and no network.
+///   --version         print the version, and end
+///   --demo            made-up chats that write back; the same as nothing, as long as there is only this
 ///   --store FILE      chats from this database instead, see wb_store.bench
 ///   --grow            with --store: save new messages all the time
 ///   --pace START      measure how fast everything is, and end; START is the time of the start in ns
@@ -20,8 +21,13 @@ priv fn option(args: Vec<str>, name: str) -> str {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { std.sys.Host, WinStart, ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {
         let args = std.os.args()
+        if args.contains("--version") {
+            let _ = join_console()
+            let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${words.APP} ${VERSION}\n").view_of())
+            return 0
+        }
         let line = Line.new()
         defer Line.release(move line)
         let session = wb_desktop.Session.here()
@@ -43,13 +49,9 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, ui.WindowHost } {
+priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, WinStart, ui.WindowHost } {
     let stored = !option(args, "--store").is_empty()
-    if !args.contains("--demo") && !stored {
-        std.sys.Stdio.eprintln("Only the demo works so far: start with --demo")
-        return 2
-    }
-    let settings = std.path.join(std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? std.path.join(std.sys.Env.var_non_empty("HOME") ?? ".", ".config"), words.APP_ID)
+    let Folders { settings, cache } = folders(std.os.target() is .Windows)
     let look_file = std.path.join(settings, "look")
     let wanted = option(args, "--look")
     // A look given on the command line is for this time only.
@@ -73,13 +75,13 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     if !stored { state.update(.OpenChat { id: chat.clone() }) }
     let .Some(a) = scenery(move state) else { return 1 }
 
-    let files = std.path.join(std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? std.path.join(std.sys.Env.var_non_empty("HOME") ?? ".", ".cache"), "${words.APP_ID}/demo")
+    let files = std.path.join(cache, "demo")
     std.sys.Fs.make_dir_all(files) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the cache folder; files will not open.") }
 
     let mode = if shot.is_empty() { ui.SurfaceMode.Standard {} } else { ui.SurfaceMode.Headless { scale: .Retina2x } }
     let sh = ui.Window.open(WIDTH, HEIGHT, words.APP, look.base(), mode)
     if !sh.is_open() {
-        std.sys.Stdio.eprintln("No window could be opened. Is a desktop running?")
+        cannot_start(words.NO_WINDOW)
         return 1
     }
     defer sh.close()

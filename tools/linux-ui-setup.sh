@@ -18,9 +18,16 @@ dev_packages=(libwayland-dev libxcb1-dev libxcb-randr0-dev libxcb-render0-dev li
 fail() { echo "NOT OK: $1, fix: $2" >&2; exit 1; }
 trap 'echo "NOT OK: line $LINENO failed, fix: read the message above and run this again" >&2' ERR
 [ "$(uname -sm)" = "Linux x86_64" ] || fail "only Linux x86_64 is covered" "follow pkg/ui/README.md of Blood"
-for tool in clang curl sha256sum python3; do
+for tool in curl sha256sum python3; do
   command -v "$tool" >/dev/null || fail "$tool is missing" "install $tool"
 done
+
+# Blood's window library uses #embed, which Clang knows since version 19. Ubuntu 24.04's "clang" is 18.
+clang=""
+for name in clang clang-22 clang-21 clang-20 clang-19; do
+  if command -v "$name" >/dev/null && [ "$(echo __clang_major__ | "$name" -E -P -x c - | tail -n 1)" -ge 19 ]; then clang="$name"; break; fi
+done
+[ -n "$clang" ] || fail "Clang 19 or newer is missing" "install it, on Ubuntu 24.04: sudo apt install clang-20 lld-20"
 
 mkdir -p "$prefix/include" "$prefix/lib" "$prefix/bin"
 work="$(mktemp -d "$prefix/.setup.XXXXXX")"
@@ -60,10 +67,10 @@ else
   touch "$prefix/headers-done"
 fi
 
-cat > "$prefix/bin/wgpu-clang" <<'WRAPPER'
-#!/bin/sh
+printf '#!/bin/sh\nclang=%s\n' "$clang" > "$prefix/bin/wgpu-clang"
+cat >> "$prefix/bin/wgpu-clang" <<'WRAPPER'
 prefix="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
-exec clang -DUI_LINUX_HAS_WGPU=1 -I"$prefix/include" -I"$prefix/include/freetype2" \
+exec "$clang" -DUI_LINUX_HAS_WGPU=1 -I"$prefix/include" -I"$prefix/include/freetype2" \
   -I"$prefix/include/harfbuzz" -I"$prefix/include/dbus-1.0" \
   -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" "$@"
 WRAPPER
