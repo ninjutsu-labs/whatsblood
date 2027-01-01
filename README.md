@@ -9,13 +9,20 @@
   For Linux, macOS and Windows. No browser inside. Red by default, obviously.
 </p>
 
+> [!IMPORTANT]
+> **Unofficial.** Whatsblood is an independent hobby project. It is not made by, associated with or endorsed by WhatsApp
+> or Meta.
+
 > [!WARNING]
 > **There is nothing to run yet.** The project is in its design phase. This page describes what we are building.
 
 ## Why
 
 The official desktop app is slow and uses a lot of memory. We want the same familiar way of working in one small native
-program. We also want to find out what Blood, a young programming language, can carry.
+program.
+
+And honestly: we just wanted to play around with [Blood](https://github.com/anomalyco/blood). It is a young programming
+language, and a chat client is a fun way to find out what it can do.
 
 ## The plan
 
@@ -55,5 +62,4 @@ A file ported from one of these projects keeps that project's copyright notice a
 
 ---
 
-Whatsblood is an independent project. It is not affiliated with, sponsored or endorsed by WhatsApp or Meta. WhatsApp is a
-trademark of its owner.
+WhatsApp is a trademark of its owner. We use the name only to say what this client connects to.
