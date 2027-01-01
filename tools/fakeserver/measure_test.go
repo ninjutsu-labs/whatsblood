@@ -83,3 +83,33 @@ func TestMeasureCatchingUp(t *testing.T) {
 		t.Errorf("%d of %d messages are there, %v", i, count, err)
 	}
 }
+
+// WB_MEASURE_KEYS=5000 go test -run MeasureNewKey -v . tells how much longer a
+// start takes when the secrets of so many sessions get a new key.
+func TestMeasureNewKey(t *testing.T) {
+	count, err := strconv.Atoi(os.Getenv("WB_MEASURE_KEYS"))
+	if err != nil {
+		t.Skip("only when asked for")
+	}
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	linkProbe(t, s, file).kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	if _, err = s.PileUp(count, count, 1_800_000_000); err != nil {
+		t.Fatal(err)
+	}
+	start := func(name string) {
+		begin := time.Now()
+		p := startProbe(t, s, file)
+		p.waitLong("link Link.Connected", time.Minute)
+		t.Logf("%s: connected after %v, highest memory %s", name, time.Since(begin).Round(time.Millisecond), memory(t, p.cmd.Process.Pid))
+		waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
+		p.kill()
+		waitFor(t, s, "the client to be gone", inPhase("closed"))
+	}
+	start("all messages")
+	start("nothing new")
+	ageKey(t, file)
+	start("new key")
+	start("nothing new")
+}

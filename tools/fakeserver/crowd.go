@@ -30,19 +30,19 @@ func (s *Server) PileUp(count, chats int, start int64) ([]types.JID, error) {
 		return nil, errors.New("the client has to be linked and away")
 	}
 	ctx, device, to := context.Background(), s.linked, deviceLID.SignalAddress()
-	if len(device.once) < chats {
-		return nil, fmt.Errorf("the client has uploaded only %d prekeys", len(device.once))
-	}
 	people := make([]*contact, chats)
 	for i := range people {
 		lid := types.JID{User: fmt.Sprintf("2%014d", i), Server: types.HiddenUserServer}
 		pn := types.JID{User: fmt.Sprintf("155502%05d", i), Server: types.DefaultUserServer}
 		people[i] = newContact(lid, pn, fmt.Sprintf("Person %d", i), keys.NewKeyPair())
-		one := device.once[0]
-		device.once = device.once[1:]
+		// When the one-time keys are used up, people begin without one.
+		id, key := optional.NewEmptyUint32(), ecc.ECPublicKeyable(nil)
+		if len(device.once) > 0 {
+			id, key = optional.NewOptionalUint32(device.once[0].KeyID), ecc.NewDjbECPublicKey(*device.once[0].Pub)
+			device.once = device.once[1:]
+		}
 		bundle := prekey.NewBundle(device.registration, uint32(deviceLID.Device),
-			optional.NewOptionalUint32(one.KeyID), device.signed.KeyID,
-			ecc.NewDjbECPublicKey(*one.Pub), ecc.NewDjbECPublicKey(*device.signed.Pub), *device.signed.Signature,
+			id, device.signed.KeyID, key, ecc.NewDjbECPublicKey(*device.signed.Pub), *device.signed.Signature,
 			identity.NewKey(ecc.NewDjbECPublicKey(device.identity)))
 		if err := people[i].startSession(ctx, to, bundle); err != nil {
 			return nil, err

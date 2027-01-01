@@ -2,12 +2,16 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"database/sql"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -42,6 +46,11 @@ type probe struct {
 	lines chan string
 }
 
+// keysOf is the folder with the key for the keys in this file.
+func keysOf(file string) string {
+	return filepath.Join(filepath.Dir(file), "keys", filepath.Base(file))
+}
+
 func startProbe(t *testing.T, s *Server, file string) *probe {
 	t.Helper()
 	if _, err := exec.LookPath("blood"); err != nil {
@@ -53,7 +62,7 @@ func startProbe(t *testing.T, s *Server, file string) *probe {
 	}
 	root := s.RootKey()
 	p := &probe{t: t, lines: make(chan string, 1000)}
-	p.cmd = exec.Command(path, "--url", s.URL(), "--root", hex.EncodeToString(root[:]), "--file", file)
+	p.cmd = exec.Command(path, "--url", s.URL(), "--root", hex.EncodeToString(root[:]), "--file", file, "--keys", keysOf(file))
 	p.cmd.Stderr = t.Output()
 	if p.in, err = p.cmd.StdinPipe(); err != nil {
 		t.Fatal(err)
@@ -365,6 +374,89 @@ func TestOurClientGivesUpOneMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.wait("message " + minaLID.String() + " " + minaLID.String())
+}
+
+// ageKey makes the key for the keys look a month old.
+func ageKey(t *testing.T, file string) {
+	t.Helper()
+	all, err := filepath.Glob(filepath.Join(keysOf(file), "key-*"))
+	if err != nil || len(all) != 1 {
+		t.Fatalf("one key file was expected, and not %q, %v", all, err)
+	}
+	data, err := os.ReadFile(all[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	then := time.Now().Add(-30 * 24 * time.Hour).Unix()
+	binary.LittleEndian.PutUint64(data[32:], uint64(then))
+	if err = os.WriteFile(all[0], data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// All keys in the database are sealed. The key for them changes, and the link
+// and the sessions go on. Without that key the client asks to be linked again.
+func TestOurClientSealsItsKeys(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	first := linkProbe(t, s, file)
+	if err := s.SendText("one"); err != nil {
+		t.Fatal(err)
+	}
+	first.wait("message " + minaLID.String())
+	first.kill()
+
+	ageKey(t, file)
+	second := startProbe(t, s, file)
+	second.wait("link Link.Connected")
+	if err := s.SendText("two"); err != nil {
+		t.Fatal(err)
+	}
+	second.wait("message " + minaLID.String())
+	second.kill()
+	all, err := os.ReadDir(keysOf(file))
+	if err != nil || len(all) != 1 || all[0].Name() != "key-2" {
+		t.Fatalf("the key did not change: %v, %v", all, err)
+	}
+	if info, err := all[0].Info(); err != nil || runtime.GOOS != "windows" && info.Mode() != 0o600 {
+		t.Errorf("others can read the key: %v, %v", info, err)
+	}
+
+	db, err := sql.Open("sqlite", "file:"+file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query("SELECT key, value FROM secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	count := 0
+	for ; rows.Next(); count++ {
+		var key string
+		var value []byte
+		if err = rows.Scan(&key, &value); err != nil {
+			t.Fatal(err)
+		}
+		// Unsealed, some of them name the person they belong to.
+		if bytes.Contains(value, []byte(minaLID.User)) {
+			t.Errorf("%q is not sealed", key)
+		}
+	}
+	if err = rows.Err(); err != nil || count < 5 {
+		t.Errorf("only %d secrets, %v", count, err)
+	}
+
+	if err = os.Remove(filepath.Join(keysOf(file), "key-2")); err != nil {
+		t.Fatal(err)
+	}
+	third := startProbe(t, s, file)
+	third.wait("trouble The key for the link with your phone is missing")
+	third.wait("stopped")
+	if s.State().Phase != "closed" {
+		t.Errorf("it has connected without its keys: %+v", s.State())
+	}
 }
 
 // What is written without a connection survives a crash, and goes out later.

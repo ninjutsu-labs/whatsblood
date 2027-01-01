@@ -1,0 +1,139 @@
+namespace wb_live
+
+priv const DIR: str = "/home/me/keys"
+priv const NOW: i64 = 1_800_000_000
+
+priv fn put(k: SafeKey, name: str, value: str) needs { Keep, std.sys.Random } fails { wb_protocol.VaultError } {
+    provide { SealedKeep(k) } { let _ = Keep.commit([wb_protocol.Change { key: name.clone(), value: .Some(std.bytes.of_str(value).clone()) }], [], [])? }
+}
+
+priv fn got(k: SafeKey, name: str) -> str needs { Keep, std.sys.Random } {
+    let value = provide { SealedKeep(k) } { Keep.secret(name) catch { e => return "$e" } }
+    if value is .Some(v) { (std.bytes.to_str(v) ?? "no text").clone() } else { "nothing" }
+}
+
+priv fn has(data: [u8], text: str) -> bool {
+    let want = std.bytes.of_str(text)
+    if data.len() < want.len() { return false }
+    for at in 0..data.len() - want.len() + 1 { if data[at..at + want.len()] == want { return true } }
+    false
+}
+
+priv fn files() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = ""
+    for f in std.sys.Fs.list(DIR)? { all.push("${f.name} ") }
+    all
+}
+
+test "secrets are sealed on the disk, each under its own name" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            let k = SafeKey.open(DIR, NOW)?
+            put(k, "session/a", "the key of a")?
+            put(k, "session/b", "the key of b")?
+            assert got(k, "session/a") == "the key of a" && got(k, "session/c") == "nothing"
+            let raw = Keep.secret("session/a")? ?? []
+            assert !has(raw, "the key")
+            // The same text never looks the same twice.
+            put(k, "session/a", "the key of a")?
+            assert Keep.secret("session/a")? != .Some(raw.clone())
+            // Another start finds the same key.
+            assert got(SafeKey.open(DIR, NOW + 100)?, "session/a") == "the key of a"
+            // Nobody sees the entry of the safe itself.
+            let seen = provide { SealedKeep(k) } { Keep.secret_keys("")? }
+            assert seen == ["session/a", "session/b"]
+            // Two entries that changed places are noticed.
+            let _ = Keep.commit([wb_protocol.Change { key: "session/b", value: .Some(raw) }], [], [])?
+            assert got(k, "session/b") == "${wb_protocol.VaultError.Damaged}"
+        }
+    } }
+}
+
+test "a key is changed after a day, and the old one opens nothing any more" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            let k = SafeKey.open(DIR, NOW)?
+            put(k, "session/a", "one")?
+            assert files()? == "key-1 "
+            let _ = SafeKey.open(DIR, NOW + DAY - 1)?
+            assert files()? == "key-1 "
+            let new = SafeKey.open(DIR, NOW + DAY)?
+            assert files()? == "key-2 " && got(new, "session/a") == "one"
+            assert got(k, "session/a") == "${wb_protocol.VaultError.Damaged}"
+            // A clock that was far ahead does not keep a key for ever.
+            let _ = SafeKey.open(DIR, NOW - 30 * DAY)?
+            assert files()? == "key-3 "
+        }
+    } }
+}
+
+test "without secrets it begins with a new key" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            let _ = SafeKey.open(DIR, NOW)?
+            let one = std.sys.Fs.read("$DIR/key-1")?
+            // The link has ended, and a crash came before the key was removed.
+            let k = SafeKey.open(DIR, NOW + 5)?
+            assert std.sys.Fs.read("$DIR/key-1")? != one
+            put(k, "session/a", "one")?
+            assert got(SafeKey.open(DIR, NOW + 6)?, "session/a") == "one"
+        }
+    } }
+}
+
+test "a crash while the key changes loses nothing" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            let first = SafeKey.open(DIR, NOW)?
+            put(first, "session/a", "one")?
+            let old = std.sys.Fs.read("$DIR/key-1")?
+            // The new key is there, and the transaction did not go through.
+            std.sync.Shared.with_mutex<Shelf, ()>(shared, |mut s: Shelf| { s.full = true })
+            let same = SafeKey.open(DIR, NOW + DAY)?
+            assert files()? == "key-1 key-2 " && got(same, "session/a") == "one"
+            std.sync.Shared.with_mutex<Shelf, ()>(shared, |mut s: Shelf| { s.full = false })
+            // The next start does it all.
+            assert got(SafeKey.open(DIR, NOW + DAY)?, "session/a") == "one" && files()? == "key-2 "
+            // It went through, and the old file was not removed yet.
+            std.sys.Fs.write("$DIR/key-1", old)?
+            assert got(SafeKey.open(DIR, NOW + DAY)?, "session/a") == "one" && files()? == "key-2 "
+        }
+    } }
+}
+
+test "a missing or broken key is never replaced in silence" {
+    for harm in 0..4 { provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            let k = SafeKey.open(DIR, NOW)?
+            put(k, "session/a", "one")?
+            let path = "$DIR/key-1"
+            match harm {
+                0 => std.sys.Fs.remove(path)?,
+                1 => std.sys.Fs.write(path, [1, 2, 3])?,
+                2 => {
+                    let data = std.sys.Fs.read(path)?
+                    data[5] = data[5] ^ 1
+                    std.sys.Fs.write(path, data)?
+                },
+                _ => { let _ = Keep.commit([wb_protocol.Change { key: WHICH, value: .None }], [], [])? },
+            }
+            let fault: Option<SafeFault> = try { let _ = SafeKey.open(DIR, NOW + DAY)?; .None } catch { e => .Some(e) }
+            assert fault == .Some(.Gone) && Keep.secret("session/a")? is .Some(_)
+            // After a yes it begins anew.
+            start_over(DIR)?
+            assert Keep.secret_keys("")?.is_empty() && files()? == ""
+            put(SafeKey.open(DIR, NOW)?, "session/a", "two")?
+            assert got(SafeKey.open(DIR, NOW)?, "session/a") == "two"
+        }
+    } } }
+}
