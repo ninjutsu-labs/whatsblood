@@ -193,7 +193,15 @@ macOS waits until somebody can test it. Windows and Mac downloads start unsigned
 
 ## Tests
 
-- Unit tests next to each part, run on every change; encryption vectors included.
+- Unit tests next to each part, run on every change; encryption vectors included. `blood test` skips tests whose result
+  cannot have changed, so this stays fast.
+- We use what Blood's test tool brings:
+  - **Property tests and fuzzing** for everything that reads outside data: the node format, messages, encryption, media.
+    Blood makes up the input and shrinks a failure to the smallest example.
+  - **Simulated time, network and disk** (`std.sim`): lost connections, reconnects and a crash in the middle of saving, in
+    milliseconds and repeatable by a seed.
+  - **Model checking** (`verify`) for the few state machines where a rare order of events hurts: linking, reconnecting, and
+    the send queue (no message lost, none sent twice).
 - The fake server (above) tests `client` without WhatsApp: linking, messages, lost connections, damaged and repeated
   messages.
 - Window: demo chats rendered to pictures and compared.
