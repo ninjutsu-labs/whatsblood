@@ -26,8 +26,9 @@ language, and a chat client is a fun way to find out what it can do.
 
 ## The plan
 
-Version 1 links to your phone by QR code and does the everyday things well: direct and group chats, text, emoji, replies,
-reactions, photos, search, unread counts and notifications. Voice notes, stickers, status and the rest come later.
+Version 1 links to your phone by QR code and does the everyday things fast: direct and group chats, text, emoji, replies,
+reactions, search, and sending all kinds of media: photos, videos, audio and documents. Recording voice notes, stickers
+and status come later. Calls are out for now.
 
 - **Native:** it talks to WhatsApp directly, as a linked device. It does not wrap WhatsApp Web.
 - **Light:** the goal is under 110 MB of memory with a chat open. We will publish what we measure.

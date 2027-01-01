@@ -1,6 +1,6 @@
 # Whatsblood: design
 
-Status: draft for the owner's approval. Date: 2027-01-01.
+Status: approved by the owner on 2027-01-01, with the scope kept simple: fast, texts, media and search first.
 Repository: https://github.com/ninjutsu-labs/whatsblood
 
 ## What and why
@@ -19,15 +19,20 @@ It is open source, and contributions are welcome once the first version works.
 
 - Link to a phone by QR code, stay linked after a restart, and log out.
 - Chat list on the left, conversation on the right, with the shortcuts WhatsApp users know.
-- Receive and send text, emoji, replies, reactions and photos, in direct chats and groups.
+- Receive and send text, emoji, replies and reactions, in direct chats and groups.
+- **Send and receive every kind of media file:** photos, videos, GIFs, audio files and documents. By file picker, drag and
+  drop, or paste. Files are streamed from disk, so a large video does not fill the memory.
+- Photos open in the app. Videos show a preview and play in the system's own player, because Blood has no video decoder.
+  Audio files, voice notes and documents open the same way.
 - Delivery and read ticks, typing indicator, unread counts.
-- Load the recent history the phone sends after linking; search in it.
+- Load the recent history the phone sends after linking.
+- Fast search over all chats, with results while you type.
 - Desktop notifications.
 - A demo mode with made-up chats that needs no phone and no network.
 - Three themes: **Blood** (deep red, the default), Dark and Light. Warnings are amber, because red is the normal colour here.
 - Start a chat with a contact the phone has synced.
 - Edits, "delete for everyone" and disappearing messages are honoured, also in the local file.
-- Anything version 1 cannot show (voice, video, stickers, polls, documents) appears as "Open this on your phone".
+- Anything version 1 cannot show (polls, for example) appears as "Open this on your phone".
 
 **Numbers to reach**, measured in demo mode at 1280x800 after 30 seconds idle on Linux:
 
@@ -36,6 +41,7 @@ It is open source, and contributions are welcome once the first version works.
 | Memory (PSS) with a chat open | under 110 MB |
 | Window visible after start | under 1 second |
 | CPU when idle | close to 0 |
+| Search results, with 100,000 messages stored | under 100 ms |
 
 Whats4Linux reports 111 to 206 MB for this kind of measurement in its usual settings. These are goals. We publish what we measure,
 also when we miss them. Graphics memory is reported separately, because Blood's window library reserves it in
@@ -43,8 +49,9 @@ large blocks on Linux.
 
 ## Not in version 1
 
-Voice notes, documents, video playback, stickers, status, channels, communities, polls, managing groups and calls.
-They follow later in roughly that order; calls last, if at all. Closing the window quits the app; running on in the
+Recording voice notes and playing them in the app (Blood has no Opus codec), sending stickers, video playback inside the
+app, status, channels, communities, polls, managing groups and calls. They follow later in roughly that order; calls
+last, if at all. Closing the window quits the app; running on in the
 system tray comes later, because Blood's window library has no tray support.
 
 ## Never
@@ -99,7 +106,7 @@ One program, one process. Each part is a Blood package with one job, and can be 
 | `signal` | One-to-one and group message encryption | `crypto`, a key store interface |
 | `wire` | WhatsApp's binary node format and the encrypted connection | `crypto`, Blood's websocket client and `tls.awslc` |
 | `proto` | Message types generated from the `.proto` files in whatsmeow, after a conversion step (see the gaps below) | Blood's `proto` |
-| `client` | Login, keys, send, receive, receipts, groups, history, photos | all of the above |
+| `client` | Login, keys, send, receive, receipts, groups, history, media | all of the above |
 | `store` | Chats, messages, keys and settings on disk | Blood's SQLite (`bsqlite`) |
 | `model` | What the window shows, as plain data; takes typed events | nothing |
 | `demo` | A stand-in for `client` with made-up chats | `model` |
@@ -151,6 +158,7 @@ Found in the 0.0.30 source:
 |---|---|
 | The `.proto` generator accepts only the proto3 format; 60 of whatsmeow's 63 files are proto2, the main message file included | A conversion step of our own, **needed before the spike**; the spike uses a hand-picked subset |
 | No QR code generator | Write a small one |
+| No video or Opus support | Use the system's player; a preview for a video we send is made with FFmpeg if it is installed, else a plain one |
 | Linux: no notifications, file dialogs, opening of links or pasting of images in `ui.desktop` | Small integrations of our own |
 | Windows: notifications not supported | Small integration of our own |
 | Windows is experimental; the window library has not been retested there since a large rewrite | Windows comes last |
@@ -165,7 +173,7 @@ General fixes are reported to Blood as issues; the project takes no outside pull
    it use. The code is not kept.
 2. **Encryption and connection**, test-first, with the vectors above.
 3. **Window in demo mode**, in parallel with 2. It needs no account, so the look can be judged early.
-4. **Join both:** login, history, text, then replies and reactions, groups, photos.
+4. **Join both:** login, history, text and search, then replies and reactions, groups, media.
 5. **Linux release**, then macOS (Apple Silicon), then Windows.
 
 The step from one platform to the next needs somebody to try the app on a real machine of that kind. Mac and Windows
