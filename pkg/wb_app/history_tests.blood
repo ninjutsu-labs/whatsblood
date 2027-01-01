@@ -242,12 +242,17 @@ test "the app starts with a full disk: it says so, and shows the chats as soon a
         provide { FullDisk(full) } {
             scope {
                 let t = fork { keep_history("/start.db", l, 0) }
-                assert trouble(l).contains("cannot be opened")
+                // On Windows the database needs no second file for reading, so the chats are there at once.
+                let reads = std.os.target() is .Windows
+                let first = news(l)
+                if reads { assert first[0] is .Chats { chats } && chats.len() == 1 }
+                else { assert first[0] is .Trouble { text } && text.contains("cannot be opened") }
                 let _ = l.asks.try_send(.Save { messages: some(9), quiet: true })
+                if reads { assert trouble(l).contains("cannot be saved") }
                 ask(l, .Open { chat: "a" })
                 let _ = answer(l)
                 full.with_mutex { mut f => f = false }
-                assert news(l)[0] is .Chats { chats } && chats.len() == 1
+                if !reads { assert news(l)[0] is .Chats { chats } && chats.len() == 1 }
                 assert trouble(l).is_empty()
                 l.hang_up()
                 let _ = std.tasks.Task.join(move t)

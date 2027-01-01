@@ -58,7 +58,9 @@ try() {
 
 case "${1:-}" in
   setup) setup ;;
-  check) make check ;;
+  # One part after the other: this computer has few cores, and the tests of the fake server wait only some
+  # seconds for an answer.
+  check) make check JOBS=1 ;;
   build) build ;;
   try) try ;;
   *) echo "NOT OK: no part '${1:-}', fix: linux.sh setup|check|build|try" >&2; exit 2 ;;
