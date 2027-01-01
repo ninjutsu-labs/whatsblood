@@ -40,7 +40,8 @@ Smallest example: `v.text("t", "שלום cake 23:30", style)`. Seen in a picture
 Way round: `pkg/wb_app/bidi.blood` puts the letters into the order of the screen before drawing.
 
 **Arabic is not joined when the line begins with another script.**
-The line is shaped with the script of its first letter, so Arabic letters after Hebrew or Latin stand alone.
+The line is shaped with the script of its first letter, so Arabic letters after Hebrew or Latin stand alone. A line that is too long is cut at its
+right end, which is the beginning of a Hebrew or Arabic one.
 Seen in the header of the "Cousins" chat. No way round yet.
 
 - **Dropping files** on the window does nothing on Linux; the window library refuses them. On Windows we register our own
