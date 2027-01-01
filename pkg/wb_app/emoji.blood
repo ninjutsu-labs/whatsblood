@@ -1,0 +1,264 @@
+/// Emoji in colour where the window library draws text in one colour only, which is so on Windows. Text
+/// with emoji is broken into lines here, and each emoji becomes a picture between the words. Where the
+/// library can do it alone, nothing of this is used. Remove this file when Blood draws coloured glyphs.
+namespace wb_app
+
+/// A piece of one line: words, or one emoji. `gap` is a space before it.
+@derive(Eq, Show)
+pub struct Piece {
+    pub text: str
+    pub emoji: bool = false
+    pub gap: bool = false
+}
+
+/// An emoji and the side of its picture in pixels.
+@derive(Eq, Hash, Show)
+pub struct Glyph {
+    pub text: str
+    pub side: u32
+}
+
+/// The pictures of the emoji. The window paints those that will be on screen before it draws.
+pub struct Glyphs {
+    pub on: bool = false
+    pub scale: f32 = 1.0
+    /// An entry without an image cannot be painted, so it stays text.
+    priv ready: Map<Glyph, ui.ImageId> = Map.new<Glyph, ui.ImageId>()
+}
+
+/// More pictures than this are never on one screen. Then all go, and those in use come back.
+priv const MANY: u64 = 1500
+
+/// A picture of an emoji is this much larger than the letters beside it, as in the system's font.
+pub const EMOJI_SIDE: f32 = 1.35
+
+/// Breaks text into lines of at most `width`. An emoji is `side` wide and a space `space`.
+pub fn wrap(text: str, width: f32, side: f32, space: f32, measure: |str| -> f32) -> Vec<Vec<Piece>> {
+    let lines: Vec<Vec<Piece>> = []
+    for paragraph in text.split("\n") {
+        let line: Vec<Piece> = []
+        // The width of everything before the last piece, and with it.
+        let before: f32 = 0.0
+        let now: f32 = 0.0
+        for word in paragraph.split(" ") {
+            let gap = !line.is_empty()
+            for part in split(word) {
+                let part_gap = gap
+                gap = false
+                let Piece { text: words, emoji, .. } = part
+                let last = line.len()
+                if !emoji && last > 0 && !line[last - 1].emoji {
+                    // Words in a row stay one piece, so the letters stand as they would in a whole line.
+                    let longer = if part_gap { "${line[last - 1].text} ${words}" } else { "${line[last - 1].text}${words}" }
+                    let w = measure(longer)
+                    if before + w <= width { line[last - 1].text = longer; now = before + w; continue }
+                } else {
+                    let start = now + (if part_gap { space } else { 0.0 })
+                    let w = if emoji { side } else { measure(words) }
+                    if last == 0 || start + w <= width {
+                        if last > 0 || w <= width {
+                            line.push(Piece { text: words.clone(), emoji, gap: part_gap && last > 0 })
+                            before = start
+                            now = start + w
+                            continue
+                        }
+                    }
+                }
+                if !line.is_empty() { lines.push(std.mem.replace(mut line, [])) }
+                before = 0.0
+                // A word that is wider than a whole line is cut where the line ends.
+                let rest = words.clone()
+                while !emoji && measure(rest) > width {
+                    let end = std.text.next_grapheme(rest, 0)
+                    loop {
+                        let next = std.text.next_grapheme(rest, end)
+                        if next >= rest.len() || measure(rest[0..next].clone()) > width { break }
+                        end = next
+                    }
+                    if end >= rest.len() { break }
+                    lines.push([Piece { text: rest[0..end].clone() }])
+                    rest = rest[end..rest.len()].clone()
+                }
+                now = if emoji { side } else { measure(rest) }
+                line.push(Piece { text: rest, emoji })
+            }
+        }
+        lines.push(move line)
+    }
+    lines
+}
+
+/// One word, taken apart into letters and emoji.
+priv fn split(word: str) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let at: u64 = 0
+    while at < word.len() {
+        let end = std.text.next_grapheme(word, at)
+        let g = word[at..end].clone()
+        let emoji = wb_model.is_emoji(g)
+        let last = out.len()
+        if !emoji && last > 0 && !out[last - 1].emoji { out[last - 1].text.push(g) } else { out.push(Piece { text: g, emoji }) }
+        at = end
+    }
+    out
+}
+
+/// Whether this text has to be drawn in pieces. Text that runs right to left is not: its order is the
+/// business of the system, so its emoji stay in one colour.
+priv fn Glyphs.wanted(g: Glyphs, text: str) -> bool { g.on && wb_model.has_emoji(text) && !has_rtl(text) }
+
+priv fn Glyphs.pixels(g: Glyphs, side: f32) -> u32 { (side * g.scale + 0.5).to_u32() }
+
+/// How wide an emoji is beside letters of this size.
+priv fn side_of(size: f32) -> f32 { (size * EMOJI_SIDE + 0.5).floor() }
+
+/// The picture of an emoji. The outer `.None` means that it is not painted yet.
+priv fn Glyphs.find(g: Glyphs, text: str, side: f32) -> Option<Option<ui.ImageId>> {
+    let got = g.ready.get(Glyph { text: text.clone(), side: g.pixels(side) }) catch { NotFound {} => return .None }
+    .Some(if got.is_none() { .None } else { .Some(got) })
+}
+
+/// Draws one emoji, `size` is the size of the letters beside it.
+priv fn emoji(a: Scenery, mut v: ui.View<Msg>, key: str, text: str, size: f32, color: ui.Color) {
+    if !a.glyphs.on { v.text(key, text, ink(mut v, size, color, false)); return }
+    let side = side_of(size)
+    match a.glyphs.find(text, side) {
+        .Some(.Some(image)) => { v.image(key, ui.Size.new(side, side), image); v.describe_image(text) }
+        .Some(.None) => v.text(key, text, ink(mut v, size, color, false))
+        // Nothing for one frame is better than a grey one that turns yellow.
+        .None => v.rect(key, ui.Box { w: .Fixed(side), h: .Fixed(side) })
+    }
+}
+
+priv fn draw_line(a: Scenery, mut v: ui.View<Msg>, line: [Piece], width: f32, size: f32, color: ui.Color, bold: bool) {
+    let face = font(size, if bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+    let st = ink(mut v, size, color, bold)
+    let side = side_of(size)
+    let left = width
+    for k in 0..line.len {
+        if line[k].gap { v.rect("g${k}", ui.Box { w: .Fixed(space_of(mut v, face)), h: .Fixed(1.0) }); left -= space_of(mut v, face) }
+        if line[k].emoji {
+            if left < side { return }
+            emoji(a, mut v, "e${k}", line[k].text, size, color)
+            left -= side
+        } else {
+            let w = v.measure_text(line[k].text, face) + 1.0
+            // The library puts dots where a box ends before its text.
+            if w > left { if left > size { v.text_box("w${k}", line[k].text, .Fixed(left), .Fixed((size * 1.4).ceil()), st) }; return }
+            v.text("w${k}", line[k].text, st)
+            left -= w
+        }
+    }
+}
+
+priv fn space_of(mut v: ui.View<Msg>, face: ui.Font) -> f32 { v.measure_text("a a", face) - v.measure_text("aa", face) }
+
+/// Text of one or more lines, with emoji in colour.
+priv fn words_box(a: Scenery, mut v: ui.View<Msg>, key: str, text: str, width: f32, size: f32, color: ui.Color) -> bool {
+    if !a.glyphs.wanted(text) { return false }
+    let face = font(size, ui.FACE_REGULAR)
+    let space = space_of(mut v, face)
+    let side = side_of(size)
+    let lines = wrap(text, width, side, space) { part => v.measure_text(part, face) }
+    v.col(key, ui.Box { w: .Hug, h: .Hug, max_w: width + 4.0 }, |mut v| {
+        for i in 0..lines.len() {
+            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed((size * 1.4).ceil()), align: .Center }, |mut v| { draw_line(a, mut v, lines[i].view_of(), width + 4.0, size, color, false) })
+        }
+    })
+    v.describe_label(text)
+    true
+}
+
+/// One line of text in a box of this height, with emoji in colour. `room` is how wide it can be at most.
+priv fn words_line(a: Scenery, mut v: ui.View<Msg>, key: str, text: str, w: ui.Sizing, room: f32, h: f32, size: f32, color: ui.Color, bold: bool) {
+    if !a.glyphs.wanted(text) { v.text_box(key, shown(text), w, .Fixed(h), ink(mut v, size, color, bold)); return }
+    let line = wrap(text, 1.0e9, 0.0, 0.0) { _ => 0.0 }
+    v.row(key, ui.Box { w, h: .Fixed(h), align: .Center }, |mut v| { if !line.is_empty() { draw_line(a, mut v, line[0].view_of(), room, size, color, bold) } })
+    v.describe_label(text)
+}
+
+/// Adds the emoji of `text` that have no picture yet.
+priv fn Glyphs.need(g: Glyphs, text: str, size: f32, mut out: Vec<Glyph>) {
+    if !wb_model.has_emoji(text) { return }
+    let at: u64 = 0
+    while at < text.len() {
+        let end = std.text.next_grapheme(text, at)
+        if end - at >= 3 && wb_model.is_emoji(text[at..end]) {
+            let glyph = Glyph { text: text[at..end].clone(), side: g.pixels(side_of(size)) }
+            if !g.ready.contains(glyph) && !out.contains(glyph) { out.push(glyph) }
+        }
+        at = end
+    }
+}
+
+/// Every emoji that is on screen now and has no picture yet. The sizes are those of the views.
+pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
+    let out: Vec<Glyph> = []
+    let g = a.glyphs
+    let s = a.state
+    let chats = s.chats.shown()
+    let searching = !s.query.trim().is_empty()
+    for i in 0..s.model.chats.len() {
+        let c = s.model.chats[i]
+        if c.id == s.model.current { g.need(c.name, 15.5, mut out) }
+        if !searching && (i < chats.first || i >= chats.end) { continue }
+        g.need(c.name, 15.0, mut out)
+        g.need(c.last, 14.0, mut out)
+        g.need(c.typing, 14.0, mut out)
+    }
+    for h in s.model.hits { g.need(h.chat_name, 14.0, mut out); g.need("${h.name} ${h.text}", 13.0, mut out) }
+    if s.reply is .Some(q) { g.need("${q.name} ${q.text}", 13.0, mut out) }
+    let rows = s.rows.shown()
+    for i in rows.first..std.num.min<u64>(rows.end, s.model.messages.len()) {
+        let m = s.model.messages[i]
+        g.need(m.name, 13.0, mut out)
+        if m.quote is .Some(q) { g.need("${q.name} ${q.text}", 13.0, mut out) }
+        for r in m.reactions { g.need(r.emoji, 13.0, mut out) }
+        match m.body {
+            .Text { text } => g.need(text, if wb_model.emoji_count(text) > 0 { 44.0 } else { 15.0 }, mut out)
+            .Photo { caption, .. } | .Video { caption, .. } | .Document { caption, .. } => g.need(caption, 15.0, mut out)
+            _ => {}
+        }
+    }
+    match s.over {
+        .Emoji => for e in EMOJI { g.need(e, 24.0, mut out) }
+        .React { .. } => for e in QUICK { g.need(e, 28.8, mut out) }
+        _ => {}
+    }
+    out
+}
+
+/// Keeps the pictures of these emoji. `painted` holds red, green, blue and alpha for each pixel, or
+/// `.None` for one that cannot be painted and stays text.
+pub fn Desk.keep_emoji(mut d: Desk, mut sh: ui.Window, move glyphs: Vec<Glyph>, painted: Vec<Option<Vec<u8>>>) needs { ui.WindowHost } {
+    if glyphs.is_empty() { return }
+    if d.a.glyphs.ready.len() > MANY {
+        for (_, image) in d.a.glyphs.ready.entries() { if !image.is_none() { sh.release_image(image) } }
+        d.a.glyphs.ready.clear()
+    }
+    let at: u64 = 0
+    for g in move glyphs {
+        let image = ui.ImageId.none()
+        if painted[at] is .Some(pixels) { image = sh.upload_image(pixels.view_of(), g.side.to_u64(), g.side.to_u64()) }
+        let _ = d.a.glyphs.ready.insert(move g, image)
+        at += 1
+    }
+    d.scene.invalidate()
+}
+
+/// Lets Windows paint the emoji that will be on screen and have no picture yet. Each size has its own
+/// painter. True when there is something new to draw.
+pub fn Desk.paint_emoji(mut d: Desk, mut sh: ui.Window) -> bool needs { ui.WindowHost, wb_emoji.Win } {
+    if !d.a.glyphs.on { return false }
+    if d.scene.rect_of(ui.key("window")) is .Some(r) && r.w > 0.0 { d.a.glyphs.scale = sh.pixel_size().w.to_f32() / r.w }
+    let missing = d.a.emoji_missing()
+    if missing.is_empty() { return false }
+    let painted: Vec<Option<Vec<u8>>> = []
+    for g in missing {
+        if !d.painters.contains(g.side) && wb_emoji.Painter.new(g.side) is .Some(p) { let _ = d.painters.insert(g.side, p) }
+        let got: Option<wb_emoji.Painter> = try d.painters.get(g.side)
+        painted.push(if got is .Some(p) { p.draw(g.text) } else { .None })
+    }
+    d.keep_emoji(mut sh, move missing, painted)
+    true
+}

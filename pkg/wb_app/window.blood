@@ -17,6 +17,8 @@ pub struct Desk {
     pub errands: Vec<Errand> = []
     /// Errands that are not back yet.
     pub away: u64 = 0
+    /// What paints the emoji, one for each size in pixels.
+    pub painters: Map<u32, wb_emoji.Painter> = Map.new<u32, wb_emoji.Painter>()
     /// The message field gets the focus after the next picture.
     priv to_text: bool = true
     /// Where the chosen look is kept, empty for nowhere.
@@ -270,7 +272,7 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
 }
 
 /// Everything between two looks at the keyboard.
-pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind needs { std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_emoji.Win } {
     d.a.state.now_ms = std.time.wall_ns() / 1_000_000
     d.serve()
     d.errands_(sh, l)
@@ -279,5 +281,9 @@ pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind
     d.photos(mut sh)
     d.talk()
     d.exchange(l)
-    d.step(mut sh)
+    let _ = d.paint_emoji(mut sh)
+    let kind = d.step(mut sh)
+    // The heights of new rows can bring others into view.
+    if d.paint_emoji(mut sh) { kind = kind.join(d.step(mut sh)) }
+    kind
 }

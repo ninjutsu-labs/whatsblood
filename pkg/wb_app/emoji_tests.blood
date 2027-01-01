@@ -1,0 +1,51 @@
+namespace wb_app
+
+priv fn count(text: str) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    while at < text.len() { at = std.text.next_grapheme(text, at); n += 1 }
+    n
+}
+
+/// Every letter is one wide, an emoji two, a space one.
+priv fn broken(text: str, width: f32) -> Vec<Vec<Piece>> { wrap(text, width, 2.0, 1.0, { part => count(part).to_f32() }) }
+
+priv fn lines(text: str, width: f32) -> str {
+    let out = ""
+    for line in broken(text, width) {
+        for p in line {
+            if p.gap { out.push("_") }
+            out.push(if p.emoji { "(${p.text})" } else { p.text.clone() })
+        }
+        out.push("|")
+    }
+    out
+}
+
+test "text with emoji breaks at spaces, and keeps its order and its empty lines" {
+    assert lines("hello 😂 world", 99.0) == "hello_(😂)_world|"
+    assert lines("hello world", 99.0) == "hello world|"
+    assert lines("hello 😂 world", 8.0) == "hello_(😂)|world|"
+    assert lines("hello 😂 world", 7.0) == "hello|(😂)|world|"
+    assert lines("one two 😂", 5.0) == "one|two|(😂)|" || lines("one two 😂", 6.0) == "one|two_(😂)|"
+    assert lines("😂😂😂", 4.0) == "(😂)(😂)|(😂)|"
+    assert lines("ab😂cd", 99.0) == "ab(😂)cd|"
+    assert lines("a\n\n😂", 99.0) == "a||(😂)|"
+    assert lines("👨‍👩‍👧 👍🏽", 99.0) == "(👨‍👩‍👧)_(👍🏽)|"
+}
+
+test "a word that is too long is cut, and no line is wider than it may be" {
+    assert lines("abcdefgh 😂", 3.0) == "abc|def|gh|(😂)|"
+    for text in ["hello 😂 world and more 🦇🦇🦇 of it", "😂", "", "aaaaaaaaaaaaaaaaaaaaaaaaaaaa", "a 😂b😂c😂 dd"] {
+        for width in 2u64..30 {
+            let all = ""
+            for line in broken(text, width.to_f32()) {
+                let w: u64 = 0
+                for p in line { w += if p.emoji { 2 } else { count(p.text) }; if p.gap { w += 1 }; all.push(p.text) }
+                assert w <= width
+            }
+            // Nothing is lost and nothing comes twice; only spaces go.
+            assert all.replace(" ", "") == text.replace(" ", "")
+        }
+    }
+}
