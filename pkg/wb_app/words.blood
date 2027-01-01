@@ -36,3 +36,8 @@ pub const KEYS: str = "Keyboard shortcuts"
 pub const NEWEST: str = "Go to the newest message"
 pub const OPEN: str = "Open"
 pub const PLAY: str = "Play in your video player"
+
+pub fn damaged(why: str) -> str {
+    "The message file on this computer is damaged (${why}). Nothing more is saved to it. Your phone still has your messages."
+}
+pub fn cannot_open(why: str) -> str { "The message file on this computer cannot be opened (${why}). Your phone still has your messages." }

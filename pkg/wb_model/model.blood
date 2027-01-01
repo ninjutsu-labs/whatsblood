@@ -36,6 +36,8 @@ pub struct Model {
     /// A page was asked for and has not come yet.
     pub loading: bool = false
     pub link: Link = .Connected
+    /// A warning that stays on screen, empty when all is well.
+    pub trouble: str = ""
     /// The window has the keyboard, so what arrives in the open chat counts as read.
     pub focused: bool = true
     pub hits: Vec<Hit> = []
@@ -293,6 +295,7 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             .Chats
         }
         .Linked { link } => { m.link = link; .Chats }
+        .Trouble { text } => { m.trouble = move text; .Chats }
         .Found { serial, hits } => {
             if serial < m.hits_for { return .Nothing }
             m.hits_for = serial

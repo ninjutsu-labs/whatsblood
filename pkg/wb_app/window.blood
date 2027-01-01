@@ -122,10 +122,11 @@ pub fn Desk.exchange(mut d: Desk, l: Line) {
     }
     loop {
         match l.answers.try_recv() {
-            .Ok(batch) => {
-                d.owed = d.owed.saturating_sub(1)
-                if !batch.is_empty() { d.scene.invalidate() }
-                for e in move batch { d.a.state.take(move e) }
+            .Ok(answer) => {
+                let Answer { events, last } = move answer
+                if last { d.owed = d.owed.saturating_sub(1) }
+                if !events.is_empty() { d.scene.invalidate() }
+                for e in move events { d.a.state.take(move e) }
             }
             .Err(_) => break
         }

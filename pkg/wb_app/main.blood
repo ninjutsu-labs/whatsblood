@@ -6,7 +6,7 @@
 ///   --quiet           the same chats, but nobody writes
 ///   --look NAME       blood, dark or light
 ///   --chat ID         open this chat
-///   --over NAME       emoji, keys or photo on top
+///   --over NAME       emoji, keys, photo or trouble on top
 ///   --shot FILE.png   draw once without a window, write the picture, and end
 namespace wb_app
 
@@ -25,10 +25,13 @@ pub fn main() -> u8 {
         let line = Line.new()
         defer Line.release(move line)
         scope {
-            let history = fork { keep_history(option(args, "--store"), line, args.contains("--grow")) }
+            let now = std.time.wall_ns() / 1_000_000_000
+            let history = fork { keep_history(option(args, "--store"), line, args.contains("--grow"), now) }
+            let health = fork { keep_health(option(args, "--store"), line) }
             let code = run(args, line)
             line.hang_up()
             let _ = std.tasks.Task.join(move history)
+            let _ = std.tasks.Task.join(move health)
             code
         }
     }
@@ -79,9 +82,10 @@ priv fn logo(mut sh: ui.Window) -> ui.ImageId needs { ui.WindowHost } {
 
 /// Waits for the chat list of the database, which takes a few milliseconds, and opens a chat.
 priv fn Desk.first_chat(mut d: Desk, chat: str, line: Line) {
-    let batch = line.answers.recv() catch { _ => return }
+    let got = line.answers.recv() catch { _ => return }
+    let Answer { events, .. } = move got
     d.owed = 0
-    for e in move batch { d.a.state.take(move e) }
+    for e in move events { d.a.state.take(move e) }
     let id = if !chat.is_empty() { chat.clone() } else if d.a.state.model.chats.is_empty() { "" } else { d.a.state.model.chats[0].id.clone() }
     d.a.state.update(.OpenChat { id })
 }
@@ -122,6 +126,7 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
     for _ in 0..3 { let _ = d.turn(mut sh, line) }
     match over {
         "emoji" => d.a.state.update(.Show { over: .Emoji })
+        "trouble" => d.a.state.take(.Trouble { text: words.damaged("corrupt page, cell, or record") })
         "keys" => d.a.state.update(.Show { over: .Keys })
         "photo" => {
             let id = ""

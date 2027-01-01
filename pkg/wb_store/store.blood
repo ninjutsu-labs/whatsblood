@@ -1,6 +1,10 @@
 namespace wb_store
 
-pub struct Store { priv db: bsqlite.Database }
+pub struct Store {
+    priv db: bsqlite.Database
+    /// The program ended without closing the file last time.
+    pub unsure: bool = false
+}
 
 /// A message's row number is its time in seconds times this, plus a counter. So rows lie in the
 /// order of time, and "newest first" needs no sorting even for a word that is in every message.
@@ -23,14 +27,23 @@ priv const SCHEMA: str = "
     CREATE INDEX IF NOT EXISTS reaction_msg ON reaction (msg);
     CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(text, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
     CREATE TABLE IF NOT EXISTS month (m INTEGER PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS note (what TEXT PRIMARY KEY, value INTEGER NOT NULL);
 "
 
 priv fn ready(move db: bsqlite.Database, script: str) -> Store needs { std.sys.Fs } fails { bsqlite.Error } {
-    if (try db.exec(script)) is .Err(e) {
-        bsqlite.Database.close(move db)
-        fail e
+    let unsure = try {
+        let _ = db.exec(script)?
+        let was = db.query_params("SELECT value FROM note WHERE what = 'open'", [])?
+        let _ = db.exec("INSERT OR REPLACE INTO note VALUES ('open', 1)")?
+        !was.is_empty() && int(was, 0, 0) != 0
     }
-    Store { db: move db }
+    match unsure {
+        .Ok(x) => Store { db: move db, unsure: x }
+        .Err(e) => {
+            bsqlite.Database.close(move db)
+            fail e
+        }
+    }
 }
 
 /// The file is our own, so it is not read through at each start, which took 30 ms for each 100,000
@@ -45,7 +58,9 @@ pub fn Store.memory() -> Store needs { std.sys.Fs } fails { bsqlite.Error } {
 }
 
 pub fn Store.close(move s: Store) needs { std.sys.Fs } {
-    let Store { db } = move s
+    let Store { db, .. } = move s
+    // When this fails, the next start checks the file, which is right.
+    let _ = try db.exec("INSERT OR REPLACE INTO note VALUES ('open', 0)")
     bsqlite.Database.close(move db)
 }
 
@@ -75,8 +90,14 @@ priv fn state_from(x: i64) -> wb_model.FileState { match x { 1 => .Ready, 2 => .
 pub fn Store.save(mut s: Store, messages: [wb_model.Message]) needs { std.sys.Fs } fails { bsqlite.Error } {
     s.db.transaction({ mut db =>
         let newest: Map<str, u64> = Map.new<str, u64>()
+        let numbers: Map<str, i64> = Map.new<str, i64>()
         for i in 0..messages.len() {
-            put(mut db, messages[i])?
+            let chat = numbers.get(messages[i].chat) catch { NotFound {} => 0 }
+            if chat == 0 {
+                chat = number_of(mut db, messages[i])?
+                let _ = numbers.insert(messages[i].chat.clone(), chat)
+            }
+            put(mut db, messages[i], chat)?
             let best = newest.get(messages[i].chat) catch { NotFound {} => i }
             if messages[i].at >= messages[best].at { let _ = newest.insert(messages[i].chat.clone(), i) }
         }
@@ -84,10 +105,15 @@ pub fn Store.save(mut s: Store, messages: [wb_model.Message]) needs { std.sys.Fs
     })?
 }
 
+/// The number of a message's chat in the index. Makes the chat when it is new.
+priv fn number_of(mut db: bsqlite.Database, m: wb_model.Message) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("INSERT OR IGNORE INTO chat(id, name) VALUES (?, ?)", [t(m.chat), t(m.chat)])?
+    int(db.query_params("SELECT rowid FROM chat WHERE id = ?", [t(m.chat)])?, 0, 0)
+}
+
 /// Makes the row of the chat list follow its newest message.
 priv fn follow(mut db: bsqlite.Database, m: wb_model.Message) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let mine = m.from == wb_model.ME
-    let _ = db.exec_params("INSERT OR IGNORE INTO chat(id, name) VALUES (?, ?)", [t(m.chat), t(if mine { m.chat.clone() } else { m.name.clone() })])?
+    if m.from != wb_model.ME { let _ = db.exec_params("UPDATE chat SET name = ? WHERE id = ? AND name = id", [t(m.name), t(m.chat)])? }
     let row = db.query_params("SELECT many, last_at FROM chat WHERE id = ?", [t(m.chat)])?
     if int(row, 0, 1) > m.at { return }
     let _ = db.exec_params("UPDATE chat SET last = ?, last_at = ?, last_ticks = ? WHERE id = ?",
@@ -107,7 +133,7 @@ pub fn Store.set_unread(mut s: Store, chat: str, count: u64) needs { std.sys.Fs 
     let _ = s.db.exec_params("UPDATE chat SET unread = ? WHERE id = ?", [n(count), t(chat)])?
 }
 
-priv fn put(mut db: bsqlite.Database, m: wb_model.Message) needs { std.sys.Fs } fails { bsqlite.Error } {
+priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
     let text = text_of(m.body)
     let old = db.query_params("SELECT n FROM msg WHERE chat = ? AND id = ?", [t(m.chat), t(m.id)])?
     let row = if old.is_empty() { free_row(mut db, m.at)? } else {
@@ -127,7 +153,7 @@ priv fn put(mut db: bsqlite.Database, m: wb_model.Message) needs { std.sys.Fs } 
         for v in [t(q.id), t(q.name), t(q.text), n(if q.mine { 1 } else { 0 })] { values.push(v.clone()) }
     } else { for _ in 0..4 { values.push(.Null) } }
     let _ = db.exec_params("INSERT INTO msg VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values.view_of())?
-    let _ = db.exec_params("INSERT INTO words(rowid, text) VALUES (?, ?)", [.Int(row), t(marked(text, month_of(row)))])?
+    let _ = db.exec_params("INSERT INTO words(rowid, text) VALUES (?, ?)", [.Int(row), t(marked(text, month_of(row), chat))])?
     let _ = db.exec_params("INSERT OR IGNORE INTO month VALUES (?)", [.Int(month_of(row))])?
     for r in m.reactions {
         let _ = db.exec_params("INSERT INTO reaction VALUES (?, ?, ?)", [.Int(row), t(r.from), t(r.emoji)])?
@@ -270,11 +296,14 @@ pub fn Store.answer(mut s: Store, c: wb_model.Command) -> Option<wb_model.Event>
 }
 
 /// The newest messages that hold every word of `typed`. Names of chats are left empty.
-pub fn Store.search(mut s: Store, typed: str, limit: u64) -> Vec<wb_model.Hit> needs { std.sys.Fs } fails { bsqlite.Error } {
+pub fn Store.search(mut s: Store, typed: str, limit: u64) -> Vec<wb_model.Hit> needs { std.sys.Fs } fails { bsqlite.Error } { s.search_in("", typed, limit)? }
+
+/// The same inside one chat, or in all when `chat` is empty.
+pub fn Store.search_in(mut s: Store, chat: str, typed: str, limit: u64) -> Vec<wb_model.Hit> needs { std.sys.Fs } fails { bsqlite.Error } {
     let out: Vec<wb_model.Hit> = []
     let below = std.i64.MAX
     while out.len() < limit {
-        let (hits, next) = s.search_month(typed, below, limit - out.len())?
+        let (hits, next) = s.search_month(chat, typed, below, limit - out.len())?
         out.append_move(move hits)
         if next is .Some(m) { below = m } else { break }
     }
@@ -283,11 +312,17 @@ pub fn Store.search(mut s: Store, typed: str, limit: u64) -> Vec<wb_model.Hit> n
 
 /// The newest hits of the newest month before month `below`, and that month, to go on from there.
 /// `.None` when no month is left. A search on another thread can stop between two months.
-pub fn Store.search_month(mut s: Store, typed: str, below: i64, limit: u64) -> (Vec<wb_model.Hit>, Option<i64>) needs { std.sys.Fs } fails { bsqlite.Error } {
+pub fn Store.search_month(mut s: Store, chat: str, typed: str, below: i64, limit: u64) -> (Vec<wb_model.Hit>, Option<i64>) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let number: i64 = 0
+    if !chat.is_empty() {
+        let row = s.db.query_params("SELECT rowid FROM chat WHERE id = ?", [t(chat)])?
+        if row.is_empty() { return ([], .None) }
+        number = int(row, 0, 0)
+    }
     let at = s.db.query_params("SELECT m FROM month WHERE m < ? ORDER BY m DESC LIMIT 1", [.Int(below)])?
     if at.is_empty() { return ([], .None) }
     let m = int(at, 0, 0)
-    let q = question(typed, m)
+    let q = question(typed, m, number)
     if q.is_empty() { return ([], .None) }
     let rows = s.db.query_params(
         "SELECT m.chat, m.id, m.name, m.text, m.at FROM words JOIN msg m ON m.n = words.rowid WHERE words MATCH ? ORDER BY words.rowid DESC LIMIT ?", [t(q), n(limit)])?

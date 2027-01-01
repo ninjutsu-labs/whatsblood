@@ -115,6 +115,8 @@ pub enum Event {
     Typing { chat: str, name: str }
     Unread { chat: str, count: u64 }
     Linked { link: Link }
+    /// Something is wrong that the person has to know. Stays on screen.
+    Trouble { text: str }
     /// The answer to `Command.Search` with the same `serial`.
     Found { serial: u64, hits: Vec<Hit> }
     FileChanged { chat: str, id: str, path: str, state: FileState }

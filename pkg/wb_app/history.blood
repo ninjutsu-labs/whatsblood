@@ -5,105 +5,188 @@ namespace wb_app
 pub enum Job {
     Ask { command: wb_model.Command, now: i64 }
     Save { messages: Vec<wb_model.Message> }
+    /// What the full check of the file found.
+    Health { health: wb_store.Health, now: i64 }
+}
+
+pub struct Answer {
+    pub events: Vec<wb_model.Event>
+    /// The job is done. A search that goes on sends what it has with `false`.
+    pub last: bool = true
 }
 
 pub struct Line {
     asks: std.sync.Channel<Job>
-    /// One answer for each job, empty when there is nothing to say.
-    answers: std.sync.Channel<Vec<wb_model.Event>>
+    answers: std.sync.Channel<Answer>
+    /// The time at which the file has to be checked, in seconds since 1970.
+    doubts: std.sync.Channel<i64>
 }
 
-pub fn Line.new() -> Line { Line { asks: std.sync.Channel.new<Job>(0), answers: std.sync.Channel.new<Vec<wb_model.Event>>(0) } }
+pub fn Line.new() -> Line {
+    Line { asks: std.sync.Channel.new<Job>(0), answers: std.sync.Channel.new<Answer>(0), doubts: std.sync.Channel.new<i64>(0) }
+}
 
-/// Ends the thread after the job it is at.
-pub fn Line.hang_up(l: Line) { std.sync.Channel.close(l.asks) }
+/// Ends the threads after the job they are at.
+pub fn Line.hang_up(l: Line) {
+    std.sync.Channel.close(l.asks)
+    std.sync.Channel.close(l.doubts)
+}
 
 pub fn Line.release(move l: Line) {
-    let Line { asks, answers } = move l
+    let Line { asks, answers, doubts } = move l
     std.sync.Channel.release(move asks)
     std.sync.Channel.release(move answers)
+    std.sync.Channel.release(move doubts)
 }
+
+priv fn Line.say(l: Line, move events: Vec<wb_model.Event>, last: bool) { let _ = l.answers.try_send(Answer { events: move events, last }) }
+
+/// A search on its way through the months.
+priv struct Hunt {
+    serial: u64
+    text: str
+    below: i64
+    hits: Vec<wb_model.Hit>
+}
+
+priv struct Keeper {
+    asks: Vec<(wb_model.Command, i64)> = []
+    saves: Vec<wb_model.Message> = []
+    /// How many jobs the messages in `saves` came with.
+    owed: u64 = 0
+    hunt: Option<Hunt> = .None
+    /// The file is damaged, so nothing is written to it any more.
+    hurt: bool = false
+    grown: u64 = 0
+}
+
+priv const HITS: u64 = 50
+/// Messages saved at once. Small, so that a question never waits long.
+priv const STEP: u64 = 50
+priv const GROW_FROM: i64 = 1_798_800_000
 
 /// What the thread does until the window hangs up. An empty `path` is a store that is gone at the end.
 /// With `grow` it also saves made-up messages whenever nobody asks, to measure a busy day.
-pub fn keep_history(path: str, l: Line, grow: bool) needs { std.sys.Fs } {
+pub fn keep_history(path: str, l: Line, grow: bool, now: i64) needs { std.sys.Fs } {
     let opened = try { if path.is_empty() { wb_store.Store.memory()? } else { wb_store.Store.open(path)? } }
     match move opened {
         .Ok(s) => {
             let s = move s
-            s.work(l, grow, !path.is_empty())
+            if !path.is_empty() {
+                l.say([.Chats { chats: s.chats() catch { _ => [] } }], true)
+                if s.needs_check(now) catch { _ => true } { let _ = l.doubts.try_send(now) }
+            }
+            s.work(l, grow)
             s.close()
         }
-        // Without a store every question gets an empty answer, so that the window never waits.
-        .Err(_) => {
+        .Err(e) => {
+            l.say([.Trouble { text: words.cannot_open(bsqlite.error_text(e)) }], true)
+            // Every job still gets its answer, so that the window never waits for one.
             loop {
                 let job = l.asks.recv() catch { _ => return }
-                let _ = l.answers.try_send(no_answer(job))
+                l.say(match job { .Ask { command: .Search { serial, .. }, .. } => [.Found { serial, hits: [] }], _ => [] }, true)
             }
         }
     }
 }
 
-priv fn no_answer(job: Job) -> Vec<wb_model.Event> {
-    match job {
-        .Ask { command, .. } => match command { .Search { serial, .. } => [.Found { serial, hits: [] }], _ => [] }
-        .Save { .. } => []
+/// The thread that reads the whole file through when there is reason to.
+pub fn keep_health(path: str, l: Line) needs { std.sys.Fs } {
+    let now = l.doubts.recv() catch { _ => return }
+    let _ = l.asks.try_send(.Health { health: wb_store.check(path), now })
+}
+
+priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job) needs { std.sys.Fs } {
+    match move job {
+        .Ask { command, now } => k.asks.push((move command, now))
+        .Save { messages } => {
+            k.owed += 1
+            for m in move messages { k.saves.push(move m) }
+        }
+        .Health { health, now } => match health {
+            .Fine => { let _ = try s.checked(now) }
+            .Damaged { why } => {
+                k.hurt = true
+                l.say([.Trouble { text: words.damaged(why) }], false)
+            }
+            .Unknown { .. } => {}
+        }
     }
 }
 
-priv fn wb_store.Store.work(mut s: wb_store.Store, l: Line, grow: bool, tell: bool) needs { std.sys.Fs } {
-    if tell { let _ = l.answers.try_send([.Chats { chats: s.chats() catch { _ => [] } }]) }
-    let waiting: Vec<Job> = []
-    let grown: u64 = 0
+/// Questions go first, in their order; then the search; then saving.
+priv fn wb_store.Store.work(mut s: wb_store.Store, l: Line, grow: bool) needs { std.sys.Fs } {
+    let k = Keeper {}
     loop {
-        if waiting.is_empty() && !grow { waiting.push(move l.asks.recv() catch { _ => return }) }
-        while l.asks.try_recv() is .Ok(job) { waiting.push(move job) }
-        if waiting.is_empty() {
-            if l.asks.is_closed() { return }
-            let batch: Vec<wb_model.Message> = [wb_demo.HUGE.message(wb_demo.HUGE.count + grown + k, GROW_FROM) for k in 0..STEP]
-            grown += STEP
-            let _ = try s.save(batch.view_of())
-            continue
+        if k.asks.is_empty() && k.hunt is .None && k.saves.is_empty() && !grow {
+            k.take(mut s, l, move l.asks.recv() catch { _ => return })
         }
-        let at = next_job(waiting)
-        let job = waiting.remove(at) catch { _ => continue }
-        let out = match move job {
-            .Save { messages } => {
-                // A big save goes in steps, so that a question never waits long.
-                let now: Vec<wb_model.Message> = []
-                let later: Vec<wb_model.Message> = []
-                for m in move messages { if now.len() < STEP { now.push(move m) } else { later.push(move m) } }
-                let _ = try s.save(now.view_of())
-                if !later.is_empty() {
-                    waiting.insert(0, .Save { messages: move later }) catch { NotFound {} => {} }
-                    continue
-                }
-                []
-            }
-            .Ask { command, now } => {
-                // Somebody typed on: only the newest search counts.
-                if command is .Search { .. } && waiting.any({ w => match w { .Ask { command: c, .. } => c is .Search { .. }, _ => false } }) { [] }
-                else { s.reply(command, now) catch { _ => no_answer(.Ask { command: command.clone(), now }) } }
+        while l.asks.try_recv() is .Ok(job) { k.take(mut s, l, move job) }
+        let done = try {
+            if !k.asks.is_empty() { k.ask(mut s, l)? }
+            else if k.hunt is .Some(_) { k.search(mut s, l)? }
+            else if !k.saves.is_empty() { k.save(mut s, l)? }
+            else {
+                if l.asks.is_closed() { return }
+                let batch = [wb_demo.HUGE.message(wb_demo.HUGE.count + k.grown + i, GROW_FROM) for i in 0..STEP]
+                k.grown += STEP
+                if !k.hurt { s.save(batch.view_of())? }
             }
         }
-        let _ = l.answers.try_send(move out)
+        if done is .Err(e) && wb_store.is_damage(e) && !k.hurt {
+            k.hurt = true
+            l.say([.Trouble { text: words.damaged(bsqlite.error_text(e)) }], false)
+        }
     }
 }
 
-priv const STEP: u64 = 50
-priv const GROW_FROM: i64 = 1_798_800_000
-
-/// Questions go before saving, in the order in which they came.
-priv fn next_job(waiting: Vec<Job>) -> u64 { waiting.find_index({ w => w is .Ask { .. } }) ?? 0 }
-
-priv fn wb_store.Store.reply(mut s: wb_store.Store, c: wb_model.Command, now: i64) -> Vec<wb_model.Event> needs { std.sys.Fs } fails { bsqlite.Error } {
-    if c is .SendText { chat, id, text, reply } {
+priv fn Keeper.ask(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let (command, now) = k.asks.remove(0) catch { _ => return }
+    if command is .Search { serial, text } {
+        // Somebody typed on: the older search ends here.
+        if k.hunt is .Some(_) { l.say([], true) }
+        k.hunt = .Some(Hunt { serial, text: text.clone(), below: std.i64.MAX, hits: [] })
+        return
+    }
+    let events: Vec<wb_model.Event> = []
+    defer l.say(move events, true)
+    if command is .SendText { chat, id, text, reply } {
         let m = wb_model.Message {
             id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: now, body: .Text { text: text.clone() }
             quote: reply.clone(), ticks: .Sent
         }
-        s.save([m.clone()])?
-        return [.Arrived { message: move m }]
+        if !k.hurt { s.save([m.clone()])? }
+        events.push(.Arrived { message: move m })
+    } else if s.answer(command)? is .Some(e) { events.push(e.clone()) }
+}
+
+/// Looks through one more month. What was found so far is shown at once.
+priv fn Keeper.search(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let .Some(h) = std.mem.replace(mut k.hunt, .None) else { return }
+    let hunt = move h
+    let (found, next) = s.search_month("", hunt.text, hunt.below, HITS - hunt.hits.len()) catch { e => {
+        l.say([.Found { serial: hunt.serial, hits: move hunt.hits }], true)
+        fail e
+    } }
+    let more = !found.is_empty()
+    hunt.hits.append_move(move found)
+    let last = next is .None || hunt.hits.len() >= HITS
+    if last || more { l.say([.Found { serial: hunt.serial, hits: hunt.hits.clone() }], last) }
+    if !last && next is .Some(m) {
+        hunt.below = m
+        k.hunt = .Some(move hunt)
     }
-    match s.answer(c)? { .Some(e) => [move e], .None => [] }
+}
+
+priv fn Keeper.save(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let now: Vec<wb_model.Message> = []
+    let later: Vec<wb_model.Message> = []
+    let all = std.mem.replace(mut k.saves, [])
+    for m in move all { if now.len() < STEP { now.push(move m) } else { later.push(move m) } }
+    k.saves = move later
+    if k.saves.is_empty() {
+        for _ in 0..k.owed { l.say([], true) }
+        k.owed = 0
+    }
+    if !k.hurt { s.save(now.view_of())? }
 }

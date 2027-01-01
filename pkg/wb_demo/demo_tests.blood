@@ -135,7 +135,7 @@ test "every made-up file can be built, and the photos decode" {
 }
 
 test "the big sets are always the same, and have the chats they promise" {
-    for b in [SMALL, HUGE] {
+    for b in [SMALL, HUGE, REAL] {
         let step = b.count / 2000
         let chats = Set.new<str>()
         let biggest: u64 = 0
