@@ -1,0 +1,190 @@
+# Whatsblood: design
+
+Status: draft for the owner's approval. Date: 2027-01-01.
+Repository: https://github.com/ninjutsu-labs/whatsblood
+
+## What and why
+
+Whatsblood is a desktop client for WhatsApp on Linux, macOS and Windows, written in
+[Blood](https://github.com/anomalyco/blood). It links to your phone by QR code, like the official desktop app.
+
+Two reasons to build it:
+
+1. The official desktop app is slow and uses a lot of memory.
+2. It is a real test of Blood: can it carry a complete network, encryption, database and window application?
+
+It is open source, and contributions are welcome once the first version works.
+
+## Goals for version 1
+
+- Link to a phone by QR code, stay linked after a restart, and log out.
+- Chat list on the left, conversation on the right, with the shortcuts WhatsApp users know.
+- Receive and send text, emoji, replies, reactions and photos, in direct chats and groups.
+- Delivery and read ticks, typing indicator, unread counts.
+- Load the recent history the phone sends after linking; search in it.
+- Desktop notifications.
+- A demo mode with made-up chats that needs no phone and no network.
+- Three themes: **Blood** (deep red, the default), Dark and Light. Warnings are amber, because red is the normal colour here.
+- Start a chat with a contact the phone has synced.
+- Edits, "delete for everyone" and disappearing messages are honoured, also in the local file.
+- Anything version 1 cannot show (voice, video, stickers, polls, documents) appears as "Open this on your phone".
+
+**Numbers to reach**, measured in demo mode at 1280x800 after 30 seconds idle on Linux:
+
+| What | Target |
+|---|---|
+| Memory (PSS) with a chat open | under 110 MB |
+| Window visible after start | under 1 second |
+| CPU when idle | close to 0 |
+
+Whats4Linux reports 111 to 206 MB for this kind of measurement in its usual settings. These are goals. We publish what we measure,
+also when we miss them. Graphics memory is reported separately, because Blood's window library reserves it in
+large blocks on Linux.
+
+## Not in version 1
+
+Voice notes, documents, video playback, stickers, status, channels, communities, polls, managing groups and calls.
+They follow later in roughly that order; calls last, if at all. Closing the window quits the app; running on in the
+system tray comes later, because Blood's window library has no tray support.
+
+## Never
+
+- No bulk or scheduled messages, no scraping, no bot interface.
+- View-once messages are not saved.
+- No telemetry.
+- No Meta logo, icon, sound or artwork. The layout and behaviour feel familiar; the icons, colours, wallpaper and
+  sounds are our own.
+
+## Risks the user must know
+
+- WhatsApp does not approve unofficial clients and may restrict or ban an account. The readme and the login screen
+  say so. Development uses a spare number.
+- Our encryption code is a new port and has had no outside audit. The readme says so until that changes. An
+  independent internal security review must pass before the first release.
+- WhatsApp can demand a passkey when linking. A client like ours cannot answer that without a large extra piece of
+  work, so version 1 shows a clear "not supported for this account yet" screen. We do not know how many accounts this
+  hits; the spike tells us for the spare number.
+- Blood is pre-alpha and breaks compatibility between releases. We pin one exact version and upgrade on purpose.
+
+## Approaches considered
+
+| Approach | For | Against |
+|---|---|---|
+| A. Wrap WhatsApp Web in a window | Little work | Keeps the memory problem, hardly any Blood |
+| B. Blood window on top of whatsmeow or whatsapp-rust, linked as a library | The protocol is ready on day one | The hard half is not Blood; two toolchains; no real test of the language |
+| **C. Port the needed protocol parts to Blood** | One small native program, a real test of Blood | The most work, and we must follow protocol changes ourselves |
+
+**Chosen by the owner: C.** If the spike below fails for a reason Blood cannot solve soon, B is the fallback, and the
+owner decides.
+
+## Sources and licence
+
+| Part | Ported from | Their licence |
+|---|---|---|
+| Connection, login, messages, groups, sync, media | [whatsmeow](https://github.com/tulir/whatsmeow) | MPL-2.0 |
+| End-to-end encryption | [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust) (`wacore/libsignal`) | MIT and BSD-3-Clause |
+| Second opinion for encryption tests | [libsignal-protocol-go](https://github.com/tulir/libsignal-protocol-go) | GPL-3.0 |
+| App features, screen behaviour, demo mode idea | [Whats4Linux](https://github.com/lugvitc/whats4linux) | AGPL-3.0 |
+
+Whatsblood is **AGPL-3.0**. A file ported from another project keeps that project's notice and licence at its top and
+names the source file and commit. The readme credits all four projects.
+
+## How it is built
+
+One program, one process. Each part is a Blood package with one job, and can be tested without the others.
+
+| Part | Job | Depends on |
+|---|---|---|
+| `crypto` | The few primitives Blood lacks, and the key signatures WhatsApp uses | AWS-LC, Blood's `crypto.awslc` |
+| `signal` | One-to-one and group message encryption | `crypto`, a key store interface |
+| `wire` | WhatsApp's binary node format and the encrypted connection | `crypto`, Blood's websocket client and `tls.awslc` |
+| `proto` | Message types generated from the `.proto` files in whatsmeow, after a conversion step (see the gaps below) | Blood's `proto` |
+| `client` | Login, keys, send, receive, receipts, groups, history, photos | all of the above |
+| `store` | Chats, messages, keys and settings on disk | Blood's SQLite (`bsqlite`) |
+| `model` | What the window shows, as plain data; takes typed events | nothing |
+| `demo` | A stand-in for `client` with made-up chats | `model` |
+| `app` | The window | `model`, Blood's `ui` |
+
+Rules:
+
+- **The window never touches the network or the disk.** `client` and `demo` send the same typed events; the window
+  applies them and sends commands back.
+- **The name is set in one place.** The data folder and the application id are neutral (`wb-desktop`), so a rename
+  keeps everybody's chats.
+- **Ported code stays recognisable.** Same split and function names as the source where that is reasonable, so later
+  upstream fixes are easy to follow.
+
+### Encryption
+
+- HMAC and AES-GCM come from Blood's AWS-LC package.
+- That package does not offer plain SHA-256/SHA-512, X25519 or AES-CBC. They come from AWS-LC through one small C file
+  of ours. First thing to confirm in the spike: that the AWS-LC build Blood downloads contains all of them. That file
+  and AWS-LC are the only C code we add for encryption.
+- WhatsApp signs with XEdDSA, which AWS-LC does not offer. We port it to Blood. This is the most delicate piece: it
+  must not leak the key through timing, and it gets its own security review.
+- Blood's own unaudited encryption code is never used for message secrecy or signatures. Blood's libraries use bits of
+  it internally (the websocket greeting, a key check); that is accepted.
+- Every function is checked against published test vectors, and against results produced by whatsapp-rust and
+  libsignal-protocol-go. Tests also feed in damaged messages, repeated messages and messages in the wrong order.
+
+### Local data
+
+- One SQLite file in the user's data folder, readable only by that user.
+- Version 1 does not encrypt the file. The readme says so. Keeping its key in the system keychain comes later; Blood
+  supports that only on macOS today.
+- Keys are saved before a message is acknowledged or sent, so a crash cannot break a chat's encryption.
+- Logs never contain message text, phone numbers or keys.
+
+### When something goes wrong
+
+- Connection lost: reconnect with growing pauses, show a quiet line in the window, keep unsent messages queued.
+- A message cannot be decrypted: ask the sender's phone to resend, and show "Waiting for this message".
+- Logged out from the phone: say so, keep nothing linked, and show the QR code again. Local chats are deleted only
+  after the user confirms.
+- WhatsApp rejects our version: show a clear message with a link to the releases page; do not retry in a loop.
+
+### What Blood lacks for us
+
+Found in the 0.0.30 source:
+
+| Gap | What we do |
+|---|---|
+| The `.proto` generator accepts only the proto3 format; 60 of whatsmeow's 63 files are proto2, the main message file included | A conversion step of our own, **needed before the spike**; the spike uses a hand-picked subset |
+| No QR code generator | Write a small one |
+| Linux: no notifications, file dialogs, opening of links or pasting of images in `ui.desktop` | Small integrations of our own |
+| Windows: notifications not supported | Small integration of our own |
+| Windows is experimental; the window library has not been retested there since a large rewrite | Windows comes last |
+| Linux needs `wgpu-native` v29 | We ship it with the app |
+
+General fixes are reported to Blood as issues; the project takes no outside pull requests.
+
+## Order of work
+
+1. **Spike (throwaway).** On Linux with a spare number: show a QR code, link, receive one text message, decrypt it and
+   draw it in a Blood window. Ends with a written answer: does Blood carry this, what was missing, how much memory does
+   it use. The code is not kept.
+2. **Encryption and connection**, test-first, with the vectors above.
+3. **Window in demo mode**, in parallel with 2. It needs no account, so the look can be judged early.
+4. **Join both:** login, history, text, then replies and reactions, groups, photos.
+5. **Linux release**, then macOS (Apple Silicon), then Windows.
+
+The step from one platform to the next needs somebody to try the app on a real machine of that kind. Mac and Windows
+downloads start unsigned, so those systems will warn on first start.
+
+## Tests
+
+- Unit tests next to each part, run on every change; encryption vectors included.
+- A fake server plays recorded and made-up exchanges, so `client` is tested without WhatsApp.
+- Window: demo chats rendered to pictures and compared.
+- Memory and start time measured in demo mode before every release.
+- Before a release: one manual round with the spare number.
+
+Recorded exchanges come only from the spare account and are cleaned of numbers and names before they are committed.
+
+## Calls made by the builder, open to correction
+
+- Recent history only, as far as the phone sends it; no import of old backups.
+- English first; texts are kept in one place so translations can follow.
+- Linux x86-64 first, as an AppImage.
+- Changes reach the main branch by pull request once the repository has contributors; until then directly, after review.
+- Logo: a dripping round chat bubble with a blood drop inside (`assets/icon.svg`).
