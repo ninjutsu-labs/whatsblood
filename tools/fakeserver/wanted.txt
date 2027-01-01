@@ -1,0 +1,46 @@
+# The message types and fields of WhatsApp that libs/wb_protocol uses, with whatsmeow's names.
+# `go run . -print proto` turns this list into libs/wb_protocol/schema/whatsapp.proto.
+
+# The connection
+WAWebProtobufsWa6.HandshakeMessage: clientHello serverHello clientFinish
+WAWebProtobufsWa6.HandshakeMessage.ClientHello: ephemeral
+WAWebProtobufsWa6.HandshakeMessage.ServerHello: ephemeral static payload
+WAWebProtobufsWa6.HandshakeMessage.ClientFinish: static payload
+WAWebProtobufsCert.CertChain: leaf intermediate
+WAWebProtobufsCert.CertChain.NoiseCertificate: details signature
+WAWebProtobufsCert.CertChain.NoiseCertificate.Details: serial issuerSerial key notBefore notAfter
+
+# Log in and link
+WAWebProtobufsWa6.ClientPayload: username passive userAgent webInfo connectType connectReason device devicePairingData lc pull lidDbMigrated
+WAWebProtobufsWa6.ClientPayload.WebInfo: webSubPlatform
+WAWebProtobufsWa6.ClientPayload.UserAgent: platform appVersion mcc mnc osVersion manufacturer device osBuildNumber releaseChannel localeLanguageIso6391 localeCountryIso31661Alpha2
+WAWebProtobufsWa6.ClientPayload.UserAgent.AppVersion: primary secondary tertiary
+WAWebProtobufsWa6.ClientPayload.DevicePairingRegistrationData: eRegid eKeytype eIdent eSkeyID eSkeyVal eSkeySig buildHash deviceProps
+WACompanionReg.DeviceProps: os version platformType requireFullSync historySyncConfig
+WACompanionReg.DeviceProps.AppVersion: primary secondary tertiary
+WACompanionReg.DeviceProps.HistorySyncConfig: fullSyncDaysLimit fullSyncSizeMbLimit storageQuotaMb inlineInitialPayloadInE2EeMsg
+WAAdv.ADVDeviceIdentity: rawID timestamp keyIndex accountType deviceType
+WAAdv.ADVSignedDeviceIdentity: details accountSignatureKey accountSignature deviceSignature
+WAAdv.ADVSignedDeviceIdentityHMAC: details HMAC accountType
+
+# What is inside an encrypted message
+WACommon.MessageKey: remoteJID fromMe ID participant
+WAWebProtobufsE2E.Message: conversation extendedTextMessage protocolMessage deviceSentMessage viewOnceMessage ephemeralMessage reactionMessage documentWithCaptionMessage viewOnceMessageV2 editedMessage viewOnceMessageV2Extension
+WAWebProtobufsE2E.ExtendedTextMessage: text contextInfo
+WAWebProtobufsE2E.ContextInfo: stanzaID participant quotedMessage remoteJID mentionedJID isForwarded expiration ephemeralSettingTimestamp
+WAWebProtobufsE2E.ReactionMessage: key text senderTimestampMS
+WAWebProtobufsE2E.DeviceSentMessage: destinationJID message
+WAWebProtobufsE2E.FutureProofMessage: message
+WAWebProtobufsE2E.ProtocolMessage: key type ephemeralExpiration ephemeralSettingTimestamp historySyncNotification editedMessage timestampMS peerDataOperationRequestMessage
+
+# History
+WAWebProtobufsE2E.HistorySyncNotification: fileSHA256 fileLength mediaKey fileEncSHA256 directPath syncType chunkOrder originalMessageID progress oldestMsgInChunkTimestampSec initialHistBootstrapInlinePayload peerDataRequestSessionID encHandle
+WAWebProtobufsE2E.PeerDataOperationRequestMessage: peerDataOperationRequestType historySyncOnDemandRequest
+WAWebProtobufsE2E.PeerDataOperationRequestMessage.HistorySyncOnDemandRequest: chatJID oldestMsgID oldestMsgFromMe onDemandMsgCount oldestMsgTimestampMS accountLid
+WAWebProtobufsHistorySync.HistorySync: syncType conversations chunkOrder progress pushnames phoneNumberToLidMappings
+WAWebProtobufsHistorySync.Conversation: ID messages lastMsgTimestamp unreadCount readOnly endOfHistoryTransfer ephemeralExpiration ephemeralSettingTimestamp endOfHistoryTransferType conversationTimestamp name archived markedAsUnread pinned muteEndTime displayName pnJID lidJID
+WAWebProtobufsHistorySync.HistorySyncMsg: message msgOrderID
+WAWebProtobufsHistorySync.Pushname: ID pushname
+WAWebProtobufsHistorySync.PhoneNumberToLIDMapping: pnJID lidJID
+WAWebProtobufsWeb.WebMessageInfo: key message messageTimestamp status participant pushName messageStubType ephemeralStartTimestamp ephemeralDuration reactions
+WAWebProtobufsWeb.Reaction: key text senderTimestampMS

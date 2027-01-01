@@ -112,4 +112,4 @@ whatsmeow has 63 `.proto` files. For all of them a converter must:
 - Keep the fake server as the judge, and teach it groups, media and history **before** the app learns them.
 - Watch for WhatsApp's new handshake: its message types already name post-quantum versions. whatsmeow still uses the old one, and it
   worked with the real server today. When WhatsApp drops it, whatsmeow will show how.
-- Try the media servers early. Blood's TLS speaks only version 1.3, and we have only tried the chat server.
+- Try the media server with Blood early. Blood's TLS speaks only version 1.3. The server does too, which we checked with OpenSSL.

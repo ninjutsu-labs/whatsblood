@@ -1,0 +1,102 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+/// Which devices belong to a person. The server lists them, and a bad server could list one more, to
+/// listen in. So we ask the person's account: the phone uses the key of the account itself, and that
+/// key has signed each other device. We remember the key from the first time we see it.
+namespace wb_protocol
+
+@derive(Copy, std.Eq, std.Show)
+enum Doubt {
+    /// The account has another key than before: a new phone, or somebody plays its part.
+    NewAccount
+    /// The account has not signed this device.
+    NotSigned
+    /// Nothing was shown that the account could have signed.
+    NoProof
+}
+
+fn account_key(person: str) -> str { "account/$person" }
+
+/// The address of the person behind a device, as `account/` and `stale/` name it.
+fn person_name(j: Jid) -> str { without_device(person(j)).chat() }
+
+/// Checks that `identity` is the key of a device of its person, and gives the key of the account. `old`
+/// is the same person's phone number, when the key may still lie there. `proof` is what the account
+/// has signed, and empty for the phone.
+fn Client.vouch(c: Client, device: Jid, old: Option<Jid>, identity: [u8; 32], proof: [u8]) -> Result<[u8; 32], Doubt> needs { Vault } fails { VaultError } {
+    let known: Option<[u8; 32]> = .None
+    if c.is_me(device) { known = c.device.account() } else {
+        let data = c.entry(account_key(person_name(device)))?
+        if data is .None { if old is .Some(o) { data = c.entry(account_key(person_name(o)))? } }
+        if data is .Some(d) { known = .Some(wb_signal.key32(d) ?? fail VaultError.Damaged) }
+    }
+    if device.device == 0 { return if (known ?? identity) == identity { .Ok(identity) } else { .Err(.NewAccount) } }
+    if proof.is_empty() { return .Err(.NoProof) }
+    let .Ok(signed) = try schema.ADVSignedDeviceIdentity.decode(proof, proto.Options {}) else { return .Err(.NotSigned) }
+    // The server leaves the account's key out. Then we have to know it already.
+    let named = wb_signal.key32(signed.accountSignatureKey ?? [])
+    let account = named ?? known ?? return .Err(.NotSigned)
+    if !account_signed(account, signed, identity) { return .Err(.NotSigned) }
+    if (known ?? account) == account { .Ok(account) } else { .Err(.NewAccount) }
+}
+
+/// Remembers the key of an account. Only after a message or a session has proved genuine.
+fn Client.remember_account(mut c: Client, device: Jid, account: [u8; 32]) needs { Vault } fails { VaultError } {
+    if c.is_me(device) { return }
+    let key = account_key(person_name(device))
+    if c.entry(key)? is .None { c.put(key, .Some(account.to_vec())) }
+}
+
+/// A device that has written to us, and its account has not vouched for it.
+fn unproven_key(device: Jid) -> str { "unproven/${session_name(device)}" }
+
+fn Client.knows_account(c: Client, device: Jid, old: Option<Jid>) -> bool needs { Vault } fails { VaultError } {
+    if c.entry(account_key(person_name(device)))? is .Some(_) { return true }
+    match old { .Some(o) => c.entry(account_key(person_name(o)))? is .Some(_), .None => false }
+}
+
+fn Client.is_unproven(c: Client, device: Jid) -> bool needs { Vault } fails { VaultError } { c.entry(unproven_key(device))? is .Some(_) }
+
+fn Client.proven(mut c: Client, device: Jid) needs { Vault } fails { VaultError } {
+    if c.entry(unproven_key(device))? is .Some(_) { c.put(unproven_key(device), .None) }
+}
+
+/// Moves what lies under the phone number of a person to the LID: the session of this device, and the
+/// key of the account.
+fn Client.adopt(mut c: Client, device: Jid, old: Jid) needs { Vault } fails { VaultError } {
+    for (from, to) in [(session_key(session_name(old)), session_key(session_name(device))), (account_key(person_name(old)), account_key(person_name(device))), (unproven_key(old), unproven_key(device))] {
+        if from == to { continue }
+        let data = c.entry(from)? ?? continue
+        if c.entry(to)? is .None { c.put(to, .Some(data)) }
+        c.put(from, .None)
+    }
+}
+
+/// Accepts the new key of a person, and forgets the sessions of all their devices. What came with the
+/// new key is asked for again, and what waited to be sent goes out. Only after the person in front of
+/// the screen has said so. `from` is any device or the address of the person.
+pub fn Client.trust(mut c: Client, from: Jid) -> Step needs { Vault, std.sys.Random } fails { VaultError } {
+    try { c.accept_account(from)? } catch { e => { c.undo(); fail e } }
+    c.finish()
+}
+
+priv fn Client.accept_account(mut c: Client, from: Jid) needs { Vault, std.sys.Random } fails { VaultError } {
+    let who = without_device(person(from))
+    for key in c.names("session/${who.user}:")? { if key.ends_with("@${who.server}") { c.put(key, .None) } }
+    for key in c.names("unproven/${who.user}:")? { if key.ends_with("@${who.server}") { c.put(key, .None) } }
+    c.put(account_key(person_name(who)), .None)
+    c.put(stale_key(person_name(who)), .None)
+    for key in c.names("held/${who.user}:")? {
+        if !key.ends_with("@${who.server}") { continue }
+        for n in c.held(key)? {
+            // It was no fault of the connection, so it starts with all its tries.
+            let _ = c.retries.remove(n.text("id") ?? "")
+            let _ = c.ask_again(n)?
+        }
+        c.put(key, .None)
+    }
+    c.release(who)?
+    c.pump()?
+}

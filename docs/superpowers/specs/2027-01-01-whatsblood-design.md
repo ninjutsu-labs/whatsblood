@@ -267,6 +267,12 @@ Rules:
 - One SQLite file in the user's data folder, readable only by that user.
 - Version 1 does not encrypt the file. The readme says so. Keeping its key in the system keychain comes later; Blood
   supports that only on macOS today.
+- The keys in that file are sealed (ChaCha20-Poly1305) under one key in a file of its own, in another folder that only the user can
+  read. So a copy of the database alone, in a backup for example, is not enough to read along or to write in the user's name. Once a
+  day, at the start, everything is sealed again under a new key and the old one is removed, so what the database leaves behind in
+  its file is unreadable too. If the key is lost, the messages stay and the phone has to be linked again.
+- What that does not help against: a program that runs as the same user, somebody who has both files, and an SSD that keeps the bytes
+  of a removed file for a while. The messages themselves are not sealed.
 - Keys are saved before a message is acknowledged or sent, so a crash cannot break a chat's encryption.
 - Logs never contain message text, phone numbers or keys.
 

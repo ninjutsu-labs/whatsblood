@@ -1,0 +1,13 @@
+/// A client without a window, for the tests in `tools/fakeserver`.
+Package {
+    name: "wb_live.probe"
+    entry: "wb_live.probe.main"
+    deps: [
+        Dep { name: "wb_store", caps: [.Clock, .Fs, .Random, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "wb_live", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "wb_model" }
+        Dep { name: "wb_protocol", caps: [.Random] }
+    ]
+}

@@ -1,0 +1,606 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"database/sql"
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"go.mau.fi/whatsmeow/proto/waCommon"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+)
+
+// buildProbe builds pkg/wb_live/probe, our own client without a window, once
+// for all tests.
+var buildProbe = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "wb-probe-")
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "probe")
+	build := exec.Command("blood", "build", "wb_live.probe.main", "-o", path)
+	build.Dir = filepath.Join("..", "..")
+	if out, err := build.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("blood build: %w\n%s", err, out)
+	}
+	return path, nil
+})
+
+// probe is one run of our client. Its file outlives it.
+type probe struct {
+	t     *testing.T
+	cmd   *exec.Cmd
+	in    io.WriteCloser
+	lines chan string
+}
+
+// keysOf is the folder with the key for the keys in this file.
+func keysOf(file string) string {
+	return filepath.Join(filepath.Dir(file), "keys", filepath.Base(file))
+}
+
+func startProbe(t *testing.T, s *Server, file string) *probe {
+	t.Helper()
+	if _, err := exec.LookPath("blood"); err != nil {
+		t.Skip("Blood is not installed, so our own client is not tested")
+	}
+	path, err := buildProbe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := s.RootKey()
+	p := &probe{t: t, lines: make(chan string, 1000)}
+	p.cmd = exec.Command(path, "--url", s.URL(), "--root", hex.EncodeToString(root[:]), "--file", file, "--keys", keysOf(file))
+	p.cmd.Stderr = t.Output()
+	if p.in, err = p.cmd.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := p.cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for scan := bufio.NewScanner(out); scan.Scan(); {
+			p.lines <- scan.Text()
+		}
+		close(p.lines)
+	}()
+	t.Cleanup(p.kill)
+	return p
+}
+
+// kill ends the client as a crash would.
+func (p *probe) kill() {
+	_ = p.cmd.Process.Kill()
+	_ = p.cmd.Wait()
+}
+
+func (p *probe) say(line string) {
+	p.t.Helper()
+	if _, err := io.WriteString(p.in, line+"\n"); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// wait reads until a line begins with start, and returns that line.
+func (p *probe) wait(start string) string {
+	p.t.Helper()
+	return p.waitLong(start, waitTime)
+}
+
+func (p *probe) waitLong(start string, limit time.Duration) string {
+	p.t.Helper()
+	timeout := time.After(limit)
+	for {
+		select {
+		case line, open := <-p.lines:
+			if !open {
+				p.t.Fatalf("the client ended before it said %q", start)
+			}
+			if strings.HasPrefix(line, start) {
+				return line
+			}
+			p.t.Logf("client: %.100s", line)
+		case <-timeout:
+			p.t.Fatalf("timed out waiting for %q", start)
+		}
+	}
+}
+
+// next gives the next line, whatever it is.
+func (p *probe) next() string {
+	p.t.Helper()
+	select {
+	case line, open := <-p.lines:
+		if !open {
+			p.t.Fatal("the client ended")
+		}
+		return line
+	case <-time.After(waitTime):
+		p.t.Fatal("the client says nothing")
+	}
+	return ""
+}
+
+func linkProbe(t *testing.T, s *Server, file string) *probe {
+	t.Helper()
+	p := startProbe(t, s, file)
+	code := strings.TrimPrefix(p.wait("codes https"), "codes ")
+	waitFor(t, s, "the QR phase", inPhase("qr"))
+	if err := s.Scan(code); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("link Link.Connected")
+	waitFor(t, s, "the ready phase", inPhase("ready"))
+	return p
+}
+
+// saved returns the texts of the saved messages.
+func saved(t *testing.T, file string) []string {
+	t.Helper()
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for line := range strings.Lines(string(data)) {
+		if parts := strings.SplitN(strings.TrimSpace(line), " ", 6); len(parts) == 6 && parts[0] == "message" {
+			texts = append(texts, parts[5])
+		}
+	}
+	return texts
+}
+
+func TestOurClientLinksReadsAndWrites(t *testing.T) {
+	s := startServer(t, NoFault)
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep"))
+	if err := s.SendText("Hello 🩸"); err != nil {
+		t.Fatal(err)
+	}
+	line := p.wait("message")
+	if !strings.HasSuffix(line, " Hello 🩸") {
+		t.Errorf("got %q", line)
+	}
+	waitFor(t, s, "the receipt", func(st State) bool { return len(st.Delivered) == 1 })
+
+	// The client sleeps now. A command has to wake it at once.
+	time.Sleep(300 * time.Millisecond)
+	begin := time.Now()
+	p.say("send " + strings.Fields(line)[1] + " MINE1 Hello back")
+	waitFor(t, s, "the answer", func(st State) bool { return slices.Equal(st.Received, []string{"Hello back"}) })
+	if took := time.Since(begin); took > time.Second {
+		t.Errorf("the answer took %s", took)
+	}
+	p.say("quit")
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	if err := p.cmd.Wait(); err != nil {
+		t.Errorf("the client ended with %v", err)
+	}
+}
+
+// The client is killed again and again while messages come in and go out.
+func TestOurClientSurvivesBeingKilled(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep")
+	p := linkProbe(t, s, file)
+	var want []string
+	for i := range 25 {
+		for j := range 3 {
+			text := fmt.Sprintf("text %d.%d", i, j)
+			if err := s.SendText(text); err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, text)
+		}
+		// Another moment each time: before, while and after the messages are saved and confirmed.
+		time.Sleep(time.Duration(i) * 400 * time.Microsecond)
+		p.kill()
+		p = startProbe(t, s, file)
+		if i%5 == 4 {
+			p.wait("link Link.Connected")
+		}
+	}
+	waitFor(t, s, "all confirmations", func(State) bool {
+		s.lock.Lock()
+		defer s.lock.Unlock()
+		return len(s.open) == 0
+	})
+	if got := saved(t, file); !slices.Equal(got, want) {
+		t.Errorf("saved %q\nwant  %q", got, want)
+	}
+	if st := s.State(); len(st.Retried) != 0 {
+		t.Errorf("the client could not read %q", st.Retried)
+	}
+	// Our side of the encryption is still good too.
+	p.say("send " + minaLID.String() + " MINE1 still here")
+	waitFor(t, s, "the answer", func(st State) bool { return slices.Equal(st.Received, []string{"still here"}) })
+}
+
+func TestPhoneUnlinksOurClient(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep")
+	p := linkProbe(t, s, file)
+	if err := s.SendText("before"); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("message")
+	if err := s.Unlink(); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("link Link.LoggedOut")
+	// It does not link again by itself. The keys are gone and the chat is still there.
+	p.wait("stopped")
+	if got := s.State().Phase; got != "waiting" {
+		t.Errorf("somebody is there, phase %q", got)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "key ") || !slices.Equal(saved(t, file), []string{"before"}) {
+		t.Errorf("the file holds %q", data)
+	}
+	if left, err := filepath.Glob(filepath.Join(keysOf(file), "key-*")); err != nil || len(left) != 0 {
+		t.Errorf("the key is still there: %q, %v", left, err)
+	}
+}
+
+func TestOurClientUploadsNewKeys(t *testing.T) {
+	s := startServer(t, NoFault)
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep"))
+	if err := s.UsePreKeys(1); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, "new keys", func(st State) bool { return st.PreKeys > 1 })
+	// A new session with one of the new keys.
+	if err := s.SendText("new key"); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("message")
+}
+
+// edit changes a message of the sender.
+func edit(id, text string) *waE2E.Message {
+	chat := minaLID.String()
+	return &waE2E.Message{EditedMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+		Key:  &waCommon.MessageKey{RemoteJID: &chat, FromMe: new(true), ID: &id},
+		Type: waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(), EditedMessage: &waE2E.Message{Conversation: &text}}}}}
+}
+
+// A chat that began under the phone number goes on under the LID, also when
+// the first thing under the LID changes an old message.
+func TestOurClientJoinsNumberAndLID(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep")
+	p := linkProbe(t, s, file)
+	s.ByNumber(true)
+	if err := s.SendText("Who is there?"); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("message " + minaPN.String() + " " + minaPN.String())
+	s.ByNumber(false)
+	first := s.State().Sent[0]
+	if err := s.Send(edit(first, "It is me")); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("same " + minaLID.String() + " " + minaPN.String())
+	p.wait("edited " + first + " It is me")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "message " + minaLID.String() + " " + minaLID.String() + " " + first; !strings.Contains(string(data), want) {
+		t.Errorf("%q is not in the file", want)
+	}
+}
+
+// Nobody has written before, so our client has to ask for the devices and
+// their keys. The server also lists a device that Mina's account has not signed.
+func TestOurClientWritesToAllDevices(t *testing.T) {
+	s := startServer(t, NoFault)
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep"))
+	if err := s.AddGhost(); err != nil {
+		t.Fatal(err)
+	}
+	p.say("send " + minaLID.String() + " ONE first")
+	p.wait("trouble WhatsApp names a device")
+	p.wait("ticked ONE Ticks.Sent")
+	// Mina's phone forgets everything, asks again, and gets it.
+	s.LoseSession()
+	p.say("send " + minaLID.String() + " TWO second")
+	waitFor(t, s, "both messages on all devices", func(st State) bool { return len(st.Reached) >= 6 })
+	st := s.State()
+	slices.Sort(st.Reached)
+	chat := "to " + minaLID.String() + ": "
+	want := []string{"me:0 " + chat + "first", "me:0 " + chat + "second", "mina:0 first", "mina:0 second", "mina:3 first", "mina:3 second"}
+	if !slices.Equal(st.Reached, want) || len(st.Unread) == 0 {
+		t.Errorf("unexpected state %+v", st)
+	}
+	if err := s.SendFromLaptop("got it"); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("message " + minaLID.String() + " " + minaLID.String())
+	// With a new phone she is somebody else until a person says so.
+	if err := s.NewMinaPhone(); err != nil {
+		t.Fatal(err)
+	}
+	p.say("send " + minaLID.String() + " THREE is it you?")
+	p.wait("trouble " + minaLID.User + " has a new security key")
+	if got := s.State().Received; len(got) != 2 {
+		t.Errorf("the new phone has read %q", got)
+	}
+}
+
+// The line breaks twice before the server's answer.
+func TestOurClientSendsUntilAnswered(t *testing.T) {
+	s := startServer(t, NoFault)
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep"))
+	s.LoseAnswers(2)
+	for i := range 5 {
+		p.say(fmt.Sprintf("send %s M%d text %d", minaLID, i, i))
+	}
+	for i := range 5 {
+		p.wait(fmt.Sprintf("ticked M%d Ticks.Sent", i))
+	}
+	st := s.State()
+	if want := []string{"text 0", "text 1", "text 2", "text 3", "text 4"}; !slices.Equal(st.Received, want) || len(st.Twice) == 0 {
+		t.Errorf("unexpected state %+v", st)
+	}
+}
+
+// When the server breaks the line for one message again and again, that message
+// is given up, and the client goes on.
+func TestOurClientGivesUpOneMessage(t *testing.T) {
+	s := startServer(t, NoFault)
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep"))
+	s.LoseAnswers(5)
+	p.say("send " + minaLID.String() + " POISON one")
+	p.waitLong("ticked POISON Ticks.Failed", time.Minute) // with the pauses between five connections
+	p.say("send " + minaLID.String() + " GOOD two")
+	p.waitLong("ticked GOOD Ticks.Sent", time.Minute)
+	if err := s.SendText("still here"); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("message " + minaLID.String() + " " + minaLID.String())
+}
+
+// ageKey makes the key for the keys look a month old.
+func ageKey(t *testing.T, file string) {
+	t.Helper()
+	all, err := filepath.Glob(filepath.Join(keysOf(file), "key-*"))
+	if err != nil || len(all) != 1 {
+		t.Fatalf("one key file was expected, and not %q, %v", all, err)
+	}
+	data, err := os.ReadFile(all[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	then := time.Now().Add(-30 * 24 * time.Hour).Unix()
+	binary.LittleEndian.PutUint64(data[32:], uint64(then))
+	if err = os.WriteFile(all[0], data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// All keys in the database are sealed. The key for them changes, and the link
+// and the sessions go on. Without that key the client asks to be linked again.
+func TestOurClientSealsItsKeys(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	first := linkProbe(t, s, file)
+	if err := s.SendText("one"); err != nil {
+		t.Fatal(err)
+	}
+	first.wait("message " + minaLID.String())
+	first.kill()
+
+	ageKey(t, file)
+	second := startProbe(t, s, file)
+	second.wait("link Link.Connected")
+	if err := s.SendText("two"); err != nil {
+		t.Fatal(err)
+	}
+	second.wait("message " + minaLID.String())
+	second.kill()
+	all, err := filepath.Glob(filepath.Join(keysOf(file), "key-*"))
+	if err != nil || len(all) != 1 || filepath.Base(all[0]) != "key-2" {
+		t.Fatalf("the key did not change: %q, %v", all, err)
+	}
+	if info, err := os.Stat(all[0]); err != nil || runtime.GOOS != "windows" && info.Mode() != 0o600 {
+		t.Errorf("others can read the key: %v, %v", info, err)
+	}
+
+	db, err := sql.Open("sqlite", "file:"+file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query("SELECT key, value FROM secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	count := 0
+	for ; rows.Next(); count++ {
+		var key string
+		var value []byte
+		if err = rows.Scan(&key, &value); err != nil {
+			t.Fatal(err)
+		}
+		// Unsealed, some of them name the person they belong to.
+		if bytes.Contains(value, []byte(minaLID.User)) {
+			t.Errorf("%q is not sealed", key)
+		}
+	}
+	if err = rows.Err(); err != nil || count < 5 {
+		t.Errorf("only %d secrets, %v", count, err)
+	}
+
+	if err = os.Remove(filepath.Join(keysOf(file), "key-2")); err != nil {
+		t.Fatal(err)
+	}
+	third := startProbe(t, s, file)
+	third.wait("trouble The key for the link with your phone is missing")
+	third.wait("stopped")
+	if s.State().Phase != "closed" {
+		t.Errorf("it has connected without its keys: %+v", s.State())
+	}
+}
+
+// A second window with the same chats does not touch them.
+func TestOurClientRunsOnce(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	first := linkProbe(t, s, file)
+	second := startProbe(t, s, file)
+	second.wait("trouble Whatsblood is open already")
+	second.wait("stopped")
+	if err := s.SendText("still here"); err != nil {
+		t.Fatal(err)
+	}
+	first.wait("message " + minaLID.String())
+}
+
+// What is written without a connection survives a crash, and goes out later.
+func TestOurClientKeepsWhatIsWrittenOffline(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep")
+	linkProbe(t, s, file).kill()
+	gone, err := NewServer(Options{Root: testRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone.Close()
+	offline := startProbe(t, gone, file)
+	offline.say("send " + minaLID.String() + " LATER written in the dark")
+	offline.wait("message " + minaLID.String() + " me LATER Ticks.Waiting")
+	offline.kill()
+	startProbe(t, s, file).wait("ticked LATER Ticks.Sent")
+	if got := s.State().Received; !slices.Equal(got, []string{"written in the dark"}) {
+		t.Errorf("Mina has read %q", got)
+	}
+}
+
+// After days offline everything comes at once, and the client crashes in the
+// middle of it. In the end each message is there once, in its chat.
+func TestOurClientCatchesUp(t *testing.T) {
+	const count = 3000
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep")
+	linkProbe(t, s, file).kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	chats, err := s.PileUp(count, 60, 1_800_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := s.Waiting()
+	first := startProbe(t, s, file)
+	first.wait("catching up")
+	first.kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	if left := s.Waiting(); left == 0 || left == all {
+		t.Errorf("the crash was not in the middle: %d of %d are left", left, all)
+	}
+	second := startProbe(t, s, file)
+	steps := 0
+	for line := second.next(); line != "link Link.Connected"; line = second.next() {
+		if strings.HasPrefix(line, "catching up") {
+			steps++
+		}
+	}
+	if steps == 0 || steps > count/20 {
+		t.Errorf("saved in %d steps", steps)
+	}
+	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[string]int)
+	for line := range strings.Lines(string(data)) {
+		if strings.HasPrefix(line, "message ") {
+			seen[strings.TrimSpace(line)]++
+		}
+	}
+	for i, chat := range chats {
+		line := fmt.Sprintf("message %s %s PILE%06d Ticks.Incoming pile %d", chat, chat, i, i)
+		if seen[line] != 1 {
+			t.Fatalf("%q is there %d times", line, seen[line])
+		}
+	}
+	if len(seen) != count {
+		t.Errorf("%d messages are saved", len(seen))
+	}
+}
+
+// Every kind of message that a chat can hold, made by the original code.
+func TestOurClientReadsAllKinds(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep")
+	p := linkProbe(t, s, file)
+	send := func(how func(*waE2E.Message) error, m *waE2E.Message) string {
+		t.Helper()
+		if err := how(m); err != nil {
+			t.Fatal(err)
+		}
+		sent := s.State().Sent
+		return sent[len(sent)-1]
+	}
+	key := func(id string, mine bool) *waCommon.MessageKey {
+		chat := minaLID.String()
+		return &waCommon.MessageKey{RemoteJID: &chat, FromMe: &mine, ID: &id}
+	}
+	first := send(s.Send, &waE2E.Message{Conversation: new("Are you there?")})
+	mine := send(s.SendFromPhone, &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: new("Only at night"),
+		ContextInfo: &waE2E.ContextInfo{StanzaID: &first, Participant: new(minaLID.String()), QuotedMessage: &waE2E.Message{Conversation: new("Are you there?")}}}})
+	send(s.Send, &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Key: key(mine, false), Text: new("🦇"), SenderTimestampMS: new(int64(1))}})
+	send(s.Send, edit(first, "Are you awake?"))
+	// Mina may not change or delete what I wrote.
+	send(s.Send, edit(mine, "Never"))
+	send(s.Send, &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Key: key(mine, true), Type: waE2E.ProtocolMessage_REVOKE.Enum()}})
+	send(s.Send, &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: new("my cellar")}})
+	send(s.SendFromPhone, &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Key: key(mine, true), Type: waE2E.ProtocolMessage_REVOKE.Enum()}})
+	p.wait("deleted " + mine)
+
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for line := range strings.Lines(string(data)) {
+		if line = strings.TrimSpace(line); !strings.HasPrefix(line, "key ") {
+			got = append(got, line)
+		}
+	}
+	chat := minaLID.String()
+	want := []string{
+		"message " + chat + " " + chat + " " + first + " Ticks.Incoming Are you there?",
+		"message " + chat + " me " + mine + " Ticks.Sent Only at night (to " + first + " of " + minaLID.User + ": Are you there?)",
+		"reacted " + mine + " " + chat + " 🦇",
+		"edited " + first + " Are you awake?",
+		"message " + chat + " " + chat + " FAKE" + got[len(got)-2][strings.Index(got[len(got)-2], "FAKE")+4:][:6] + " Ticks.Incoming <unsupported>",
+		"deleted " + mine,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	waitFor(t, s, "all receipts", func(st State) bool { return len(st.Delivered) == 8 })
+	if st := s.State(); len(st.Retried) != 0 {
+		t.Errorf("the client could not read %q", st.Retried)
+	}
+}

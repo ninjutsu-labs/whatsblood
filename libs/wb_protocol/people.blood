@@ -1,0 +1,143 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// The choice of chat and sender follows whatsmeow, message.go (parseMessageSource) at commit 64f7de68a738.
+
+/// Who wrote a message, and in which chat. A person has two addresses: the phone number and the
+/// hidden number, called LID. Sessions and chats use the LID as soon as it is known.
+namespace wb_protocol
+
+/// Where a message comes from, as the server tells it.
+struct Source {
+    chat: Jid
+    /// The device that wrote it.
+    from: Jid
+    /// One of our own devices wrote it.
+    mine: bool
+    /// The same device under its phone number, when an older session may still lie there.
+    alias: Option<Jid> = .None
+    /// A phone number and its LID that we did not know. To be kept once the message proves genuine.
+    learned: Option<(str, str)> = .None
+    /// A phone number that the server now gives to another LID than before.
+    moved: Option<(Jid, Jid)> = .None
+    /// One of the two addresses is ours and the other is not. The server plays tricks.
+    false_name: bool = false
+}
+
+priv fn lid_key(number: str) -> str { "lid/$number" }
+
+/// Accounts that run on WhatsApp's own servers have servers of their own, and are people all the same.
+fn person(j: Jid) -> Jid {
+    let server = match j.server { "hosted" => USER_SERVER, "hosted.lid" => LID_SERVER, _ => j.server.clone() }
+    Jid { user: j.user.clone(), server, device: j.device }
+}
+
+priv fn empty_to_none(j: Option<Jid>) -> Option<Jid> {
+    match j { .Some(it) => if it.user == "" { .None } else { .Some(person(it)) }, .None => .None }
+}
+
+fn without_device(j: Jid) -> Jid { Jid { user: j.user.clone(), server: j.server.clone() } }
+
+priv fn same_person(own: Option<Jid>, j: Jid) -> bool { match own { .Some(o) => o.user == j.user && o.server == j.server, .None => false } }
+
+/// Is this address one of our own account, on any device?
+pub fn Client.is_me(c: Client, j: Jid) -> bool {
+    same_person(c.device.jid, j) || same_person(c.device.lid, j)
+}
+
+/// Our own address, without the device. The LID, when we have one.
+pub fn Client.address(c: Client) -> Option<Jid> { .Some(without_device(c.device.lid ?? c.device.jid ?? return .None)) }
+
+/// The LID for a phone number, if it is known. Every other address stays as it is.
+fn Client.canonical(c: Client, j: Jid) -> Jid needs { Vault } fails { VaultError } {
+    if j.server != USER_SERVER { return j.clone() }
+    let data = c.entry(lid_key(j.user))? ?? return j.clone()
+    Jid { user: (std.bytes.to_str(data) ?? fail VaultError.Damaged).clone(), server: LID_SERVER, device: j.device }
+}
+
+priv struct Both {
+    /// The address to use.
+    jid: Jid
+    learned: Option<(str, str)> = .None
+    moved: Option<(Jid, Jid)> = .None
+    false_name: bool = false
+}
+
+/// Joins an address with the other one that the server puts beside it. What we knew before wins: a
+/// number that suddenly belongs to another LID stays with the old one, and is reported.
+priv fn Client.both(c: Client, j: Jid, beside: Option<Jid>) -> Both needs { Vault } fails { VaultError } {
+    let other = empty_to_none(beside) ?? return Both { jid: c.canonical(j)? }
+    let (number, lid) = if j.server == LID_SERVER { (other, j.clone()) } else { (j.clone(), other) }
+    if number.server != USER_SERVER || lid.server != LID_SERVER { return Both { jid: c.canonical(j)? } }
+    if c.is_me(number) {
+        // Without our own LID we cannot check theirs, so the number has to do.
+        if c.device.lid is .None { return Both { jid: Jid { user: number.user.clone(), server: USER_SERVER, device: j.device } } }
+    }
+    if c.is_me(number) != c.is_me(lid) { return Both { jid: c.canonical(j)?, false_name: true } }
+    // The server names the person; the device is the one of the sender.
+    let jid = Jid { user: lid.user.clone(), server: LID_SERVER, device: j.device }
+    match c.entry(lid_key(number.user))? {
+        .None => if c.may_pair(number, lid)? { Both { jid, learned: .Some((number.user.clone(), lid.user.clone())) } } else {
+            Both { jid, moved: .Some((without_device(number), without_device(lid))) }
+        },
+        .Some(data) => {
+            let known = std.bytes.to_str(data) ?? fail VaultError.Damaged
+            if known == lid.user { return Both { jid } }
+            Both { jid, moved: .Some((without_device(number), without_device(lid))) }
+        },
+    }
+}
+
+/// Can these two be one person? Not when only one of them is ours, and not when we know both already, with
+/// different accounts: then the server would hand one person's chat to another.
+fn Client.may_pair(c: Client, number: Jid, lid: Jid) -> bool needs { Vault } fails { VaultError } {
+    if c.is_me(number) != c.is_me(lid) { return false }
+    let a = c.entry(account_key(person_name(number)))? ?? return true
+    if c.entry(account_key(person_name(lid)))? is .Some(b) { return a == b }
+    // A device that never showed whose it is must not get somebody's name this way.
+    for name in c.names("session/${lid.user}:")? { if name.ends_with("@${lid.server}") { return false } }
+    true
+}
+
+/// From now on this phone number and this LID are one person.
+fn Client.pair_up(mut c: Client, number: str, lid: str) {
+    c.put(lid_key(number), .Some(std.bytes.of_str(lid).clone()))
+    c.put("number/$lid", .Some(std.bytes.of_str(number).clone()))
+    c.events.push(.Person { lid: Jid { user: lid.clone(), server: LID_SERVER }, number: Jid { user: number.clone(), server: USER_SERVER } })
+}
+
+/// Keeps what a genuine message has taught us.
+fn Client.learn(mut c: Client, s: Source) {
+    if s.learned is .Some((number, lid)) {
+        c.pair_up(number, lid)
+    }
+    if s.moved is .Some((number, lid)) { c.events.push(.Moved { number: number.clone(), lid: lid.clone() }) }
+}
+
+fn Client.source(c: Client, n: Node) -> Source needs { Vault } fails { VaultError } {
+    let outside = person(n.address("from") ?? server_jid())
+    let group = outside.server == GROUP_SERVER || outside.server == BROADCAST_SERVER
+    let writer = if group { person(n.address("participant") ?? server_jid()) } else { outside.clone() }
+    let (number, lid) = if group { ("participant_pn", "participant_lid") } else { ("sender_pn", "sender_lid") }
+    let b = c.both(writer, if writer.server == LID_SERVER { n.address(number) } else { n.address(lid) })?
+    if b.false_name { return Source { chat: without_device(b.jid), from: writer, mine: false, alias: .None, learned: .None, moved: .None, false_name: true } }
+    let mine = c.is_me(b.jid)
+    let chat = without_device(if group { outside } else { b.jid })
+    let learned = b.learned.clone()
+    let moved = b.moved.clone()
+    if mine && !group && empty_to_none(n.address("recipient")) is .Some(to) {
+        let beside = if to.server == LID_SERVER { n.address("peer_recipient_pn") } else { n.address("peer_recipient_lid") }
+        let other = c.both(to, beside)?
+        chat = without_device(other.jid)
+        learned = other.learned.clone()
+        moved = other.moved.clone()
+    }
+    // A number that has moved is no alias: the old sessions belong to somebody else.
+    let alias: Option<Jid> = .None
+    if b.moved is .None {
+        if writer.server == USER_SERVER && b.jid.server == LID_SERVER { alias = .Some(writer) }
+        else if empty_to_none(n.address(number)) is .Some(a) { if a.server == USER_SERVER { alias = .Some(Jid { user: a.user.clone(), server: USER_SERVER, device: writer.device }) } }
+    }
+    Source { chat, from: b.jid.clone(), mine, alias, learned, moved }
+}

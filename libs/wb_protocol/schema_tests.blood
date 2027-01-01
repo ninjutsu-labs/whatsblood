@@ -1,0 +1,400 @@
+// Made by `go run . -print proto-vectors` in tools/fakeserver. Do not edit.
+namespace wb_protocol
+
+test "HandshakeMessage is the same on both sides" {
+    let full = schema.HandshakeMessage.decode(unhex("12030a01c41a0c0a010a12027e321a034fc49b22070a01cc1202547f"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("12030a01c41a0c0a010a12027e321a034fc49b22070a01cc1202547f"))
+    let zero = schema.HandshakeMessage.decode(unhex("12020a001a060a0012001a0022040a001200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("12020a001a060a0012001a0022040a001200"))
+}
+
+test "HandshakeMessage_ClientHello is the same on both sides" {
+    let full = schema.HandshakeMessage_ClientHello.decode(unhex("0a01c4"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a01c4"))
+    let zero = schema.HandshakeMessage_ClientHello.decode(unhex("0a00"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a00"))
+}
+
+test "HandshakeMessage_ServerHello is the same on both sides" {
+    let full = schema.HandshakeMessage_ServerHello.decode(unhex("0a010a12027e321a034fc49b"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a010a12027e321a034fc49b"))
+    let zero = schema.HandshakeMessage_ServerHello.decode(unhex("0a0012001a00"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a0012001a00"))
+}
+
+test "HandshakeMessage_ClientFinish is the same on both sides" {
+    let full = schema.HandshakeMessage_ClientFinish.decode(unhex("0a01cc1202547f"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a01cc1202547f"))
+    let zero = schema.HandshakeMessage_ClientFinish.decode(unhex("0a001200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a001200"))
+}
+
+test "CertChain is the same on both sides" {
+    let full = schema.CertChain.decode(unhex("0a070a015312026b1912070a015312026b19"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a070a015312026b1912070a015312026b19"))
+    let zero = schema.CertChain.decode(unhex("0a040a00120012040a001200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a040a00120012040a001200"))
+}
+
+test "CertChain_NoiseCertificate is the same on both sides" {
+    let full = schema.CertChain_NoiseCertificate.decode(unhex("0a015312026b19"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a015312026b19"))
+    let zero = schema.CertChain_NoiseCertificate.decode(unhex("0a001200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a001200"))
+}
+
+test "CertChain_NoiseCertificate_Details is the same on both sides" {
+    let full = schema.CertChain_NoiseCertificate_Details.decode(unhex("088080800810808080101a03a5a2fc20808080808080800828808080808080800a"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("088080800810808080101a03a5a2fc20808080808080800828808080808080800a"))
+    assert full.serial == .Some(16777216)
+    assert full.issuerSerial == .Some(33554432)
+    assert full.notBefore == .Some(4503599627370496)
+    assert full.notAfter == .Some(5629499534213120)
+    let zero = schema.CertChain_NoiseCertificate_Details.decode(unhex("080010001a0020002800"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("080010001a0020002800"))
+    assert zero.serial == .Some(0)
+    assert zero.issuerSerial == .Some(0)
+    assert zero.notBefore == .Some(0)
+    assert zero.notAfter == .Some(0)
+}
+
+test "ClientPayload is the same on both sides" {
+    let full = schema.ClientPayload.decode(unhex("08808080808080800218012a3f08e807120f0880808008108080801018808080181a06c3a4c3a4c3a422002a02c3a43204c3a4c3a43a06c3a4c3a4c3a4420050904e5a06c3a4c3a4c3a46200320320a01f60e05d68c865900180808090019a01200a019a120281431a035bed4b22048b889bae2a0032013e3a0280f04203323855c001e8ffffffffffffffff01880201c80201"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("08808080808080800218012a3f08e807120f0880808008108080801018808080181a06c3a4c3a4c3a422002a02c3a43204c3a4c3a43a06c3a4c3a4c3a4420050904e5a06c3a4c3a4c3a46200320320a01f60e05d68c865900180808090019a01200a019a120281431a035bed4b22048b889bae2a0032013e3a0280f04203323855c001e8ffffffffffffffff01880201c80201"))
+    assert full.username == .Some(1125899906842624)
+    assert full.passive == .Some(true)
+    assert full.connectType == .Some(12000)
+    assert full.connectReason == .Some(13000)
+    assert full.device == .Some(301989888)
+    assert full.lc == .Some(-24)
+    assert full.pull == .Some(true)
+    assert full.lidDbMigrated == .Some(true)
+    let zero = schema.ClientPayload.decode(unhex("080018002a1c080012060800100018001a0022002a0032003a00420050005a00620032022000600068009001009a01100a0012001a0022002a0032003a004200c00100880200c80200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("080018002a1c080012060800100018001a0022002a0032003a00420050005a00620032022000600068009001009a01100a0012001a0022002a0032003a004200c00100880200c80200"))
+    assert zero.username == .Some(0)
+    assert zero.passive == .Some(false)
+    assert zero.connectType == .Some(0)
+    assert zero.connectReason == .Some(0)
+    assert zero.device == .Some(0)
+    assert zero.lc == .Some(0)
+    assert zero.pull == .Some(false)
+    assert zero.lidDbMigrated == .Some(false)
+}
+
+test "ClientPayload_WebInfo is the same on both sides" {
+    let full = schema.ClientPayload_WebInfo.decode(unhex("20a01f"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("20a01f"))
+    assert full.webSubPlatform == .Some(4000)
+    let zero = schema.ClientPayload_WebInfo.decode(unhex("2000"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("2000"))
+    assert zero.webSubPlatform == .Some(0)
+}
+
+test "ClientPayload_UserAgent is the same on both sides" {
+    let full = schema.ClientPayload_UserAgent.decode(unhex("08e807120f0880808008108080801018808080181a06c3a4c3a4c3a422002a02c3a43204c3a4c3a43a06c3a4c3a4c3a4420050904e5a06c3a4c3a4c3a46200"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("08e807120f0880808008108080801018808080181a06c3a4c3a4c3a422002a02c3a43204c3a4c3a43a06c3a4c3a4c3a4420050904e5a06c3a4c3a4c3a46200"))
+    assert full.platform == .Some(1000)
+    assert full.releaseChannel == .Some(10000)
+    let zero = schema.ClientPayload_UserAgent.decode(unhex("080012060800100018001a0022002a0032003a00420050005a006200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("080012060800100018001a0022002a0032003a00420050005a006200"))
+    assert zero.platform == .Some(0)
+    assert zero.releaseChannel == .Some(0)
+}
+
+test "ClientPayload_UserAgent_AppVersion is the same on both sides" {
+    let full = schema.ClientPayload_UserAgent_AppVersion.decode(unhex("088080800810808080101880808018"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("088080800810808080101880808018"))
+    assert full.primary == .Some(16777216)
+    assert full.secondary == .Some(33554432)
+    assert full.tertiary == .Some(50331648)
+    let zero = schema.ClientPayload_UserAgent_AppVersion.decode(unhex("080010001800"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("080010001800"))
+    assert zero.primary == .Some(0)
+    assert zero.secondary == .Some(0)
+    assert zero.tertiary == .Some(0)
+}
+
+test "ClientPayload_DevicePairingRegistrationData is the same on both sides" {
+    let full = schema.ClientPayload_DevicePairingRegistrationData.decode(unhex("0a019a120281431a035bed4b22048b889bae2a0032013e3a0280f04203323855"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a019a120281431a035bed4b22048b889bae2a0032013e3a0280f04203323855"))
+    let zero = schema.ClientPayload_DevicePairingRegistrationData.decode(unhex("0a0012001a0022002a0032003a004200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a0012001a0022002a0032003a004200"))
+}
+
+test "DeviceProps is the same on both sides" {
+    let full = schema.DeviceProps.decode(unhex("0a02c3a4120f08808080081080808010188080801818b81720012a110880808008108080801018808080182001"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a02c3a4120f08808080081080808010188080801818b81720012a110880808008108080801018808080182001"))
+    assert full.platformType == .Some(3000)
+    assert full.requireFullSync == .Some(true)
+    let zero = schema.DeviceProps.decode(unhex("0a001206080010001800180020002a080800100018002000"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a001206080010001800180020002a080800100018002000"))
+    assert zero.platformType == .Some(0)
+    assert zero.requireFullSync == .Some(false)
+}
+
+test "DeviceProps_AppVersion is the same on both sides" {
+    let full = schema.DeviceProps_AppVersion.decode(unhex("088080800810808080101880808018"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("088080800810808080101880808018"))
+    assert full.primary == .Some(16777216)
+    assert full.secondary == .Some(33554432)
+    assert full.tertiary == .Some(50331648)
+    let zero = schema.DeviceProps_AppVersion.decode(unhex("080010001800"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("080010001800"))
+    assert zero.primary == .Some(0)
+    assert zero.secondary == .Some(0)
+    assert zero.tertiary == .Some(0)
+}
+
+test "DeviceProps_HistorySyncConfig is the same on both sides" {
+    let full = schema.DeviceProps_HistorySyncConfig.decode(unhex("0880808008108080801018808080182001"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0880808008108080801018808080182001"))
+    assert full.fullSyncDaysLimit == .Some(16777216)
+    assert full.fullSyncSizeMbLimit == .Some(33554432)
+    assert full.storageQuotaMb == .Some(50331648)
+    assert full.inlineInitialPayloadInE2EeMsg == .Some(true)
+    let zero = schema.DeviceProps_HistorySyncConfig.decode(unhex("0800100018002000"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0800100018002000"))
+    assert zero.fullSyncDaysLimit == .Some(0)
+    assert zero.fullSyncSizeMbLimit == .Some(0)
+    assert zero.storageQuotaMb == .Some(0)
+    assert zero.inlineInitialPayloadInE2EeMsg == .Some(false)
+}
+
+test "ADVDeviceIdentity is the same on both sides" {
+    let full = schema.ADVDeviceIdentity.decode(unhex("0880808008108080808080808004188080801820a01f288827"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0880808008108080808080808004188080801820a01f288827"))
+    assert full.rawID == .Some(16777216)
+    assert full.timestamp == .Some(2251799813685248)
+    assert full.keyIndex == .Some(50331648)
+    assert full.accountType == .Some(4000)
+    assert full.deviceType == .Some(5000)
+    let zero = schema.ADVDeviceIdentity.decode(unhex("08001000180020002800"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("08001000180020002800"))
+    assert zero.rawID == .Some(0)
+    assert zero.timestamp == .Some(0)
+    assert zero.keyIndex == .Some(0)
+    assert zero.accountType == .Some(0)
+    assert zero.deviceType == .Some(0)
+}
+
+test "ADVSignedDeviceIdentity is the same on both sides" {
+    let full = schema.ADVSignedDeviceIdentity.decode(unhex("0a010a1202f8071a03b189742204fc6d15fa"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a010a1202f8071a03b189742204fc6d15fa"))
+    let zero = schema.ADVSignedDeviceIdentity.decode(unhex("0a0012001a002200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a0012001a002200"))
+}
+
+test "ADVSignedDeviceIdentityHMAC is the same on both sides" {
+    let full = schema.ADVSignedDeviceIdentityHMAC.decode(unhex("0a01921202e30018b817"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a01921202e30018b817"))
+    assert full.accountType == .Some(3000)
+    let zero = schema.ADVSignedDeviceIdentityHMAC.decode(unhex("0a0012001800"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a0012001800"))
+    assert zero.accountType == .Some(0)
+}
+
+test "MessageKey is the same on both sides" {
+    let full = schema.MessageKey.decode(unhex("0a02c3a410011a06c3a4c3a4c3a42200"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a02c3a410011a06c3a4c3a4c3a42200"))
+    assert full.fromMe == .Some(true)
+    let zero = schema.MessageKey.decode(unhex("0a0010001a002200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a0010001a002200"))
+    assert zero.fromMe == .Some(false)
+}
+
+test "Message is the same on both sides" {
+    let full = schema.Message.decode(unhex("0a02c3a432390a02c3a48a01320a02c3a41204c3a4c3a422007a06c3a4c3a4c3a47a06c3a4c3a4c3a4b00101c801808080c801d0018080808080c0f9ffff01627e0a100a02c3a410011a06c3a4c3a4c3a4220010d00f2080808020288080808080e0feffff0132400a01681080808080808080041a0302cd9f2204e301578c2a02c3a430f02e388080803842004880808048508080808080c0fdffff015a01c662007204c3a4c3a472040a02c3a4788080808080a0fcffff0182010308e807fa010a0a02c3a412040a02c3a4aa02060a040a02c3a4c202060a040a02c3a4f202230a100a02c3a410011a06c3a4c3a4c3a422001204c3a4c3a420808080808080ffffff01aa03060a040a02c3a4ba03060a040a02c3a4d203060a040a02c3a4da03060a040a02c3a4"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a02c3a432390a02c3a48a01320a02c3a41204c3a4c3a422007a06c3a4c3a4c3a47a06c3a4c3a4c3a4b00101c801808080c801d0018080808080c0f9ffff01627e0a100a02c3a410011a06c3a4c3a4c3a4220010d00f2080808020288080808080e0feffff0132400a01681080808080808080041a0302cd9f2204e301578c2a02c3a430f02e388080803842004880808048508080808080c0fdffff015a01c662007204c3a4c3a472040a02c3a4788080808080a0fcffff0182010308e807fa010a0a02c3a412040a02c3a4aa02060a040a02c3a4c202060a040a02c3a4f202230a100a02c3a410011a06c3a4c3a4c3a422001204c3a4c3a420808080808080ffffff01aa03060a040a02c3a4ba03060a040a02c3a4d203060a040a02c3a4da03060a040a02c3a4"))
+    let zero = schema.Message.decode(unhex("0a0032180a008a01130a00120022007a007a00b00100c80100d0010062370a080a0010001a002200100020002800321a0a0010001a0022002a00300038004200480050005a006200720072020a0078008201020800fa01060a0012020a00aa02040a020a00c202040a020a00f2020e0a080a0010001a00220012002000aa03040a020a00ba03040a020a00d203040a020a00da03040a020a00"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a0032180a008a01130a00120022007a007a00b00100c80100d0010062370a080a0010001a002200100020002800321a0a0010001a0022002a00300038004200480050005a006200720072020a0078008201020800fa01060a0012020a00aa02040a020a00c202040a020a00f2020e0a080a0010001a00220012002000aa03040a020a00ba03040a020a00d203040a020a00da03040a020a00"))
+}
+
+test "ExtendedTextMessage is the same on both sides" {
+    let full = schema.ExtendedTextMessage.decode(unhex("0a02c3a48a01380a02c3a41204c3a4c3a41a040a02c3a422007a06c3a4c3a4c3a47a06c3a4c3a4c3a4b00101c801808080c801d0018080808080c0f9ffff01"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a02c3a48a01380a02c3a41204c3a4c3a41a040a02c3a422007a06c3a4c3a4c3a47a06c3a4c3a4c3a4b00101c801808080c801d0018080808080c0f9ffff01"))
+    let zero = schema.ExtendedTextMessage.decode(unhex("0a008a01170a0012001a020a0022007a007a00b00100c80100d00100"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a008a01170a0012001a020a0022007a007a00b00100c80100d00100"))
+}
+
+test "ContextInfo is the same on both sides" {
+    let full = schema.ContextInfo.decode(unhex("0a02c3a41204c3a4c3a41a570a02c3a432040a02c3a4621e10d00f2080808020288080808080e0feffff01788080808080a0fcffff01fa01040a02c3a4aa0200c20200f202111204c3a4c3a420808080808080ffffff01aa0300ba0300d20300da030022007a06c3a4c3a4c3a47a06c3a4c3a4c3a4b00101c801808080c801d0018080808080c0f9ffff01"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a02c3a41204c3a4c3a41a570a02c3a432040a02c3a4621e10d00f2080808020288080808080e0feffff01788080808080a0fcffff01fa01040a02c3a4aa0200c20200f202111204c3a4c3a420808080808080ffffff01aa0300ba0300d20300da030022007a06c3a4c3a4c3a47a06c3a4c3a4c3a4b00101c801808080c801d0018080808080c0f9ffff01"))
+    assert full.isForwarded == .Some(true)
+    assert full.expiration == .Some(419430400)
+    assert full.ephemeralSettingTimestamp == .Some(-28587302322176)
+    let zero = schema.ContextInfo.decode(unhex("0a0012001a2e0a0032020a0062081000200028007800fa01020a00aa0200c20200f2020412002000aa0300ba0300d20300da030022007a007a00b00100c80100d00100"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a0012001a2e0a0032020a0062081000200028007800fa01020a00aa0200c20200f2020412002000aa0300ba0300d20300da030022007a007a00b00100c80100d00100"))
+    assert zero.isForwarded == .Some(false)
+    assert zero.expiration == .Some(0)
+    assert zero.ephemeralSettingTimestamp == .Some(0)
+}
+
+test "ReactionMessage is the same on both sides" {
+    let full = schema.ReactionMessage.decode(unhex("0a100a02c3a410011a06c3a4c3a4c3a422001204c3a4c3a420808080808080ffffff01"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a100a02c3a410011a06c3a4c3a4c3a422001204c3a4c3a420808080808080ffffff01"))
+    assert full.senderTimestampMS == .Some(-4398046511104)
+    let zero = schema.ReactionMessage.decode(unhex("0a080a0010001a00220012002000"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a080a0010001a00220012002000"))
+    assert zero.senderTimestampMS == .Some(0)
+}
+
+test "DeviceSentMessage is the same on both sides" {
+    let full = schema.DeviceSentMessage.decode(unhex("0a02c3a412570a02c3a432040a02c3a4621e10d00f2080808020288080808080e0feffff01788080808080a0fcffff01fa01040a02c3a4aa0200c20200f202111204c3a4c3a420808080808080ffffff01aa0300ba0300d20300da0300"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a02c3a412570a02c3a432040a02c3a4621e10d00f2080808020288080808080e0feffff01788080808080a0fcffff01fa01040a02c3a4aa0200c20200f202111204c3a4c3a420808080808080ffffff01aa0300ba0300d20300da0300"))
+    let zero = schema.DeviceSentMessage.decode(unhex("0a00122e0a0032020a0062081000200028007800fa01020a00aa0200c20200f2020412002000aa0300ba0300d20300da0300"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a00122e0a0032020a0062081000200028007800fa01020a00aa0200c20200f2020412002000aa0300ba0300d20300da0300"))
+}
+
+test "FutureProofMessage is the same on both sides" {
+    let full = schema.FutureProofMessage.decode(unhex("0a570a02c3a432040a02c3a4621e10d00f2080808020288080808080e0feffff01788080808080a0fcffff01fa01040a02c3a4aa0200c20200f202111204c3a4c3a420808080808080ffffff01aa0300ba0300d20300da0300"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a570a02c3a432040a02c3a4621e10d00f2080808020288080808080e0feffff01788080808080a0fcffff01fa01040a02c3a4aa0200c20200f202111204c3a4c3a420808080808080ffffff01aa0300ba0300d20300da0300"))
+    let zero = schema.FutureProofMessage.decode(unhex("0a2e0a0032020a0062081000200028007800fa01020a00aa0200c20200f2020412002000aa0300ba0300d20300da0300"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a2e0a0032020a0062081000200028007800fa01020a00aa0200c20200f2020412002000aa0300ba0300d20300da0300"))
+}
+
+test "ProtocolMessage is the same on both sides" {
+    let full = schema.ProtocolMessage.decode(unhex("0a100a02c3a410011a06c3a4c3a4c3a4220010d00f2080808020288080808080e0feffff0132400a01681080808080808080041a0302cd9f2204e301578c2a02c3a430f02e388080803842004880808048508080808080c0fdffff015a01c662007204c3a4c3a472570a02c3a432040a02c3a4621e10d00f2080808020288080808080e0feffff01788080808080a0fcffff01fa01040a02c3a4aa0200c20200f202111204c3a4c3a420808080808080ffffff01aa0300ba0300d20300da0300788080808080a0fcffff0182012d08e80722280a02c3a41204c3a4c3a4180120fcffffffffffffffff01288080808080e0feffff013204c3a4c3a4"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a100a02c3a410011a06c3a4c3a4c3a4220010d00f2080808020288080808080e0feffff0132400a01681080808080808080041a0302cd9f2204e301578c2a02c3a430f02e388080803842004880808048508080808080c0fdffff015a01c662007204c3a4c3a472570a02c3a432040a02c3a4621e10d00f2080808020288080808080e0feffff01788080808080a0fcffff01fa01040a02c3a4aa0200c20200f202111204c3a4c3a420808080808080ffffff01aa0300ba0300d20300da0300788080808080a0fcffff0182012d08e80722280a02c3a41204c3a4c3a4180120fcffffffffffffffff01288080808080e0feffff013204c3a4c3a4"))
+    assert full.r#type == .Some(2000)
+    assert full.ephemeralExpiration == .Some(67108864)
+    assert full.ephemeralSettingTimestamp == .Some(-5497558138880)
+    assert full.timestampMS == .Some(-16492674416640)
+    let zero = schema.ProtocolMessage.decode(unhex("0a080a0010001a002200100020002800321a0a0010001a0022002a00300038004200480050005a0062007200722e0a0032020a0062081000200028007800fa01020a00aa0200c20200f2020412002000aa0300ba0300d20300da030078008201100800220c0a0012001800200028003200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a080a0010001a002200100020002800321a0a0010001a0022002a00300038004200480050005a0062007200722e0a0032020a0062081000200028007800fa01020a00aa0200c20200f2020412002000aa0300ba0300d20300da030078008201100800220c0a0012001800200028003200"))
+    assert zero.r#type == .Some(0)
+    assert zero.ephemeralExpiration == .Some(0)
+    assert zero.ephemeralSettingTimestamp == .Some(0)
+    assert zero.timestampMS == .Some(0)
+}
+
+test "HistorySyncNotification is the same on both sides" {
+    let full = schema.HistorySyncNotification.decode(unhex("0a01681080808080808080041a0302cd9f2204e301578c2a02c3a430f02e388080803842004880808048508080808080c0fdffff015a01c662007204c3a4c3a4"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a01681080808080808080041a0302cd9f2204e301578c2a02c3a430f02e388080803842004880808048508080808080c0fdffff015a01c662007204c3a4c3a4"))
+    assert full.fileLength == .Some(2251799813685248)
+    assert full.syncType == .Some(6000)
+    assert full.chunkOrder == .Some(117440512)
+    assert full.progress == .Some(150994944)
+    assert full.oldestMsgInChunkTimestampSec == .Some(-10995116277760)
+    let zero = schema.HistorySyncNotification.decode(unhex("0a0010001a0022002a00300038004200480050005a0062007200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a0010001a0022002a00300038004200480050005a0062007200"))
+    assert zero.fileLength == .Some(0)
+    assert zero.syncType == .Some(0)
+    assert zero.chunkOrder == .Some(0)
+    assert zero.progress == .Some(0)
+    assert zero.oldestMsgInChunkTimestampSec == .Some(0)
+}
+
+test "PeerDataOperationRequestMessage is the same on both sides" {
+    let full = schema.PeerDataOperationRequestMessage.decode(unhex("08e80722280a02c3a41204c3a4c3a4180120fcffffffffffffffff01288080808080e0feffff013204c3a4c3a4"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("08e80722280a02c3a41204c3a4c3a4180120fcffffffffffffffff01288080808080e0feffff013204c3a4c3a4"))
+    assert full.peerDataOperationRequestType == .Some(1000)
+    let zero = schema.PeerDataOperationRequestMessage.decode(unhex("0800220c0a0012001800200028003200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0800220c0a0012001800200028003200"))
+    assert zero.peerDataOperationRequestType == .Some(0)
+}
+
+test "PeerDataOperationRequestMessage_HistorySyncOnDemandRequest is the same on both sides" {
+    let full = schema.PeerDataOperationRequestMessage_HistorySyncOnDemandRequest.decode(unhex("0a02c3a41204c3a4c3a4180120fcffffffffffffffff01288080808080e0feffff013204c3a4c3a4"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a02c3a41204c3a4c3a4180120fcffffffffffffffff01288080808080e0feffff013204c3a4c3a4"))
+    assert full.oldestMsgFromMe == .Some(true)
+    assert full.onDemandMsgCount == .Some(-4)
+    assert full.oldestMsgTimestampMS == .Some(-5497558138880)
+    let zero = schema.PeerDataOperationRequestMessage_HistorySyncOnDemandRequest.decode(unhex("0a0012001800200028003200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a0012001800200028003200"))
+    assert zero.oldestMsgFromMe == .Some(false)
+    assert zero.onDemandMsgCount == .Some(0)
+    assert zero.oldestMsgTimestampMS == .Some(0)
+}
+
+test "HistorySync is the same on both sides" {
+    let full = schema.HistorySync.decode(unhex("08e807127a0a02c3a41209108080808080808004120910808080808080800428808080808080800a3080808030380140014880808048508080808080c0fdffff0158f8556080808080808080186a02c3a4800101980101c001808080c001c8018080808080808032b20204c3a4c3a4ba0206c3a4c3a4c3a4d20204c3a4c3a4127a0a02c3a41209108080808080808004120910808080808080800428808080808080800a3080808030380140014880808048508080808080c0fdffff0158f8556080808080808080186a02c3a4800101980101c001808080c001c8018080808080808032b20204c3a4c3a4ba0206c3a4c3a4c3a4d20204c3a4c3a4288080802830808080303a0a0a02c3a41204c3a4c3a43a0a0a02c3a41204c3a4c3a47a0a0a02c3a41204c3a4c3a47a0a0a02c3a41204c3a4c3a4"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("08e807127a0a02c3a41209108080808080808004120910808080808080800428808080808080800a3080808030380140014880808048508080808080c0fdffff0158f8556080808080808080186a02c3a4800101980101c001808080c001c8018080808080808032b20204c3a4c3a4ba0206c3a4c3a4c3a4d20204c3a4c3a4127a0a02c3a41209108080808080808004120910808080808080800428808080808080800a3080808030380140014880808048508080808080c0fdffff0158f8556080808080808080186a02c3a4800101980101c001808080c001c8018080808080808032b20204c3a4c3a4ba0206c3a4c3a4c3a4d20204c3a4c3a4288080802830808080303a0a0a02c3a41204c3a4c3a43a0a0a02c3a41204c3a4c3a47a0a0a02c3a41204c3a4c3a47a0a0a02c3a41204c3a4c3a4"))
+    assert full.syncType == .Some(1000)
+    assert full.chunkOrder == .Some(83886080)
+    assert full.progress == .Some(100663296)
+    let zero = schema.HistorySync.decode(unhex("080012310a001202100012021000280030003800400048005000580060006a00800100980100c00100c80100b20200ba0200d2020012310a001202100012021000280030003800400048005000580060006a00800100980100c00100c80100b20200ba0200d20200280030003a040a0012003a040a0012007a040a0012007a040a001200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("080012310a001202100012021000280030003800400048005000580060006a00800100980100c00100c80100b20200ba0200d2020012310a001202100012021000280030003800400048005000580060006a00800100980100c00100c80100b20200ba0200d20200280030003a040a0012003a040a0012007a040a0012007a040a001200"))
+    assert zero.syncType == .Some(0)
+    assert zero.chunkOrder == .Some(0)
+    assert zero.progress == .Some(0)
+}
+
+test "Conversation is the same on both sides" {
+    let full = schema.Conversation.decode(unhex("0a02c3a4123a0a2f18808080808080800620a01f2a02c3a49a0106c3a4c3a4c3a4c001c0bb018002808080808080804088028080808802108080808080808004123a0a2f18808080808080800620a01f2a02c3a49a0106c3a4c3a4c3a4c001c0bb01800280808080808080408802808080880210808080808080800428808080808080800a3080808030380140014880808048508080808080c0fdffff0158f8556080808080808080186a02c3a4800101980101c001808080c001c8018080808080808032b20204c3a4c3a4ba0206c3a4c3a4c3a4d20204c3a4c3a4"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a02c3a4123a0a2f18808080808080800620a01f2a02c3a49a0106c3a4c3a4c3a4c001c0bb018002808080808080804088028080808802108080808080808004123a0a2f18808080808080800620a01f2a02c3a49a0106c3a4c3a4c3a4c001c0bb01800280808080808080408802808080880210808080808080800428808080808080800a3080808030380140014880808048508080808080c0fdffff0158f8556080808080808080186a02c3a4800101980101c001808080c001c8018080808080808032b20204c3a4c3a4ba0206c3a4c3a4c3a4d20204c3a4c3a4"))
+    assert full.lastMsgTimestamp == .Some(5629499534213120)
+    assert full.unreadCount == .Some(100663296)
+    assert full.readOnly == .Some(true)
+    assert full.endOfHistoryTransfer == .Some(true)
+    assert full.ephemeralExpiration == .Some(150994944)
+    assert full.ephemeralSettingTimestamp == .Some(-10995116277760)
+    assert full.endOfHistoryTransferType == .Some(11000)
+    assert full.conversationTimestamp == .Some(13510798882111488)
+    assert full.archived == .Some(true)
+    assert full.markedAsUnread == .Some(true)
+    assert full.pinned == .Some(402653184)
+    assert full.muteEndTime == .Some(28147497671065600)
+    let zero = schema.Conversation.decode(unhex("0a0012160a12180020002a009a0100c00100800200880200100012160a12180020002a009a0100c001008002008802001000280030003800400048005000580060006a00800100980100c00100c80100b20200ba0200d20200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a0012160a12180020002a009a0100c00100800200880200100012160a12180020002a009a0100c001008002008802001000280030003800400048005000580060006a00800100980100c00100c80100b20200ba0200d20200"))
+    assert zero.lastMsgTimestamp == .Some(0)
+    assert zero.unreadCount == .Some(0)
+    assert zero.readOnly == .Some(false)
+    assert zero.endOfHistoryTransfer == .Some(false)
+    assert zero.ephemeralExpiration == .Some(0)
+    assert zero.ephemeralSettingTimestamp == .Some(0)
+    assert zero.endOfHistoryTransferType == .Some(0)
+    assert zero.conversationTimestamp == .Some(0)
+    assert zero.archived == .Some(false)
+    assert zero.markedAsUnread == .Some(false)
+    assert zero.pinned == .Some(0)
+    assert zero.muteEndTime == .Some(0)
+}
+
+test "HistorySyncMsg is the same on both sides" {
+    let full = schema.HistorySyncMsg.decode(unhex("0a6f0a100a02c3a410011a06c3a4c3a4c3a4220012040a02c3a418808080808080800620a01f2a02c3a49a0106c3a4c3a4c3a4c001c0bb018002808080808080804088028080808802ca02111204c3a4c3a420808080808080ffffff01ca02111204c3a4c3a420808080808080ffffff01108080808080808004"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a6f0a100a02c3a410011a06c3a4c3a4c3a4220012040a02c3a418808080808080800620a01f2a02c3a49a0106c3a4c3a4c3a4c001c0bb018002808080808080804088028080808802ca02111204c3a4c3a420808080808080ffffff01ca02111204c3a4c3a420808080808080ffffff01108080808080808004"))
+    assert full.msgOrderID == .Some(2251799813685248)
+    let zero = schema.HistorySyncMsg.decode(unhex("0a2e0a080a0010001a00220012020a00180020002a009a0100c00100800200880200ca020412002000ca0204120020001000"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a2e0a080a0010001a00220012020a00180020002a009a0100c00100800200880200ca020412002000ca0204120020001000"))
+    assert zero.msgOrderID == .Some(0)
+}
+
+test "Pushname is the same on both sides" {
+    let full = schema.Pushname.decode(unhex("0a02c3a41204c3a4c3a4"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a02c3a41204c3a4c3a4"))
+    let zero = schema.Pushname.decode(unhex("0a001200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a001200"))
+}
+
+test "PhoneNumberToLIDMapping is the same on both sides" {
+    let full = schema.PhoneNumberToLIDMapping.decode(unhex("0a02c3a41204c3a4c3a4"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a02c3a41204c3a4c3a4"))
+    let zero = schema.PhoneNumberToLIDMapping.decode(unhex("0a001200"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a001200"))
+}
+
+test "WebMessageInfo is the same on both sides" {
+    let full = schema.WebMessageInfo.decode(unhex("0a100a02c3a410011a06c3a4c3a4c3a4220012570a02c3a432040a02c3a4621e10d00f2080808020288080808080e0feffff01788080808080a0fcffff01fa01040a02c3a4aa0200c20200f202111204c3a4c3a420808080808080ffffff01aa0300ba0300d20300da030018808080808080800620a01f2a02c3a49a0106c3a4c3a4c3a4c001c0bb018002808080808080804088028080808802ca02230a100a02c3a410011a06c3a4c3a4c3a422001204c3a4c3a420808080808080ffffff01ca02230a100a02c3a410011a06c3a4c3a4c3a422001204c3a4c3a420808080808080ffffff01"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a100a02c3a410011a06c3a4c3a4c3a4220012570a02c3a432040a02c3a4621e10d00f2080808020288080808080e0feffff01788080808080a0fcffff01fa01040a02c3a4aa0200c20200f202111204c3a4c3a420808080808080ffffff01aa0300ba0300d20300da030018808080808080800620a01f2a02c3a49a0106c3a4c3a4c3a4c001c0bb018002808080808080804088028080808802ca02230a100a02c3a410011a06c3a4c3a4c3a422001204c3a4c3a420808080808080ffffff01ca02230a100a02c3a410011a06c3a4c3a4c3a422001204c3a4c3a420808080808080ffffff01"))
+    assert full.messageTimestamp == .Some(3377699720527872)
+    assert full.status == .Some(4000)
+    assert full.messageStubType == .Some(24000)
+    assert full.ephemeralStartTimestamp == .Some(36028797018963968)
+    assert full.ephemeralDuration == .Some(553648128)
+    let zero = schema.WebMessageInfo.decode(unhex("0a080a0010001a002200122e0a0032020a0062081000200028007800fa01020a00aa0200c20200f2020412002000aa0300ba0300d20300da0300180020002a009a0100c00100800200880200ca020e0a080a0010001a00220012002000ca020e0a080a0010001a00220012002000"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a080a0010001a002200122e0a0032020a0062081000200028007800fa01020a00aa0200c20200f2020412002000aa0300ba0300d20300da0300180020002a009a0100c00100800200880200ca020e0a080a0010001a00220012002000ca020e0a080a0010001a00220012002000"))
+    assert zero.messageTimestamp == .Some(0)
+    assert zero.status == .Some(0)
+    assert zero.messageStubType == .Some(0)
+    assert zero.ephemeralStartTimestamp == .Some(0)
+    assert zero.ephemeralDuration == .Some(0)
+}
+
+test "Reaction is the same on both sides" {
+    let full = schema.Reaction.decode(unhex("0a100a02c3a410011a06c3a4c3a4c3a422001204c3a4c3a420808080808080ffffff01"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a100a02c3a410011a06c3a4c3a4c3a422001204c3a4c3a420808080808080ffffff01"))
+    assert full.senderTimestampMS == .Some(-4398046511104)
+    let zero = schema.Reaction.decode(unhex("0a080a0010001a00220012002000"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a080a0010001a00220012002000"))
+    assert zero.senderTimestampMS == .Some(0)
+}

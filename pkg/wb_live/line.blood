@@ -1,0 +1,145 @@
+/// One connection to the server: WebSocket, the Noise handshake, and then nodes in both directions.
+namespace wb_live
+
+pub struct Target {
+    pub url: str
+    /// The key that signs the server's certificate.
+    pub root: [u8; 32]
+}
+
+/// The real server. No test may use it.
+pub fn Target.whatsapp() -> Target { Target { url: "wss://web.whatsapp.com/ws/chat", root: wb_protocol.WHATSAPP_ROOT_KEY } }
+
+enum LineFault {
+    Socket(http.WsConnError)
+    Untrusted(wb_protocol.ConnError)
+    BadNode
+    Closed
+    Slow
+    NoRandom
+    NotLinked
+}
+
+impl std.Show for LineFault {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .Socket(e) => e.show(mut s),
+            .Untrusted(e) => e.show(mut s),
+            .BadNode => s.push("the server sent something that cannot be read"),
+            .Closed => s.push("the server closed the connection"),
+            .Slow => s.push("the server does not answer"),
+            .NoRandom => s.push("the system gives no random numbers"),
+            .NotLinked => s.push("the saved device has no address"),
+        }
+    }
+}
+
+const SECOND: u64 = 1_000_000_000
+
+/// Ask the server for a sign of life when it was silent for so long, as WhatsApp's own client does.
+priv const QUIET: u64 = 25 * SECOND
+/// It is gone when even then nothing comes.
+priv const GONE: u64 = 15 * SECOND
+/// A node that follows the last one within this time is saved together with it.
+priv const MOMENT: u64 = SECOND / 1000
+
+struct Line {
+    priv ws: http.WsConn
+    priv frames: wb_protocol.Frames
+    priv secure: wb_protocol.Transport
+    priv asked: bool = false
+    /// When the silence has lasted too long.
+    priv until: u64
+}
+
+enum Heard {
+    Node(wb_protocol.Node)
+    /// The bell rang.
+    Bell
+    /// Send a ping.
+    Silence
+}
+
+fn soon(seconds: u64) -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + seconds * SECOND }
+
+priv fn frame_from(mut ws: http.WsConn, mut frames: wb_protocol.Frames, deadline: u64) -> Option<Vec<u8>>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { LineFault } {
+    loop {
+        if frames.next() is .Some(f) { return .Some(f) }
+        let e = try { ws.next_event(deadline)? } catch {
+            http.WsConnError.Transport(http.FetchError.Timeout {}) => return .None,
+            e => fail LineFault.Socket(e),
+        }
+        match e {
+            .Some(.Message(.Binary(data))) => frames.add(data),
+            .Some(.Closed(_)) => fail LineFault.Closed,
+            .None => fail LineFault.Closed,
+            _ => (),
+        }
+    }
+}
+
+/// Everything up to the first node: dial, shake hands, check the server.
+fn Line.open(t: Target, device: wb_protocol.Device) -> Line
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } fails { LineFault } {
+    let who = try { device.payload()? } catch { _ => fail LineFault.NotLinked }
+    let local = t.url.starts_with("ws://127.0.0.1:")
+    let config = http.WsDialConfig { allow_insecure: local, allow_private_ips: local }
+    let ws = try { http.WsConn.connect(t.url, [("Origin", "https://web.whatsapp.com")], .None, config)? } catch { e => fail LineFault.Socket(e) }
+    let frames = wb_protocol.Frames.new()
+    let secure = try { greet(mut ws, mut frames, t, device, who)? } catch {
+        e => {
+            ws.abort()
+            fail e
+        },
+    }
+    Line { ws: move ws, frames, secure, until: std.sys.Clock.now() + QUIET }
+}
+
+priv fn greet(mut ws: http.WsConn, mut frames: wb_protocol.Frames, t: Target, device: wb_protocol.Device, who: [u8]) -> wb_protocol.Transport
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { LineFault } {
+    let (hand, hello) = try { wb_protocol.Handshake.start()? } catch { e => fail LineFault.Untrusted(e) }
+    try { ws.send_binary(hello, soon(10))? } catch { e => fail LineFault.Socket(e) }
+    let answer = frame_from(mut ws, mut frames, soon(20))? ?? fail LineFault.Slow
+    let now = (std.time.wall_ns() / 1_000_000_000).to_u64()
+    let (secure, last) = try { hand.finish(answer, device.noise, who, t.root, now)? } catch { e => fail LineFault.Untrusted(e) }
+    try { ws.send_binary(last, soon(10))? } catch { e => fail LineFault.Socket(e) }
+    secure
+}
+
+fn Line.close(move l: Line) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    let Line { ws, .. } = move l
+    ws.close(http.WsClose.normal(), 1000)
+}
+
+fn Line.send(mut l: Line, n: wb_protocol.Node) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { LineFault } {
+    let data = try { wb_protocol.frame(l.secure.seal(n.encode())?)? } catch { e => fail LineFault.Untrusted(e) }
+    try { l.ws.send_binary(data, soon(10))? } catch { e => fail LineFault.Socket(e) }
+}
+
+/// A node that is here already, or comes in the next moment.
+fn Line.at_hand(mut l: Line) -> Option<wb_protocol.Node> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { LineFault } {
+    let data = frame_from(mut l.ws, mut l.frames, std.sys.Clock.now() + MOMENT)? ?? return .None
+    .Some(l.read(data)?)
+}
+
+/// Waits for the next node, the bell, or a silence that lasts too long.
+fn Line.listen(mut l: Line, bell: Bell) -> Heard needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { LineFault } {
+    bell.set_idle(true)
+    defer bell.set_idle(false)
+    let data = frame_from(mut l.ws, mut l.frames, l.until)? ?? {
+        if std.sys.Clock.now() < l.until { return .Bell }
+        if l.asked { fail LineFault.Slow }
+        l.asked = true
+        l.until = std.sys.Clock.now() + GONE
+        return .Silence
+    }
+    .Node(l.read(data)?)
+}
+
+priv fn Line.read(mut l: Line, data: Vec<u8>) -> wb_protocol.Node needs { std.sys.Clock } fails { LineFault } {
+    l.asked = false
+    l.until = std.sys.Clock.now() + QUIET
+    let plain = try { l.secure.open(data)? } catch { e => fail LineFault.Untrusted(e) }
+    try { wb_protocol.Node.decode(plain)? } catch { _ => fail LineFault.BadNode }
+}

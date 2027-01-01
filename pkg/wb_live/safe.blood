@@ -1,0 +1,237 @@
+/// The secrets of the client, sealed under a key that lies in a file of its own, in another folder than
+/// the database. So whoever gets a copy of the database alone cannot read along or write in our name.
+///
+/// The key changes: at the start, when it is older than a day, all secrets are sealed again under a new
+/// one and the old one is removed. Then the old pages that a database leaves in its file are unreadable
+/// too, and with them the message keys that were used up.
+///
+/// It does not help against a program that runs as the same user, or against somebody who has both
+/// files. The messages themselves are not sealed. And to remove a file is no promise that its bytes
+/// are gone: an SSD may keep them for a while.
+namespace wb_live
+
+pub struct SafeKey {
+    priv number: u64
+    priv key: [u8; 32]
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub enum SafeFault {
+    /// There are secrets, and the key for them is missing or broken. They are lost. The messages are not.
+    /// Ask the person, and after a yes call `start_over` and link again.
+    Gone
+    /// A file cannot be read or written now.
+    Disk
+    /// No random numbers, or nothing can be encrypted.
+    NoCipher
+    /// Another window works with these keys already.
+    Busy
+}
+
+/// Names the key file that counts, and proves that it is the right one. This entry is not a secret.
+const WHICH: str = "safe"
+priv const PROOF: str = "whatsblood"
+/// The age in seconds at which a key is changed.
+const DAY: i64 = 86_400
+
+priv fn file_of(dir: str, number: u64) -> str { std.path.join(dir, "key-$number") }
+
+priv fn seal(k: SafeKey, name: str, plain: [u8]) -> Vec<u8> needs { std.sys.Random } fails { SafeFault } {
+    let random = try { wb_signal.random_bytes(12)? } catch { _ => fail SafeFault.NoCipher }
+    let nonce: [u8; 12] = [0; 12]
+    for i in 0..12 { nonce[i] = random[i] }
+    let out = std.bytes.Bytes.new()
+    try { std.crypto.chacha20_poly1305_seal(k.key, nonce, std.bytes.of_str(name), plain, mut out)? } catch { _ => fail SafeFault.NoCipher }
+    random.push_bytes(out.view_of())
+    random
+}
+
+/// `.None` when it was sealed with another key, under another name, or changed.
+priv fn unseal(k: SafeKey, name: str, sealed: [u8]) -> Option<Vec<u8>> {
+    if sealed.len() < 28 { return .None }
+    let nonce: [u8; 12] = [0; 12]
+    for i in 0..12 { nonce[i] = sealed[i] }
+    let out = std.bytes.Bytes.new()
+    try { std.crypto.chacha20_poly1305_open(k.key, nonce, std.bytes.of_str(name), sealed[12..sealed.len()], mut out)? } catch { std.crypto.AeadOpenError.BadTag | std.crypto.AeadOpenError.InputTooLong => return .None }
+    .Some(out.view_of().to_vec())
+}
+
+priv fn number_bytes(n: u64) -> Vec<u8> { [(n >> (8 * i).to_u32()).to_u8() for i in 0u64..8] }
+priv fn number_from(b: [u8]) -> u64 {
+    let n: u64 = 0
+    for i in 0..std.num.min(b.len(), 8) { n = n | b[i].to_u64() << (8 * i).to_u32() }
+    n
+}
+
+priv fn make_folder(dir: str) needs { std.sys.Fs } fails { SafeFault } {
+    try {
+        if std.sys.Fs.exists(dir)? { return }
+        let above = std.path.parent(dir) ?? "."
+        std.sys.Fs.make_dir_all(above)?
+        std.sys.Fs.create_dir_mode(dir, 0o700)?
+        // The name of the folder has to last too. Not every system can do this to a folder.
+        let opened = try std.sys.Fs.open(above, .Read)
+        match move opened {
+            .Ok(fd) => {
+                std.sys.Fs.sync(fd, .Stable) ?? ()
+                std.sys.Fs.close(move fd) ?? ()
+            },
+            .Err(_) => (),
+        }
+    } catch { _ => fail SafeFault.Disk }
+}
+
+/// Writes a new key, and returns when it is on the disk. Nothing is sealed with it before.
+priv fn make(dir: str, number: u64, now: i64) -> SafeKey needs { std.sys.Fs, std.sys.Random } fails { SafeFault } {
+    let random = try { wb_signal.random_bytes(32)? } catch { _ => fail SafeFault.NoCipher }
+    let key = wb_signal.key32(random) ?? fail SafeFault.NoCipher
+    random.append_cloned(number_bytes(now.to_u64()))
+    make_folder(dir)?
+    try {
+        // `write` returns when the file and its name are on the disk. A new file is for its owner only.
+        // What is left of an older try goes first, with its rights.
+        let path = file_of(dir, number)
+        if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+        std.sys.Fs.write(path, random)?
+    } catch { _ => fail SafeFault.Disk }
+    SafeKey { number, key }
+}
+
+priv fn mark(k: SafeKey) -> wb_protocol.Change needs { std.sys.Random } fails { SafeFault } {
+    let value = number_bytes(k.number)
+    value.append_cloned(seal(k, WHICH, std.bytes.of_str(PROOF))?)
+    wb_protocol.Change { key: WHICH.clone(), value: .Some(value) }
+}
+
+/// Removes all key files but this one. When it fails, the next start does it.
+priv fn tidy(dir: str, keep: u64) needs { std.sys.Fs } {
+    let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+    for f in all { if f.name.starts_with("key-") && f.name != "key-$keep" { std.sys.Fs.remove(std.path.join(dir, f.name)) ?? () } }
+}
+
+priv fn names() -> Vec<str> needs { Keep } fails { SafeFault } {
+    let all = try { Keep.secret_keys("")? } catch { _ => fail SafeFault.Disk }
+    all.retain({ n => n != WHICH })
+    all
+}
+
+/// The key for the secrets in `Keep`, from the folder `dir`. Makes one when there are no secrets yet,
+/// and changes an old one. `now` is in seconds since 1970. Call it once, before anybody uses a secret.
+pub fn SafeKey.open(dir: str, now: i64) -> SafeKey needs { Keep, std.sys.Fs, std.sys.Random } fails { SafeFault } {
+    let which = try { Keep.secret(WHICH)? } catch { _ => fail SafeFault.Disk }
+    let none = names()?.is_empty()
+    if none { which = .None }
+    let data = which ?? {
+        // Never a new key in silence when there is something that needs the old one.
+        if !none { fail SafeFault.Gone }
+        let first = make(dir, 1, now)?
+        try { let _ = Keep.commit([mark(first)?], [], [])? } catch { wb_protocol.VaultError.Unreadable | wb_protocol.VaultError.Damaged => fail SafeFault.Disk, e => fail e }
+        tidy(dir, 1)
+        return first
+    }
+    let number = number_from(data)
+    let path = file_of(dir, number)
+    if !(std.sys.Fs.exists(path) catch { _ => fail SafeFault.Disk }) { fail SafeFault.Gone }
+    let saved = std.sys.Fs.read(path) catch { _ => fail SafeFault.Disk }
+    if saved.len() != 40 || data.len() < 8 { fail SafeFault.Gone }
+    let k = SafeKey { number, key: wb_signal.key32(saved[0..32]) ?? fail SafeFault.Gone }
+    if unseal(k, WHICH, data[8..data.len()]) is .None { fail SafeFault.Gone }
+    let age = now - number_from(saved[32..40]).to_i64()
+    // A clock that was wrong once must not keep a key for ever.
+    if age < DAY && age > -DAY { tidy(dir, number); return k }
+    match try change(k, dir, now) {
+        .Ok(new) => new,
+        // The old one still counts, for example when the disk is full.
+        .Err(_) => if (try { Keep.secret(WHICH)? } catch { _ => fail SafeFault.Disk }) == .Some(data) { k } else { fail SafeFault.Disk },
+    }
+}
+
+/// Seals everything again under a new key. Until the one transaction is through, the old key counts, and
+/// after it the new one: the entry `safe` is part of it.
+priv fn change(old: SafeKey, dir: str, now: i64) -> SafeKey needs { Keep, std.sys.Fs, std.sys.Random } fails { SafeFault } {
+    let new = make(dir, old.number + 1, now)?
+    let all: Vec<wb_protocol.Change> = [mark(new)?]
+    for name in names()? {
+        let sealed = (try { Keep.secret(name)? } catch { _ => fail SafeFault.Disk }) ?? continue
+        // One broken entry is left as it is: the client says so when it needs it.
+        let plain = unseal(old, name, sealed) ?? continue
+        all.push(wb_protocol.Change { key: name.clone(), value: .Some(seal(new, name, plain)?) })
+    }
+    try { let _ = Keep.commit(all, [], [])? } catch { _ => fail SafeFault.Disk }
+    tidy(dir, new.number)
+    new
+}
+
+/// Deletes all secrets and all keys. The messages stay. Only after a person has said yes, or when the
+/// link has ended.
+pub fn start_over(dir: str) needs { Keep, std.sys.Fs } fails { SafeFault } {
+    let all: Vec<wb_protocol.Change> = [wb_protocol.Change { key: WHICH.clone(), value: .None }]
+    for name in names()? { all.push(wb_protocol.Change { key: name.clone(), value: .None }) }
+    try { let _ = Keep.commit(all, [], [])? } catch { _ => fail SafeFault.Disk }
+    tidy(dir, 0)
+}
+
+/// Puts the seal between the client and the place where things are kept.
+pub layer SealedKeep(k: SafeKey): Keep needs { Keep, std.sys.Random } {
+    fn secret(key: str) -> Option<Vec<u8>> fails { wb_protocol.VaultError } {
+        let sealed = Keep.secret(key)? ?? return .None
+        .Some(unseal(k, key, sealed) ?? fail wb_protocol.VaultError.Damaged)
+    }
+    fn secret_keys(prefix: str) -> Vec<str> fails { wb_protocol.VaultError } {
+        let all = Keep.secret_keys(prefix)?
+        all.retain({ n => n != WHICH })
+        all
+    }
+    fn author(chat: str, id: str) -> Option<str> fails { wb_protocol.VaultError } { Keep.author(chat, id)? }
+    fn commit(secrets: [wb_protocol.Change], same: [SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
+        let all: Vec<wb_protocol.Change> = []
+        for c in secrets {
+            let value: Option<Vec<u8>> = .None
+            if c.value is .Some(v) { value = .Some(try { seal(k, c.key, v)? } catch { _ => fail wb_protocol.VaultError.Unreadable }) }
+            all.push(wb_protocol.Change { key: c.key.clone(), value })
+        }
+        Keep.commit(all, same, events)?
+    }
+}
+
+/// Runs until `Wire.hang_up`, or until only a person can help: `News.Stopped` comes then. Without a
+/// linked device it shows QR codes once. It never begins to link by itself after that.
+///
+/// `dir` is a folder for the key alone, not the one of the database, and one that only the user can
+/// read: on Windows below the user's own AppData.
+pub fn run_sealed(w: Wire, t: Target, dir: str)
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let over = try { w.work_sealed(t, dir)? } catch {
+        e => {
+            let text = match e {
+                .Gone => "The key for the link with your phone is missing or broken. Your messages are still here, but this device has to be linked again.",
+                .Disk => "The chats cannot be saved or read. Is the disk full?",
+                .NoCipher => "Nothing can be encrypted on this computer now, so Whatsblood does not connect.",
+                .Busy => "Whatsblood is open already, with the same chats. Use that window.",
+            }
+            w.tell(.Trouble { text })
+            if e is .Gone { w.tell(.Linked { link: .LoggedOut }) }
+            // What was written meanwhile cannot even be saved.
+            let rest: Vec<wb_model.Command> = []
+            let _ = w.asks.drain(mut rest)
+            for c in rest { w.failed(c) }
+            true
+        },
+    }
+    if over { let _ = w.news.try_send(.Stopped) }
+}
+
+/// True when it has given up, false when the window has hung up.
+priv fn Wire.work_sealed(w: Wire, t: Target, dir: str) -> bool
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } fails { SafeFault } {
+    // Two of them would change the key under each other, and use the same message keys twice.
+    make_folder(dir)?
+    let fd = std.sys.Fs.open(std.path.join(dir, "lock"), .ReadWriteCreate) catch { _ => fail SafeFault.Disk }
+    defer std.sys.Fs.close(move fd) ?? ()
+    try { std.sys.Fs.lock(fd, .ExclusiveNonBlocking)? } catch { e => fail if e.kind == .WouldBlock { SafeFault.Busy } else { SafeFault.Disk } }
+    let k = SafeKey.open(dir, std.time.wall_ns() / 1_000_000_000)?
+    let over = provide { SealedKeep(k) } { w.work(t) }
+    // When the link has ended, nothing may be left that opens the old pages. If this fails, `open` does it.
+    if (names() ?? ["?"]).is_empty() { start_over(dir) ?? () }
+    over
+}

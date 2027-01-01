@@ -1,0 +1,558 @@
+namespace wb_protocol
+
+/// A device of somebody, as the other end of our messages.
+struct Gadget {
+    name: str
+    at: Jid
+    keys: wb_signal.KeyPair
+    signed: wb_signal.KeyPair
+    signature: [u8; 64]
+    once: wb_signal.KeyPair
+    proof: Option<schema.ADVSignedDeviceIdentity> = .None
+    record: wb_signal.Record
+}
+
+/// The server and everybody behind it.
+struct World {
+    gadgets: Vec<Gadget> = []
+    /// What each device has read, in order.
+    read: Vec<str> = []
+    questions: u64 = 0
+    /// The server answers messages.
+    answers: bool = true
+    refuse: str = ""
+    /// Questions get an error, or nothing at all.
+    error: bool = false
+    deaf: bool = false
+    hash: str = ""
+}
+
+priv fn gadget(name: str, at: Jid, keys: wb_signal.KeyPair, account: Option<wb_signal.KeyPair>) -> Gadget needs { std.sys.Random } fails { wb_signal.CryptoError } {
+    let signed = wb_signal.KeyPair.generate()?
+    let signature = keys.sign(wb_signal.public_key_bytes(signed.public))?
+    let proof: Option<schema.ADVSignedDeviceIdentity> = .None
+    if account is .Some(a) {
+        // The server leaves the key of the account out.
+        let p = signed_for(a, keys.public)?
+        p.accountSignatureKey = .None
+        proof = .Some(p)
+    }
+    Gadget { name: name.clone(), at: at.clone(), keys: keys.clone(), signed, signature, once: wb_signal.KeyPair.generate()?, proof, record: wb_signal.Record.new() }
+}
+
+priv fn laptop() -> Jid { jid("100000000000002", "lid", 3) }
+priv fn my_phone() -> Jid { jid("100000000000001", "lid", 0) }
+
+/// Mina with a phone and a laptop, and my own phone.
+priv fn world(a: App) -> World needs { std.sys.Random } fails { wb_signal.CryptoError } {
+    let account = wb_signal.KeyPair.generate()?
+    World { gadgets: [
+        gadget("mina", mina(), account, .None)?,
+        gadget("laptop", laptop(), wb_signal.KeyPair.generate()?, .Some(account))?,
+        gadget("me", my_phone(), a.account, .None)?,
+    ] }
+}
+
+priv fn World.find(w: World, name: str) -> u64 { w.gadgets.find_index({ g => g.name == name }) ?? 99 }
+
+priv fn key_part(tag: str, id: u32, key: wb_signal.KeyPair, signature: Option<[u8; 64]>) -> Node {
+    let parts: Vec<Node> = [Node { tag: "id", content: .Bytes(big_endian(id, 3)) }, Node { tag: "value", content: .Bytes(key.public.to_vec()) }]
+    if signature is .Some(s) { parts.push(Node { tag: "signature", content: .Bytes(s.to_vec()) }) }
+    Node { tag: tag.clone(), content: .Nodes(parts) }
+}
+
+priv fn Gadget.key_nodes(g: Gadget) -> Vec<Node> {
+    let out: Vec<Node> = [
+        Node { tag: "registration", content: .Bytes([0, 0, 0, 7]) },
+        Node { tag: "identity", content: .Bytes(g.keys.public.to_vec()) },
+        key_part("key", 5, g.once, .None),
+        key_part("skey", 1, g.signed, .Some(g.signature)),
+    ]
+    if g.proof is .Some(p) { out.push(Node { tag: "device-identity", content: .Bytes(p.encode()) }) }
+    out
+}
+
+/// Reads one encrypted part, and gives the text.
+priv fn Gadget.reads(mut g: Gadget, enc: Node) -> str needs { std.sys.Random } fails { wb_signal.SignalError } {
+    let plain = if enc.text("type") == .Some("pkmsg") {
+        let first = wb_signal.PreKeyMessage.parse(enc.bytes())?
+        let prekey: Option<wb_signal.KeyPair> = .None
+        if first.prekey is .Some(_) { prekey = .Some(g.once.clone()) }
+        g.record.open_first(wb_signal.OurKeys { identity: g.keys.clone(), signed_prekey: g.signed.clone(), prekey }, first)?
+    } else { g.record.open(enc.bytes())? }
+    let .Ok(m) = try schema.Message.decode(plain[0..plain.len() - plain[plain.len() - 1].to_u64()], proto.Options {}) else { return "damaged" }
+    if sent_to(m) is .Some((chat, inner)) { return "(${chat.user}) ${text_of(inner)}" }
+    text_of(m)
+}
+
+priv fn text_of(m: schema.Message) -> str {
+    match meaning(m, "") { .Said(s) => said_line(s), .Silent => "silent" }
+}
+
+priv fn answer_to(n: Node, content: Node) -> Node {
+    Node { tag: "iq", attrs: [attr("id", n.text("id") ?? ""), attr("type", "result"), address("from", server_jid())], content: .Nodes([content.clone()]) }
+}
+
+priv fn World.devices(mut w: World, n: Node) -> Node {
+    w.questions += 1
+    let users: Vec<Node> = []
+    for user in children((n.child("usync") ?? Node { tag: "" }).child("list")) {
+        let who = user.address("jid") ?? continue
+        let list: Vec<Node> = []
+        let number = who.server == USER_SERVER
+        for g in w.gadgets {
+            if g.at.user == who.user || (number && who.user == mina_number().user && g.at.user == mina().user) { list.push(Node { tag: "device", attrs: [attr("id", "${g.at.device}")] }) }
+        }
+        // And the one that is asking.
+        if who.user == my_phone().user { list.push(Node { tag: "device", attrs: [attr("id", "5")] }) }
+        if list.is_empty() { continue }
+        let parts: Vec<Node> = [Node { tag: "devices", content: .Nodes([Node { tag: "device-list", content: .Nodes(list) }]) }]
+        if number { parts.push(Node { tag: "lid", attrs: [address("val", mina())] }) }
+        users.push(Node { tag: "user", attrs: [address("jid", who)], content: .Nodes(parts) })
+    }
+    answer_to(n, Node { tag: "usync", content: .Nodes([Node { tag: "list", content: .Nodes(users) }]) })
+}
+
+priv fn World.keys(mut w: World, n: Node) -> Node {
+    w.questions += 1
+    let users: Vec<Node> = []
+    // The laptop comes before the phone here, and that must not matter.
+    for user in children(n.child("key")) {
+        let who = user.address("jid") ?? continue
+        for g in w.gadgets { if g.at == who { users.push(Node { tag: "user", attrs: [address("jid", who)], content: .Nodes(g.key_nodes()) }) } }
+    }
+    users.reverse()
+    answer_to(n, Node { tag: "list", content: .Nodes(users) })
+}
+
+/// Plays the server until nothing is left to do. Gives what the app heard.
+priv fn World.serve(mut w: World, mut a: App, first: Step) -> str needs { std.sys.Random } fails { VaultError } {
+    let steps: Vec<Step> = [first.clone()]
+    let heard = ""
+    let at: u64 = 0
+    while at < steps.len() {
+        let s = steps[at].clone()
+        at += 1
+        for e in s.events {
+            match e {
+                .Sent { id, chat, .. } => heard.push("sent $id to ${chat.user} "),
+                .NotSent { id, why, .. } => heard.push("not sent $id $why "),
+                .Untrusted { id, .. } => heard.push("untrusted $id "),
+                .NotSigned { device } => heard.push("not signed ${device.device} "),
+                .Person { .. } => heard.push("person "),
+                .Ready => (),
+                _ => heard.push("? "),
+            }
+        }
+        for n in s.nodes {
+            if n.tag == "iq" && w.deaf { continue }
+            if n.tag == "iq" && w.error {
+                w.questions += 1
+                steps.push(a.on(Node { tag: "iq", attrs: [attr("id", n.text("id") ?? ""), attr("type", "error")] })?)
+            } else if n.child("usync") is .Some(_) { steps.push(a.on(w.devices(n))?) }
+            else if n.child("key") is .Some(_) { steps.push(a.on(w.keys(n))?) }
+            else if n.tag == "message" {
+                let id = n.text("id") ?? ""
+                let to = n.address("to") ?? server_jid()
+                let parts = children(n.child("participants"))
+                if parts.is_empty() { parts = [Node { tag: "to", attrs: [address("jid", to)], content: n.content.clone() }] }
+                for p in parts {
+                    let who = p.address("jid") ?? continue
+                    let enc = p.child("enc") ?? continue
+                    for i in 0..w.gadgets.len() {
+                        if w.gadgets[i].at != who { continue }
+                        let text = w.gadgets[i].reads(enc) catch { e => "cannot read: $e" }
+                        // A first message shows who vouches for its sender.
+                        if enc.text("type") == .Some("pkmsg") {
+                            let proof = (n.child("device-identity") ?? Node { tag: "" }).bytes()
+                            if !proof.eq(a.c.device.signed_identity) { text = "without a proof" }
+                        }
+                        w.read.push("${w.gadgets[i].name}: $text")
+                    }
+                }
+                if w.answers {
+                    let answer = Node { tag: "ack", attrs: [attr("class", "message"), attr("id", id), address("from", to), attr("t", "1800000001")] }
+                    if w.refuse != "" { answer.attrs.push(attr("error", w.refuse)) }
+                    if w.hash != "" { answer.attrs.push(attr("phash", w.hash)) }
+                    steps.push(a.on(answer)?)
+                }
+            }
+        }
+    }
+    heard.trim().clone()
+}
+
+priv fn World.took(mut w: World) -> str {
+    let all = ""
+    for line in std.mem.replace(mut w.read, []) { if all != "" { all.push(", ") }; all.push(line) }
+    all
+}
+
+priv fn App.sends(mut a: App, mut w: World, to: Jid, id: str, text: str) -> str needs { std.sys.Random } fails { VaultError } {
+    let s = provide { Disk(a.disk) } { a.c.send(to, id, Outgoing { text: text.clone() })? }
+    a.keep(s)
+    w.serve(mut a, s)?
+}
+
+/// Logs in again after an end, as far as sending needs it.
+priv fn App.comes_back(mut a: App, mut w: World) -> str needs { std.sys.Random } fails { VaultError } {
+    a.restart()?
+    a.c.ready = true
+    let s = provide { Disk(a.disk) } {
+        a.c.pump()?
+        a.c.finish()
+    }
+    a.keep(s)
+    w.serve(mut a, s)?
+}
+
+priv fn ready_app() -> App needs { std.sys.Random } fails { wb_signal.CryptoError, VaultError } {
+    let a = linked_app()?
+    a.c.ready = true
+    a
+}
+
+test "a text goes to all devices of both, and the questions are asked once" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        assert a.sends(mut w, mina(), "A", "hello")? == "sent A to 100000000000002"
+        assert w.took() == "mina: hello, laptop: hello, me: (100000000000002) hello"
+        assert w.questions == 2
+        assert a.sends(mut w, mina(), "B", "again")? == "sent B to 100000000000002"
+        assert w.took() == "mina: again, laptop: again, me: (100000000000002) again"
+        assert w.questions == 2
+        // The same id is the same message.
+        assert a.sends(mut w, mina(), "B", "again")? == "" && w.took() == ""
+        assert a.count("outbox/") == 0 && a.count("sent/") == 2
+    }
+}
+
+test "an answer shows what it answers" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        let what = Outgoing { text: "at midnight", reply: .Some(Quoted { id: "Q1", from: .Some(mina()), text: "when?" }) }
+        let s = provide { Disk(a.disk) } { a.c.send(mina(), "A", what)? }
+        a.keep(s)
+        let _ = w.serve(mut a, s)?
+        assert w.took().starts_with("mina: at midnight (to Q1 of 100000000000002: when?), ")
+    }
+}
+
+test "what has no answer goes out again after the next start, in order and with the same id" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        w.answers = false
+        assert a.sends(mut w, mina(), "B", "one")? == "" && a.sends(mut w, mina(), "A", "two")? == ""
+        // This one is written without a connection.
+        a.restart()?
+        assert a.sends(mut w, mina(), "C", "three")? == ""
+        let _ = w.took()
+        w.answers = true
+        assert a.comes_back(mut w)? == "sent B to 100000000000002 sent A to 100000000000002 sent C to 100000000000002"
+        assert w.took() == "mina: one, laptop: one, me: (100000000000002) one, mina: two, laptop: two, me: (100000000000002) two, mina: three, laptop: three, me: (100000000000002) three"
+        assert a.comes_back(mut w)? == "" && w.took() == ""
+    }
+}
+
+test "a refused message says why, and is not tried again" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        w.refuse = "463"
+        assert a.sends(mut w, mina(), "A", "x")? == "not sent A ${NotSent.Refused("463")}"
+        w.refuse = ""
+        assert a.comes_back(mut w)? == ""
+        assert a.sends(mut w, jid("100000000000077", "lid", 0), "B", "x")? == "not sent B ${NotSent.Nobody}"
+        assert a.sends(mut w, jid("1234-5678", "g.us", 0), "C", "x")? == "not sent C ${NotSent.Group}"
+        assert a.count("outbox/") == 0 && a.count("sent/") == 0
+    }
+}
+
+test "a device that the account has not signed gets nothing" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        let stranger = wb_signal.KeyPair.generate()?
+        // One is signed by somebody else, one by nobody, and one says to be mine.
+        w.gadgets.push(gadget("ghost", jid("100000000000002", "lid", 8), wb_signal.KeyPair.generate()?, .Some(stranger.clone()))?)
+        w.gadgets.push(gadget("bare", jid("100000000000002", "lid", 9), wb_signal.KeyPair.generate()?, .None)?)
+        w.gadgets.push(gadget("spy", jid("100000000000001", "lid", 9), wb_signal.KeyPair.generate()?, .Some(stranger.clone()))?)
+        // This one brings the right words about itself: an account of its own.
+        let own = gadget("liar", jid("100000000000002", "lid", 10), wb_signal.KeyPair.generate()?, .None)?
+        own.proof = .Some(signed_for(stranger, own.keys.public)?)
+        w.gadgets.push(own.clone())
+        let heard = a.sends(mut w, mina(), "A", "secret")?
+        assert heard.contains("not signed 8 ") && heard.contains("not signed 9 ")
+        for line in w.read { for bad in ["ghost", "bare", "spy", "liar"] { assert !line.starts_with(bad) } }
+    }
+}
+
+fn notice(kind: str, tag: str) -> Node {
+    Node { tag: "notification", attrs: [attr("id", "N"), address("from", mina()), attr("type", kind)], content: .Nodes([Node { tag: tag.clone() }]) }
+}
+
+test "a new account key stops the message until the person says yes" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        assert a.sends(mut w, mina(), "A", "hello")? == "sent A to 100000000000002"
+        let _ = w.took()
+        // A new phone: another account key, and the laptop is unlinked.
+        let _ = w.gadgets.remove(w.find("laptop"))?
+        let i = w.find("mina")
+        w.gadgets[i] = gadget("new mina", mina(), wb_signal.KeyPair.generate()?, .None)?
+        let _ = a.on(notice("encrypt", "identity"))?
+        let _ = a.on(notice("devices", "update"))?
+        assert a.sends(mut w, mina(), "B", "is it you?")? == "untrusted B" && w.took() == ""
+        assert a.comes_back(mut w)? == "untrusted B" && w.took() == ""
+        let s = provide { Disk(a.disk) } { a.c.trust(mina())? }
+        a.keep(s)
+        assert w.serve(mut a, s)? == "sent B to 100000000000002"
+        assert w.took() == "new mina: is it you?, me: (100000000000002) is it you?"
+    }
+}
+
+test "a new device of a person gets the next message" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        let _ = a.sends(mut w, mina(), "A", "one")?
+        // The phone signs a tablet too.
+        let account = w.gadgets[w.find("mina")].keys.clone()
+        w.gadgets.push(gadget("tablet", jid("100000000000002", "lid", 4), wb_signal.KeyPair.generate()?, .Some(account))?)
+        let _ = a.sends(mut w, mina(), "B", "two")?
+        assert !w.took().contains("tablet")
+        let _ = a.on(notice("devices", "add"))?
+        let _ = a.sends(mut w, mina(), "C", "three")?
+        assert w.took().contains("tablet: three")
+    }
+}
+
+test "a stranger with the key of somebody we know gets nothing" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        let _ = a.sends(mut w, mina(), "A", "one")?
+        let stranger = jid("100000000000009", "lid", 0)
+        let keys = w.gadgets[w.find("mina")].keys.clone()
+        w.gadgets.push(gadget("stranger", stranger, keys, .None)?)
+        assert a.sends(mut w, stranger, "B", "two")? == "not sent B ${NotSent.NoKeys}"
+    }
+}
+
+priv fn wants_again(from: Jid, id: str, count: u64, keys: Vec<Node>) -> Node {
+    let parts: Vec<Node> = [Node { tag: "retry", attrs: [attr("count", "$count"), attr("id", id)] }]
+    if keys.len() > 0 { parts.push(Node { tag: "keys", content: .Nodes(keys.clone()) }) }
+    Node { tag: "receipt", attrs: [attr("id", id), address("from", from), attr("type", "retry"), attr("t", "1")], content: .Nodes(parts) }
+}
+
+test "a device that cannot read a message gets it again, at most four times, and nobody else does" {
+    for with_keys in [false, true] { provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        let _ = a.sends(mut w, mina(), "A", "hello")?
+        let _ = w.took()
+        let i = w.find("laptop")
+        w.gadgets[i].record = wb_signal.Record.new()
+        let keys: Vec<Node> = if with_keys { w.gadgets[i].key_nodes() } else { [] }
+        // Also after a restart.
+        let _ = a.comes_back(mut w)?
+        for n in 2..8 {
+            let s = a.on(wants_again(laptop(), "A", n, keys))?
+            assert w.serve(mut a, s)? == ""
+            assert w.took() == (if n < 6 { "laptop: hello" } else { "" })
+        }
+        // My own phone learns the chat again, too.
+        let s = a.on(wants_again(my_phone(), "A", 1, []))?
+        let _ = w.serve(mut a, s)?
+        assert w.took() == "me: (100000000000002) hello"
+        // Another person asks for it.
+        let other = gadget("other", jid("100000000000009", "lid", 0), wb_signal.KeyPair.generate()?, .None)?
+        w.gadgets.push(other.clone())
+        let t = a.on(wants_again(other.at, "A", 2, other.key_nodes()))?
+        let _ = w.serve(mut a, t)?
+        assert w.took() == ""
+    } }
+}
+
+test "a request to send again cannot bring in a new account" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        let _ = a.sends(mut w, mina(), "A", "hello")?
+        let _ = w.took()
+        let fake = gadget("fake", mina(), wb_signal.KeyPair.generate()?, .None)?
+        let i = w.find("mina")
+        w.gadgets[i] = fake.clone()
+        let s = a.on(wants_again(mina(), "A", 2, fake.key_nodes()))?
+        assert w.serve(mut a, s)? == "untrusted A" && w.took() == ""
+        let t = provide { Disk(a.disk) } { a.c.trust(mina())? }
+        a.keep(t)
+        let _ = w.serve(mut a, t)?
+        assert w.took() == "fake: hello"
+    }
+}
+
+test "a person known by the number alone is found, and keeps the session" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        assert a.sends(mut w, mina_number(), "A", "hello")? == "person sent A to 15550100002"
+        assert w.took() == "mina: hello, laptop: hello, me: (100000000000002) hello"
+        assert a.count("session/15550100002") == 0
+    }
+}
+
+test "the server's count of devices brings a new question" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        let all = [mina(), laptop(), my_phone(), jid("100000000000001", "lid", 5)]
+        w.hash = device_hash(all)
+        let _ = a.sends(mut w, mina(), "A", "one")?
+        let _ = a.sends(mut w, mina(), "B", "two")?
+        assert w.questions == 2
+        w.hash = "2:other"
+        let _ = a.sends(mut w, mina(), "C", "three")?
+        let _ = a.sends(mut w, mina(), "D", "four")?
+        assert w.questions == 3
+    }
+}
+
+test "only the newest sent messages are kept" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        a.c.device.sent = KEPT - 2
+        for i in 0..4 { let _ = a.sends(mut w, mina(), "M$i", "x")? }
+        a.c.device.sent = KEPT - 2
+        for i in 4..6 { let _ = a.sends(mut w, mina(), "M$i", "x")? }
+        assert a.count("sent/") == 4 && a.count("slot/") == 4
+        assert !a.disk.contains("sent/M0") && a.disk.contains("sent/M2") && a.disk.contains("sent/M5")
+    }
+}
+
+test "what waits when the device is unlinked is reported" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        w.answers = false
+        let _ = a.sends(mut w, mina(), "A", "x")?
+        let s = a.on(Node { tag: "failure", attrs: [attr("reason", "401")] })?
+        assert w.serve(mut a, s)? == "not sent A ${NotSent.LoggedOut} ?"
+        assert a.disk.len() == 0
+    }
+}
+
+test "an error of the server loses no message, and the order stays" {
+    for deaf in [false, true] { provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        w.error = !deaf
+        w.deaf = deaf
+        let heard = a.sends(mut w, mina(), "A", "one")?
+        if deaf {
+            assert a.c.owed() is .Some(.Answer(_))
+            let s = provide { Disk(a.disk) } { a.c.give_up()? }
+            a.keep(s)
+            heard = w.serve(mut a, s)?
+        }
+        assert heard == "" && a.c.owed() is .None && a.c.has_later()
+        w.error = false
+        w.deaf = false
+        // The next one waits behind it, and does not ask either.
+        assert a.sends(mut w, mina(), "B", "two")? == "" && a.count("outbox/") == 2
+        assert w.took() == ""
+        let s = provide { Disk(a.disk) } { a.c.try_later()? }
+        a.keep(s)
+        assert w.serve(mut a, s)? == "sent A to 100000000000002 sent B to 100000000000002"
+        assert w.took().starts_with("mina: one, laptop: one, me: (100000000000002) one, mina: two")
+        assert !a.c.has_later()
+    } }
+}
+
+test "a message without a confirmation is owed" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        w.answers = false
+        let _ = a.sends(mut w, mina(), "A", "one")?
+        assert a.c.owed() == .Some(.Confirmation("A"))
+        // After many tries somebody gives it up.
+        a.keep(a.c.abandon("A"))
+        assert a.count("outbox/") == 0 && a.comes_back(mut w)? == ""
+    }
+}
+
+test "a device that asks again under the phone number is heard" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        let _ = a.sends(mut w, mina_number(), "A", "hello")?
+        let _ = w.took()
+        let i = w.find("mina")
+        for n in [1u64, 2] {
+            if n == 2 { w.gadgets[i].record = wb_signal.Record.new() }
+            let s = a.on(wants_again(mina_number(), "A", n, if n == 2 { w.gadgets[i].key_nodes() } else { [] }))?
+            assert s.nodes.len() == 2 && s.nodes[1].address("to") == .Some(mina_number())
+            assert w.gadgets[i].reads(s.nodes[1].child("enc") ?? Node { tag: "" })? == "hello"
+        }
+    }
+}
+
+test "a device that wrote without a proof gets messages only with one" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        let i = w.find("laptop")
+        let proof = w.gadgets[i].proof.clone()
+        w.gadgets[i].proof = .None
+        let p = own_peer(a, w.gadgets[i].keys)?
+        assert outcome(mut a, message("1", laptop(), p.record.seal(1, padded(text_message("hi")))?))? == "unproven Mina: hi | receipt"
+        assert a.sends(mut w, mina(), "A", "one")? == "not signed 3 sent A to 100000000000002"
+        assert w.took() == "mina: one, me: (100000000000002) one"
+        // Asked once in each connection.
+        let asked = w.questions
+        assert a.sends(mut w, mina(), "B", "two")? == "sent B to 100000000000002" && w.questions == asked
+        let _ = w.took()
+        w.gadgets[i].proof = proof
+        let _ = a.on(notice("devices", "update"))?
+        let _ = a.sends(mut w, mina(), "C", "three")?
+        assert w.took() == "mina: three, laptop: three, me: (100000000000002) three" && a.count("unproven/") == 0
+    }
+}
+
+test "the server cannot send a message of ours to another account by a wrong LID" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        // We know both: somebody by the number, and Mina by her LID.
+        let other = peer(a, true)?
+        assert outcome(mut a, message("1", mina_number(), other.writes("hi", 1)?))? == "Mina: hi | receipt"
+        let _ = a.sends(mut w, mina(), "A", "for Mina")?
+        let _ = w.took()
+        // The server says that the number is Mina's.
+        let _ = a.sends(mut w, mina_number(), "B", "for the other")?
+        for line in w.read { assert !line.starts_with("mina") && !line.starts_with("laptop") }
+        assert a.count("lid/15550100002") == 0
+    }
+}
+
+test "a message to the LID does not overtake one to the number of the same person" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        w.error = true
+        assert a.sends(mut w, mina_number(), "A", "one")? == "" && a.c.has_later()
+        w.error = false
+        a.disk.insert("lid/${mina_number().user}", std.bytes.of_str(mina().user).clone())
+        assert a.sends(mut w, mina(), "B", "two")? == "" && w.took() == ""
+        let s = provide { Disk(a.disk) } { a.c.try_later()? }
+        a.keep(s)
+        let _ = w.serve(mut a, s)?
+        assert w.took().starts_with("mina: one, ")
+    }
+}
