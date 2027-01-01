@@ -42,7 +42,7 @@ The app is for people with a very long history who use it all day. **It must fee
 
 | What | Target |
 |---|---|
-| Memory (PSS) with a chat open | under 110 MB |
+| Memory (PSS) with a chat open | under 100 MB |
 | Window visible and usable after start | under 1 second |
 | Open any chat, also the biggest | under 50 ms |
 | Search: first results while typing | under 100 ms |

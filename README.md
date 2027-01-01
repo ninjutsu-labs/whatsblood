@@ -1,13 +1,10 @@
-<p align="center">
-  <img src="assets/icon.svg" width="120" alt="Whatsblood icon: a dripping red chat bubble with a blood drop inside">
-</p>
-
-<h1 align="center">Whatsblood</h1>
+<h1 align="center">
+  <a href="https://ninjutsu-labs.github.io/whatsblood/"><img src="assets/banner.svg" alt="Whatsblood: a small, fast desktop client for WhatsApp, written in Blood. Work in progress, and still early."></a>
+</h1>
 
 <p align="center">
-  <strong>A small, fast desktop client for WhatsApp, written in <a href="https://github.com/anomalyco/blood">Blood</a>.</strong><br>
   For Linux, macOS and Windows. No browser inside. Red by default, obviously.<br>
-  <strong>Target: 100% Blood. Built 100% by AI agents.</strong>
+  <strong>Target: 100% <a href="https://github.com/anomalyco/blood">Blood</a>. Built 100% by AI agents.</strong>
 </p>
 
 > [!IMPORTANT]
@@ -15,19 +12,37 @@
 > or Meta.
 
 > [!WARNING]
-> **There is no release yet, and it cannot connect to WhatsApp yet.** The window already runs in a demo mode with made-up
-> chats. The rest of this page describes what we are building.
+> **Work in progress, and very early.** There is no release yet, and it cannot connect to WhatsApp yet.
 
-<p align="center">
-  <img src="assets/screenshots/blood.png" width="860" alt="The Whatsblood window in its red Blood theme: a chat list on the left, a group chat with replies, reactions and a file on the right">
-</p>
+## Screenshots
 
-<p align="center">
-  <img src="assets/screenshots/dark.png" width="425" alt="The dark theme: a chat with two pictures">
-  <img src="assets/screenshots/light.png" width="425" alt="The light theme with the emoji picker open">
-</p>
+| Blood | Dark | Light |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/blood.png" width="270" alt="The Blood theme: a group chat with replies, reactions and a file"> | <img src="docs/screenshots/dark.png" width="270" alt="The dark theme: a chat with two pictures"> | <img src="docs/screenshots/light.png" width="270" alt="The light theme with the emoji picker open"> |
 
-<p align="center"><sub>Early demo mode, drawn by the real program on Linux. Everybody in it is made up.</sub></p>
+<sub>Drawn by the real program in its demo mode on Linux. Everybody in it is made up. Click a picture to see it big.</sub>
+
+## What works today?
+
+With your real WhatsApp: nothing, ha ha. But the demo mode already does a lot. Its code is on its way into this repository.
+
+| | Demo with made-up chats | With WhatsApp |
+|---|:---:|:---:|
+| Chats and groups | ✅ | 🚧 |
+| Text and emoji | ✅ | 🚧 |
+| Replies and reactions | ✅ | 🚧 |
+| Look at photos and files | ✅ | 🚧 |
+| Search | ✅ | 🚧 |
+| Themes: Blood, Dark, Light | ✅ | 🚧 |
+| Send photos, videos and files | 🚧 | 🚧 |
+| Link your phone by QR code | – | 🚧 |
+| End-to-end encryption | – | 🚧 |
+| Notifications | 🔜 | 🔜 |
+| Windows and macOS | 🔜 | 🔜 |
+| Voice notes, stickers, status | later | later |
+| Calls | not planned yet | not planned yet |
+
+✅ works · 🚧 being built · 🔜 planned for version 1
 
 ## Why
 
@@ -49,7 +64,7 @@ and status come later. Calls are out for now.
 - **Native:** it talks to WhatsApp directly, as a linked device. It does not wrap WhatsApp Web.
 - **Fast, also with a huge history:** it should feel the same with 2 million messages as with 2,000. Goals: usable in under a
   second, first search results in under 100 ms.
-- **Light:** the goal is under 110 MB of memory with a chat open. We will publish what we measure.
+- **Light:** the goal is under 100 MB of memory with a chat open. We will publish what we measure.
 - **Local:** your chats stay on your computer. No telemetry.
 - **Three themes:** Blood (the default), Dark and Light.
 

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Whatsblood: a small, fast desktop client for WhatsApp</title>
+<meta name="description" content="An unofficial, open-source desktop client for WhatsApp, written in Blood. Early work in progress.">
+<meta property="og:title" content="Whatsblood">
+<meta property="og:description" content="A small, fast desktop client for WhatsApp, written in Blood. Unofficial, and early work in progress.">
+<meta property="og:image" content="https://raw.githubusercontent.com/ninjutsu-labs/whatsblood/main/assets/social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#b5112b">
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MTIgNTEyIj48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImRrIiB4MT0iMCIgeTE9IjAiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjM2EwZDE2Ii8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMTQwNjBhIi8+PC9saW5lYXJHcmFkaWVudD4KPGxpbmVhckdyYWRpZW50IGlkPSJyZCIgeDE9IjAiIHkxPSIwIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2ZmNGE1ZiIvPjxzdG9wIG9mZnNldD0iLjQ1IiBzdG9wLWNvbG9yPSIjZGMxZjNhIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjYTMwZDI2Ii8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjUxMiIgaGVpZ2h0PSI1MTIiIHJ4PSIxMTYiIGZpbGw9InVybCgjZGspIi8+PHJlY3QgeD0iNSIgeT0iNSIgd2lkdGg9IjUwMiIgaGVpZ2h0PSI1MDIiIHJ4PSIxMTEiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmNGE1ZiIgc3Ryb2tlLW9wYWNpdHk9Ii4yOCIgc3Ryb2tlLXdpZHRoPSIxMCIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDAgLTgpIj48cGF0aCBmaWxsPSJ1cmwoI3JkKSIgZD0iTTI1NiA3MEExNzIgMTcyIDAgMCAxIDQyOCAyNDJDNDI4IDI4MiA0MTQgMzE4IDM5MSAzNDdWMzkyQTE3IDE3IDAgMCAxIDM1NyAzOTJWMzgyQzM1NyAzNzQgMzUwIDM3MiAzNDQgMzc4QzMzOCAzODQgMzM2IDM5MCAzMzYgMzk4VjQ0MEEyMCAyMCAwIDAgMSAyOTYgNDQwVjQyMkMyOTYgNDEyIDI4OCA0MDkgMjc4IDQxMVEyNjcgNDE0IDI1NiA0MTRDMjI2IDQxNCAxOTggNDA2IDE3MyAzOTNMOTggNDE0UTgyIDQxOCA4NyA0MDJMMTA4IDMzMEExNzIgMTcyIDAgMCAxIDI1NiA3MFoiLz48cGF0aCBmaWxsPSIjZmZmIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMTQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIGQ9Ik0yNTYgMTM4QzI3NiAxNzggMzI2IDIzMiAzMjYgMjgyQTcwIDcwIDAgMCAxIDE4NiAyODJDMTg2IDIzMiAyMzYgMTc4IDI1NiAxMzhaIi8+PHBhdGggZD0iTTIxMiAyODRBNDQgNDQgMCAwIDAgMjQwIDMyMiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZGMxZjNhIiBzdHJva2Utb3BhY2l0eT0iMC41NSIgc3Ryb2tlLXdpZHRoPSIxMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PC9nPjwvc3ZnPgo=">
+<style>
+/* Heading font: Fredoka Bold, Copyright 2016 The Fredoka Project Authors (github.com/hafontia/Fredoka-One), SIL Open Font License 1.1 (openfontlicense.org) */
+@font-face{font-family:"Fredoka";src:url(data:font/woff2;base64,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) format("woff2");font-display:block}
+:root{--blood:#b5112b;--clot:#2a070e;--plasma:#ffecec;--skin:#fff8f7;--label:#ffd34d}
+*{box-sizing:border-box;margin:0}
+body{background:var(--plasma);color:var(--clot);font:1.125rem/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+h1,h2,.type{font-family:"Fredoka",system-ui,sans-serif;font-weight:700;line-height:1;letter-spacing:-.015em}
+.in{width:min(1120px,100% - 2.5rem);margin-inline:auto}
+a{color:inherit;text-underline-offset:.2em}
+:focus-visible{outline:3px solid var(--label);outline-offset:3px}
+
+.top{background:var(--blood);color:#fff;padding-top:clamp(2.5rem,7vw,5rem)}
+.lead{display:grid;grid-template-columns:1fr auto;gap:2rem 4rem;align-items:start}
+h1{font-size:clamp(3.6rem,13vw,9.6rem);margin-left:-.02em}
+.lead p{font-size:clamp(1.2rem,2.2vw,1.5rem);line-height:1.45;max-width:27em;margin-top:1.25rem}
+.go{display:inline-block;margin-top:1.75rem;background:#fff;color:var(--clot);font-weight:650;text-decoration:none;padding:.8rem 1.4rem;border-radius:.6rem}
+.go:hover{background:var(--label)}
+
+/* The blood bag says what state the project is in. */
+.bag{position:relative;width:15rem;margin-top:1.4rem;background:#7d0b1d;border-radius:1.6rem 1.6rem 2.6rem 2.6rem;padding:2.4rem 1rem 1.5rem;transform:rotate(4deg)}
+.bag::before{content:"";position:absolute;top:.85rem;left:50%;width:3.2rem;height:.7rem;margin-left:-1.6rem;border-radius:1rem;background:var(--blood)}
+.bag::after{content:"";position:absolute;top:100%;left:50%;width:.8rem;height:2.2rem;margin-left:-.4rem;background:#7d0b1d;border-radius:0 0 .4rem .4rem}
+.bag div{background:var(--skin);color:var(--clot);border-radius:.5rem;padding:.8rem .95rem .9rem;font-size:.95rem;line-height:1.4}
+.type{display:block;font-size:3.1rem;color:var(--blood);margin:.1rem 0 .35rem}
+
+.shot{padding:clamp(2.5rem,6vw,4rem) 0 clamp(1.5rem,4vw,3rem)}
+.shot img{display:block;width:100%;height:auto;border-radius:.9rem;background:var(--clot)}
+.pick{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin-bottom:1rem}
+.pick button{font:inherit;font-size:1rem;color:#fff;background:none;border:2px solid #ffffff80;border-radius:2rem;padding:.3rem 1.1rem;cursor:pointer}
+.pick button:hover{border-color:#fff}
+.pick button[aria-pressed=true]{background:#fff;color:var(--clot);border-color:#fff}
+.pick span{margin-left:auto;font-size:.95rem}
+.edge{display:block;width:100%;height:max(90px,11.6vw);margin-top:-1px;overflow:hidden;pointer-events:none}
+.d{animation:d var(--t) ease-in-out infinite alternate}
+@keyframes d{from{transform:translateY(var(--l))}to{transform:none}}
+
+h2{text-wrap:balance;font-size:clamp(2rem,4.6vw,3.1rem);margin-bottom:1.4rem}
+.why{display:grid;grid-template-columns:5fr 7fr;gap:1.5rem 4rem;padding-bottom:5rem}
+dt{font-weight:700;font-size:1.25rem}
+dd{margin:0 0 1.5rem;max-width:36em}
+.state{background:var(--skin);padding:4.5rem 0}
+.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:2rem 3rem}
+.cols h3{font-size:1.25rem;margin-bottom:.6rem}
+.cols ul{padding-left:1.1rem}
+.cols li{margin-bottom:.35rem}
+.cols li::marker{color:var(--blood)}
+footer{background:var(--clot);color:#ffdfe2;padding:4rem 0}
+footer .in{display:grid;grid-template-columns:auto 1fr;gap:1rem 3rem;align-items:center}
+footer svg{width:clamp(7rem,16vw,11rem)}
+footer p{max-width:44em;margin-bottom:.9rem}
+footer strong{color:#fff}
+@media (max-width:52rem){.lead,.why,.cols{grid-template-columns:1fr}.bag{margin:0 0 1.5rem .5rem}.pick span{margin-left:0;width:100%}}
+@media (max-width:34rem){footer .in{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.d{animation:none}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="in">
+    <div class="lead">
+      <div>
+        <h1>Whatsblood</h1>
+        <p>A small, fast desktop client for WhatsApp, written in the programming language Blood. For Linux, macOS and Windows.</p>
+        <a class="go" href="https://github.com/ninjutsu-labs/whatsblood">See the code on GitHub</a>
+      </div>
+      <div class="bag"><div>Blood type <span class="type">WIP+</span> Work in progress, and very early. It cannot connect to WhatsApp yet, and there is no download.</div></div>
+    </div>
+    <div class="shot">
+      <div class="pick" role="group" aria-label="Theme in the picture">
+        <button type="button" aria-pressed="true" data-t="blood">Blood</button>
+        <button type="button" aria-pressed="false" data-t="dark">Dark</button>
+        <button type="button" aria-pressed="false" data-t="light">Light</button>
+        <span>The real program in its demo mode. Everybody in it is made up.</span>
+      </div>
+      <img id="shot" src="screenshots/blood.png" width="1600" height="1000" alt="The Whatsblood window in the Blood theme: chats on the left, a group chat on the right">
+    </div>
+  </div>
+</header>
+<svg class="edge" viewBox="0 0 1440 166" preserveAspectRatio="xMidYMin slice" aria-hidden="true"><path fill="var(--blood)" d="M28 -1H112V0Q90 0 90 22V42A20 20 0 0 1 50 42V22Q50 0 28 0Z"/><rect class="d" style="--t:6s;--l:-70px" fill="var(--blood)" x="50" y="-77" width="40" height="205" rx="20"/><path fill="var(--blood)" d="M145 -1H191V0Q179 0 179 12V23A11 11 0 0 1 157 23V12Q157 0 145 0Z"/><rect class="d" style="--t:8s;--l:-33px" fill="var(--blood)" x="157" y="-36" width="22" height="96" rx="11"/><path fill="var(--blood)" d="M230 -1H294V0Q277 0 277 16V32A15 15 0 0 1 247 32V16Q247 0 230 0Z"/><rect class="d" style="--t:7s;--l:-53px" fill="var(--blood)" x="247" y="-58" width="30" height="154" rx="15"/><path fill="var(--blood)" d="M411 -1H449V0Q439 0 439 10V19A9 9 0 0 1 421 19V10Q421 0 411 0Z"/><rect class="d" style="--t:9s;--l:-21px" fill="var(--blood)" x="421" y="-23" width="18" height="61" rx="9"/><path fill="var(--blood)" d="M628 -1H682V0Q668 0 668 14V27A13 13 0 0 1 642 27V14Q642 0 628 0Z"/><rect class="d" style="--t:8s;--l:-30px" fill="var(--blood)" x="642" y="-32" width="26" height="86" rx="13"/><path fill="var(--blood)" d="M839 -1H881V0Q870 0 870 11V21A10 10 0 0 1 850 21V11Q850 0 839 0Z"/><rect class="d" style="--t:7s;--l:-20px" fill="var(--blood)" x="850" y="-22" width="20" height="58" rx="10"/><path fill="var(--blood)" d="M1006 -1H1074V0Q1056 0 1056 18V34A16 16 0 0 1 1024 34V18Q1024 0 1006 0Z"/><rect class="d" style="--t:9s;--l:-46px" fill="var(--blood)" x="1024" y="-50" width="32" height="134" rx="16"/><path fill="var(--blood)" d="M1118 -1H1218V0Q1192 0 1192 26V50A24 24 0 0 1 1144 50V26Q1144 0 1118 0Z"/><rect class="d" style="--t:7s;--l:-86px" fill="var(--blood)" x="1144" y="-94" width="48" height="250" rx="24"/><path fill="var(--blood)" d="M1237 -1H1287V0Q1274 0 1274 13V25A12 12 0 0 1 1250 25V13Q1250 0 1237 0Z"/><rect class="d" style="--t:8s;--l:-38px" fill="var(--blood)" x="1250" y="-42" width="24" height="112" rx="12"/><path fill="var(--blood)" d="M1334 -1H1410V0Q1390 0 1390 20V38A18 18 0 0 1 1354 38V20Q1354 0 1334 0Z"/><rect class="d" style="--t:10s;--l:-66px" fill="var(--blood)" x="1354" y="-72" width="36" height="192" rx="18"/></svg>
+
+<main>
+  <section class="in why">
+    <h2>What we want it to be</h2>
+    <dl>
+      <dt>Fast, even with a huge history</dt>
+      <dd>It should feel the same with two million messages as with two thousand. That is how we test it.</dd>
+      <dt>Light</dt>
+      <dd>One native program with no browser inside. The goal is under 100 MB of memory.</dd>
+      <dt>Yours</dt>
+      <dd>Your chats stay on your computer. No telemetry.</dd>
+      <dt>Blood, as far as it goes</dt>
+      <dd>We just wanted to play around with <a href="https://github.com/anomalyco/blood">Blood</a>, a young programming language. The target is 100%.</dd>
+    </dl>
+  </section>
+
+  <section class="state">
+    <div class="in">
+      <h2>How far along is it?</h2>
+      <div class="cols">
+        <div><h3>Runs in the demo</h3><ul><li>Chats and groups</li><li>Replies and reactions</li><li>Photos and files</li><li>Emoji</li><li>Search</li><li>Three themes</li></ul></div>
+        <div><h3>Being built</h3><ul><li>Linking to your phone</li><li>Encryption</li><li>Sending and receiving</li><li>Sending photos and files</li></ul></div>
+        <div><h3>Not in version 1</h3><ul><li>Calls</li><li>Recording voice notes</li><li>Sending stickers</li></ul></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="in">
+    <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a0d16"/><stop offset="1" stop-color="#14060a"/></linearGradient>
+<linearGradient id="mb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff4a5f"/><stop offset=".45" stop-color="#dc1f3a"/><stop offset="1" stop-color="#a30d26"/></linearGradient>
+</defs><g transform="translate(256 256) scale(1.13) translate(-256 -260)"><path fill="url(#mb)" d="M160 84H352A76 76 0 0 1 428 160V252A76 76 0 0 1 352 328C344 328 340 336 340 348V366A19 19 0 0 1 302 366V350C302 336 296 328 284 328H268C254 328 248 338 248 352V414A25 25 0 0 1 198 414V352C198 338 192 328 178 328H160A76 76 0 0 1 84 252V160A76 76 0 0 1 160 84Z"/><path d="M122 176A52 52 0 0 1 172 122" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="15" stroke-linecap="round"/><ellipse cx="200" cy="172" rx="21" ry="27" fill="#fff"/><ellipse cx="312" cy="172" rx="21" ry="27" fill="#fff"/>
+<circle cx="206" cy="178" r="11" fill="#14060a"/><circle cx="306" cy="178" r="11" fill="#14060a"/>
+<path d="M168 226Q256 250 344 226Q328 298 256 298Q184 298 168 226Z" fill="#3a0610"/>
+<path d="M190 232L228 238L212 280Z" fill="#fff"/><path d="M322 232L284 238L300 280Z" fill="#fff"/></g></svg>
+
+    <div>
+      <p><strong>Unofficial.</strong> Whatsblood is an independent hobby project. It is not made by, associated with or endorsed by WhatsApp or Meta. WhatsApp is a trademark of its owner.</p>
+      <p>Built 100% by AI agents, on the shoulders of <a href="https://github.com/lugvitc/whats4linux">Whats4Linux</a>, <a href="https://github.com/tulir/whatsmeow">whatsmeow</a> and others. <a href="https://github.com/ninjutsu-labs/whatsblood#standing-on-the-shoulders-of">All credits</a></p>
+      <p>Open source: <a href="https://github.com/ninjutsu-labs/whatsblood#licence">the app is AGPL-3.0, its libraries are MIT and MPL-2.0</a>.</p>
+    </div>
+  </div>
+</footer>
+<script>
+const img=document.getElementById('shot'),alt={blood:'The Whatsblood window in the Blood theme: chats on the left, a group chat on the right',dark:'The dark theme: a chat with two pictures',light:'The light theme with the emoji picker open'};
+document.querySelectorAll('.pick button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.pick button').forEach(o=>o.setAttribute('aria-pressed',o===b));
+  img.src='screenshots/'+b.dataset.t+'.png';img.alt=alt[b.dataset.t];
+});
+</script>
+</body>
+</html>
