@@ -13,8 +13,8 @@ source after 0.0.30.
 **No AES decryption and no CBC.** `std.crypto` has AES only as GCM. Way round: `libs/wb_signal/aes_cbc.blood`.
 
 **X25519 and AES internals are private.** Ed25519 arithmetic for XEdDSA needs the field and curve functions that `std.crypto` keeps to
-itself. Way round: `aes.blood` and `curve.blood` in `libs/wb_signal` are unchanged copies with their notice. Compare them with the
-original at every upgrade.
+itself. Way round: `aes.blood` and `curve.blood` in `libs/wb_signal` are copies with their notice; in `curve.blood` three types are no
+longer `Copy`. Compare them with the original at every upgrade.
 
 ## Protocol buffers
 
