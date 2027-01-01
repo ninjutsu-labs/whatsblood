@@ -14,7 +14,7 @@ test "the dialog's answer gives paths, also odd ones" {
 test "only files that are known to be harmless are opened, everything else opens its folder" {
     for p in ["/a/x.pdf", "/a/X.JPG", "/a/show.mp4", "/a/sh.txt", "/a/a.b/v.ogg", "/a/letter.docx"] { assert is_harmless(p) }
     let others = ["/a/Invoice.pdf.desktop", "/a/x.SH", "/a/game.AppImage", "/a/setup.exe", "/a/x", "/a/x.desktop.", "/a/x.scr", "/a/x.com"
-        "/a/x.jnlp", "/a/x.pdf.", "/a/x.pdf ", "/a/b.pdf/x", "/a/.pdf", "/a/page.html", "/a/x.svg", "/a/macro.docm", "/a/"]
+        "/a/x.jnlp", "/a/x.pdf.", "/a/x.pdf ", "/a/b.pdf/x", "/a/.pdf", "/a/page.html", "/a/x.svg", "/a/macro.docm", "/a/x.odt", "/a/"]
     for p in others { assert !is_harmless(p) }
 }
 

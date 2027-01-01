@@ -51,9 +51,10 @@ pub fn Bus.notify(mut b: Bus, app: str, title: str, body: str) needs { std.sys.N
 /// Notifications may hold a little HTML, so the signs of a message are made harmless.
 pub fn plain(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
 
-/// Pictures, video, sound, and documents that carry no macros. No SVG and no HTML: they can hold scripts.
-priv const HARMLESS: [str; 29] = [
-    "pdf", "txt", "csv", "docx", "xlsx", "pptx", "odt", "ods", "odp", "jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "tif", "tiff"
+/// Pictures, video, sound, and documents that cannot carry macros or scripts. That leaves out SVG, HTML
+/// and the formats of OpenDocument.
+priv const HARMLESS: [str; 26] = [
+    "pdf", "txt", "csv", "docx", "xlsx", "pptx", "jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "tif", "tiff"
     "mp4", "mov", "mkv", "webm", "avi", "3gp", "mp3", "ogg", "opus", "m4a", "wav"
 ]
 

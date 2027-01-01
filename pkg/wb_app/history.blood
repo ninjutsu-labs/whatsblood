@@ -151,6 +151,7 @@ priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job
             .Fine => { let _ = try s.checked(now) }
             .Damaged { why } => {
                 k.hurt = true
+                k.stuck = false
                 l.say([.Trouble { text: words.damaged(why) }], false)
             }
             .Unknown { .. } => {}
@@ -172,6 +173,11 @@ priv fn Keeper.work(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.s
             k.take(mut s, l, move l.asks.recv() catch { std.sync.ChannelClosed => return })
         }
         while l.asks.try_recv() is .Ok(job) { k.take(mut s, l, move job) }
+        if k.hurt {
+            // Nothing is written to a damaged file, and the person knows it. So nothing waits for it either.
+            k.saves = []
+            k.settle(l)
+        }
         let saving = k.asks.is_empty() && k.hunt is .None
         let done = try {
             k.reach(mut s, l)?
@@ -188,6 +194,12 @@ priv fn Keeper.work(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.s
     }
 }
 
+/// Who waits for a save gets an answer now, also when it did not work: the person was told.
+priv fn Keeper.settle(mut k: Keeper, l: Line) {
+    for _ in 0..k.owed { l.say([], true) }
+    k.owed = 0
+}
+
 /// Makes sure that the file is open and the window has its chats. When that fails, every question gets
 /// its answer now, and the messages wait.
 priv fn Keeper.reach(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -201,6 +213,7 @@ priv fn Keeper.reach(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.
             if command is .SendText { .. } { k.saves.push(written(command, now, .Failed)) }
         }
         if std.mem.replace(mut k.hunt, .None) is .Some(h) { l.say([.Found { serial: h.serial, hits: h.hits.clone() }], true) }
+        k.settle(l)
         fail e
     }
     k.listed = true
@@ -289,7 +302,7 @@ priv fn Keeper.search(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std
 priv fn Keeper.save(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } fails { bsqlite.Error } {
     let count = if k.saves.len() < STEP { k.saves.len() } else { STEP }
     let failure: Option<bsqlite.Error> = .None
-    if !k.hurt && count > 0 {
+    if count > 0 {
         let saved = try s.save(k.saves[0..count])
         if saved is .Err(e) { failure = .Some(e) }
     }
@@ -298,10 +311,6 @@ priv fn Keeper.save(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.s
         let n: u64 = 0
         for m in move all { if n >= count { k.saves.push(move m) }; n += 1 }
     }
-    // Who waits for an answer gets it now, also when it did not work: the person was told.
-    if k.saves.is_empty() || failure is .Some(_) {
-        for _ in 0..k.owed { l.say([], true) }
-        k.owed = 0
-    }
+    if k.saves.is_empty() || failure is .Some(_) { k.settle(l) }
     if failure is .Some(e) { fail e }
 }

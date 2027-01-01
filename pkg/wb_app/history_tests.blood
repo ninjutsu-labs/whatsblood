@@ -256,3 +256,56 @@ test "the app starts with a full disk: it says so, and shows the chats as soon a
         assert kept("/start.db", 9)? == 9
     }
 }
+
+test "a file that breaks while the disk is full ends the saving, and the thread rests and ends" {
+    provide { std.sys.MemFs, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let full = std.sync.Shared.new_mutex<bool>(false)
+        defer std.sync.Shared.release_mutex(move full)
+        let l = Line.new()
+        defer Line.release(move l)
+        provide { FullDisk(full) } {
+            scope {
+                let t = fork { keep_history("/broken.db", l, 0) }
+                let _ = answer(l)
+                full.with_mutex { mut f => f = true }
+                let _ = l.asks.try_send(.Save { messages: some(70), quiet: true })
+                assert trouble(l).contains("cannot be saved")
+                // Somebody waits for this one, although the file cannot even be opened.
+                let _ = l.asks.try_send(.Save { messages: some(1), quiet: false })
+                let _ = answer(l)
+                full.with_mutex { mut f => f = false }
+                let _ = l.asks.try_send(.Health { health: .Damaged { why: "test" }, now: 7 })
+                assert trouble(l).contains("damaged")
+                let _ = l.asks.try_send(.Save { messages: some(3), quiet: false })
+                assert answer(l).is_empty()
+                l.hang_up()
+                let _ = std.tasks.Task.join(move t)
+            }
+        }
+    }
+}
+
+test "a file that became something else while it was closed is damage, not a reason to try for ever" {
+    provide { std.sys.MemFs, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let full = std.sync.Shared.new_mutex<bool>(false)
+        defer std.sync.Shared.release_mutex(move full)
+        let l = Line.new()
+        defer Line.release(move l)
+        scope {
+            let t = fork { provide { FullDisk(full) } { keep_history("/other.db", l, 0) } }
+            let _ = answer(l)
+            full.with_mutex { mut f => f = true }
+            let _ = l.asks.try_send(.Save { messages: some(70), quiet: true })
+            assert trouble(l).contains("cannot be saved")
+            std.sys.Fs.write("/other.db", std.bytes.of_str("this is no database, only some text that somebody put here by accident")) catch { std.sys.IoError { .. } => {} }
+            full.with_mutex { mut f => f = false }
+            assert trouble(l).contains("damaged")
+            let _ = l.asks.try_send(.Save { messages: some(3), quiet: false })
+            assert answer(l).is_empty()
+            ask(l, .Search { serial: 1, text: "bat" })
+            assert answer(l)[0] is .Found { hits, .. } && hits.is_empty()
+            l.hang_up()
+            let _ = std.tasks.Task.join(move t)
+        }
+    }
+}
