@@ -24,7 +24,7 @@
 
 ## What works today?
 
-With your real WhatsApp: nothing, ha ha. But the demo mode already does a lot. Its code is on its way into this repository.
+With your real WhatsApp: nothing, ha ha. But the demo mode already does a lot.
 
 | | Demo with made-up chats | With WhatsApp |
 |---|:---:|:---:|
@@ -43,6 +43,17 @@ With your real WhatsApp: nothing, ha ha. But the demo mode already does a lot. I
 | Calls | not planned yet | not planned yet |
 
 ✅ works · 🚧 being built · 🔜 planned for version 1
+
+### Try the demo
+
+On Linux with [Blood](https://github.com/anomalyco/blood) 0.0.30 and Clang. It needs no account and no network:
+
+```sh
+make setup
+make run-demo
+```
+
+Downloads for Windows and Linux will follow with the first release.
 
 ## Why
 
@@ -64,7 +75,8 @@ and status come later. Calls are out for now.
 - **Native:** it talks to WhatsApp directly, as a linked device. It does not wrap WhatsApp Web.
 - **Fast, also with a huge history:** it should feel the same with 2 million messages as with 2,000. Goals: usable in under a
   second, first search results in under 100 ms.
-- **Light:** the goal is under 100 MB of memory with a chat open. We will publish what we measure.
+- **Light:** the goal is under 100 MB of memory with a chat open. What we measured so far, and
+  what we missed: [docs/measurements.md](docs/measurements.md).
 - **Local:** your chats stay on your computer. No telemetry.
 - **Three themes:** Blood (the default), Dark and Light.
 
@@ -132,8 +144,7 @@ Everything here is open source. The folder tells you which licence applies:
 - **The protocol library is MPL** because we port it from whatsmeow, which is MPL. We keep the licence its authors chose.
 - **The fake server is GPL** because it uses libsignal-protocol-go, which is GPL.
 
-A file ported from another project keeps that project's notice and licence. The protocol, the
-encryption and the QR code are here in a first version. `libs/wb_desktop` and the app follow.
+A file ported from another project keeps that project's notice and licence.
 
 ---
 
