@@ -31,7 +31,7 @@ layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs
             .None
         })
     }
-    fn commit(secrets: [wb_protocol.Change], same: [wb_live.SamePerson], events: [wb_model.Event]) fails { wb_protocol.VaultError } {
+    fn commit(secrets: [wb_protocol.Change], same: [wb_live.SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let (path, text) = std.sync.Shared.with_mutex<Box, (str, str)>(shared, |mut box: Box| {
             for c in secrets {
                 match c.value {
@@ -47,6 +47,7 @@ layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs
             std.sys.write_text("$path.new", text)?
             std.sys.Fs.rename("$path.new", path)?
         } catch { _ => fail wb_protocol.VaultError.Unreadable }
+        events.to_vec()
     }
 }
 
