@@ -996,8 +996,7 @@ test "a device that never showed whose it is cannot take over a number" {
         let their = jid("100000000000009", "lid", 7)
         assert outcome(mut a, message("2", their, thief.record.seal(1, padded(text_message("hi")))?))? == "unproven Mina: hi | receipt"
         let n = with(message("3", jid("15550100002", "s.whatsapp.net", 7), thief.record.seal(1, padded(text_message("it is Mina")))?), address("sender_lid", their))
-        let s = a.on(n)?
-        for e in s.events { assert !(e is .Person { .. }) }
+        assert outcome(mut a, n)? == "unproven 15550100002 moved to 100000000000009 Mina: it is Mina | receipt"
         assert a.disk.contains("account/${mina_number().chat()}") && a.count("lid/15550100002") == 0
     }
 }

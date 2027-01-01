@@ -1,6 +1,6 @@
 /// probe --url ws://… --root HEX --file KEEP
 ///
-/// Keeps keys and messages in the file KEEP and prints each event as one line. It reads commands from
+/// Keeps keys and messages in the file KEEP, or in a real store when its name ends with .db, and prints each event as one line. It reads commands from
 /// the standard input: "send CHAT ID TEXT" and "quit". Tests may kill it at any moment.
 namespace wb_live.probe
 
@@ -154,10 +154,30 @@ priv fn read_commands(w: wb_live.Wire) needs { std.sys.Stdio } {
     }
 }
 
+priv fn with_store(path: str, target: wb_live.Target) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, std.tasks.Tasks } {
+    let store = wb_store.Store.open(path) catch { e => { std.sys.Stdio.eprintln("$e"); return 2 } }
+    let shared = std.sync.Shared.new_mutex<wb_store.Store>(move store)
+    let w = wb_live.Wire.new()
+    defer wb_live.Wire.release(move w)
+    scope {
+        let printer = fork { print_news(w) }
+        let reader = fork { read_commands(w) }
+        provide { wb_live.StoreKeep(shared) } { wb_live.run(w, target) }
+        w.news.close()
+        let _ = std.tasks.Task.join(move printer)
+        std.tasks.Task.cancel(move reader)
+    }
+    std.sync.Shared.release_mutex_with<wb_store.Store>(move shared) { move s => s.close() }
+    0
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, http.DnsLookup, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks } {
         let args = std.os.args()
         let root = root_key(option(args, "--root")) ?? { std.sys.Stdio.eprintln("--root needs 64 hex digits"); return 2 }
+        let path = option(args, "--file")
+        if path.ends_with(".db") { return with_store(path, wb_live.Target { url: option(args, "--url"), root }) }
         let box = load(option(args, "--file")) catch { e => { std.sys.Stdio.eprintln("$e"); return 2 } }
         let shared = std.sync.Shared.new_mutex<Box>(box)
         defer std.sync.Shared.release_mutex<Box>(move shared)

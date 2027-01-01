@@ -3,12 +3,14 @@
 Package {
     name: "wb_live"
     version: "0.1.0"
-    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "wb_model" }
         Dep { name: "wb_protocol", caps: [.Random] }
         Dep { name: "wb_signal", caps: [.Random] }
+        Dep { name: "wb_store", caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
 }
