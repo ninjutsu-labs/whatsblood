@@ -3,23 +3,36 @@
 The order can change. A version comes out when it is good, so there are no dates. What works today is in the
 [readme](../README.md#what-works-today).
 
-## 0.1 "First Blood": the demo
+## 0.1 "First Blood": the whole window, with made-up chats
 
-Chats and groups, text, emoji, replies, reactions, photos and files to look at, search, three themes. Windows and Linux.
+No connection to WhatsApp yet. Everything one sees and clicks in daily use is there and feels right, on Windows and Linux. Only calls,
+status, channels and communities are missing.
 
-## 0.2: a demo one likes to use
-
-- Paste, choose and open files, with a look and a caption before sending; dropping them where Blood can do it (not on Linux yet)
-- Search inside one chat, with the hits marked
-- Picture viewer: left and right, small pictures below, zoom
+**Messages**
+- Text with emoji in colour, links one can click, @ to mention somebody, **bold**, _italic_, ~~struck~~ and `code`
+- Reply, react, forward, copy, edit, delete for me or for everyone, star, select several
 - All emoji of the Unicode standard, as in WhatsApp: in groups, with search, skin tones and the ones used last; also for reactions
-- Settings, size of the text
-- Smooth motion
-- Edit and delete a message, forward, copy, select several
-- Chat list: pin, mute, archive, mark as unread, filters for unread and groups
-- Links one can click, and @ to mention somebody, **bold**, _italic_, ~~struck~~ and `code`
+- Ticks, "typing", online and last seen, disappearing messages, polls to see and vote
 
-## 0.3: real WhatsApp, for the brave, with a spare account
+**Media**
+- Photos, videos, GIFs, stickers, audio, voice notes, documents, contacts and places, each with its own look in the chat
+- Paste, choose and drag in, one or many, with a look and a caption before sending (dragging in not on Linux yet: Blood cannot do it)
+- Picture viewer: left and right, small pictures below, zoom, save
+- Videos and sound open in the system's own player where Blood cannot play them
+
+**Chats and groups**
+- Pin, mute, archive, mark as unread, delete; filters for unread and groups; start a new chat
+- Groups: names and colours of the writers, who has read it, members, make a group, change its name and picture, leave it
+- Contact and group info, with all media, links and files of the chat in one place
+- Search in everything and inside one chat, with the hits marked; starred messages
+
+**The app**
+- Settings, three themes, size of the text, everything by keyboard
+- Notifications
+- The screens for linking a phone, to look at
+- Smooth motion
+
+## 0.2: real WhatsApp, for the brave
 
 First as a test build that only reads: link by QR code, load the history, catch up with what is new, search in it. It sends no
 messages and no blue ticks. Unlinking and deleting everything is one button. Then the rest:
@@ -30,17 +43,15 @@ messages and no blue ticks. Unlinking and deleting everything is one button. The
 - Groups: read and write
 - "Typing", online and last seen, names and pictures of contacts
 
-## 0.4: the old history
+## 0.3: the old history
 
 - Import of an old history from a phone backup
 
 ## 1.0: every day
 
-- All media: photos, videos, GIFs, documents, audio, voice notes and received stickers. Videos and sound open in the system's own
-  player, because Blood cannot decode them yet
-- Notifications, with an answer right there where the system can do it
+- All media, sent and received for real
+- An answer right in the notification, where the system can do it
 - Disappearing and view-once messages treated as their sender wants
-- Starred messages; all media, links and files of a chat in one place; contact and group info
 - Link previews, which never load anything without being asked
 - Start with the computer
 - Windows, Linux and macOS, with updates
@@ -49,7 +60,6 @@ messages and no blue ticks. Unlinking and deleting everything is one button. The
 
 - Keep running in the tray, with the number of unread chats at the icon (Blood has no tray yet)
 - Play videos and voice notes inside the app, record voice notes
-- Send stickers, polls
 - Status, channels, communities
 - Administration of groups, several accounts at once, locked chats
 
