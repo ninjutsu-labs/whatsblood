@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -111,5 +112,103 @@ func TestLoginWithOtherNoiseKeyIsRefused(t *testing.T) {
 }
 
 func TestMessageBeforeLinkingIsAnError(t *testing.T) {
-	wantError(t, startServer(t, NoFault).SendText("hello"), "no client is ready")
+	wantError(t, startServer(t, NoFault).SendText("hello"), "no client is linked")
+}
+
+// logInAgain connects a client that is linked already.
+func logInAgain(t *testing.T, s *Server, m *meow) {
+	t.Helper()
+	if err := m.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	receive(t, "the login", m.ready)
+	waitFor(t, s, "the ready phase", inPhase("ready"))
+}
+
+func TestMessagesWaitWhileTheClientIsAway(t *testing.T) {
+	s := startServer(t, NoFault)
+	m := link(t, s)
+	m.Disconnect()
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	for _, text := range []string{"one", "two"} {
+		if err := s.SendText(text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logInAgain(t, s, m)
+	for _, text := range []string{"one", "two"} {
+		if got, want := receive(t, "the message", m.messages), "Mina: "+text; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+	waitFor(t, s, "the confirmations", func(State) bool { return s.Waiting() == 0 })
+	// What is confirmed does not come again.
+	m.Disconnect()
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	logInAgain(t, s, m)
+	if err := s.SendText("three"); err != nil {
+		t.Fatal(err)
+	}
+	if got := receive(t, "the message", m.messages); got != "Mina: three" {
+		t.Errorf("got %q after the second login", got)
+	}
+}
+
+func TestPhoneUnlinksTheClient(t *testing.T) {
+	s := startServer(t, NoFault)
+	m := link(t, s)
+	if err := s.SendText("before"); err != nil {
+		t.Fatal(err)
+	}
+	receive(t, "the message", m.messages)
+	if err := s.Unlink(); err != nil {
+		t.Fatal(err)
+	}
+	receive(t, "the end of the link", m.out)
+	wantError(t, s.Unlink(), "no client is linked")
+	wantError(t, s.SendText("nobody"), "no client is linked")
+	// A new device can be linked, and Mina can write to it.
+	again := link(t, s)
+	if err := s.SendText("after"); err != nil {
+		t.Fatal(err)
+	}
+	if got := receive(t, "the message", again.messages); got != "Mina: after" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestUnlinkedWhileAway(t *testing.T) {
+	s := startServer(t, NoFault)
+	m := link(t, s)
+	m.Disconnect()
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	if err := s.Unlink(); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	if reason := receive(t, "the end of the link", m.out); !reason.IsLoggedOut() {
+		t.Errorf("the reason is %s", reason)
+	}
+}
+
+func TestClientLogsOut(t *testing.T) {
+	s := startServer(t, NoFault)
+	m := link(t, s)
+	if err := m.Logout(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, "the log-out", inPhase("waiting"))
+	wantError(t, s.Unlink(), "no client is linked")
+}
+
+func TestClientUploadsNewKeysWhenFewAreLeft(t *testing.T) {
+	s := startServer(t, NoFault)
+	link(t, s)
+	wantError(t, s.UsePreKeys(100000), "there are only")
+	if err := s.UsePreKeys(2); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, "new keys", func(st State) bool { return st.PreKeys > 2 })
 }

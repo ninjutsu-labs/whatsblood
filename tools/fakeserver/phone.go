@@ -20,8 +20,10 @@ import (
 	"go.mau.fi/libsignal/serialize"
 	"go.mau.fi/libsignal/session"
 	"go.mau.fi/whatsmeow"
+	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/proto/waAdv"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/util/keys"
 )
 
@@ -98,23 +100,42 @@ func (p *phone) checkDevice(encoded, details []byte, device [32]byte) error {
 	return nil
 }
 
-// contact is somebody who writes to the linked device and reads its answers.
-type contact struct{ store *memStore }
+// contact is a device that writes to the linked device and reads its answers:
+// one of another person, or the phone of the same account.
+type contact struct {
+	lid, pn types.JID
+	name    string
+	store   *memStore
+	session bool                           // with the linked device
+	proof   *waAdv.ADVSignedDeviceIdentity // of a device that is no phone
+	account *keys.KeyPair
+	seen    map[string]bool // ids of the messages it has read
+	asked   map[string]int  // how often it asked for a message again
+}
 
-func newContact() *contact {
-	pair := keys.NewKeyPair()
+func newContact(lid, pn types.JID, name string, pair *keys.KeyPair) *contact {
 	own := identity.NewKeyPair(identity.NewKey(ecc.NewDjbECPublicKey(*pair.Pub)), ecc.NewDjbECPrivateKey(*pair.Priv))
-	return &contact{store: newMemStore(own, 4711)}
+	return &contact{lid: lid, pn: pn, name: name, store: newMemStore(own, pair.CreateSignedPreKey(1), 4711),
+		seen: map[string]bool{}, asked: map[string]int{}}
 }
 
 // startSession uses one of the device's prekeys. Later messages need no more.
 func (c *contact) startSession(ctx context.Context, to *protocol.SignalAddress, bundle *prekey.Bundle) error {
-	return session.NewBuilderFromSignal(c.store, to, signalSerializer).ProcessBundle(ctx, bundle)
+	err := session.NewBuilderFromSignal(c.store, to, signalSerializer).ProcessBundle(ctx, bundle)
+	c.session = err == nil
+	return err
 }
 
-// encryptText returns the encrypted message and its type, "pkmsg" or "msg".
-func (c *contact) encryptText(ctx context.Context, to *protocol.SignalAddress, text string) ([]byte, string, error) {
-	plain, err := proto.Marshal(&waE2E.Message{Conversation: &text})
+// forget drops all that is known about a device.
+func (c *contact) forget(device *protocol.SignalAddress) {
+	delete(c.store.known, device.String())
+	delete(c.store.sessions, device.String())
+	c.session = false
+}
+
+// encrypt returns the encrypted message and its type, "pkmsg" or "msg".
+func (c *contact) encrypt(ctx context.Context, to *protocol.SignalAddress, message *waE2E.Message) ([]byte, string, error) {
+	plain, err := proto.Marshal(message)
 	if err != nil {
 		return nil, "", err
 	}
@@ -132,29 +153,36 @@ func (c *contact) encryptText(ctx context.Context, to *protocol.SignalAddress, t
 	return out.Serialize(), kind, nil
 }
 
-// decryptText reads a message in a session that the contact has started.
-func (c *contact) decryptText(ctx context.Context, from *protocol.SignalAddress, body []byte, kind string) (string, error) {
-	if kind != "msg" {
-		return "", fmt.Errorf("the contact cannot read a message of type %q", kind)
+// decrypt reads a message of the linked device.
+func (c *contact) decrypt(ctx context.Context, from *protocol.SignalAddress, enc *waBinary.Node) (*waE2E.Message, error) {
+	body, _ := enc.Content.([]byte)
+	cipher := session.NewCipher(session.NewBuilderFromSignal(c.store, from, signalSerializer), from)
+	var plain []byte
+	var err error
+	if enc.Attrs["type"] == "pkmsg" {
+		var first *protocol.PreKeySignalMessage
+		first, err = protocol.NewPreKeySignalMessageFromBytes(body, signalSerializer.PreKeySignalMessage, signalSerializer.SignalMessage)
+		if err == nil {
+			plain, err = cipher.DecryptMessage(ctx, first)
+		}
+	} else {
+		var later *protocol.SignalMessage
+		later, err = protocol.NewSignalMessageFromBytes(body, signalSerializer.SignalMessage)
+		if err == nil {
+			plain, err = cipher.Decrypt(ctx, later)
+		}
 	}
-	message, err := protocol.NewSignalMessageFromBytes(body, signalSerializer.SignalMessage)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	plain, err := session.NewCipher(session.NewBuilderFromSignal(c.store, from, signalSerializer), from).Decrypt(ctx, message)
-	if err != nil {
-		return "", err
-	}
+	c.session = true
 	pad := 0
 	if len(plain) > 0 {
 		pad = int(plain[len(plain)-1])
 	}
 	if pad < 1 || pad > 16 || pad > len(plain) {
-		return "", errors.New("the message has no valid padding")
+		return nil, errors.New("the message has no valid padding")
 	}
 	var read waE2E.Message
-	if err = proto.Unmarshal(plain[:len(plain)-pad], &read); err != nil {
-		return "", err
-	}
-	return read.GetConversation(), nil
+	return &read, proto.Unmarshal(plain[:len(plain)-pad], &read)
 }

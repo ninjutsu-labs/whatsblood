@@ -1,0 +1,29 @@
+/// Keeps everything in the store of the app.
+namespace wb_live
+
+priv fn fault(e: bsqlite.Error) -> wb_protocol.VaultError { if wb_store.is_damage(e) { .Damaged } else { .Unreadable } }
+
+/// The client and others may use the store, one after the other.
+pub layer StoreKeep(shared: std.sync.Shared<std.sync.Mutex<wb_store.Store>>): Keep needs { std.sys.Fs } {
+    fn secret(key: str) -> Option<Vec<u8>> fails { wb_protocol.VaultError } {
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Option<Vec<u8>>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.secret(key)? } })
+        try { got? } catch { e => fail fault(e) }
+    }
+    fn secret_keys(prefix: str) -> Vec<str> fails { wb_protocol.VaultError } {
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<str>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.secret_keys(prefix)? } })
+        try { got? } catch { e => fail fault(e) }
+    }
+    fn author(chat: str, id: str) -> Option<str> fails { wb_protocol.VaultError } {
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Option<str>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.author(chat, id)? } })
+        try { got? } catch { e => fail fault(e) }
+    }
+    fn commit(secrets: [wb_protocol.Change], same: [SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
+        let all: Vec<wb_store.Secret> = []
+        for c in secrets { all.push(wb_store.Secret { key: c.key.clone(), value: c.value.clone() }) }
+        let told: Vec<wb_model.Event> = []
+        for p in same { told.push(.Joined { chat: p.lid.clone(), was: p.number.clone() }) }
+        for e in events { told.push(e.clone()) }
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<wb_model.Event>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.commit(all, told)? } })
+        try { got? } catch { e => fail fault(e) }
+    }
+}

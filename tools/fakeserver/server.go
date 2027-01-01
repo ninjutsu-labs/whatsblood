@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"go.mau.fi/libsignal/keys/prekey"
 	"go.mau.fi/libsignal/util/optional"
 	waBinary "go.mau.fi/whatsmeow/binary"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waWa6"
 	"go.mau.fi/whatsmeow/socket"
 	"go.mau.fi/whatsmeow/types"
@@ -67,29 +69,42 @@ type State struct {
 	Delivered []string `json:"delivered"` // ids the client confirmed
 	Retried   []string `json:"retried"`   // ids the client could not read and asked for again
 	Received  []string `json:"received"`  // texts the client wrote to the contact
+	Reached   []string `json:"reached"`   // each device and what it read
+	Unread    []string `json:"unread"`    // each device and the id it could not read
+	Twice     []string `json:"twice"`     // each device and the id that came again
+	Asked     int      `json:"asked"`     // questions for the devices of somebody
 	LastError string   `json:"last_error"`
 }
 
 // Server plays WhatsApp's server, one phone and one contact.
 type Server struct {
-	opts   Options
-	root   *Root
-	static *keys.KeyPair
-	chain  []byte
-	phone  *phone
-	mina   *contact
-	listen net.Listener
-	http   *http.Server
-	ctx    context.Context // ends when the server closes
-	stop   context.CancelFunc
-	busy   sync.WaitGroup
+	opts     Options
+	root     *Root
+	static   *keys.KeyPair
+	chain    []byte
+	phone    *phone
+	mina     *contact
+	laptop   *contact // Mina's second device
+	me       *contact // the phone as a sender of messages
+	byNumber bool
+	listen   net.Listener
+	http     *http.Server
+	ctx      context.Context // ends when the server closes
+	stop     context.CancelFunc
+	busy     sync.WaitGroup
 
 	lock    sync.Mutex
 	state   State
 	pairing *pairing // the client that shows a QR code now
 	linked  *linkedDevice
 	online  *noiseConn
+	waiting []waBinary.Node // what the client has not confirmed, the oldest first
+	open    map[string]bool // the ids in waiting that are still to be confirmed
 	lastID  int
+
+	contacts    []*contact // all devices but the linked one
+	refuse      int        // the error for the next message
+	loseAnswers int
 }
 
 type scan struct {
@@ -105,7 +120,6 @@ type linkedDevice struct {
 	registration    uint32
 	signed          *keys.PreKey
 	once            []*keys.PreKey
-	session         bool
 }
 
 // NewServer starts listening on 127.0.0.1.
@@ -121,15 +135,22 @@ func NewServer(opts Options) (*Server, error) {
 	}
 	s := &Server{
 		opts: opts, root: opts.Root, static: keys.NewKeyPair(),
-		phone: &phone{account: keys.NewKeyPair()}, mina: newContact(),
-		state: State{Phase: "waiting"},
+		phone: &phone{account: keys.NewKeyPair()}, state: State{Phase: "waiting"},
 	}
+	minaPair := keys.NewKeyPair()
+	s.mina = newContact(minaLID, minaPN, "Mina", minaPair)
+	// The phone's identity key is the one of the account.
+	s.me = newContact(deviceLID.ToNonAD(), devicePN.ToNonAD(), "Me", s.phone.account)
+	var err error
+	if s.laptop, err = s.mina.companion(laptopDevice, minaPair); err != nil {
+		return nil, err
+	}
+	s.contacts = []*contact{s.mina, s.laptop, s.me}
 	s.ctx, s.stop = context.WithCancel(context.Background())
 	signer := s.root
 	if opts.Fault == WrongRoot {
 		signer = NewRoot()
 	}
-	var err error
 	if s.chain, err = signer.Chain(*s.static.Pub, time.Now()); err != nil {
 		return nil, err
 	}
@@ -168,7 +189,8 @@ func (s *Server) State() State {
 	defer s.lock.Unlock()
 	out := s.state
 	out.Sent, out.Delivered, out.Retried = slices.Clone(out.Sent), slices.Clone(out.Delivered), slices.Clone(out.Retried)
-	out.Received = slices.Clone(out.Received)
+	out.Received, out.Reached = slices.Clone(out.Received), slices.Clone(out.Reached)
+	out.Unread, out.Twice = slices.Clone(out.Unread), slices.Clone(out.Twice)
 	return out
 }
 
@@ -443,6 +465,10 @@ func (s *Server) login(ctx context.Context, conn *noiseConn, payload *waWa6.Clie
 	if device == nil || device.noise != noise ||
 		strconv.FormatUint(payload.GetUsername(), 10) != devicePN.User || payload.GetDevice() != uint32(devicePN.Device) {
 		_ = conn.WriteNode(ctx, waBinary.Node{Tag: "failure", Attrs: waBinary.Attrs{"reason": "401"}})
+		// Let the client hang up: whatsmeow forgets what it has not handled yet when the line goes dead.
+		wait, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		_, _ = conn.ReadNode(wait)
 		return errors.New("login refused: this is not the linked device")
 	}
 	s.lock.Lock()
@@ -481,6 +507,14 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 	case "iq":
 		space, _ := node.Attrs["xmlns"].(string)
 		switch {
+		case space == "usync":
+			return conn.WriteNode(ctx, result(id, s.listDevices(node)))
+		case space == "encrypt" && kind == "get" && node.GetChildByTag("key").Tag == "key":
+			list, err := s.giveKeys(node.GetChildByTag("key"))
+			if err != nil {
+				return err
+			}
+			return conn.WriteNode(ctx, result(id, list))
 		case space == "encrypt" && kind == "get":
 			return conn.WriteNode(ctx, result(id, waBinary.Node{Tag: "count", Attrs: waBinary.Attrs{"value": s.State().PreKeys}}))
 		case space == "encrypt" && kind == "set":
@@ -492,18 +526,16 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 			if err := conn.WriteNode(ctx, result(id)); err != nil {
 				return err
 			}
-			s.setPhase("ready")
-			return nil
+			return s.startSending(ctx, conn)
+		case space == "md" && kind == "set":
+			return s.logOut(ctx, conn, node)
 		default:
 			return s.answerPing(ctx, conn, node)
 		}
 	case "message":
-		if err := s.takeMessage(ctx, device, node); err != nil {
-			return err
-		}
-		return conn.WriteNode(ctx, waBinary.Node{Tag: "ack", Attrs: waBinary.Attrs{
-			"class": "message", "id": id, "from": node.Attrs["to"], "t": time.Now().Unix()}})
+		return s.takeMessage(ctx, conn, node)
 	case "receipt":
+		s.confirmed(id)
 		s.update(func(st *State) {
 			if kind == "retry" {
 				st.Retried = append(st.Retried, id)
@@ -514,7 +546,123 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 		return conn.WriteNode(ctx, waBinary.Node{Tag: "ack", Attrs: waBinary.Attrs{
 			"class": "receipt", "id": id, "from": node.Attrs["to"]}})
 	}
-	return nil // acks, presence and the like need no answer
+	if node.Tag == "ack" {
+		s.confirmed(id)
+	}
+	return nil // presence and the like need no answer
+}
+
+// confirmed notes that the client has a message. A client confirms with a
+// receipt or, when it has none to give, with an ack.
+func (s *Server) confirmed(id string) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	delete(s.open, id)
+}
+
+// wait keeps a node until the client confirms it. The caller holds the lock.
+func (s *Server) wait(node waBinary.Node) {
+	if s.open == nil {
+		s.open = make(map[string]bool)
+	}
+	s.open[node.Attrs["id"].(string)] = true
+	s.waiting = append(s.waiting, node)
+}
+
+// startSending sends what has come in while the client was away, or what it
+// did not confirm the last time. Meanwhile the client is heard.
+func (s *Server) startSending(ctx context.Context, conn *noiseConn) error {
+	s.lock.Lock()
+	s.waiting = slices.DeleteFunc(s.waiting, func(n waBinary.Node) bool { return !s.open[n.Attrs["id"].(string)] })
+	nodes := make([]waBinary.Node, 0, len(s.waiting)+2)
+	count := strconv.Itoa(len(s.waiting))
+	nodes = append(nodes, ib("offline_preview", count))
+	for i, node := range s.waiting {
+		node.Attrs = maps.Clone(node.Attrs)
+		node.Attrs["offline"] = strconv.Itoa(i)
+		nodes = append(nodes, node)
+	}
+	nodes = append(nodes, ib("offline", count))
+	s.state.Phase = "ready"
+	s.lock.Unlock()
+	s.busy.Go(func() {
+		for _, node := range nodes {
+			if conn.WriteNode(ctx, node) != nil {
+				return // the reader sees the broken line too
+			}
+		}
+	})
+	return nil
+}
+
+func ib(tag, count string) waBinary.Node {
+	return waBinary.Node{Tag: "ib", Attrs: waBinary.Attrs{"from": types.ServerJID},
+		Content: []waBinary.Node{{Tag: tag, Attrs: waBinary.Attrs{"count": count}}}}
+}
+
+// logOut ends the link because the client asks for it.
+func (s *Server) logOut(ctx context.Context, conn *noiseConn, node *waBinary.Node) error {
+	id, _ := node.Attrs["id"].(string)
+	child := node.GetChildByTag("remove-companion-device")
+	if jid, _ := child.Attrs["jid"].(types.JID); jid != devicePN {
+		return fmt.Errorf("the client wants to unlink %v", child.Attrs["jid"])
+	}
+	s.lock.Lock()
+	s.forget()
+	s.lock.Unlock()
+	return conn.WriteNode(ctx, result(id))
+}
+
+// forget removes the linked device. The caller holds the lock.
+func (s *Server) forget() {
+	s.linked, s.online, s.waiting = nil, nil, nil
+	s.state.Phase, s.state.PreKeys = "waiting", 0
+	// The next linked device has the same address and another identity key.
+	for _, c := range s.contacts {
+		c.forget(deviceLID.SignalAddress())
+	}
+}
+
+// Unlink has the phone remove the linked device.
+func (s *Server) Unlink() error {
+	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
+	defer cancel()
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.linked == nil {
+		return errors.New("no client is linked")
+	}
+	conn := s.online
+	s.forget()
+	if conn == nil {
+		return nil // it hears of it at the next login
+	}
+	return conn.WriteNode(ctx, waBinary.Node{
+		Tag: "stream:error", Attrs: waBinary.Attrs{"code": "401"},
+		Content: []waBinary.Node{{Tag: "conflict", Attrs: waBinary.Attrs{"type": "device_removed"}}},
+	})
+}
+
+// UsePreKeys plays many strangers who each take a one-time key, until only
+// left remain, and tells the client.
+func (s *Server) UsePreKeys(left int) error {
+	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
+	defer cancel()
+	id := s.newID()
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.online == nil || s.state.Phase != "ready" {
+		return fmt.Errorf("no client is ready (phase %s)", s.state.Phase)
+	}
+	if left < 0 || left > len(s.linked.once) {
+		return fmt.Errorf("there are only %d prekeys", len(s.linked.once))
+	}
+	s.linked.once = s.linked.once[len(s.linked.once)-left:]
+	s.state.PreKeys = left
+	return s.online.WriteNode(ctx, waBinary.Node{
+		Tag: "notification", Attrs: waBinary.Attrs{"from": types.ServerJID, "type": "encrypt", "id": id, "t": time.Now().Unix()},
+		Content: []waBinary.Node{{Tag: "count", Attrs: waBinary.Attrs{"value": left}}},
+	})
 }
 
 // answerPing answers every other question with an empty result.
@@ -575,38 +723,39 @@ func (s *Server) takePreKeys(device *linkedDevice, node *waBinary.Node) error {
 	return nil
 }
 
-// takeMessage has Mina read a message from the linked device.
-func (s *Server) takeMessage(ctx context.Context, device *linkedDevice, node *waBinary.Node) error {
-	if to, _ := node.Attrs["to"].(types.JID); to != minaLID {
-		return fmt.Errorf("a message to %v, and there is only Mina", node.Attrs["to"])
-	}
-	enc := node.GetChildByTag("enc")
-	body, _ := enc.Content.([]byte)
-	kind, _ := enc.Attrs["type"].(string)
+// SendText has Mina write a text message to the linked device. When it is
+// away, the message waits for it.
+func (s *Server) SendText(text string) error { return s.Send(&waE2E.Message{Conversation: &text}) }
+
+// Send has Mina write any message.
+func (s *Server) Send(message *waE2E.Message) error { return s.send(s.mina, message, nil) }
+
+// ByNumber makes the server name senders by their phone number alone, as
+// it does for people whose LID it does not tell.
+func (s *Server) ByNumber(on bool) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	if !device.session {
-		return errors.New("a message to Mina before she wrote one")
-	}
-	text, err := s.mina.decryptText(ctx, deviceLID.SignalAddress(), body, kind)
-	if err != nil {
-		return fmt.Errorf("Mina cannot read the message: %w", err)
-	}
-	s.state.Received = append(s.state.Received, text)
-	return nil
+	s.byNumber = on
 }
 
-// SendText has Mina write a text message to the linked device.
-func (s *Server) SendText(text string) error {
+// SendFromPhone has the person write to Mina on the phone, which tells its
+// linked devices.
+func (s *Server) SendFromPhone(message *waE2E.Message) error {
+	to := minaLID.String()
+	return s.send(s.me, &waE2E.Message{DeviceSentMessage: &waE2E.DeviceSentMessage{DestinationJID: &to, Message: message}},
+		waBinary.Attrs{"recipient": minaLID, "peer_recipient_pn": minaPN})
+}
+
+func (s *Server) send(from *contact, message *waE2E.Message, more waBinary.Attrs) error {
 	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
 	defer cancel()
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	if s.online == nil || s.state.Phase != "ready" {
-		return fmt.Errorf("no client is ready for messages (phase %s)", s.state.Phase)
+	if s.linked == nil {
+		return fmt.Errorf("no client is linked (phase %s)", s.state.Phase)
 	}
 	to, device := deviceLID.SignalAddress(), s.linked
-	if !device.session {
+	if !from.session {
 		if len(device.once) == 0 {
 			return errors.New("the client has uploaded no prekeys")
 		}
@@ -617,12 +766,11 @@ func (s *Server) SendText(text string) error {
 			optional.NewOptionalUint32(one.KeyID), device.signed.KeyID,
 			ecc.NewDjbECPublicKey(*one.Pub), ecc.NewDjbECPublicKey(*device.signed.Pub), *device.signed.Signature,
 			identity.NewKey(ecc.NewDjbECPublicKey(device.identity)))
-		if err := s.mina.startSession(ctx, to, bundle); err != nil {
+		if err := from.startSession(ctx, to, bundle); err != nil {
 			return err
 		}
-		device.session = true
 	}
-	body, kind, err := s.mina.encryptText(ctx, to, text)
+	body, kind, err := from.encrypt(ctx, to, message)
 	if err != nil {
 		return err
 	}
@@ -636,16 +784,30 @@ func (s *Server) SendText(text string) error {
 	for range times {
 		s.lastID++
 		id := fmt.Sprintf("FAKE%06d", s.lastID)
-		err = s.online.WriteNode(ctx, waBinary.Node{
-			Tag: "message",
-			Attrs: waBinary.Attrs{"from": minaLID, "sender_pn": minaPN, "id": id, "type": "text",
-				"t": time.Now().Unix(), "notify": "Mina"},
-			Content: []waBinary.Node{{Tag: "enc", Attrs: waBinary.Attrs{"v": "2", "type": kind}, Content: body}},
-		})
-		if err != nil {
+		attrs := waBinary.Attrs{"from": from.lid, "sender_pn": from.pn, "id": id, "type": "text",
+			"t": time.Now().Unix(), "notify": from.name}
+		if s.byNumber {
+			attrs["from"] = from.pn
+			delete(attrs, "sender_pn")
+		}
+		maps.Copy(attrs, more)
+		parts := []waBinary.Node{{Tag: "enc", Attrs: waBinary.Attrs{"v": "2", "type": kind}, Content: body}}
+		if from.proof != nil && kind == "pkmsg" {
+			proof, err := from.proofNode(true)
+			if err != nil {
+				return err
+			}
+			parts = append(parts, proof)
+		}
+		node := waBinary.Node{Tag: "message", Attrs: attrs, Content: parts}
+		s.wait(node)
+		s.state.Sent = append(s.state.Sent, id)
+		if s.online == nil || s.state.Phase != "ready" {
+			continue
+		}
+		if err = s.online.WriteNode(ctx, node); err != nil {
 			return err
 		}
-		s.state.Sent = append(s.state.Sent, id)
 	}
 	return nil
 }

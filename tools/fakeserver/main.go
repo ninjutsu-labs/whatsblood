@@ -39,7 +39,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	port := flags.Int("port", 0, "port for the WhatsApp client, 0 picks a free one")
 	controlPort := flags.Int("control-port", 0, "port for the test script, 0 picks a free one")
 	fault := flags.String("fault", "", "misbehave: wrong-root, changed-message or repeated-message")
-	what := flags.String("print", "", "print Blood code and stop: signal, nodes or qr (test data), or tokens")
+	what := flags.String("print", "", "print Blood code and stop: signal, nodes, qr or proto-vectors (test data), tokens, or proto")
 	verbose := flags.Bool("v", false, "log every node the client sends")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -54,6 +54,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return writeQRVectors(stdout)
 	case "tokens":
 		return writeTokens(stdout)
+	case "proto":
+		return writeProto(stdout, wanted)
+	case "proto-vectors":
+		return writeProtoVectors(stdout, wanted)
 	default:
 		return fmt.Errorf("nothing called %q to print", *what)
 	}

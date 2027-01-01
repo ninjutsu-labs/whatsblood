@@ -18,8 +18,9 @@ longer `Copy`. Compare them with the original at every upgrade.
 
 ## Protocol buffers
 
-**Only proto3.** `bproto` answers a proto2 file with "only proto3 schemas are supported". Way round: a small proto3 file by hand,
-`libs/wb_protocol/schema/login.proto`. What a converter must do is in [spike-result.md](spike-result.md).
+**Only proto3.** `bproto` answers a proto2 file with "only proto3 schemas are supported". Way round: `tools/fakeserver/wanted.txt` names the
+fields we use, and the tool writes them as proto3 into `libs/wb_protocol/schema/whatsapp.proto`. To change it: edit the list, then in
+`tools/fakeserver` run `go run . -print proto` and `go run . -print proto-vectors` into the two files the Go test names, then `bproto`.
 
 ## Window
 

@@ -5,7 +5,8 @@ who writes to it and reads the answers. It is a test tool and no part of the app
 
 It is built on the original [whatsmeow](https://github.com/tulir/whatsmeow) and
 [libsignal-protocol-go](https://github.com/tulir/libsignal-protocol-go), so it judges our client by a working implementation.
-Its own tests use whatsmeow as the client. It listens on 127.0.0.1 only and never contacts WhatsApp.
+Its own tests use whatsmeow as the client, and then our own client, `pkg/wb_live/probe`, which they build with Blood and kill at
+any moment. Without Blood on the `PATH` that second part is skipped. It listens on 127.0.0.1 only and never contacts WhatsApp.
 
 ```sh
 go test ./...
@@ -19,7 +20,10 @@ It prints one line of JSON: `ws` is the address for the client, `root_key` the k
 |---|---|
 | `POST /scan-image` | The phone scans the QR code in this PNG picture |
 | `POST /scan` | The same with the text of the QR code |
-| `POST /send` | The contact, Mina, sends this text |
+| `POST /send` | The contact, Mina, sends this text. It waits until the client confirms it, also over a new login |
+| `POST /send-from-phone` | The person writes this text to Mina on the phone, and the linked device hears of it |
+| `POST /use-prekeys` | Strangers use up the one-time keys until this many are left, and the client is told |
+| `POST /unlink` | The phone removes the linked device |
 | `GET /state` | The phase (`waiting`, `qr`, `scanned`, `linked`, `ready`, `closed`), prekeys left, ids sent, delivered and asked for again, texts that Mina received, last error |
 
 A refused request answers 409 with the reason.

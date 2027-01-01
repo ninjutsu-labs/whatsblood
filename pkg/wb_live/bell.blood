@@ -1,0 +1,78 @@
+/// Lets another thread end the wait for the network. Without it the client would have to look for
+/// commands many times a second, also while nothing happens.
+namespace wb_live
+
+priv struct Ring {
+    /// Of the newest connection.
+    waker: Option<std.sys.Waker> = .None
+    /// Somebody rang, and nobody has looked yet.
+    rung: bool = false
+    /// The client waits for the next node. Only this wait may be ended: a node that is half sent
+    /// would break the connection.
+    idle: bool = false
+    writing: bool = false
+}
+
+pub struct Bell { priv ring: std.sync.Shared<std.sync.Mutex<Ring>> }
+
+priv const WAKE: u64 = 77
+
+pub fn Bell.new() -> Bell { Bell { ring: std.sync.Shared.new_mutex<Ring>(Ring {}) } }
+
+priv fn drop_waker(move w: Option<std.sys.Waker>) { if move w is .Some(old) { std.sys.Waker.release(move old) } }
+
+pub fn Bell.release(move b: Bell) {
+    let Bell { ring } = move b
+    std.sync.Shared.release_mutex_with<Ring>(move ring, |move r: Ring| {
+        let Ring { waker, .. } = move r
+        drop_waker(move waker)
+    })
+}
+
+/// Wakes the client, now or as soon as it wants to wait.
+pub fn Bell.ring(b: Bell) {
+    let waker = std.sync.Shared.with_mutex<Ring, Option<std.sys.Waker>>(b.ring, |mut r: Ring| {
+        r.rung = true
+        match r.waker { .Some(w) => .Some(w.share()), .None => .None }
+    })
+    // Not inside the lock: waking is a call into the system.
+    if move waker is .Some(w) {
+        w.wake()
+        std.sys.Waker.release(move w)
+    }
+}
+
+/// Call it before looking at the commands. What is rung after it ends the next wait.
+fn Bell.heard(b: Bell) { std.sync.Shared.with_mutex<Ring, ()>(b.ring, |mut r: Ring| { r.rung = false }) }
+
+fn Bell.set_idle(b: Bell, idle: bool) { std.sync.Shared.with_mutex<Ring, ()>(b.ring, |mut r: Ring| { r.idle = idle }) }
+
+priv fn ends(ring: std.sync.Shared<std.sync.Mutex<Ring>>) -> bool {
+    std.sync.Shared.with_mutex<Ring, bool>(ring, |mut r: Ring| { r.rung && r.idle && !r.writing })
+}
+
+/// The system's waiting, which a bell can end. To the connection it looks like a wait that ran out.
+layer Wakeful(ring: std.sync.Shared<std.sync.Mutex<Ring>>): std.sys.Poll needs { std.sys.Poll } {
+    fn open() -> std.sys.Poller fails { std.sys.IoError } {
+        let p = std.sys.Poll.open()?
+        let waker = p.waker(std.sys.Token { raw: WAKE })?
+        let old = std.sync.Shared.with_mutex<Ring, Option<std.sys.Waker>>(ring, |mut r: Ring| { std.mem.replace(mut r.waker, .Some(move waker)) })
+        drop_waker(move old)
+        p
+    }
+    fn modify(mut p: std.sys.Poller, fd: i32, token: std.sys.Token, interest: std.sys.Interest) fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex<Ring, ()>(ring, |mut r: Ring| { r.writing = interest.contains(.Writable) })
+        std.sys.Poll.modify(mut p, fd, token, interest)?
+    }
+    fn wait(mut p: std.sys.Poller, mut out: Vec<std.sys.PollEvent>, timeout_ns: Option<u64>) -> u64 fails { std.sys.IoError } {
+        if ends(ring) { fail std.sys.io(std.sys.IoKind.TimedOut, "woken") }
+        let _ = std.sys.Poll.wait(mut p, mut out, timeout_ns)?
+        if ends(ring) {
+            out.clear()
+            fail std.sys.io(std.sys.IoKind.TimedOut, "woken")
+        }
+        out.retain({ e => e.token.raw != WAKE })
+        out.len()
+    }
+    ..
+}

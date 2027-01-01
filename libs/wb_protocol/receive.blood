@@ -1,0 +1,265 @@
+// Copyright (c) 2021 Tulir Asokan
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// Ported from whatsmeow, message.go, receipt.go and retry.go at commit 64f7de68a738.
+
+/// Receiving messages: decrypt, confirm, ask again.
+namespace wb_protocol
+
+/// The attributes that say whom an answer is for.
+priv fn reply_attrs(n: Node) -> Vec<Attr> {
+    let out: Vec<Attr> = [attr("id", n.text("id") ?? "")]
+    if n.address("from") is .Some(from) { out.push(address("to", from)) }
+    if n.address("participant") is .Some(who) { out.push(address("participant", who)) }
+    if n.address("recipient") is .Some(who) { out.push(address("recipient", who)) }
+    out
+}
+
+fn Client.acknowledge(mut c: Client, n: Node) {
+    let attrs = reply_attrs(n)
+    attrs.push(attr("class", n.tag))
+    if n.tag != "message" { if n.text("type") is .Some(kind) { attrs.push(attr("type", kind)) } }
+    c.out.push(Node { tag: "ack", attrs })
+}
+
+/// The address of one device, as the name of its session.
+fn session_name(j: Jid) -> str { "${j.user}:${j.device}@${j.server}" }
+
+/// Kinds of the outside that mean: this is for the program, not for a person.
+priv const PEER: str = "peer"
+
+fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random } fails { VaultError } {
+    let id = n.text("id") ?? ""
+    let s = c.source(n)?
+    if s.false_name {
+        c.events.push(.Impostor { id, from: s.from.clone() })
+        c.acknowledge(n)
+        return
+    }
+    let name = n.text("notify") ?? ""
+    let at = std.text.parse_i64(n.text("t") ?? "") ?? 0
+    let sealed = n.child("enc") ?? Node { tag: "enc" }
+    let kind = sealed.text("mediatype") ?? ""
+    // We cannot read groups yet, and nobody can help by sending the message again.
+    let grouped = false
+    if n.content is .Nodes(parts) {
+        for p in parts { if p.tag == "enc" && p.text("type") == .Some("skmsg") { grouped = true } }
+    }
+    if grouped { kind = "group" }
+    let from = without_device(s.from)
+    if sealed.text("type") == .Some("skmsg") {
+        c.events.push(.Message { id, chat: s.chat.clone(), from, mine: s.mine, name, at, said: .Unsupported { kind } })
+        c.acknowledge(n)
+        return
+    }
+    let known: Option<str> = .None
+    let result: Result<Vec<u8>, wb_signal.SignalError> = try { .Ok(c.decrypt(s, n, sealed)?) } catch {
+        VaultError.Unreadable => fail VaultError.Unreadable,
+        VaultError.Damaged => fail VaultError.Damaged,
+        KnownAs { name: other } => {
+            known = .Some(other)
+            .Err(.NewIdentity)
+        },
+        Impostor {} => {
+            c.events.push(.Impostor { id, from: s.from.clone() })
+            c.acknowledge(n)
+            return
+        },
+        // The first message of a new session always brings the proof along, so we ask for one.
+        Unproved {} => {
+            let more = c.ask_again(n)?
+            c.events.push(.Unreadable { id, chat: s.chat.clone(), from, mine: s.mine, name, at, why: .Malformed, more })
+            c.acknowledge(n)
+            return
+        },
+        e => .Err(e),
+    }
+    match result {
+        .Ok(plain) => {
+            c.learn(s)
+            c.read(s, plain, id, name, at, kind)?
+            if !grouped { c.receipt(n, s.mine); return }
+        },
+        .Err(.Repeated) => {
+            c.events.push(.Repeated(id))
+            // Perhaps we ended before the first receipt went out, and the sender still waits for it.
+            if !grouped { c.receipt(n, s.mine); return }
+        },
+        .Err(.NewIdentity) => match known {
+            .Some(owner) => c.events.push(.WrongName { id, from: s.from.clone(), owner }),
+            .None => {
+                c.hold(s.from, n)?
+                c.events.push(.Untrusted { id, from: s.from.clone() })
+            },
+        },
+        .Err(why) => {
+            let more = c.ask_again(n)?
+            c.events.push(.Unreadable { id, chat: s.chat.clone(), from, mine: s.mine, name, at, why, more })
+        },
+    }
+    c.acknowledge(n)
+}
+
+/// Turns the inside of a genuine message into an event.
+priv fn Client.read(mut c: Client, s: Source, plain: [u8], id: str, name: str, at: i64, kind: str) needs { Vault } fails { VaultError } {
+    let chat = s.chat.clone()
+    let from = without_device(s.from)
+    let strange: Said = .Unsupported { kind: if kind == "" { "unknown" } else { kind.clone() } }
+    let .Ok(whole) = try schema.Message.decode(plain, proto.Options {}) else {
+        c.events.push(.Message { id: id.clone(), chat, from, mine: s.mine, name: name.clone(), at, said: strange })
+        return
+    }
+    let m = whole.clone()
+    // From anybody else the wrapper counts for nothing: only our own devices may say "sent by you".
+    if s.mine {
+        // Without this wrapper the chat is only the server's word, so the message goes to no other person.
+        chat = c.canonical(without_device(s.from))?
+        if sent_to(m) is .Some((to, inner)) {
+            chat = without_device(c.canonical(person(to))?)
+            m = inner.clone()
+        }
+    }
+    if meaning(m, kind) is .Said(it) {
+        // Only the server says that this was written in a group, and it could be a private message.
+        let said: Said = if chat.server == GROUP_SERVER || chat.server == BROADCAST_SERVER { if s.mine { it.clone() } else { .Unsupported { kind: "group" } } } else { it.clone() }
+        c.events.push(.Message { id: id.clone(), chat, from, mine: s.mine, name: name.clone(), at, said })
+    }
+}
+
+/// Tells the sender that the message has arrived. The server takes it as the confirmation too.
+priv fn Client.receipt(mut c: Client, n: Node, mine: bool) {
+    let attrs = reply_attrs(n)
+    if n.text("category") == .Some(PEER) { attrs.push(attr("type", "peer_msg")) } else if mine { attrs.push(attr("type", "sender")) }
+    c.out.push(Node { tag: "receipt", attrs })
+}
+
+/// Tells the sender that we could not read a message, at most four times. False when we
+/// have given up.
+fn Client.ask_again(mut c: Client, n: Node) -> bool needs { Vault, std.sys.Random } fails { VaultError } {
+    let id = n.text("id") ?? ""
+    let count = (c.retries.get(id) ?? 0) + 1
+    if count > MAX_RETRIES { return false }
+    if c.retries.len() >= MAX_COUNTED { c.retries = Map.new() }
+    c.retries.insert(id.clone(), count)
+    let attrs = reply_attrs(n)
+    attrs.push(attr("type", "retry"))
+    let retry: Vec<Attr> = [attr("count", "$count"), attr("id", id), attr("t", n.text("t") ?? "0"), attr("v", "1")]
+    let parts: Vec<Node> = [
+        Node { tag: "retry", attrs: retry },
+        Node { tag: "registration", content: .Bytes(big_endian(c.device.registration, 4)) },
+    ]
+    // Once may be an accident. After that the session itself is broken, and these keys make a new one.
+    if count > 1 { if c.fresh_keys()? is .Some(keys) { parts.push(keys) } }
+    c.out.push(Node { tag: "receipt", attrs, content: .Nodes(parts) })
+    true
+}
+
+priv fn held_key(name: str) -> str { "held/$name" }
+/// So many messages with an unknown key are remembered for each device.
+priv const MAX_HELD: u64 = 50
+/// And so many devices. Only a server that makes them up has more.
+priv const MAX_HOLDERS: u64 = 200
+
+/// Remembers a message that came with a new identity key, so that it can be asked for after a yes.
+priv fn Client.hold(mut c: Client, from: Jid, n: Node) needs { Vault } fails { VaultError } {
+    let key = held_key(session_name(from))
+    let all = c.held(key)?
+    for h in all { if h.text("id") == n.text("id") { return } }
+    if all.is_empty() && c.names("held/")?.len() >= MAX_HOLDERS { return }
+    if all.len() >= MAX_HELD { all = all[1..all.len()].to_vec() }
+    let attrs: Vec<Attr> = []
+    for a in n.attrs { if a.key != "notify" { attrs.push(a.clone()) } }
+    all.push(Node { tag: "message", attrs })
+    c.put(key, .Some((Node { tag: "held", content: .Nodes(all) }).encode()))
+}
+
+fn Client.held(c: Client, key: str) -> Vec<Node> needs { Vault } fails { VaultError } {
+    let data = c.entry(key)? ?? return []
+    let node = try { Node.decode(data)? } catch { _ => fail VaultError.Damaged }
+    match node.content { .Nodes(all) => all.clone(), _ => [] }
+}
+
+/// The key of a first message belongs to another device, the one of this name.
+priv struct KnownAs { name: str }
+
+/// The account of this person has not signed the key of this device.
+@derive(Copy)
+priv struct Impostor {}
+
+/// We know the account of this person, and the device shows nothing from it.
+@derive(Copy)
+priv struct Unproved {}
+
+priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u8> needs { Vault, std.sys.Random } fails { wb_signal.SignalError, KnownAs, Impostor, Unproved, VaultError } {
+    let name = session_name(s.from)
+    let record = c.record(name)?
+    // A session from the time when only the phone number was known goes on under the LID.
+    let old = ""
+    if s.alias is .Some(a) {
+        old = session_name(a)
+        if c.entry(session_key(old))? is .Some(_) { if c.entry(session_key(name))? is .None { record = c.record(old)? } }
+    }
+    let kind = sealed.text("type") ?? ""
+    let plain: Vec<u8> = []
+    let used: Option<u32> = .None
+    let owner: Option<[u8; 32]> = .None
+    let account: Option<[u8; 32]> = .None
+    let unproven = false
+    if kind == "msg" {
+        plain = record.open(sealed.bytes())?
+        if c.is_unproven(s.from)? || (if s.alias is .Some(a) { c.is_unproven(a)? } else { false }) {
+            if c.knows_account(s.from, s.alias)? { fail Unproved {} }
+            unproven = true
+        }
+    } else if kind == "pkmsg" {
+        let first = wb_signal.PreKeyMessage.parse(sealed.bytes())?
+        // A first message without a one-time key could be shown a second time under another name.
+        if c.entry(owner_key(first.identity))? is .Some(data) {
+            let holder = std.bytes.to_str(data) ?? fail VaultError.Damaged
+            if holder != name && holder != old { fail KnownAs { name: holder.clone() } }
+        }
+        match c.vouch(s.from, s.alias, first.identity, (n.child("device-identity") ?? Node { tag: "" }).bytes())? {
+            .Ok(key) => account = .Some(key),
+            .Err(.NewAccount) => if s.mine { fail Impostor {} } else { fail wb_signal.SignalError.NewIdentity },
+            .Err(.NotSigned) => fail Impostor {},
+            // From somebody new this is no worse than any first key, which we have to believe anyway. Who is
+            // known has to show the proof, and is asked for it. The device gets nothing from us before that.
+            .Err(.NoProof) => if s.mine { fail Impostor {} } else if c.knows_account(s.from, s.alias)? { fail Unproved {} } else { unproven = true },
+        }
+        owner = .Some(first.identity)
+        used = first.prekey
+        let prekey: Option<wb_signal.KeyPair> = .None
+        if first.prekey is .Some(id) {
+            if c.entry(prekey_key(id))? is .Some(private) { prekey = .Some(saved_pair(private)?) }
+        }
+        let ours = wb_signal.OurKeys {
+            identity: c.device.identity.clone(),
+            signed_prekey: c.device.signed_prekey.pair.clone(),
+            prekey,
+        }
+        plain = record.open_first(ours, first)?
+    } else {
+        fail wb_signal.SignalError.Version
+    }
+    // One to sixteen bytes of padding, each holding their number.
+    let pad = (if plain.len() > 0 { plain[plain.len() - 1] } else { 0 }).to_u64()
+    if pad == 0 || pad > 16 || pad > plain.len() { fail wb_signal.SignalError.Malformed }
+    plain.truncate(plain.len() - pad)
+    // Only a message that is good to the last byte changes anything.
+    if used is .Some(id) { c.put(prekey_key(id), .None) }
+    if owner is .Some(key) { c.put(owner_key(key), .Some(std.bytes.of_str(name).clone())) }
+    c.put(session_key(name), .Some(record.save()))
+    if s.alias is .Some(a) { c.adopt(s.from, a)? }
+    if account is .Some(key) {
+        c.remember_account(s.from, key)?
+        c.proven(s.from)?
+    }
+    if unproven {
+        c.events.push(.Unproven { id: n.text("id") ?? "", from: s.from.clone() })
+        c.put(unproven_key(s.from), .Some([1]))
+    }
+    plain
+}
