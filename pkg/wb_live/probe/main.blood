@@ -32,6 +32,7 @@ layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs
             .None
         })
     }
+    fn chats() -> Vec<wb_model.Chat> { [] }
     fn commit(secrets: [wb_protocol.Change], same: [wb_live.SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let (path, text) = std.sync.Shared.with_mutex<Box, (str, str)>(shared, |mut box: Box| {
             for c in secrets {
@@ -120,6 +121,7 @@ priv fn news_line(n: wb_live.News) -> str {
     match n {
         .Stopped => "stopped",
         .CatchingUp { done, total } => "catching up $done of $total",
+        .Past { percent } => "past $percent",
         .Same(s) => "same ${s.lid} ${s.number}",
         .Event(e) => event_line(e),
     }

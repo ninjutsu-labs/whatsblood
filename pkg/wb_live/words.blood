@@ -46,6 +46,7 @@ fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson], before: [wb_
         .Moved { number, .. } => .Some(.Trouble { text: "The phone number +${number.user} belongs to another person now. Their messages come in a chat of their own." }),
         .Refused(why) => .Some(.Trouble { text: "WhatsApp refused: $why" }),
         .Stopped { reason, seconds } => .Some(.Trouble { text: if reason == "402" { "WhatsApp has locked this account for ${seconds / 3600 + 1} hours. Whatsblood has stopped and does not try again by itself." } else { "WhatsApp does not let Whatsblood in (reason $reason). It has stopped and does not try again by itself." } }),
+        .PartBroken { lost: true } => .Some(.Trouble { text: "Some of your old messages could not be read. They are still on your phone." }),
         .Sent { id, chat, .. } => .Some(.Ticked { chat: name_now(chat, same), id: id.clone(), ticks: .Sent }),
         .NotSent { id, chat, .. } => .Some(.Ticked { chat: name_now(chat, same), id: id.clone(), ticks: .Failed }),
         _ => .None,
@@ -75,7 +76,7 @@ priv fn name_now(chat: wb_protocol.Jid, same: [SamePerson]) -> str {
     chat.chat()
 }
 
-priv fn Live.quote_of(l: Live, q: wb_protocol.Quoted, from: wb_protocol.Jid, name: str) -> wb_model.Quote {
+fn Live.quote_of(l: Live, q: wb_protocol.Quoted, from: wb_protocol.Jid, name: str) -> wb_model.Quote {
     let mine = match q.from { .Some(j) => l.client.is_me(j), .None => false }
     let who = if mine { "You" } else if q.from is .Some(j) { if j.user == from.user { name.clone() } else { j.user.clone() } } else { "" }
     wb_model.Quote { id: q.id.clone(), name: who, text: q.text.clone(), mine }

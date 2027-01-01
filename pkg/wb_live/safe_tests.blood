@@ -139,7 +139,7 @@ test "a missing or broken key is never replaced in silence" {
 }
 
 test "without its key the client ends, and what was just written is shown as failed" {
-    provide { std.sys.Host, http.DnsLookup, tls.Unaudited } { provide { std.sys.MemFs } {
+    provide { std.sys.Host, http.DnsLookup, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks } { provide { std.sys.MemFs } {
         let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
         defer std.sync.Shared.release_mutex<Shelf>(move shared)
         let w = Wire.new()

@@ -30,6 +30,8 @@ pub enum SafeFault {
 
 /// Names the key file that counts, and proves that it is the right one. This entry is not a secret.
 const WHICH: str = "safe"
+/// A part of the history while it is read, as it came from the server. The key for it is a secret.
+priv const PART: str = "part"
 priv const PROOF: str = "whatsblood"
 /// The age in seconds at which a key is changed.
 const DAY: i64 = 86_400
@@ -169,6 +171,7 @@ pub fn start_over(dir: str) needs { Keep, std.sys.Fs } fails { SafeFault } {
     for name in names()? { all.push(wb_protocol.Change { key: name.clone(), value: .None }) }
     try { let _ = Keep.commit(all, [], [])? } catch { _ => fail SafeFault.Disk }
     tidy(dir, 0)
+    std.sys.Fs.remove(std.path.join(dir, PART)) ?? ()
 }
 
 /// Puts the seal between the client and the place where things are kept.
@@ -183,6 +186,7 @@ pub layer SealedKeep(k: SafeKey): Keep needs { Keep, std.sys.Random } {
         all
     }
     fn author(chat: str, id: str) -> Option<str> fails { wb_protocol.VaultError } { Keep.author(chat, id)? }
+    fn chats() -> Vec<wb_model.Chat> fails { wb_protocol.VaultError } { Keep.chats()? }
     fn commit(secrets: [wb_protocol.Change], same: [SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let all: Vec<wb_protocol.Change> = []
         for c in secrets {
@@ -197,10 +201,10 @@ pub layer SealedKeep(k: SafeKey): Keep needs { Keep, std.sys.Random } {
 /// Runs until `Wire.hang_up`, or until only a person can help: `News.Stopped` comes then. Without a
 /// linked device it shows QR codes once. It never begins to link by itself after that.
 ///
-/// `dir` is a folder for the key alone, not the one of the database, and one that only the user can
+/// `dir` is a folder for the key and for files that are there for a while, not the one of the database, and one that only the user can
 /// read: on Windows below the user's own AppData.
 pub fn run_sealed(w: Wire, t: Target, dir: str)
-    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
     let over = try { w.work_sealed(t, dir)? } catch {
         e => {
             let text = match e {
@@ -223,14 +227,14 @@ pub fn run_sealed(w: Wire, t: Target, dir: str)
 
 /// True when it has given up, false when the window has hung up.
 priv fn Wire.work_sealed(w: Wire, t: Target, dir: str) -> bool
-    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } fails { SafeFault } {
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } fails { SafeFault } {
     // Two of them would change the key under each other, and use the same message keys twice.
     make_folder(dir)?
     let fd = std.sys.Fs.open(std.path.join(dir, "lock"), .ReadWriteCreate) catch { _ => fail SafeFault.Disk }
     defer std.sys.Fs.close(move fd) ?? ()
     try { std.sys.Fs.lock(fd, .ExclusiveNonBlocking)? } catch { e => fail if e.kind == .WouldBlock { SafeFault.Busy } else { SafeFault.Disk } }
     let k = SafeKey.open(dir, std.time.wall_ns() / 1_000_000_000)?
-    let over = provide { SealedKeep(k) } { w.work(t) }
+    let over = provide { SealedKeep(k) } { w.work(t, std.path.join(dir, PART)) }
     // When the link has ended, nothing may be left that opens the old pages. If this fails, `open` does it.
     if (names() ?? ["?"]).is_empty() { start_over(dir) ?? () }
     over

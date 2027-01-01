@@ -43,6 +43,11 @@ test "the pauses grow, and longer when the server does not want us" {
     assert refused == [1, 16, 512, 900, 900]
 }
 
+test "a file that cannot be fetched is tried less and less often" {
+    let all: Vec<u64> = [load_pause(n) for n in 0..8]
+    assert all == [0, 2, 8, 32, 128, 512, 900, 900]
+}
+
 test "a message that is never confirmed is given up before the client gives up itself" {
     let p = Patience {}
     for i in 1u64..5 {
@@ -111,6 +116,13 @@ layer ShelfKeep(shared: std.sync.Shared<std.sync.Mutex<Shelf>>): Keep {
         std.sync.Shared.with_mutex<Shelf, Option<str>>(shared, |mut s: Shelf| {
             for e in s.events { if e is .Arrived { message } { if message.chat == chat && message.id == id { return .Some(message.from.clone()) } } }
             .None
+        })
+    }
+    fn chats() -> Vec<wb_model.Chat> {
+        std.sync.Shared.with_mutex<Shelf, Vec<wb_model.Chat>>(shared, |mut s: Shelf| {
+            let out: Vec<wb_model.Chat> = []
+            for e in s.events { if e is .Chats { chats } { for c in chats { out.retain({ x => x.id != c.id }); out.push(c.clone()) } } }
+            out
         })
     }
     fn commit(secrets: [wb_protocol.Change], _same: [SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {

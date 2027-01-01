@@ -113,3 +113,70 @@ func TestMeasureNewKey(t *testing.T) {
 	start("new key")
 	start("nothing new")
 }
+
+// WB_MEASURE_PAST=500000 WB_PARTS=10 go test -run MeasureHistory -v . tells how
+// long it takes to read a history of so many messages, and how much memory.
+// With WB_KILLS=5 the client is killed so often on the way.
+func TestMeasureHistory(t *testing.T) {
+	count, err := strconv.Atoi(os.Getenv("WB_MEASURE_PAST"))
+	if err != nil {
+		t.Skip("only when asked for")
+	}
+	parts, kills := 1, 0
+	if n, err := strconv.Atoi(os.Getenv("WB_PARTS")); err == nil {
+		parts = n
+	}
+	if n, err := strconv.Atoi(os.Getenv("WB_KILLS")); err == nil {
+		kills = n
+	}
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	p := linkProbe(t, s, file)
+	t.Logf("highest memory before: %s", memory(t, p.cmd.Process.Pid))
+	past := Past{Count: count, Chats: 300, Start: 1_600_000_000}
+	p.kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	if err = s.SendPast(past, parts); err != nil {
+		t.Fatal(err)
+	}
+	size := 0
+	for _, f := range s.files {
+		size += len(f.data)
+	}
+	begin := time.Now()
+	p = startProbe(t, s, file)
+	first := time.Duration(0)
+	kill := time.NewTicker(4 * time.Second)
+	defer kill.Stop()
+	for over := false; !over; {
+		select {
+		case line, open := <-p.lines:
+			if !open {
+				t.Fatal("the client ended")
+			}
+			if strings.HasPrefix(line, "past") && first == 0 {
+				first = time.Since(begin)
+			}
+			if strings.HasPrefix(line, "trouble") {
+				t.Error(line)
+			}
+			over = line == "past 100"
+		case <-kill.C:
+			if kills > 0 {
+				kills--
+				p.kill()
+				waitFor(t, s, "the client to be gone", inPhase("closed"))
+				p = startProbe(t, s, file)
+			}
+		}
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d messages in %d parts, %d MB of files: %v, the first after %v, highest memory %s, %d MB of database", count, parts, size>>20,
+		time.Since(begin).Round(time.Millisecond), first.Round(time.Millisecond), memory(t, p.cmd.Process.Pid), info.Size()>>20)
+	p.say("quit")
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	checkPast(t, file, past)
+}

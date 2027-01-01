@@ -73,6 +73,8 @@ type State struct {
 	Unread    []string `json:"unread"`    // each device and the id it could not read
 	Twice     []string `json:"twice"`     // each device and the id that came again
 	Asked     int      `json:"asked"`     // questions for the devices of somebody
+	Parts     []string `json:"parts"`     // ids of the parts of the history that the client has taken note of
+	Fetched   int      `json:"fetched"`   // downloads of files
 	LastError string   `json:"last_error"`
 }
 
@@ -102,8 +104,11 @@ type Server struct {
 	open    map[string]bool // the ids in waiting that are still to be confirmed
 	lastID  int
 
-	contacts    []*contact // all devices but the linked one
-	refuse      int        // the error for the next message
+	contacts    []*contact              // all devices but the linked one
+	files       map[string]*historyFile // by path
+	announced   map[string]*historyFile // by the id of the message
+	troubles    []Trouble               // for the next downloads
+	refuse      int                     // the error for the next message
 	loseAnswers int
 }
 
@@ -159,6 +164,7 @@ func NewServer(opts Options) (*Server, error) {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ws/chat", s.serveChat)
+	mux.HandleFunc("GET /v/history/", s.serveFile)
 	s.http = &http.Server{Handler: mux, ReadHeaderTimeout: stepTimeout}
 	go func() { _ = s.http.Serve(s.listen) }()
 	return s, nil
@@ -191,6 +197,7 @@ func (s *Server) State() State {
 	out.Sent, out.Delivered, out.Retried = slices.Clone(out.Sent), slices.Clone(out.Delivered), slices.Clone(out.Retried)
 	out.Received, out.Reached = slices.Clone(out.Received), slices.Clone(out.Reached)
 	out.Unread, out.Twice = slices.Clone(out.Unread), slices.Clone(out.Twice)
+	out.Parts = slices.Clone(out.Parts)
 	return out
 }
 
@@ -527,6 +534,8 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 				return err
 			}
 			return s.startSending(ctx, conn)
+		case space == "w:m" && kind == "set":
+			return conn.WriteNode(ctx, result(id, s.mediaHosts()))
 		case space == "md" && kind == "set":
 			return s.logOut(ctx, conn, node)
 		default:
@@ -535,11 +544,22 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 	case "message":
 		return s.takeMessage(ctx, conn, node)
 	case "receipt":
-		s.confirmed(id)
+		if kind == "server-error" {
+			if err := s.uploadAgain(id, node); err != nil {
+				return err
+			}
+		}
+		if kind != "hist_sync" {
+			s.confirmed(id)
+		}
 		s.update(func(st *State) {
-			if kind == "retry" {
+			switch kind {
+			case "retry":
 				st.Retried = append(st.Retried, id)
-			} else {
+			case "hist_sync":
+				st.Parts = append(st.Parts, id)
+			case "server-error":
+			default:
 				st.Delivered = append(st.Delivered, id)
 			}
 		})
@@ -747,6 +767,11 @@ func (s *Server) SendFromPhone(message *waE2E.Message) error {
 }
 
 func (s *Server) send(from *contact, message *waE2E.Message, more waBinary.Attrs) error {
+	return s.sendWith(from, message, more, nil)
+}
+
+// sendWith sends a message, which may announce a file.
+func (s *Server) sendWith(from *contact, message *waE2E.Message, more waBinary.Attrs, file *historyFile) error {
 	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
 	defer cancel()
 	s.lock.Lock()
@@ -784,6 +809,9 @@ func (s *Server) send(from *contact, message *waE2E.Message, more waBinary.Attrs
 	for range times {
 		s.lastID++
 		id := fmt.Sprintf("FAKE%06d", s.lastID)
+		if file != nil {
+			s.announced[id] = file
+		}
 		attrs := waBinary.Attrs{"from": from.lid, "sender_pn": from.pn, "id": id, "type": "text",
 			"t": time.Now().Unix(), "notify": from.name}
 		if s.byNumber {

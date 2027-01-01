@@ -10,6 +10,9 @@ pub struct Target {
 /// The real server. No test may use it.
 pub fn Target.whatsapp() -> Target { Target { url: "wss://web.whatsapp.com/ws/chat", root: wb_protocol.WHATSAPP_ROOT_KEY } }
 
+/// A server of a test, on this computer. Only there it goes without TLS.
+fn Target.is_local(t: Target) -> bool { t.url.starts_with("ws://127.0.0.1:") }
+
 enum LineFault {
     Socket(http.WsConnError)
     Untrusted(wb_protocol.ConnError)
@@ -83,7 +86,7 @@ priv fn frame_from(mut ws: http.WsConn, mut frames: wb_protocol.Frames, deadline
 fn Line.open(t: Target, device: wb_protocol.Device) -> Line
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } fails { LineFault } {
     let who = try { device.payload()? } catch { _ => fail LineFault.NotLinked }
-    let local = t.url.starts_with("ws://127.0.0.1:")
+    let local = t.is_local()
     let config = http.WsDialConfig { allow_insecure: local, allow_private_ips: local }
     let ws = try { http.WsConn.connect(t.url, [("Origin", "https://web.whatsapp.com")], .None, config)? } catch { e => fail LineFault.Socket(e) }
     let frames = wb_protocol.Frames.new()
@@ -123,18 +126,26 @@ fn Line.at_hand(mut l: Line) -> Option<wb_protocol.Node> needs { std.sys.Net, st
     .Some(l.read(data)?)
 }
 
-/// Waits for the next node, the bell, or a silence that lasts too long.
-fn Line.listen(mut l: Line, bell: Bell) -> Heard needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { LineFault } {
+/// Waits for the next node, the bell, or a silence that lasts too long. At `wake` it is as if the bell rang.
+fn Line.listen(mut l: Line, bell: Bell, wake: u64) -> Heard needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { LineFault } {
     bell.set_idle(true)
     defer bell.set_idle(false)
-    let data = frame_from(mut l.ws, mut l.frames, l.until)? ?? {
-        if std.sys.Clock.now() < l.until { return .Bell }
-        if l.asked { fail LineFault.Slow }
-        l.asked = true
-        l.until = std.sys.Clock.now() + GONE
-        return .Silence
-    }
+    let data = frame_from(mut l.ws, mut l.frames, std.num.min(l.until, wake))? ?? return if std.sys.Clock.now() < l.until { .Bell } else { l.silent()? }
     .Node(l.read(data)?)
+}
+
+/// What `listen` would hear at once, for somebody who has other work to do.
+fn Line.glance(mut l: Line) -> Option<Heard> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { LineFault } {
+    if l.at_hand()? is .Some(n) { return .Some(.Node(n)) }
+    if std.sys.Clock.now() < l.until { .None } else { .Some(l.silent()?) }
+}
+
+/// The server has said nothing for too long.
+priv fn Line.silent(mut l: Line) -> Heard needs { std.sys.Clock } fails { LineFault } {
+    if l.asked { fail LineFault.Slow }
+    l.asked = true
+    l.until = std.sys.Clock.now() + GONE
+    .Silence
 }
 
 priv fn Line.read(mut l: Line, data: Vec<u8>) -> wb_protocol.Node needs { std.sys.Clock } fails { LineFault } {

@@ -84,14 +84,46 @@ start one.
 
 ## History
 
-The phone sends the history after linking. What the client can ask for, from whatsmeow's code (not tried yet):
+The phone sends the history after linking, in parts: first the newest messages of all chats, then the rest. Each part is a compressed
+and encrypted file on WhatsApp's media server, and the phone sends the address and the key. A small first part comes inside of the message.
 
-- When linking: how many days and how many megabytes of full history, how many days of recent messages, how many messages per chat at
-  first, and whether to get everything (`requireFullSync`). whatsmeow asks for 10 GB of storage and not for everything.
-- Later: older messages of one chat, going back from a message we know, about 50 at a time. The phone must be online.
+**What the phone is told** when we link, in the same place where whatsmeow says it (`DeviceProps`):
 
-It arrives in parts: first the newest messages of all chats, then the rest. So the app can show chats early. Each part must be read as
-a stream, saved in batches, and carried on after a restart.
+| Field | We say | whatsmeow says |
+|---|---|---|
+| `requireFullSync` | yes | no |
+| `fullSyncDaysLimit`, `fullSyncSizeMbLimit` | 3650 days, 10240 MB | nothing |
+| `storageQuotaMb` | 10240 | the same |
+| `inlineInitialPayloadInE2EeMsg` | yes | the same |
+| `thumbnailSyncDaysLimit` | 60 | the same |
+| what we can read: calls, bots, groups, reactions, polls, business messages | yes | the same |
+| `os`, the name in the list of linked devices | Whatsblood | the program's name |
+| `platformType` | unknown | the same |
+
+The first two rows are the only differences. Whether a real phone then really sends everything is not known: the phone decides.
+
+**How it is read:** `pkg/wb_live/past.blood` fetches one file after the other in a thread of its own. The client reads them in small
+pieces in the moments in which nothing else is to do, and saves 500 messages at a time together with how far it is. First it checks the
+whole file, then it looks for chats, names and who is who, then come the messages. When a file is gone or damaged, the phone is asked to
+upload it again, five times at most in a row. When the network fails, it waits longer each time.
+
+One difference to whatsmeow on purpose: it deletes the file from the media server after reading. We leave it there, because a client that
+only reads deletes nothing.
+
+Measured with our fake server and made-up short texts in 300 chats, on a busy Linux computer. The client was killed on the way, and another
+SQLite then found each message once, in its chat and in the order of time:
+
+| Messages | Parts | Killed | Time | Highest memory of the last run | Database |
+|---|---|---|---|---|---|
+| 100,000 | 1 | 0 times | 4.8 s | 32 MB | 33 MB |
+| 500,000 | 12 | 4 times | 26 s | 32 MB | 167 MB |
+| 2,000,000 | 40 | 10 times | 1 min 49 s | 32 MB | 674 MB |
+
+The first chats are there after less than 0.1 s. In a test with 40,000 old messages, a new message that came meanwhile took 22 ms at most.
+An idle client needs 12 MB. Real files are bigger, because real texts do not repeat themselves, and the download is not in these numbers.
+`WB_MEASURE_PAST=500000 WB_PARTS=12 WB_KILLS=4 go test -run MeasureHistory -v .` in `tools/fakeserver` does it again.
+
+Still to come: older messages of one chat on request, about 50 at a time. The phone must be online for that.
 
 ## What a proto2 converter must do
 
