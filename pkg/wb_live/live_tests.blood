@@ -43,6 +43,28 @@ test "the pauses grow, and longer when the server does not want us" {
     assert refused == [1, 16, 512, 900, 900]
 }
 
+test "a message that is never confirmed is given up before the client gives up itself" {
+    let p = Patience {}
+    for i in 1u64..5 {
+        p.count(false, true, .Some("A"))
+        assert p.hopeless() is .None && p.tries == i && p.refused == i
+        // Without a network nobody can say anything about the message.
+        p.count(false, false, .None)
+        p.refused = i
+        p.tries = i
+    }
+    p.count(false, true, .Some("A"))
+    assert p.hopeless() == .Some("A") && p.hopeless() is .None && p.refused < MAX_REFUSED
+    // Another message begins at one, and a connection that held begins all anew.
+    for _ in 0..4 { p.count(false, true, .Some("B")) }
+    p.count(false, true, .Some("C"))
+    assert p.hopeless() is .None
+    p.count(true, true, .None)
+    assert p.tries == 0 && p.refused == 0
+    for _ in 0..4 { p.count(false, true, .Some("C")) }
+    assert p.hopeless() is .None
+}
+
 test "a chat's name is read back as it was written" {
     for text in ["100000000000002@lid", "15550100002@s.whatsapp.net", "1234-5678@g.us"] {
         let jid = wb_protocol.Jid.from_chat(text) ?? return

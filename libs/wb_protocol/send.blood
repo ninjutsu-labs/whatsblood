@@ -26,7 +26,7 @@ pub enum NotSent {
     NoKeys
     /// The server refused the message, with this number.
     Refused(str)
-    /// It went out several times, and the server never said that it has it.
+    /// It went out several times, and the server never said that it has it. It may have arrived.
     NoAnswer
     /// We cannot write to groups yet.
     Group

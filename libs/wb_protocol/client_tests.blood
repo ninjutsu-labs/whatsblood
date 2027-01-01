@@ -979,6 +979,20 @@ test "a device without a proof is read only when its person is new, and each mes
     }
 }
 
+test "the warning stays when a number becomes a LID" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let p = own_peer(a, wb_signal.KeyPair.generate()?)?
+        let number = jid("15550100002", "s.whatsapp.net", 3)
+        let lid = jid("100000000000002", "lid", 3)
+        assert outcome(mut a, message("1", number, p.record.seal(1, padded(text_message("one")))?))? == "unproven Mina: one | receipt"
+        p.record.open(answered(mut a, number)?)?
+        let two = with(message("2", lid, p.record.seal(1, padded(text_message("two")))?), address("sender_pn", number))
+        assert outcome(mut a, two)? == "unproven 15550100002 is 100000000000002 Mina: two | receipt"
+        assert a.count("unproven/") == 1 && a.count("unproven/100000000000002") == 1
+    }
+}
+
 /// Something that we write to this device, as it arrives there.
 fn answered(mut a: App, to: Jid) -> Vec<u8> needs { std.sys.Random } fails { VaultError, wb_signal.SignalError } {
     let record = provide { Disk(a.disk) } { a.c.record(session_name(to))? }

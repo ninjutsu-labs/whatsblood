@@ -69,7 +69,7 @@ pub fn Wire.release(move w: Wire) {
     bell.release()
 }
 
-priv fn Wire.tell(w: Wire, move e: wb_model.Event) { let _ = w.news.try_send(.Event(move e)) }
+fn Wire.tell(w: Wire, move e: wb_model.Event) { let _ = w.news.try_send(.Event(move e)) }
 
 /// How a connection ended.
 enum End {
@@ -105,8 +105,6 @@ struct Live {
     /// What the server owes us, and since when.
     owed: Option<wb_protocol.Owed> = .None
     owed_at: u64 = 0
-    /// This message of ours was not confirmed, and the connection ended for that.
-    unconfirmed: Option<str> = .None
     /// When messages that had no answer were tried the last time.
     later_at: u64 = 0
 }
@@ -116,7 +114,7 @@ struct Live {
 priv const LONGEST_PAUSE: u64 = 60
 priv const LONGEST_REFUSED: u64 = 900
 /// After so many connections in a row that the server has ended early, only a person may try again.
-priv const MAX_REFUSED: u64 = 15
+const MAX_REFUSED: u64 = 15
 /// So often a message goes out without an answer.
 priv const MAX_SILENT: u64 = 5
 /// A connection that held for so long was a good one.
@@ -127,6 +125,37 @@ priv const LATER: u64 = 600 * SECOND
 /// So many nodes are saved in one step at most. A crash loses no more work than that, and the window
 /// waits no longer.
 priv const STEP: u64 = 500
+
+/// How the last connections went.
+struct Patience {
+    /// Connections in a row that did not hold, and those among them on which the server has answered.
+    tries: u64 = 0
+    refused: u64 = 0
+    /// The message that the server has not confirmed, and on how many connections in a row.
+    priv silent: str = ""
+    priv times: u64 = 0
+}
+
+/// `open` is the message that had no answer when the connection broke.
+fn Patience.count(mut p: Patience, steady: bool, answered: bool, open: Option<str>) {
+    p.tries = if steady { 0 } else { p.tries + 1 }
+    p.refused = if answered && !steady { p.refused + 1 } else { 0 }
+    match open {
+        .Some(id) => {
+            p.times = if id == p.silent { p.times + 1 } else { 1 }
+            p.silent = id.clone()
+        },
+        .None => if answered { p.times = 0 },
+    }
+}
+
+/// The message to give up, once. It may be what the server ends the connection for, and then nothing else
+/// would ever get through.
+fn Patience.hopeless(mut p: Patience) -> Option<str> {
+    if p.times < MAX_SILENT { return .None }
+    p.times = 0
+    .Some(p.silent.clone())
+}
 
 /// Seconds to wait before the next try, without the part that is left to chance.
 fn pause_after(tries: u64, longest: u64) -> u64 {
@@ -157,12 +186,7 @@ pub fn run(w: Wire, t: Target)
 /// Connects again and again. True when it has given up, false when the window has hung up.
 priv fn Wire.connect(w: Wire, t: Target) -> bool
     needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
-    // Connections in a row that brought nothing, and those among them on which the server has answered.
-    let tries: u64 = 0
-    let refused: u64 = 0
-    // The message that the server has not confirmed, and how often.
-    let silent = ""
-    let times: u64 = 0
+    let p = Patience {}
     loop {
         w.tell(.Linked { link: .Connecting })
         let end: End = .Broken(.NoRandom)
@@ -172,27 +196,20 @@ priv fn Wire.connect(w: Wire, t: Target) -> bool
                 let l = Live { client }
                 end = provide { Wakeful(w.bell.ring) } { l.talk(w, t) }
                 coded = l.coded && !l.linked
-                if l.ready && std.sys.Clock.now() - l.since >= STEADY {
-                    tries = 0
-                    refused = 0
-                } else {
-                    tries += 1
-                    // It let us in, so a message without an answer is no refusal.
-                    refused = if l.answered && l.unconfirmed is .None { refused + 1 } else { 0 }
-                }
-                if l.unconfirmed is .Some(id) {
-                    times = if id == silent { times + 1 } else { 1 }
-                    silent = id.clone()
-                }
+                let steady = l.ready && std.sys.Clock.now() - l.since >= STEADY
+                // Also when the server breaks the line because of the message.
+                let open: Option<str> = .None
+                if l.ready && end is .Broken(_) { if l.client.owed() is .Some(.Confirmation(id)) { open = .Some(id.clone()) } }
+                p.count(steady, l.answered, open)
             },
             .Err(why) => {
                 end = why
-                tries += 1
+                p.tries += 1
             },
         }
         match end {
             .Again => {
-                tries = 0
+                p.tries = 0
                 continue
             },
             .HungUp => return false,
@@ -212,19 +229,19 @@ priv fn Wire.connect(w: Wire, t: Target) -> bool
             .Disk(why) => w.tell(.Trouble { text: trouble(why) }),
             .Broken(_) => (),
         }
-        if times >= MAX_SILENT {
-            times = 0
-            w.abandon(silent)
+        if p.hopeless() is .Some(id) {
+            w.abandon(id)
+            w.tell(.Trouble { text: "WhatsApp never confirmed one of your messages. It may have arrived all the same." })
         }
         if coded {
             w.tell(.Codes { codes: [] })
             return true
         }
-        if refused >= MAX_REFUSED {
-            w.tell(.Trouble { text: "WhatsApp has ended the connection $refused times in a row. Whatsblood does not try again by itself." })
+        if p.refused >= MAX_REFUSED {
+            w.tell(.Trouble { text: "WhatsApp has ended the connection ${p.refused} times in a row. Whatsblood does not try again by itself." })
             return true
         }
-        if !w.rest(pause_after(tries, if refused > 0 { LONGEST_REFUSED } else { LONGEST_PAUSE })) { return false }
+        if !w.rest(pause_after(p.tries, if p.refused > 0 { LONGEST_REFUSED } else { LONGEST_PAUSE })) { return false }
     }
 }
 
@@ -369,8 +386,7 @@ priv fn Live.chase(mut l: Live, mut line: Line, w: Wire) -> Option<End>
     }
     let step: Option<wb_protocol.Step> = .None
     if owed is .Some(what) && now - l.owed_at > LATE {
-        if what is .Confirmation(id) {
-            l.unconfirmed = .Some(id.clone())
+        if what is .Confirmation(_) {
             // It goes out again after the next login, and this was no good connection.
             l.since = now
             return .Some(.Broken(.Slow))

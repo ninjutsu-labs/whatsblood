@@ -57,6 +57,8 @@ fn Client.knows_account(c: Client, device: Jid, old: Option<Jid>) -> bool needs 
     match old { .Some(o) => c.entry(account_key(person_name(o)))? is .Some(_), .None => false }
 }
 
+fn Client.is_unproven(c: Client, device: Jid) -> bool needs { Vault } fails { VaultError } { c.entry(unproven_key(device))? is .Some(_) }
+
 fn Client.proven(mut c: Client, device: Jid) needs { Vault } fails { VaultError } {
     if c.entry(unproven_key(device))? is .Some(_) { c.put(unproven_key(device), .None) }
 }

@@ -210,7 +210,7 @@ priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u
     let unproven = false
     if kind == "msg" {
         plain = record.open(sealed.bytes())?
-        if c.entry(unproven_key(s.from))? is .Some(_) {
+        if c.is_unproven(s.from)? || (if s.alias is .Some(a) { c.is_unproven(a)? } else { false }) {
             if c.knows_account(s.from, s.alias)? { fail Unproved {} }
             unproven = true
         }

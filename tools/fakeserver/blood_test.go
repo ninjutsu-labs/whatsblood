@@ -91,7 +91,12 @@ func (p *probe) say(line string) {
 // wait reads until a line begins with start, and returns that line.
 func (p *probe) wait(start string) string {
 	p.t.Helper()
-	timeout := time.After(waitTime)
+	return p.waitLong(start, waitTime)
+}
+
+func (p *probe) waitLong(start string, limit time.Duration) string {
+	p.t.Helper()
+	timeout := time.After(limit)
 	for {
 		select {
 		case line, open := <-p.lines:
@@ -344,6 +349,22 @@ func TestOurClientSendsUntilAnswered(t *testing.T) {
 	if want := []string{"text 0", "text 1", "text 2", "text 3", "text 4"}; !slices.Equal(st.Received, want) || len(st.Twice) == 0 {
 		t.Errorf("unexpected state %+v", st)
 	}
+}
+
+// When the server breaks the line for one message again and again, that message
+// is given up, and the client goes on.
+func TestOurClientGivesUpOneMessage(t *testing.T) {
+	s := startServer(t, NoFault)
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep"))
+	s.LoseAnswers(5)
+	p.say("send " + minaLID.String() + " POISON one")
+	p.waitLong("ticked POISON Ticks.Failed", time.Minute) // with the pauses between five connections
+	p.say("send " + minaLID.String() + " GOOD two")
+	p.waitLong("ticked GOOD Ticks.Sent", time.Minute)
+	if err := s.SendText("still here"); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("message " + minaLID.String() + " " + minaLID.String())
 }
 
 // What is written without a connection survives a crash, and goes out later.
