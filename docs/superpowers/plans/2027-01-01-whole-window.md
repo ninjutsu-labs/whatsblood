@@ -19,7 +19,7 @@ it is proven. Each part ends with a version to try.
 ## Model first
 
 All of it in `wb_model`, saved by `wb_store`, answered by `wb_demo` now and by `wb_live` later. Nobody has real messages saved yet, so
-the file may change freely until the first version that links a phone. After that every change of the file gets a number and a way up.
+the file may still change freely. But it gets its version number now, so that the way up is tried before it matters.
 
 **A message can also be:** a GIF (video that loops), a sticker, a voice note (sound with its wave), contacts, a place, a poll, or a
 notice ("Mina added Vlad"). Every message can be starred, forwarded (once or often), mention people, and have a time at which it goes.
@@ -46,18 +46,19 @@ So the first test build that only reads needs no window of its own.
 
 Each part: model and store with tests, the demo's content, the window, pictures of it on Windows and Linux, numbers, review, READY.
 
-1. **Files.** Paste (files, pictures, the Print key), choose, drag in with a sign of where they go. The look before sending: strip, add,
+1. **Files,** in two steps: first everything up to sending, to try; then progress, groups of photos and saving. Paste (files, pictures, the Print key), choose, drag in with a sign of where they go. The look before sending: strip, add,
    take out, order, caption for each, "as file". Progress, cancel, try again; the demo plays them, and one fails. Photos in a row form
    one group. Save as, show in folder; programs never start. *Bad input in tests: 30 files, a folder, an empty file, a name with Hebrew or
    200 letters, a file that vanishes before sending, one without permission.*
 2. **Viewer.** Left and right, strip of small pictures, sender and time, zoom, save, Esc. Neighbours are loaded ahead. Videos play in it on
-   Windows; on Linux they open in the system's player.
+   Windows; on Linux they open in the system's player. With it comes the search inside one chat, with marks and "3 of 27".
 3. **Messages.** The menu of a message by mouse and by key: reply, react, forward, copy, edit, delete, star, select several. Links, mentions,
    bold, italic, struck, code. All emoji with groups, search, skin tones, last used, also for reactions. Emoji in colour in the
    message field and beside Hebrew and Arabic on Windows. Polls, messages that go after a time.
-4. **Media.** GIFs, stickers, sound, voice notes, contacts, places, each with its own look.
+4. **Media.** GIFs, stickers, sound, voice notes, contacts, places, each with its own look. A place shows its
+   coordinates and a button for the browser; a link shows its address. Neither loads anything by itself.
 5. **Chats and groups.** Pin, mute, archive, unread, delete, filters, new chat, groups with members, who has read it, info pages with
-   all media, links and files. Online and last seen. Search in one chat with marks and "3 of 27". Starred messages. A contact's new key.
+   all media, links and files. Online and last seen. Starred messages. A contact's new key.
 6. **The app.** Settings, size of the text, notifications, everything by keyboard, the screens for linking.
 7. **Memory on Windows.** Where the 114 MB are: empty window, demo, big store, with and without emoji. Then what can go.
 8. **Motion,** as the design says. Recordings of every movement to look at.
@@ -74,16 +75,20 @@ opened; the state changes at once and only the drawing follows.
   a click test is noticed.
 - **Every kind of message** is drawn in all three themes, narrow and wide, also with the longest and emptiest content.
 - **What only Windows can do** (dragging, clipboard, dialogs, video) is tested on the Windows runner, dragging also with a moving mouse.
-- **Numbers that must not get worse:** opening a chat, a frame while scrolling and typing, search, memory, and no work at rest.
+- **Numbers that must not get worse:** opening a chat, a frame while scrolling and typing, search, memory, and no work at rest. The
+  memory on the Windows runner is written down after every part.
 - **A person is needed for:** the sound, and how it feels.
 
 ## Review focus
 
 1. A file changes, grows or vanishes between choosing and sending: it says so, the others go on.
 2. Many files or a huge one: the window never waits, and no file is read whole into memory.
-3. Names and texts of others: they cannot pretend to be another kind of file, leave the folder, or start a program.
-4. Deleting, leaving and sending while something else runs: nothing comes back and nothing is sent twice.
-5. Old messages in the file when the model grows: they still open.
+3. Names and texts of others: they cannot pretend to be another kind of file, leave the folder, or start a program. Signs that turn the
+   direction of writing are taken out of names. A saved file gets Windows' mark "from the internet".
+4. Files of strangers are an attack: Windows decodes nothing received before a person clicks on it. There are limits for size, width,
+   height and time, and a broken file never takes the window down.
+5. Deleting, leaving and sending while something else runs: nothing comes back and nothing is sent twice.
+6. Old messages in the file when the model grows: they still open.
 
 ## Open, for the coordinator
 
