@@ -76,7 +76,7 @@ priv fn pinned_among(all: Vec<wb_model.Chat>) -> u64 {
 }
 
 /// A number for the next question to the client, whose answer is waited for.
-priv fn State.next_serial(mut s: State, pin: bool) -> u64 {
+pub fn State.next_serial(mut s: State, pin: bool) -> u64 {
     s.asked_serial += 1
     s.doing.push((s.asked_serial, pin))
     s.asked_serial
@@ -188,7 +188,7 @@ priv fn chat_menu(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
 pub fn archive_row(s: State, t: Theme, mut v: ui.View<Msg>) {
     if s.filter == .Archive {
         v.row("archive", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-            icon_button(mut v, "back", words.BACK, .Left, 32.0, t, t.text, .Filter { to: .All })
+            icon_button(mut v, "back", words.BACK, .Left, 32.0, t, t.text, .Filter { to: .All, list: "" })
             v.text_box("t", words.ARCHIVED, .Fill, .Fixed(22.0), ink(mut v, 16.0, t.text, true))
         })
         return
@@ -200,6 +200,6 @@ pub fn archive_row(s: State, t: Theme, mut v: ui.View<Msg>) {
         v.text_box("t", words.ARCHIVED, .Fill, .Fixed(20.0), ink(mut v, 14.5, t.text, false))
         v.text("n", "${s.archived}", ink(mut v, 13.0, t.muted, false))
     })
-    v.on_click(.Filter { to: .Archive })
+    v.on_click(.Filter { to: .Archive, list: "" })
     v.describe_label(words.ARCHIVED)
 }

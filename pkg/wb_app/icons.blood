@@ -2,7 +2,7 @@
 namespace wb_app
 
 @derive(Copy, Eq, Show)
-pub enum Icon { Gear, Chats, Theme, Keys, Search, Plus, Smile, Send, Close, Again, Save, Folder, Reply, File, Photo, Play, Rest, Sound, Down, Up, Left, Right, Clock, Alert, Info, Tick, Ticks, Copy, Edit, Forward, Star, Select, Trash, Link, Poll, Place, Pin, Bell, Muted, Archive, Dots, Mic, Stop, Drop }
+pub enum Icon { Gear, Chats, Theme, Keys, Search, Plus, Smile, Send, Close, Again, Save, Folder, Reply, File, Photo, Play, Rest, Sound, Down, Up, Left, Right, Clock, Alert, Info, Tick, Ticks, Copy, Edit, Forward, Star, Select, Trash, Link, Poll, Place, Pin, Bell, Muted, Archive, Dots, Mic, Stop, Drop, People }
 
 priv fn stroke(mut c: ui.canvas.Ctx, k: f32, ink: ui.Color, width: f32, points: [(f32, f32)]) {
     let st = ui.canvas.StrokeStyle { width, ink }
@@ -139,6 +139,12 @@ priv fn paint(mut c: ui.canvas.Ctx, icon: Icon, size: f32, ink: ui.Color) {
             for (x, h) in [(4.0f32, 3.0f32), (8.0, 7.0), (12.0, 4.5), (16.0, 8.0), (20.0, 3.0)] {
                 stroke(mut c, k, ink, w, [(x, 12.0 - h), (x, 12.0 + h)])
             }
+        }
+        .People => {
+            round(mut c, k, ink, w, 9.0, 8.5, 3.2, 0.0, 6.2832)
+            round(mut c, k, ink, w, 9.0, 20.0, 6.2, 3.1416, 6.2832)
+            round(mut c, k, ink, w, 16.6, 9.5, 2.5, 0.0, 6.2832)
+            round(mut c, k, ink, w, 16.8, 19.5, 4.6, 4.5, 6.2832)
         }
         .Down => stroke(mut c, k, ink, w, [(5.0, 9.0), (12.0, 16.0), (19.0, 9.0)])
         .Up => stroke(mut c, k, ink, w, [(5.0, 16.0), (12.0, 9.0), (19.0, 16.0)])

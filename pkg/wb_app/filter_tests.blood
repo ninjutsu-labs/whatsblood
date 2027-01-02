@@ -19,7 +19,7 @@ priv fn few() -> State {
 test "a click on a filter shows only what fits, and a click on a row opens the chat that stands there" {
     provide { std.sys.Host, ui.WindowHost } {
         let b = bench()?
-        b.click(in_side().child("filters").child("groups"))
+        b.pick_filter("Groups")
         b.settle()
         let s = b.d.a.state
         let groups = [c.id.clone() for c in s.model.chats if c.group]
@@ -34,7 +34,7 @@ test "a click on a filter shows only what fits, and a click on a row opens the c
 
 test "a chat that was opened from the unread ones stays until the filter is chosen again" {
     let s = few()
-    s.update(.Filter { to: .Unread })
+    s.update(.Filter { to: .Unread, list: "" })
     assert rows_of(s) == ["a", "h"]
     s.update(.OpenChat { id: "a" })
     s.model.focused = true
@@ -47,14 +47,14 @@ test "a chat that was opened from the unread ones stays until the filter is chos
     s.update(.Step { by: 1 })
     assert s.model.current == "b"
     // Both are read now.
-    s.update(.Filter { to: .Unread })
+    s.update(.Filter { to: .Unread, list: "" })
     assert rows_of(s) == ["h"]
 }
 
 test "an empty filter says so, and keys do nothing there" {
     let s = few()
     for id in ["a", "h"] { s.take(.Unread { chat: id.clone(), count: 0 }) }
-    s.update(.Filter { to: .Unread })
+    s.update(.Filter { to: .Unread, list: "" })
     assert s.listed() == 0 && nothing_passes(.Unread) == "Everything is read"
     s.update(.Step { by: 1 })
     assert s.model.current.is_empty()

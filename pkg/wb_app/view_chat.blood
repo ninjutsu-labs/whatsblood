@@ -479,6 +479,8 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         .Votes { id } => votes_panel(a, id, t, mut v)
         .Readers { .. } => readers_panel(a, t, mut v)
         .Crowd => crowd_panel(a, t, mut v)
+        .Filters => menu_panel(a, filter_rows(a.state), 260.0, t, mut v)
+        .Lists => lists_panel(a, t, mut v)
         .Chat { id, step } => chat_panel(a, id, step, t, mut v)
         .Prefs => prefs_panel(a, t, mut v)
         .Unlink => unlink_question(a.state, t, mut v)

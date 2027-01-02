@@ -8,7 +8,7 @@ pub fn Action.only_reads(a: Action) -> bool { a is .OpenLink | .Copy | .Save | .
 /// Whether this changes something that others, or my phone, could notice.
 pub fn writes(m: Msg) -> bool {
     match m {
-        .Reply { .. } | .React { .. } | .ChatMenu { .. } | .ChatDo { .. } | .Poll { .. } | .Voice { .. } | .Stickers { .. } | .DeleteNow { .. }
+        .Reply { .. } | .React { .. } | .ChatMenu { .. } | .ChatDo { .. } | .Lists { .. } | .Poll { .. } | .Voice { .. } | .Stickers { .. } | .DeleteNow { .. }
         | .PassTo { .. } | .PassEnter | .PassOn | .Cancel { .. } | .CancelGroup { .. } | .Retry { .. } | .Attach | .Paste | .Send => true
         .Act { what, .. } | .ActChosen { what } | .ActAll { what } => !what.only_reads()
         .Crowd { it } => !(it is .Member { .. } | .Write)

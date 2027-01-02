@@ -317,6 +317,7 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
         g.need(c.last, 14.0, mut out)
         g.need(c.typing, 14.0, mut out)
     }
+    if s.filter == .List && s.list_at(s.list) is .Some(i) { g.need(list_name(s.model.lists[i]), 13.0, mut out) }
     for h in s.model.hits { g.need(h.chat_name, 14.0, mut out); g.need("${h.name} ${wb_model.one_line(h.text)}", 13.0, mut out) }
     if s.reply is .Some(q) { g.need("${q.name} ${q.text}", 13.0, mut out) }
     let rows = s.rows.shown()
@@ -352,6 +353,8 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
     }
     match s.over {
         .Emoji | .EmojiFor { .. } => for e in s.board_needs() { g.need(e, SIGN, mut out) }
+        .Filters => for name in s.list_names() { g.need(name, 14.5, mut out) }
+        .Lists => for name in s.list_names() { g.need(name, 14.5, mut out); g.need(name, 16.0, mut out) }
         .Crowd => for name in s.crowd_names() { g.need(name, if s.crowd.step == .Member { 16.0 } else { 14.5 }, mut out) }
         .Readers { .. } => if s.reach is .Some(r) { for name in reach_names(r) { g.need(name, 14.5, mut out) } }
         .Votes { id } => if s.known(id) is .Some(m) && m.body is .Poll { poll } {

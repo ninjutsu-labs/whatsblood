@@ -267,7 +267,7 @@ priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         v.field("search", words.SEARCH, s.query, ui.FieldSpec { h: .Fixed(38.0), style: st_search }) { move text => .Search { text } }
         coming_line(s, t, mut v)
         if s.query.trim().is_empty() {
-            filters(s, t, mut v)
+            filters(a, t, mut v)
             archive_row(s, t, mut v)
             if s.listed() == 0 { v.text("nothing", nothing_passes(s.filter), ink(mut v, 14.0, t.muted, false)) }
             let at = s.chats.shown()

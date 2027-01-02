@@ -1,0 +1,231 @@
+/// Lists of one's own: a name, and the chats in it. Nothing changes here before the client says so.
+namespace wb_app
+
+@derive(Copy, Eq, Show)
+pub enum ListStep {
+    /// All lists, to change or delete one.
+    Edit
+    /// The name of a list. An empty `list` is a new one, and its chats are chosen next.
+    Name
+    Chats
+    /// Really delete it?
+    Drop
+    /// Which lists one chat is in.
+    Of
+}
+
+pub struct Listing {
+    pub step: ListStep = .Edit
+    pub list: str = ""
+    /// The chat that `Of` is about.
+    pub chat: str = ""
+    pub name: str = ""
+    /// What is written in the field: a name, or a search.
+    pub text: str = ""
+    pub picked: Vec<str> = []
+    /// The chats that fit what is written, by their place, and whether there are more.
+    pub rows: Vec<u64> = []
+    pub more: bool = false
+}
+
+@derive(Eq, Show)
+pub enum ListMsg {
+    Start { step: ListStep, list: str }
+    Of { chat: str }
+    Text { text: str }
+    /// A click on a chat.
+    Take { chat: str }
+    /// A click on a list: the chat goes in or out.
+    Put { list: str }
+    Enter
+    Go
+}
+
+priv const LISTS_W: f32 = 400.0
+priv const CHATS_MOST: u64 = 60
+
+priv fn State.own_lists(s: State) -> u64 {
+    let n: u64 = 0
+    for l in s.model.lists { if l.id != wb_model.FAVOURITES { n += 1 } }
+    n
+}
+
+priv fn State.start_list(mut s: State, step: ListStep, list: str, move picked: Vec<str>) {
+    let at = s.list_at(list)
+    if !list.is_empty() && at is .None { s.over = .None; return }
+    if step == .Name && list.is_empty() && s.own_lists() >= wb_model.LISTS_MOST { s.over = .None; s.say(words.LISTS_FULL); return }
+    let l = Listing { step, list: list.clone(), picked: move picked }
+    if at is .Some(i) {
+        l.name = list_name(s.model.lists[i])
+        if step == .Name { l.text = l.name.clone() }
+        if step == .Chats { l.picked = s.model.lists[i].chats.clone() }
+    }
+    s.listing = move l
+    s.over = .Lists
+    if step == .Name || step == .Chats { s.asks.push(.FocusPass) }
+}
+
+pub fn State.sift_listing(mut s: State) {
+    s.listing.rows = []
+    s.listing.more = false
+    if !(s.over is .Lists) || s.listing.step != .Chats { return }
+    let wanted = s.listing.text.trim().lower()
+    for i in 0..s.model.chats.len() {
+        if !wanted.is_empty() && !s.model.chats[i].name.lower().contains(wanted) { continue }
+        if s.listing.rows.len() == CHATS_MOST { s.listing.more = true; return }
+        s.listing.rows.push(i)
+    }
+}
+
+pub fn State.list_ready(s: State) -> bool {
+    match s.listing.step { .Name => !s.listing.text.trim().is_empty(), .Chats => !s.listing.list.is_empty() || !s.listing.picked.is_empty(), .Drop => true, .Edit | .Of => false }
+}
+
+pub fn State.list_update(mut s: State, m: ListMsg) {
+    s.list_take(m)
+    s.sift_listing()
+}
+
+priv fn State.list_take(mut s: State, m: ListMsg) {
+    if !s.model.can.lists { return }
+    match m {
+        .Start { step, list } => { s.start_list(step, list, []); return }
+        .Of { chat } => { s.listing = Listing { step: .Of, chat: chat.clone() }; s.over = .Lists; return }
+        _ => {}
+    }
+    if !(s.over is .Lists) { return }
+    match m {
+        .Text { text } => s.listing.text = cut_signs(text, if s.listing.step == .Name { wb_model.LIST_NAME_MOST } else { SIGNS_MOST })
+        .Take { chat } => if s.listing.picked.contains(chat) { s.listing.picked.retain({ c => c != chat }) } else { s.listing.picked.push(chat.clone()) }
+        .Put { list } => {
+            let chat = s.chat_now(s.listing.chat)
+            if list.is_empty() { s.start_list(.Name, "", [chat]); return }
+            let .Some(i) = s.list_at(list) else { return }
+            let on = !s.model.lists[i].chats.contains(chat)
+            s.put_in(list, chat, on)
+        }
+        .Enter => {
+            if s.listing.step != .Chats || s.listing.text.trim().is_empty() { s.list_go(); return }
+            if s.listing.rows.is_empty() { return }
+            s.list_take(.Take { chat: s.model.chats[s.listing.rows[0]].id.clone() })
+            s.listing.text = ""
+        }
+        .Go => s.list_go()
+        _ => {}
+    }
+}
+
+/// Into a list, or out of it. The favourites too.
+pub fn State.put_in(mut s: State, list: str, chat: str, on: bool) {
+    let serial = s.next_serial(false)
+    s.out.push(.PutInList { serial, list: list.clone(), chat: chat.clone(), on })
+}
+
+pub fn State.is_favourite(s: State, chat: str) -> bool { if s.list_at(wb_model.FAVOURITES) is .Some(i) { s.model.lists[i].chats.contains(chat) } else { false } }
+
+priv fn State.list_go(mut s: State) {
+    if !s.list_ready() { return }
+    let list = s.listing.list.clone()
+    match s.listing.step {
+        .Name => {
+            let name = wb_model.flat(s.listing.text).trim().clone()
+            if list.is_empty() { s.listing.step = .Chats; s.listing.name = name; s.listing.text = ""; s.asks.push(.FocusPass); return }
+            let serial = s.next_serial(false)
+            s.out.push(.RenameList { serial, list, name })
+        }
+        .Chats => {
+            if list.is_empty() {
+                let serial = s.next_serial(false)
+                s.out.push(.NewList { serial, name: s.listing.name.clone(), chats: [s.chat_now(c) for c in s.listing.picked] })
+            } else if s.list_at(list) is .Some(i) {
+                let (was, now) = (s.model.lists[i].chats.clone(), [s.chat_now(c) for c in s.listing.picked])
+                for c in was { if !now.contains(c) { s.put_in(list, c, false) } }
+                for c in now { if !was.contains(c) { s.put_in(list, c, true) } }
+            }
+        }
+        .Drop => { let serial = s.next_serial(false); s.out.push(.DropList { serial, list }) }
+        .Edit | .Of => return
+    }
+    s.over = .None
+    s.asks.push(.FocusText)
+}
+
+/// The names that the panel shows, for the emoji in them.
+pub fn State.list_names(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in s.model.lists { out.push(list_name(l)) }
+    if s.over is .Lists { for i in s.listing.rows { if i < s.model.chats.len() { out.push(wb_model.one_line(s.model.chats[i].name)) } } }
+    out
+}
+
+pub fn lists_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let l = s.listing
+    let (title, hint, go) = match l.step {
+        .Edit => (words.EDIT_LISTS.clone(), "", "")
+        .Name => (if l.list.is_empty() { words.NEW_LIST.clone() } else { words.RENAME_LIST.clone() }, words.LIST_NAME, if l.list.is_empty() { words.NEXT } else { words.SAVE })
+        .Chats => (l.name.clone(), words.SEARCH_CHATS, if l.list.is_empty() { words.CREATE } else { words.SAVE })
+        .Drop => (words.DROP_LIST_ASK.clone(), "", words.DROP_LIST)
+        .Of => (words.ADD_TO_LIST.clone(), "", "")
+    }
+    middle_panel(mut v, t, LISTS_W) { mut v =>
+        words_line(a, mut v, "title", title, .Fill, LISTS_W - 40.0, 22.0, 16.0, t.text, true)
+        if !hint.is_empty() {
+            v.field("field", hint, l.text, ui.FieldSpec { h: .Fixed(38.0), style: field_style(mut v, t, l.text.is_empty()) }) { move text => .Lists { it: .Text { text } } }
+            v.on_key(.Enter, ui.Mods {}, .Lists { it: .Enter })
+        }
+        let high = std.num.clamp<f32>(v.vp().h - 300.0, 120.0, 330.0)
+        match l.step {
+            .Edit => v.scroll("lists", ui.Box { w: .Fill, h: .Fixed(std.num.min<f32>(high, std.num.max<u64>(s.own_lists(), 1).to_f32() * 46.0)) }, |mut v| {
+                for k in 0..s.model.lists.len() {
+                    let x = s.model.lists[k]
+                    if x.id == wb_model.FAVOURITES { continue }
+                    v.row_ix(k, ui.Box { w: .Fill, h: .Fixed(46.0), gap: 4.0, align: .Center }, |mut v| {
+                        words_line(a, mut v, "name", list_name(x), .Fill, LISTS_W - 170.0, 20.0, 14.5, t.text, false)
+                        icon_button(mut v, "chats", words.LIST_CHATS, .Chats, 36.0, t, t.muted, .Lists { it: .Start { step: .Chats, list: x.id.clone() } })
+                        icon_button(mut v, "name it", words.RENAME_LIST, .Edit, 36.0, t, t.muted, .Lists { it: .Start { step: .Name, list: x.id.clone() } })
+                        icon_button(mut v, "drop", words.DROP_LIST, .Trash, 36.0, t, t.muted, .Lists { it: .Start { step: .Drop, list: x.id.clone() } })
+                    })
+                }
+            })
+            .Chats => v.scroll("chats", ui.Box { w: .Fill, h: .Fixed(high) }, |mut v| {
+                if l.rows.is_empty() { v.text("none", words.NO_HITS, ink(mut v, 14.0, t.muted, false)) }
+                for k in 0..l.rows.len() {
+                    if l.rows[k] >= s.model.chats.len() { break }
+                    let c = s.model.chats[l.rows[k]]
+                    let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(t.hover) })
+                    v.row_ix(k, ui.Box { style: st, w: .Fill, h: .Fixed(50.0), gap: 12.0, align: .Center }, |mut v| {
+                        avatar(mut v, c.id, c.name, 36.0)
+                        words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, LISTS_W - 140.0, 20.0, 14.5, t.text, false)
+                        check_mark(mut v, l.picked.contains(c.id), t)
+                    })
+                    v.on_click(.Lists { it: .Take { chat: c.id.clone() } })
+                    v.describe_label(c.name)
+                }
+                if l.more { v.text("more", words.MORE_CHATS, ink(mut v, 13.0, t.muted, false)) }
+            })
+            .Drop => v.text("why", words.DROP_LIST_MORE, ink(mut v, 14.0, t.muted, false))
+            .Of => v.scroll("lists", ui.Box { w: .Fill, h: .Fixed(std.num.min<f32>(high, (s.own_lists() + 1).to_f32() * 46.0)) }, |mut v| {
+                let chat = s.chat_now(l.chat)
+                for k in 0..s.model.lists.len() {
+                    let x = s.model.lists[k]
+                    if x.id == wb_model.FAVOURITES { continue }
+                    let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(t.hover) })
+                    v.row_ix(k, ui.Box { style: st, w: .Fill, h: .Fixed(46.0), gap: 12.0, align: .Center }, |mut v| {
+                        words_line(a, mut v, "name", list_name(x), .Fill, LISTS_W - 100.0, 20.0, 14.5, t.text, false)
+                        check_mark(mut v, x.chats.contains(chat), t)
+                    })
+                    v.on_click(.Lists { it: .Put { list: x.id.clone() } })
+                    v.describe_label(list_name(x))
+                }
+                crowd_line(mut v, "new", .Plus, words.NEW_LIST, t, t.accent_text, .Lists { it: .Put { list: "" } })
+            })
+            .Name => {}
+        }
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            v.text_box("n", if l.step == .Chats && !l.picked.is_empty() { words.chosen(l.picked.len()) } else { "" }, .Fill, .Fixed(18.0), ink(mut v, 13.0, t.muted, false))
+            word_button(mut v, "keep", if go.is_empty() { words.CLOSE } else { words.CANCEL }, false, t, .Back)
+            if !go.is_empty() && s.list_ready() { word_button(mut v, "go", go, true, t, .Lists { it: .Go }) }
+        })
+    }
+}
