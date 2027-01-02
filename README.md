@@ -47,7 +47,8 @@ With your real WhatsApp: nothing, ha ha. But the demo mode already does a lot.
 | Notifications, start with the computer | ✅ | 🚧 |
 | Windows and macOS | 🔜 | 🔜 |
 | Look at stickers and GIFs, hear voice notes (inside the app on Windows) | ✅ | 🚧 |
-| Record voice notes, send stickers | 🔜 | 🔜 |
+| Record voice notes (on Windows), send stickers, make one from a picture | ✅ | 🔜 |
+| Soft animations, which can be reduced or turned off | ✅ | 🔜 |
 | Status | later | later |
 | Calls | not planned yet | not planned yet |
 
