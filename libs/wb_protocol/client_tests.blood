@@ -225,6 +225,13 @@ fn listed(upload: Node) -> Vec<Node> {
 
 /// Logs in with `left` one-time keys on the server and gives what was uploaded.
 fn App.log_in(mut a: App, left: u64) -> Vec<Node> needs { std.sys.Random } fails { VaultError } {
+    let (keys, last) = a.logs_in(left)?
+    assert last.events.len() == 1 && last.events[0] is .Ready
+    keys
+}
+
+/// The same, and the last step of it.
+fn App.logs_in(mut a: App, left: u64) -> (Vec<Node>, Step) needs { std.sys.Random } fails { VaultError } {
     let question = a.on(Node { tag: "success" })?.nodes[0].clone()
     assert question.child("count") is .Some(_)
     let next = a.on(answer(question.text("id") ?? "", [count_node(left)]))?.nodes[0].clone()
@@ -232,8 +239,7 @@ fn App.log_in(mut a: App, left: u64) -> Vec<Node> needs { std.sys.Random } fails
     if keys.len() > 0 { next = a.on(answer(next.text("id") ?? "", []))?.nodes[0].clone() }
     assert next.child("active") is .Some(_)
     let last = a.on(answer(next.text("id") ?? "", []))?
-    assert last.events.len() == 1 && last.events[0] is .Ready
-    keys
+    (keys, last)
 }
 
 fn few_left(left: u64) -> Node {
@@ -559,22 +565,13 @@ test "a ping is answered, another question is not" {
     }
 }
 
-test "a group message is reported, and nobody is asked to send it again" {
+test "a status update is reported, and nobody is asked to send it again" {
     provide { std.sys.Host } {
         let a = linked_app()?
         let p = peer(a, true)?
-        let group = Node { tag: "enc", attrs: [attr("v", "2"), attr("type", "skmsg")], content: .Bytes([1, 2, 3]) }
-        let alone = message("1", mina(), p.writes("x", 1)?)
-        alone.content = .Nodes([group.clone()])
-        assert outcome(mut a, alone)? == "Mina: <group> | ack"
-        // The first message of a member brings the group's key beside it. No receipt: it was not read.
-        let both = message("2", mina(), p.record.seal(4711, [1])?)
-        if both.content is .Nodes(parts) {
-            let all = parts.clone()
-            all.push(group)
-            both.content = .Nodes(all)
-        }
-        assert outcome(mut a, both)? == "Mina: <group> | ack"
+        let n = with(message("1", jid("status", "broadcast", 0), p.writes("x", 1)?), address("participant", mina()))
+        n.content = .Nodes([Node { tag: "enc", attrs: [attr("v", "2"), attr("type", "skmsg")], content: .Bytes([1, 2, 3]) }])
+        assert outcome(mut a, n)? == "Mina: <group> | ack"
     }
 }
 

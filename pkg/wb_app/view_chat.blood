@@ -91,6 +91,7 @@ priv fn body(a: Scenery, m: wb_model.Message, mine: bool, t: Theme, mut v: ui.Vi
         }
         .Deleted => v.text("gone", words.DELETED, st_soft)
         .Unsupported => v.text("phone", words.UNSUPPORTED, st_soft)
+        .Notice { text } => v.text("notice", text, st_soft)
     }
     if caption.is_empty() { return }
     let count = wb_model.emoji_count(caption)

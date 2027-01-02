@@ -1,0 +1,120 @@
+namespace wb_signal
+
+priv fn group_outcome(mut r: GroupRecord, data: [u8]) -> Result<Vec<u8>, SignalError> { try r.open(data) }
+
+test "libsignal's messages to a group open, in any order and each once" {
+    let words = ["one", "two", "three", "four"]
+    for order in [[0u64, 1, 2, 3], [3, 1, 0, 2], [2, 3, 1, 0]] {
+        let record = GroupRecord.new()
+        assert group_outcome(mut record, unhex(GROUP_VECTOR[1])) is .Err(.NoSession)
+        record.learn(unhex(GROUP_VECTOR[0]))?
+        for i in order {
+            assert record.open(unhex(GROUP_VECTOR[1 + i]))?.eq(std.bytes.of_str(words[i]))
+            record = GroupRecord.load(record.save())?
+            // The same key, told again, makes no message readable twice.
+            record.learn(unhex(GROUP_VECTOR[0]))?
+            assert group_outcome(mut record, unhex(GROUP_VECTOR[1 + i])) is .Err(.Repeated)
+        }
+    }
+}
+
+test "a member cannot write in the name of another one" {
+    provide { TestRandom(31) } {
+        let alice = GroupSender.new()?
+        let bob = GroupRecord.new()
+        bob.learn(alice.invitation())?
+        // Eve is in the group, so she knows Alice's chain, but not the key for the signatures.
+        let eve = GroupSender { id: alice.id, chain: alice.chain.clone(), signing: KeyPair.generate()? }
+        assert group_outcome(mut bob, eve.seal(b"lies")?) is .Err(.BadSignature)
+        assert bob.open(alice.seal(b"truth")?)?.eq(b"truth")
+    }
+}
+
+test "a new key of the same device takes over, and late messages still open" {
+    provide { TestRandom(32) } {
+        let bob = GroupRecord.new()
+        let late: Vec<Vec<u8>> = []
+        for i in 0u8..7 {
+            let alice = GroupSender.new()?
+            bob.learn(alice.invitation())?
+            late.push(alice.seal([i])?)
+            assert bob.open(alice.seal([100 + i])?)?.eq([100 + i])
+        }
+        for i in 0..7 {
+            let got = group_outcome(mut bob, late[i])
+            // Only the last five keys are kept.
+            if i < 2 { assert got is .Err(.NoSession) } else { assert got == .Ok([i.to_u8()]) }
+        }
+        // The number of a key chosen twice: the newer one counts.
+        let alice = GroupSender.new()?
+        let other = GroupSender { id: alice.id, chain: GroupSender.new()?.chain, signing: KeyPair.generate()? }
+        bob.learn(alice.invitation())?
+        bob.learn(other.invitation())?
+        assert bob.open(other.seal(b"new")?)?.eq(b"new") && group_outcome(mut bob, alice.seal(b"old")?) is .Err(.BadSignature)
+    }
+}
+
+test "too many missing messages in a group are refused, until the sender tells its key again" {
+    provide { TestRandom(33) } {
+        let alice = GroupSender.new()?
+        let bob = GroupRecord.new()
+        bob.learn(alice.invitation())?
+        let first = alice.seal(b"first")?
+        for _ in 0..MAX_SKIP + 1 { let _ = alice.chain.next() }
+        let far = alice.invitation()
+        let m = alice.seal(b"far")?
+        assert group_outcome(mut bob, m) is .Err(.TooFarAhead)
+        assert bob.open(first)?.eq(b"first")
+        bob.learn(far)?
+        assert bob.open(m)?.eq(b"far")
+    }
+}
+
+/// The network may lose, delay, repeat and change messages in any order.
+test "a bad network never breaks a group" (seed: u64) {
+    provide { TestRandom(seed) } {
+        let alice = GroupSender.new()?
+        let bob = GroupRecord.new()
+        bob.learn(alice.invitation())?
+        let flying: Vec<(Vec<u8>, Vec<u8>, bool)> = []
+        for step in 0..pick(50)? {
+            if pick(3)? == 0 { alice = GroupSender.load(alice.save())? }
+            if pick(3)? == 0 { bob = GroupRecord.load(bob.save())? }
+            if pick(5)? == 0 { bob.learn(alice.invitation())? }
+            if flying.len() == 0 || pick(2)? == 0 {
+                let text: Vec<u8> = Vec.filled(pick(40)?, step.to_u8())
+                flying.push((alice.seal(text)?, text, false))
+                continue
+            }
+            let i = pick(flying.len())?
+            if pick(4)? == 0 {
+                let bad = flying[i].0.clone()
+                let bit = pick(bad.len() * 8)?
+                bad[bit / 8] = bad[bit / 8] ^ (1u8 << (bit % 8).to_u8())
+                let before = bob.save()
+                assert group_outcome(mut bob, bad) is .Err(_) && bob.save() == before
+            } else {
+                let got = group_outcome(mut bob, flying[i].0)
+                if flying[i].2 { assert got == .Err(.Repeated) } else { assert got == .Ok(flying[i].1.clone()) }
+                flying[i].2 = true
+            }
+        }
+    }
+}
+
+test "any bytes are a group message, a key or a record, or refused, and never a crash" (seed: u64, mut t: std.Tape) {
+    let size = t.pick(200)
+    let data = draw_bytes(mut t, size)
+    if data.len() > 0 && t.pick(4) != 0 { data[0] = VERSION }
+    let record = GroupRecord.new()
+    record.learn(unhex(GROUP_VECTOR[0]))?
+    let before = record.save()
+    assert group_outcome(mut record, data) is .Err(_) && record.save() == before
+    if (try record.learn(data)) is .Ok(_) { assert GroupRecord.load(record.save())?.save() == record.save() }
+    if data.len() > 0 { data[0] = SAVED_GROUP }
+    if (try GroupRecord.load(data)) is .Ok(r) { assert r.save() == data }
+    if (try GroupSender.load(data)) is .Ok(s) { assert s.save() == data }
+    // A saved record that was cut off is refused.
+    let cut = t.pick(before.len())
+    assert (try GroupRecord.load(before[0..cut])) is .Err(_)
+}

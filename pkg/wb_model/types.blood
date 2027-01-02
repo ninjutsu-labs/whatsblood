@@ -55,6 +55,8 @@ pub enum Body {
     Deleted
     /// Something version 1 cannot show: "Open this on your phone".
     Unsupported
+    /// What has happened in a group, as a finished sentence: "Ada added Ben". Never unread, without reactions, answers or ticks.
+    Notice { text: str }
 }
 
 /// The message a reply points at, copied so it still shows when the original is not loaded.
@@ -153,6 +155,8 @@ pub enum Event {
     /// An empty `name` means that nobody is writing any more.
     Typing { chat: str, name: str }
     Unread { chat: str, count: u64 }
+    /// The chat is called like this now, and everything else about it stays.
+    Renamed { chat: str, name: str }
     /// Chat `was` and chat `chat` are the same: it goes on as `chat`, and so does the person `was`
     /// wherever they wrote or reacted. Comes before other events with the new id.
     Joined { chat: str, was: str }
@@ -161,6 +165,10 @@ pub enum Event {
     Codes { codes: Vec<Code> }
     /// Something is wrong that the person has to know. Stays on screen.
     Trouble { text: str }
+    /// This person has a new security key, for example with a new phone, and `waiting` messages wait until somebody says
+    /// yes to it with `Command.Trust`. `person` is the id of the chat with them; the messages may be from a group. It comes
+    /// again after each start. With `waiting` 0 the question is answered.
+    NewKey { person: str, name: str, waiting: u64 }
     /// The answer to `Command.Search` with the same `serial`.
     Found { serial: u64, hits: Vec<Hit> }
     FileChanged { chat: str, id: str, path: str, state: FileState }
@@ -195,4 +203,6 @@ pub enum Command {
     Search { serial: u64, text: str }
     /// Bring a file that is still `Remote` to this computer.
     Fetch { chat: str, id: str }
+    /// Yes to the new security key of `person`, see `Event.NewKey`. Nobody else hears of it.
+    Trust { person: str }
 }

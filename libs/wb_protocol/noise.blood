@@ -20,7 +20,8 @@ pub const WHATSAPP_ROOT_KEY: [u8; 32] = [
 /// "WA", the protocol version and the version of the token lists. Goes before the first frame.
 pub const HEADER: [u8; 4] = [0x57, 0x41, 6, 3]
 priv const PATTERN: [u8; 32] = b"Noise_XX_25519_AESGCM_SHA256\x00\x00\x00\x00"
-priv const MAX_FRAME: u64 = 1 << 24
+/// The length of a frame has three bytes. The answer about all groups of a person can have millions.
+pub const MAX_FRAME: u64 = 1 << 24
 
 /// Why the connection is no good. After any of these it must be closed.
 @derive(std.Eq, std.Show, Copy)

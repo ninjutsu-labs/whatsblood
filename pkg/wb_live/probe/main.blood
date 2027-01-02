@@ -2,7 +2,7 @@
 ///
 /// Keeps keys and messages in the file KEEP, or in a real store when its name ends with .db, and the key
 /// for the keys in the folder DIR. It prints each event as one line, and reads commands from the standard
-/// input: "send CHAT ID TEXT", "unlink" (which deletes a real store too) and "quit". Tests may kill it at any moment.
+/// input: "send CHAT ID TEXT", "trust PERSON", "unlink" (which deletes a real store too) and "quit". Tests may kill it at any moment.
 namespace wb_live.probe
 
 /// Everything in one file, which is replaced as a whole. Slow and simple.
@@ -66,7 +66,7 @@ priv fn Box.text(b: Box) -> str {
 }
 
 priv fn line_of(m: wb_model.Message) -> str {
-    let body = match m.body { .Text { text } => text.clone(), _ => "<unsupported>" }
+    let body = match m.body { .Text { text } => text.clone(), .Notice { text } => "<$text>", _ => "<unsupported>" }
     if m.quote is .Some(q) { body.push(" (to ${q.id} of ${q.name}: ${q.text})") }
     "message ${m.chat} ${m.from} ${m.id} ${m.ticks} $body"
 }
@@ -109,9 +109,11 @@ priv fn event_line(e: wb_model.Event) -> str {
         .Arrived { message } => line_of(message),
         .Linked { link } => "link $link",
         .Trouble { text } => "trouble $text",
+        .NewKey { person, name, waiting } => "new key $person $name $waiting",
         .Codes { codes } => "codes ${if codes.len() > 0 { codes[0].text.clone() } else { "" }}",
         .Ticked { id, ticks, .. } => "ticked $id $ticks",
         .Unread { chat, count } => "unread $chat $count",
+        .Renamed { chat, name } => "renamed $chat $name",
         .Edited { id, text, .. } => "edited $id $text",
         .Deleted { id, .. } => "deleted $id",
         .Reacted { id, from, emoji, .. } => "reacted $id $from $emoji",
@@ -154,6 +156,8 @@ priv fn read_commands(w: wb_live.Wire) needs { std.sys.Stdio } {
             if parts.len() > 3 && parts[0] == "send" {
                 let skip = parts[0].len() + parts[1].len() + parts[2].len() + 3
                 w.ask(.SendText { chat: parts[1].clone(), id: parts[2].clone(), text: line[skip..line.len()].clone(), reply: .None })
+            } else if parts.len() == 2 && parts[0] == "trust" {
+                w.ask(.Trust { person: parts[1].clone() })
             } else if line == "unlink" { w.unlink() } else if line == "quit" { n = 0; break }
         }
         if n == 0 {

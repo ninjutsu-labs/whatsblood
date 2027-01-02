@@ -353,6 +353,7 @@ func (s *Server) NewMinaPhone() error {
 	defer s.lock.Unlock()
 	s.mina = newContact(minaLID, minaPN, "Mina", keys.NewKeyPair())
 	s.contacts = []*contact{s.mina, s.me}
+	s.again = map[string]*waE2E.Message{}
 	if s.online == nil || s.state.Phase != "ready" {
 		return nil
 	}

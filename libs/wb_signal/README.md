@@ -1,7 +1,7 @@
 # wb_signal
 
-Signal's message encryption for any Blood program: X3DH to start a session, the Double Ratchet from then on, and XEdDSA
-signatures. No network, no disk.
+Signal's message encryption for any Blood program: X3DH to start a session, the Double Ratchet from then on, sender keys for
+groups, and XEdDSA signatures. No network, no disk.
 
 > [!WARNING]
 > **Early and unaudited.** Nobody from outside has reviewed this code, nor Blood's own cryptography below it.
@@ -22,9 +22,10 @@ let text = record.open(their_answer)?
 | `aes_cbc.blood`, `xeddsa.blood` | What Blood 0.0.30 lacks, written by us |
 | `aes.blood`, `curve.blood` | Private functions of Blood's standard library, carried over; in `curve.blood` three types are no longer `Copy` (MIT, notice kept) |
 | `messages.blood`, `session.blood` | The messages and sessions, written from [Signal's public specifications](https://signal.org/docs/) |
+| `group.blood` | Messages to a group: one key for each device that writes |
 
 **Tested against others:** NIST's examples, Go's AES, and signatures and messages made by libsignal (`vectors_tests.blood`, from
 `go run . -print signal` in `tools/fakeserver`). A random network that loses, delays, repeats and changes messages runs in every test;
 the long run is `blood test libs/wb_signal/session_tests.blood -k "bad network" --release --seeds 0:6000`.
 
-**Not there yet:** group messages (sender keys), saving a session, and wiping old session keys from memory.
+**Not there yet:** wiping old session keys from memory.

@@ -56,6 +56,13 @@ fn Client.canonical(c: Client, j: Jid) -> Jid needs { Vault } fails { VaultError
     Jid { user: (std.bytes.to_str(data) ?? fail VaultError.Damaged).clone(), server: LID_SERVER, device: j.device }
 }
 
+/// The same device under the phone number of its person, if we know it. The key of the account may still lie there.
+fn Client.number_of(c: Client, device: Jid) -> Option<Jid> needs { Vault } fails { VaultError } {
+    if device.server != LID_SERVER { return .None }
+    let data = c.entry("number/${device.user}")? ?? return .None
+    .Some(Jid { user: (std.bytes.to_str(data) ?? fail VaultError.Damaged).clone(), server: USER_SERVER, device: device.device })
+}
+
 priv struct Both {
     /// The address to use.
     jid: Jid
@@ -138,6 +145,8 @@ fn Client.source(c: Client, n: Node) -> Source needs { Vault } fails { VaultErro
     if b.moved is .None {
         if writer.server == USER_SERVER && b.jid.server == LID_SERVER { alias = .Some(writer) }
         else if empty_to_none(n.address(number)) is .Some(a) { if a.server == USER_SERVER { alias = .Some(Jid { user: a.user.clone(), server: USER_SERVER, device: writer.device }) } }
+        // The server need not say the number, and what lies there counts all the same: above all the key of the account.
+        else if !mine { alias = c.number_of(b.jid)? }
     }
     Source { chat, from: b.jid.clone(), mine, alias, learned, moved }
 }
