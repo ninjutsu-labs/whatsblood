@@ -28,7 +28,7 @@ test:            ## Only the tests
 	blood test --all-reaching
 
 test-go:         ## Only the tests of the fake server
-	cd tools/fakeserver && go vet ./... && go test -race ./...
+	cd tools/fakeserver && go vet ./... && JOBS=$(JOBS) ./test.sh
 
 $(BLOOD_CC):
 	@$(MAKE) --no-print-directory setup

@@ -43,7 +43,7 @@ func TestOurClientReadsAGroup(t *testing.T) {
 	p = startProbe(t, s, file)
 	p.wait("link Link.Connected")
 	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
-	p.say("quit")
+	p.quit()
 	waitFor(t, s, "the goodbye", inPhase("closed"))
 	if asked := s.State().Retried; len(asked) != 1 {
 		t.Errorf("the client has asked again for %q", asked)
@@ -125,7 +125,7 @@ func TestOurClientKnowsItsGroups(t *testing.T) {
 	p = startProbe(t, s, file, "--read-only")
 	p.wait("link Link.Connected")
 	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
-	p.say("quit")
+	p.quit()
 	waitFor(t, s, "the goodbye", inPhase("closed"))
 	db, err := sql.Open("sqlite", "file:"+file+"?mode=ro")
 	if err != nil {
