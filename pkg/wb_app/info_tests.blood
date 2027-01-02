@@ -269,6 +269,15 @@ test "no key reaches the chat that the page covers, and the field has them again
         for c in letters { b.put(.Key { key: .Char { ch: c.to_u32() }, mods: ui.Mods { cmd: true } }) }
         let s = b.d.a.state
         assert s.draft == "kept" && s.chosen.is_empty() && s.over is .None && s.finding is .None && s.model.current == "owls" && s.page_open
+        // Nor with a panel over the page, and the Tab key finds nothing behind it.
+        b.d.a.state.update(.Crowd { it: .Start { step: .Leave } })
+        b.d.scene.invalidate()
+        b.settle()
+        for c in letters { b.put(.Key { key: .Char { ch: c.to_u32() }, mods: ui.Mods { cmd: true } }) }
+        assert b.d.a.state.over is .Crowd && b.d.a.state.finding is .None && b.d.a.state.tray.files.is_empty()
+        b.put(.Key { key: .Escape })
+        b.settle()
+        assert b.d.scene.rect_of(ui.key("window").child("parts")) is .None
         b.put(.Key { key: .Escape })
         b.settle()
         assert !b.d.a.state.page_open && b.d.scene.focused() == editor_id()
