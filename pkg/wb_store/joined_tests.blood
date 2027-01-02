@@ -64,7 +64,8 @@ test "somebody else with an address from before is not taken for the person" {
         m.reactions = [wb_model.Reaction { from: "was", emoji: "👍" }]
         m.mentions = [wb_model.Mention { start: 0, end: 2, person: "was" }]
         let mine = from_whom("group", "2", wb_model.ME, 11, "mine")
-        s.save([m, mine, from_whom("was", "3", "was", 12, "to me")])?
+        let poll = wb_model.Poll { question: "When?", options: ["now", "later"], most: 1, votes: [wb_model.Vote { from: "was", name: "Anna", chosen: [1], at: 7000 }] }
+        s.save([m, mine, from_whom("was", "3", "was", 12, "to me"), wb_model.Message { body: .Poll { poll }, ..from_whom("votes", "7", "bert", 13, "") }])?
         for (who, at, read) in [("was", 5i64, false), ("was", 6, true), ("now", 8, false), ("now", 9, true), ("bert", 7, false)] { let _ = s.commit_all([], [], [Reached { chat: "group", id: "2", who: who.clone(), at, read }])? }
         s.commit([], [.Joined { chat: "now", was: "was" }])?
         // The address changes, and somebody else gets the old one.
@@ -79,6 +80,7 @@ test "somebody else with an address from before is not taken for the person" {
         assert s.db.query_params("SELECT got FROM reach WHERE who = 'now' AND got = 5", [])?.len() == 1
         assert s.author("group", "1")? == .Some("now") && s.author("group", "5")? == .Some("was")
         assert s.db.query_params("SELECT was FROM also", [])?.len() == 1
+        assert all_of(mut s, "votes")?[0].body is .Poll { poll } && poll.chosen_by("now") == [1] && poll.votes.len() == 1
     }
 }
 
