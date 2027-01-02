@@ -137,8 +137,8 @@ test "a chat that is joined with another asks again, and an edit changes the pag
     s.take(.Joined { chat: "b", was: "a" })
     assert s.page.chat == "b" && s.page.due && s.out[s.out.len() - 1] == .AskShelf { serial: 3, chat: "b", shelf: .Links, before: "" }
     s.take(.ShelfPage { serial: 3, chat: "b", shelf: .Links, messages: [linked(1, "b"), linked(2, "b")], more: false })
-    s.take(.Edited { chat: "b", id: "l1", text: "now https://example.org" })
-    s.take(.Edited { chat: "b", id: "l2", text: "nothing" })
+    s.take(.Edited { chat: "b", id: "l1", text: "now https://example.org", mentions: [] })
+    s.take(.Edited { chat: "b", id: "l2", text: "nothing", mentions: [] })
     assert page_of(s) == ["l1"] && s.entry(s.page.messages[0]).0 == "https://example.org"
 }
 

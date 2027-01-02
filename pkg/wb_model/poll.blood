@@ -71,7 +71,14 @@ pub fn Poll.tidy(mut p: Poll) {
 }
 
 /// A message as it came from outside, with its votes in order.
+/// Once, when it comes, and not for every picture: the list is as long as the sender likes.
+fn Message.sift_mentions(mut m: Message) {
+    if m.mentions.is_empty() { return }
+    m.mentions = if words_of(m.body) is .Some(text) { sound_mentions(text, m.mentions) } else { [] }
+}
+
 fn Message.tidy(mut m: Message) {
+    m.sift_mentions()
     let .Poll { poll: now } = m.body else { return }
     let poll = now.clone()
     poll.tidy()

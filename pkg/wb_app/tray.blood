@@ -72,6 +72,7 @@ pub fn State.keep_words(mut s: State) {
 
 priv fn State.show_words(mut s: State) {
     s.draft = if s.tray.at < s.tray.files.len() { s.tray.files[s.tray.at].caption.clone() } else { "" }
+    s.keep_named()
     s.asks.push(.SetText { text: s.draft.clone() })
     s.asks.push(.FocusText)
 }

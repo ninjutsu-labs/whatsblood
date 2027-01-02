@@ -11,6 +11,8 @@ pub struct Editing {
     pub was: str
     /// What stood in the message field before. It comes back afterwards.
     pub parked: str
+    /// Who was chosen for it.
+    pub named: Vec<Named> = []
 }
 
 /// Where messages are about to be passed on to.
@@ -125,10 +127,13 @@ priv fn State.start_edit(mut s: State, m: wb_model.Message) {
     s.stop_edit()
     if !m.may_edit(s.now_ms / 1000) { s.say(words.TOO_LATE); return }
     let was = wb_model.words_of(m.body) ?? ""
-    s.editing = .Some(Editing { id: m.id.clone(), was: was.clone(), parked: s.draft.clone() })
+    s.editing = .Some(Editing { id: m.id.clone(), was: was.clone(), parked: s.draft.clone(), named: s.named.clone() })
+    let here = s.model.current.clone()
+    s.named.retain({ n => n.chat != here })
     s.reply = .None
     s.chosen = ""
     s.draft = was.clone()
+    s.call_again(m, was)
     s.asks.push(.SetText { text: was })
     s.asks.push(.FocusText)
 }
@@ -137,6 +142,7 @@ priv fn State.start_edit(mut s: State, m: wb_model.Message) {
 pub fn State.stop_edit(mut s: State) {
     let .Some(e) = std.mem.replace(mut s.editing, .None) else { return }
     s.draft = e.parked.clone()
+    s.named = e.named.clone()
     s.asks.push(.SetText { text: e.parked.clone() })
 }
 
@@ -151,7 +157,7 @@ fn State.finish_edit(mut s: State) {
     // Words below a file may go, but a text without words is none.
     if text.is_empty() && m.body is .Text { .. } { return }
     s.stop_typing()
-    s.out.push(.Edit { chat: m.chat.clone(), id, text })
+    s.out.push(.Edit { chat: m.chat.clone(), id, mentions: s.mentions_in(text), text })
     s.stop_edit()
 }
 

@@ -96,7 +96,7 @@ priv fn commit(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fai
                 "a new message" => .Arrived { message: wb_model.Message { id: "new-${i}", chat, at: NOW + i.to_i64(), ..b.message(i, NOW) } }
                 "a tick" => .Ticked { chat, id: "new-${i}", ticks: .Read }
                 "a reaction" => .Reacted { chat, id, from: "x", emoji: "🩸" }
-                "an edit" => .Edited { chat, id, text: "other words in an old message" }
+                "an edit" => .Edited { chat, id, text: "other words in an old message", mentions: [] }
                 "a deletion" => .Deleted { chat, id }
                 _ => .History { chat: chat.clone(), messages: [wb_model.Message { id: "h-${i}-${k}", chat: chat.clone(), at: 1_000_000 + k.to_i64(), ..b.message(k, NOW) } for k in 0..500], more: true }
             }

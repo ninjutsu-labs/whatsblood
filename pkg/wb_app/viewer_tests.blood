@@ -65,7 +65,7 @@ test "wheel, click, drag and keys: the whole way through the viewer with a real 
         b.see()
         assert b.d.a.fulls.len() == 3
         // The strip: a click on the last small one.
-        let all = ui.key("window").child("photo").child("edges").child("foot").child("strip").child("all")
+        let all = front_id().child("photo").child("edges").child("foot").child("strip").child("all")
         let last = b.d.a.state.photos_near("p1", STRIP).len() - 1
         b.click(all.index(last))
         assert b.d.a.state.over == .Photo { id: "p2" }

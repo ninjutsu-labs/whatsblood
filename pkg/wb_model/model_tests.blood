@@ -174,7 +174,7 @@ test "delete for everyone also empties quotes of that message" {
 
 test "an edit changes the text and says so" {
     let m = opened()
-    let _ = m.apply(.Edited { chat: "owls", id: "b", text: "two!" })
+    let _ = m.apply(.Edited { chat: "owls", id: "b", text: "two!", mentions: [] })
     assert m.messages[1].edited && m.messages[1].body == .Text { text: "two!" }
     assert m.chats[0].last == "two!"
 }
@@ -205,7 +205,7 @@ test "messages out of order are put where their time belongs" {
 
 test "words of a file change below it, and a deleted message stays deleted" {
     let photo = Message { body: .Photo { file: File { name: "a.jpg", mime: "image/jpeg", bytes: 1, path: "/a" }, caption: "old" }, ..text_message("owls", "p", "mina", 5, "") }
-    let edit = Event.Edited { chat: "owls", id: "p", text: "new" }
+    let edit = Event.Edited { chat: "owls", id: "p", text: "new", mentions: [] }
     assert photo.change(edit) && photo.edited
     assert photo.body is .Photo { file, caption } && caption == "new" && file.path == "/a"
     assert photo.change(.Deleted { chat: "owls", id: "p" }) && !photo.change(edit) && !photo.change(.Deleted { chat: "owls", id: "p" })

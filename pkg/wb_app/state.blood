@@ -27,6 +27,7 @@ pub enum Over {
     Readers { id: str }
     /// New chats and groups, see `State.crowd`.
     Crowd
+    Prefs
     /// All messages with a star.
     Stars
     /// This address looks as if it led somewhere else. Really open it?
@@ -67,12 +68,15 @@ pub enum Ask {
     FocusPass
     /// The emoji last used and the colour of the skin.
     SaveHabit { text: str }
+    SavePrefs { text: str }
     /// The next letters go into the message field.
     FocusText
     /// Replace the whole text of the composer.
     SetText { text: str }
     /// Put text at the caret of the composer.
     Insert { text: str }
+    /// Put text in the place of what stands there.
+    Replace { from: u64, to: u64, text: str }
 }
 
 pub enum Msg {
@@ -113,6 +117,10 @@ pub enum Msg {
     Board { it: BoardMsg }
     Poll { it: PollMsg }
     Crowd { it: CrowdMsg }
+    Prefs { it: PrefsMsg }
+    /// The choice above the message field after an "@", see `State.calling`. Without a row the lit one is taken.
+    CallBy { by: i64 }
+    CallTake { row: Option<u64> }
     OpenLink { address: str }
     /// Yes to `Over.Link`.
     OpenLinkNow
@@ -200,6 +208,10 @@ pub struct State {
     /// The composer's text as last seen. The editor itself belongs to the window.
     pub draft: str = ""
     pub drafts: Map<str, str> = Map.new<str, str>()
+    pub calling: Option<Calling> = .None
+    /// The "@" that the person closed the choice at.
+    pub call_shut: Option<u64> = .None
+    pub named: Vec<Named> = []
     pub reply: Option<wb_model.Quote> = .None
     pub over: Over = .None
     /// The line of the menu that the keys are at.
@@ -211,6 +223,15 @@ pub struct State {
     pub editing: Option<Editing> = .None
     pub passing: Passing = Passing {}
     pub habit: EmojiHabit = EmojiHabit {}
+    pub prefs: Prefs = Prefs {}
+    /// The client can tell others that I am here. One that only reads cannot.
+    pub can_be_seen: bool = true
+    /// The window has the keys.
+    pub focused: bool = false
+    /// What the client was told last.
+    pub told_here: bool = false
+    /// Whether the other person of this chat is there, and when they were last.
+    pub seen: Option<(str, bool, i64)> = .None
     pub page: Page = Page {}
     /// The page about the open chat is there: beside it, or over it when the window is not `wide`.
     pub page_open: bool = false
@@ -219,6 +240,8 @@ pub struct State {
     pub reach: Option<wb_model.Reach> = .None
     /// About the open group, as soon as the client said it.
     pub room: Option<wb_model.Info> = .None
+    /// The names of its members by their id.
+    pub room_names: Map<str, str> = Map.new<str, str>()
     /// Of the last question for a list of the page.
     pub page_serial: u64 = 0
     pub crowd: Crowd = Crowd {}
@@ -382,12 +405,20 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     if s.page_open || s.over is .Stars { s.page_hears(e) }
     if e is .Receipts { reach } { s.hear_reach(reach) }
     s.crowd_hears(e)
-    if e is .Info { info } && s.chat_now(info.chat) == s.model.current { s.room = .Some(info.clone()) }
+    s.chat_goes(e)
+    if e is .Seen { chat, online, at } && s.prefs.online { s.seen = .Some((s.chat_now(chat), online, at)) }
+    if e is .Info { info } && s.chat_now(info.chat) == s.model.current {
+        s.room = .Some(info.clone())
+        s.room_names = Map.new<str, str>()
+        for p in info.members { let _ = s.room_names.insert(p.id.clone(), call_name(p)) }
+        s.call_again_who()
+    }
     if e is .Arrived { message } && message.body is .Poll { .. } && message.from == wb_model.ME { s.poll_arrived(message) }
     if e is .Gone { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
     if e is .Deleted { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
     if e is .Joined { chat, was } && chat != was && !chat.is_empty() && !was.is_empty() {
         joined = true
+        s.named_join(chat, was)
         if s.poll_chat == was { s.poll_chat = chat.clone() }
         if s.polls.remove(was) is .Some(p) && !s.polls.contains(chat) { let _ = s.polls.insert(chat.clone(), p.clone()) }
         s.stop_edit()
@@ -510,6 +541,10 @@ fn State.open(mut s: State, id: str) {
     s.expanded = Set.new<str>()
     s.out.push(.Open { chat: id.clone() })
     s.room = .None
+    s.room_names = Map.new<str, str>()
+    s.seen = .None
+    s.calling = .None
+    s.call_shut = .None
     s.page_open = false
     if s.in_group() { s.out.push(.AskInfo { chat: id.clone() }) }
     s.asks.push(.FocusText)
@@ -581,11 +616,12 @@ pub fn State.covered(s: State) -> bool { s.page_open && !s.wide }
 
 priv fn State.send(mut s: State) {
     if s.covered() { return }
+    if s.calling is .Some(_) { s.call_take(.None); return }
     // Enter is no answer to "throw all away?".
     if s.over is .Discard { s.over = .None; return }
     if s.over is .Menu { .. } { s.take_lit(); return }
     // Nor is anything sent from behind a panel. Beside these one still writes.
-    if !(s.over is .None || s.over is .Emoji || s.over is .React { .. } || s.over is .EmojiFor { .. } || s.over is .Add) { return }
+    if s.asks_first() { return }
     let text = s.draft.trim().clone()
     if s.model.current.is_empty() { return }
     if (s.editing is .Some(_) || !s.tray.files.is_empty() || !text.is_empty()) && !s.write_open() { return }
@@ -595,9 +631,12 @@ priv fn State.send(mut s: State) {
     s.stop_typing()
     let id = s.new_id()
     s.out.push(.SendText {
-        chat: s.model.current.clone(), id, text: move text
+        chat: s.model.current.clone(), id, mentions: s.mentions_in(text), text: move text
         reply: std.mem.replace(mut s.reply, .None)
     })
+    let here = s.model.current.clone()
+    s.named.retain({ n => n.chat != here })
+    s.call_shut = .None
     s.draft = ""
     s.asks.push(.SetText { text: "" })
     s.over = .None
@@ -710,6 +749,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .FocusSearch => s.asks.push(.FocusSearch)
         .Typed => {
             s.chosen = ""
+            s.keep_named()
             let on = !s.draft.trim().is_empty()
             if on != s.typing && !s.model.current.is_empty() {
                 s.typing = on
@@ -739,6 +779,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             if !(s.over is .None) { s.over = .None; s.reader = Reader {} }
             else if s.page_open && !s.wide { s.page_open = false }
             else if s.picked is .Some(_) { s.picked = .None; s.chosen = "" }
+            else if s.calling is .Some(_) { s.call_close() }
             else if s.editing is .Some(_) { s.stop_edit() }
             else if !s.chosen.is_empty() { s.chosen = "" }
             else if s.tray.files.len() > 1 { s.over = .Discard }
@@ -752,6 +793,9 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Board { it } => s.board_update(it)
         .Poll { it } => s.poll_update(it)
         .Crowd { it } => s.crowd_update(it)
+        .Prefs { it } => s.prefs_update(it)
+        .CallBy { by } => s.call_by(by)
+        .CallTake { row } => s.call_take(row)
         .Page { it } => s.page_update(it)
         .React { id, emoji } => {
             let .Some(i) = s.model.message_at(id) else { return }

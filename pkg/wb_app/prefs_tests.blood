@@ -1,0 +1,98 @@
+/// The settings, by real clicks and keys.
+namespace wb_app
+
+priv fn setting_choice(which: str, k: u64) -> ui.Id { over_panel().child(which).child("choices").child("c${k}") }
+priv fn here_told(mut b: Bench) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for c in b.d.a.state.out { if c is .Here { on } { out.push(on) } }
+    out
+}
+
+test "the file keeps what was chosen, and a broken one changes nothing" {
+    for p in [Prefs {}, Prefs { size: 150, enter_sends: false, online: true }] { assert Prefs.read(p.text()) == p }
+    assert Prefs.read("size 9000\nsize\nenter\nonline yes\n\0\n") == Prefs {}
+    assert Prefs.read("size 9000\r\nonline on\r\n").online
+}
+
+test "the gear opens the page, and every choice on it works at once" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.click(ui.key("window").child("parts").child("rail").child("prefs"))
+        b.settle()
+        b.click(setting_choice("look", 2))
+        b.click(setting_choice("size", 3))
+        b.click(setting_choice("enter", 1))
+        b.click(setting_choice("online", 1))
+        assert b.d.a.state.look == .Light && b.d.a.state.prefs == Prefs { size: 130, enter_sends: false, online: true }
+        b.click(setting_choice("look", 0))
+        b.click(setting_choice("size", 1))
+        b.click(setting_choice("enter", 0))
+        b.click(setting_choice("online", 0))
+        assert b.d.a.state.look == .Blood && b.d.a.state.prefs == Prefs {}
+        b.click(over_panel().child("foot").child("close"))
+        assert b.d.a.state.over is .None
+        let cmd = ui.Mods { cmd: true }
+        let comma: u8 = ','
+        b.put(.Key { key: .Char { ch: comma.to_u32() }, mods: cmd })
+        b.settle()
+        assert b.d.a.state.over is .Prefs
+        b.click(over_panel().child("foot").child("about"))
+        assert b.d.a.state.over is .About
+        b.put(.Key { key: .Escape })
+        let signs: Vec<u8> = ['+', '+', '-', '0', '-', '-']
+        let sizes: Vec<u64> = []
+        for c in signs { b.put(.Key { key: .Char { ch: c.to_u32() }, mods: cmd }); sizes.push(b.d.a.state.prefs.size) }
+        assert sizes == [115, 130, 115, 100, 85, 85]
+    }
+}
+
+test "Enter begins a new line when it is set so, and Ctrl+Enter sends" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.update(.Prefs { it: .Enter { sends: false } })
+        b.d.scene.invalidate()
+        b.settle()
+        let count = b.d.a.state.model.messages.len()
+        b.write("one")
+        b.put(.Key { key: .Enter })
+        b.put(.Commit { text: "two" })
+        assert b.d.a.state.draft == "one\ntwo" && b.d.a.state.model.messages.len() == count
+        // What is offered is still taken with Enter.
+        b.put(.Commit { text: " @mi" })
+        b.settle()
+        b.put(.Key { key: .Enter })
+        b.settle()
+        assert b.d.a.state.draft == "one\ntwo @Mina "
+        b.put(.Key { key: .Enter, mods: ui.Mods { cmd: true } })
+        assert b.d.a.state.draft.is_empty() && b.d.a.state.model.messages.len() == count + 1
+    }
+}
+
+test "nobody is told that I am here unless I want it, and a client that only reads never tells" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.update(.OpenChat { id: "helsing" })
+        b.settle()
+        b.d.a.state.update(.Prefs { it: .Focus { on: true } })
+        assert here_told(mut b).is_empty() && b.d.a.state.seen_line().is_empty()
+        b.d.a.state.update(.Prefs { it: .Online { on: true } })
+        assert here_told(mut b) == [true]
+        b.settle()
+        assert b.d.a.state.seen_line() == words.IS_ONLINE
+        // Coming and going is told once each.
+        for on in [false, false, true] { b.d.a.state.update(.Prefs { it: .Focus { on } }) }
+        assert here_told(mut b) == [false, true]
+        b.d.a.state.update(.OpenChat { id: "grandma" })
+        assert b.d.a.state.seen_line().is_empty()
+        b.settle()
+        assert b.d.a.state.seen_line().starts_with("last seen ")
+        b.d.a.state.update(.Prefs { it: .Online { on: false } })
+        assert here_told(mut b) == [false] && b.d.a.state.seen_line().is_empty()
+    }
+    let s = State.new(.Blood, false)
+    s.can_be_seen = false
+    s.prefs.online = true
+    s.prefs_update(.Focus { on: true })
+    s.prefs_update(.Online { on: true })
+    assert !(s.out.contains(.Here { on: true }))
+}

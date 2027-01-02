@@ -165,7 +165,7 @@ priv fn read_commands(w: wb_live.Wire) needs { std.sys.Stdio } {
             let parts = line.split(" ")
             if parts.len() > 3 && parts[0] == "send" {
                 let skip = parts[0].len() + parts[1].len() + parts[2].len() + 3
-                w.ask(.SendText { chat: parts[1].clone(), id: parts[2].clone(), text: line[skip..line.len()].clone(), reply: .None })
+                w.ask(.SendText { chat: parts[1].clone(), id: parts[2].clone(), text: line[skip..line.len()].clone(), reply: .None, mentions: [] })
             } else if parts.len() == 2 && parts[0] == "trust" {
                 w.ask(.Trust { person: parts[1].clone() })
             } else if parts.len() == 3 && parts[0] == "fetch" {

@@ -80,7 +80,7 @@ test "the same message twice is one, and the second does not undo what happened 
         defer s.close()
         let mine = wb_model.Message { from: wb_model.ME, ticks: .Waiting, ..msg("m", 30, "mine") }
         s.commit([], [arrive("1", 10, "first words"), arrive("1", 10, "first words"), arrive("2", 20, "secret plan"), .Arrived { message: mine.clone() }
-            .Edited { chat: "a", id: "1", text: "better words" }, .Reacted { chat: "a", id: "1", from: "b", emoji: "🩸" }, .Deleted { chat: "a", id: "2" }
+            .Edited { chat: "a", id: "1", text: "better words", mentions: [] }, .Reacted { chat: "a", id: "1", from: "b", emoji: "🩸" }, .Deleted { chat: "a", id: "2" }
             .Ticked { chat: "a", id: "m", ticks: .Read }])?
         s.commit([], [arrive("1", 10, "first words"), arrive("2", 20, "secret plan"), .Arrived { message: mine }, .Ticked { chat: "a", id: "m", ticks: .Delivered }])?
         let (all, _) = s.page("a", "", 100)?
@@ -106,7 +106,7 @@ test "changes to a message nobody has are no error and leave nothing behind" {
     provide { std.sys.MemFs } {
         let s = Store.memory()?
         defer s.close()
-        s.commit([], [.Ticked { chat: "a", id: "x", ticks: .Read }, .Edited { chat: "a", id: "x", text: "t" }, .Deleted { chat: "a", id: "x" }
+        s.commit([], [.Ticked { chat: "a", id: "x", ticks: .Read }, .Edited { chat: "a", id: "x", text: "t", mentions: [] }, .Deleted { chat: "a", id: "x" }
             .Reacted { chat: "a", id: "x", from: "b", emoji: "x" }, .FileChanged { chat: "a", id: "x", path: "/p", state: .Ready }, .Unread { chat: "a", count: 3 }
             .Typing { chat: "a", name: "Anna" }, .Linked { link: .Connected }, .Trouble { text: "t" }])?
         assert s.chats()?.is_empty() && s.page("a", "", 9)?.0.is_empty()
@@ -133,7 +133,7 @@ test "reactions, files, captions, unread counts and chats are saved" {
         let photo = wb_model.Body.Photo { file: wb_model.File { name: "a.jpg", mime: "image/jpeg", bytes: 5, path: "" }, caption: "old" }
         s.commit([], [.Arrived { message: wb_model.Message { body: photo, ..msg("1", 10, "") } }, .Reacted { chat: "a", id: "1", from: "b", emoji: "👍" }, .Reacted { chat: "a", id: "1", from: "c", emoji: "👍" }
             .Reacted { chat: "a", id: "1", from: "b", emoji: "🩸" }, .Reacted { chat: "a", id: "1", from: "c", emoji: "" }
-            .FileChanged { chat: "a", id: "1", path: "/p.jpg", state: .Ready }, .Edited { chat: "a", id: "1", text: "new" }, .Unread { chat: "a", count: 4 }])?
+            .FileChanged { chat: "a", id: "1", path: "/p.jpg", state: .Ready }, .Edited { chat: "a", id: "1", text: "new", mentions: [] }, .Unread { chat: "a", count: 4 }])?
         let m = one(mut s, "1")?
         assert m.reactions == [wb_model.Reaction { from: "b", emoji: "🩸" }]
         assert m.body is .Photo { file, caption } && caption == "new" && file.path == "/p.jpg" && file.state is .Ready

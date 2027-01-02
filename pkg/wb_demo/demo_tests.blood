@@ -55,7 +55,7 @@ test "what I send gets its ticks, then somebody writes, then the answer comes" {
     let out: Vec<wb_model.Event> = []
     let d = Demo.quiet(NOW, mut out)
     out.clear()
-    d.command(.SendText { chat: "helsing", id: "w1", text: "Boo", reply: .None }, NOW, mut out)
+    d.command(.SendText { chat: "helsing", id: "w1", text: "Boo", reply: .None, mentions: [] }, NOW, mut out)
     let .Arrived { message } = out[0] else { assert false; return }
     assert message.id == "w1" && message.ticks == .Waiting && message.from == wb_model.ME
     let later = events_until(mut d, NOW + 60_000)
@@ -75,7 +75,7 @@ test "a quiet demo has nothing to wait for, so the window can sleep" {
     let out: Vec<wb_model.Event> = []
     let d = Demo.quiet(NOW, mut out)
     assert d.next_due() is .None
-    d.command(.SendText { chat: "helsing", id: "w1", text: "Boo", reply: .None }, NOW, mut out)
+    d.command(.SendText { chat: "helsing", id: "w1", text: "Boo", reply: .None, mentions: [] }, NOW, mut out)
     assert d.next_due() is .Some
     let _ = events_until(mut d, NOW + 3_600_000)
     assert d.next_due() is .None
@@ -194,18 +194,18 @@ test "my words can be changed and taken back, others only leave my own screen" {
     let first: Vec<wb_model.Event> = []
     let d = Demo.quiet(1_000_000_000, mut first)
     let out: Vec<wb_model.Event> = []
-    d.command(.SendText { chat: "owls", id: "x", text: "Helo", reply: .None }, 1_000_000_000, mut out)
-    d.command(.Edit { chat: "owls", id: "x", text: "Hello" }, 1_000_000_000, mut out)
+    d.command(.SendText { chat: "owls", id: "x", text: "Helo", reply: .None, mentions: [] }, 1_000_000_000, mut out)
+    d.command(.Edit { chat: "owls", id: "x", text: "Hello", mentions: [] }, 1_000_000_000, mut out)
     // It is not out yet, so there is nothing to change.
     assert out.len() == 1
     for t in [1_000_000_400i64, 1_000_003_000] { d.tick(t, mut out) }
     out = []
-    d.command(.Edit { chat: "owls", id: "x", text: "Hello" }, 1_000_010_000, mut out)
-    assert out == [wb_model.Event.Edited { chat: "owls", id: "x", text: "Hello" }]
+    d.command(.Edit { chat: "owls", id: "x", text: "Hello", mentions: [] }, 1_000_010_000, mut out)
+    assert out == [wb_model.Event.Edited { chat: "owls", id: "x", text: "Hello", mentions: [] }]
     out = []
-    d.command(.Edit { chat: "owls", id: "x", text: "Late" }, 1_002_000_000, mut out)
+    d.command(.Edit { chat: "owls", id: "x", text: "Late", mentions: [] }, 1_002_000_000, mut out)
     assert out.is_empty()
-    d.command(.SendText { chat: "owls", id: "y", text: "An answer", reply: .Some(wb_model.Quote { id: "x", name: "You", text: "Hello", mine: true }) }, 1_002_000_000, mut out)
+    d.command(.SendText { chat: "owls", id: "y", text: "An answer", reply: .Some(wb_model.Quote { id: "x", name: "You", text: "Hello", mine: true }), mentions: [] }, 1_002_000_000, mut out)
     out = []
     d.command(.Delete { chat: "owls", id: "x", for_all: true }, 1_002_000_000, mut out)
     assert out == [wb_model.Event.Deleted { chat: "owls", id: "x" }]
