@@ -239,7 +239,7 @@ func TestOurClientReadsTheState(t *testing.T) {
 	if log := logOf(t, file); strings.Contains(log, "a sum of the state is wrong") {
 		t.Error("our sum is other than the one of the phone")
 	}
-	if want := minaLID.String() + " +" + minaPN.User + " still one 0 1 0 1"; all != want {
+	if want := minaLID.String() + " ~Mina still one 0 1 0 1"; all != want {
 		t.Errorf("the chats are %q, want %q", all, want)
 	}
 }
