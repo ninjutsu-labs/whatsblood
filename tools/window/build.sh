@@ -9,5 +9,5 @@ trap 'find "$copy" -delete' EXIT
 cp -r workspace.blood package.lock pkg libs "$copy"
 cp tools/window/main.blood "$copy/pkg/wb_app/main.blood"
 echo "building the window for a test server"
-(cd "$copy" && blood build wb_app.main -o "$out")
+(cd "$copy" && blood build wb_app.main --release -o "$out")
 echo "OK: $out, next: $out --url ws://127.0.0.1:PORT/... --root HEX --store FILE"

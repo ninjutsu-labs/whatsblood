@@ -138,7 +138,7 @@ pub fn halt_more(why: wb_model.Halt, now: i64, since: i64, zone: i64) -> str {
         }
         .Outdated => "WhatsApp only accepts a newer Whatsblood. Please update. ${STILL_HERE}"
         .Replaced => "Another program uses this link now, so this one has stopped."
-        .Refused => "WhatsApp ends the connection again and again. Whatsblood has stopped trying."
+        .Refused => "WhatsApp refuses the connection, so Whatsblood has stopped trying."
         .KeyLost => "Please link your phone again. ${STILL_HERE}"
         .OtherAccount { phone_knows } => "The chats on this computer belong to the one before. Delete them first, or link the one before.${if phone_knows { "" } else { " ${TELL_PHONE}" }}"
         .WrongClock { server } => "It says ${moment(now, zone)}.${if server > 0 { " WhatsApp says ${moment(server, zone)}." } else { "" }} Please correct it."

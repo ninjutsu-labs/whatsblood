@@ -19,6 +19,8 @@ pub struct Desk {
     pub wishes: Vec<Wish> = []
     /// The client has said more than could be taken in at once.
     pub more_news: bool = false
+    /// Say which pictures took long.
+    pub frames: bool = false
     /// The demo's messages were handed to the database, which happens at the first search.
     priv indexed: bool = false
     pub errands: Vec<Errand> = []

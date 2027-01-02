@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"image"
@@ -9,9 +10,11 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/liyue201/goqr"
 
+	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 )
 
@@ -72,9 +75,57 @@ func controlHandler(s *Server) http.Handler {
 		return s.SendFromPhone(&waE2E.Message{Conversation: &text})
 	})
 	post("/send", func(body []byte) error { return s.SendText(string(body)) })
+	// One object of attributes for each of the next logins. An empty one lets the client in and ends the line.
+	post("/refuse-login", func(body []byte) error {
+		var answers []waBinary.Attrs
+		if err := json.Unmarshal(body, &answers); err != nil {
+			return err
+		}
+		s.RefuseLogins(answers...)
+		return nil
+	})
+	// How many seconds the clock of the server is ahead.
+	post("/clock", func(body []byte) error {
+		ahead, err := strconv.Atoi(string(bytes.TrimSpace(body)))
+		if err != nil {
+			return err
+		}
+		return s.SetClock(time.Duration(ahead) * time.Second)
+	})
+	post("/past", func(body []byte) error {
+		var ask struct{ Count, Chats, Parts int }
+		if err := json.Unmarshal(body, &ask); err != nil {
+			return err
+		}
+		if err := few(ask.Count, ask.Chats); err != nil || ask.Parts < 1 || ask.Parts > 100 {
+			return cmp.Or(err, errors.New("between 1 and 100 parts"))
+		}
+		return s.SendPast(Past{Count: ask.Count, Chats: ask.Chats, Start: time.Now().Unix() - int64(ask.Count)*60}, ask.Parts)
+	})
+	// Only while the client is away.
+	post("/pile-up", func(body []byte) error {
+		var ask struct{ Count, Chats int }
+		if err := json.Unmarshal(body, &ask); err != nil {
+			return err
+		}
+		if err := few(ask.Count, ask.Chats); err != nil {
+			return err
+		}
+		_, err := s.PileUp(ask.Count, ask.Chats, time.Now().Unix()-int64(ask.Count))
+		return err
+	})
+	post("/restart", func([]byte) error { return s.Restart() })
 	mux.HandleFunc("GET /state", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(s.State())
 	})
 	return mux
+}
+
+// few keeps a wrong number in a script from filling the memory.
+func few(count, chats int) error {
+	if count < 1 || count > 500_000 || chats < 1 || chats > 5_000 {
+		return errors.New("between 1 and 500000 messages in 1 to 5000 chats")
+	}
+	return nil
 }

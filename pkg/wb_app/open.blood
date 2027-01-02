@@ -201,6 +201,7 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
     // Over a picture for the readme it does not matter that nobody listens.
     d.a.state.can_record = std.os.target() is .Windows || !shot.is_empty()
     if d.a.state.reads { d.a.state.can_record = false }
+    d.frames = args.contains("--frames")
     let start: Option<i64> = try std.num.parse_i64(option(args, "--pace"))
     if start is .Some(at) { d.pace(mut sh, line, at); return 0 }
     if shot.is_empty() { d.target = wb_windows.Target.new(wb_windows.window_called(words.APP)) }
@@ -272,10 +273,17 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.
     // A movement to look at, a moment after the start.
     let (what, due) = (show.clone(), d.a.state.now_ms + 1500)
     let (drawn, late, before) = (0u64, 0i64, 0i64)
+    let turns: u64 = 0
     while open && !d.a.state.quits {
         if !what.is_empty() && before == 0 && d.a.state.now_ms >= due { if d.begins(what) { before = (std.perf.now_ns() / 1000).to_i64() } else { what = "" } }
         d.set_clock(ui.WindowHost.now_ns())
+        let began = std.perf.now_ns()
         let kind = d.turn(mut sh, line)
+        if d.frames {
+            let ms = (std.perf.now_ns() - began) / 1_000_000
+            turns += 1
+            if ms >= 8 { std.sys.Stdio.eprintln("picture ${turns}: ${ms} ms of work") }
+        }
         if !(kind is .Idle) { let _ = sh.present(mut d.scene, kind, d.is_moving()) }
         if before != 0 && !(kind is .Idle) {
             let now = (std.perf.now_ns() / 1000).to_i64()
@@ -393,6 +401,9 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, move
         "privacy" => { d.a.state.update(.Prefs { it: .Open }); d.a.state.update(.Prefs { it: .Turn { tab: .Privacy } }) }
         "phone" => { d.a.state.update(.Prefs { it: .Open }); d.a.state.update(.Prefs { it: .Turn { tab: .Phone } }) }
         "coming" => { d.a.state.linking.coming = .Past { percent: 34 } }
+        // For looking at the cards that no test server plays.
+        "replaced" => d.a.state.take(.Halted { why: .Replaced })
+        "other" => d.a.state.take(.Halted { why: .OtherAccount { phone_knows: false } })
         "unlink" => d.a.state.update(.Link { it: .AskUnlink })
         "unlinked" => d.a.state.unlinked(false, true)
         "crowd" => d.a.state.update(.Crowd { it: .Start { step: .Chat } })

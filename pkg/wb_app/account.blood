@@ -129,6 +129,8 @@ pub fn Desk.exchange_news(mut d: Desk, l: Line) {
     let begin = std.perf.now_ns()
     let taken: u64 = 0
     while taken < NEWS_AT_ONCE && std.perf.now_ns() - begin < NEWS_NS && l.told.try_recv() is .Ok(n) {
+        // What was asked for without a connection got no answer.
+        if n is .Event(.Linked { link }) && link is .Connected { d.on_screen = OnScreen {} }
         d.a.state.hear(move n)
         taken += 1
     }

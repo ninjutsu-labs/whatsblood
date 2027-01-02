@@ -6,6 +6,7 @@
 ///   --store FILE      chats from this database instead, see wb_store.bench; with --account they are kept there
 ///   --grow            with --store: save new messages all the time
 ///   --pace START      measure how fast everything is, and end; START is the time of the start in ns
+///   --frames          say on the error output how much work the slowest pictures were
 ///   --quiet           the same chats, but nobody writes
 ///   --look NAME       blood, dark or light
 ///   --chat ID         open this chat

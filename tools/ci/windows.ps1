@@ -56,6 +56,18 @@ function Invoke-Build {
   $Matches[1] | Set-Content "$out\pictures\version.txt" -NoNewline
   # One file, nothing to unpack. The licences are in it.
   Copy-Item build\whatsblood.exe "$out\whatsblood-windows-x64-portable.exe"
+
+  "the window with the real client for a test server, and that server"
+  $copy = "$temp\window-source"
+  New-Item -ItemType Directory $copy | Out-Null
+  Copy-Item workspace.blood, package.lock, pkg, libs $copy -Recurse
+  Copy-Item tools\window\main.blood "$copy\pkg\wb_app\main.blood"
+  Push-Location $copy
+  try { blood build wb_app.main -o "$temp\window-probe.exe" } finally { Pop-Location }
+  if ($LASTEXITCODE -ne 0) { throw "the window for a test server could not be built" }
+  Push-Location tools\fakeserver
+  try { go build -o "$temp\fakeserver.exe" . } finally { Pop-Location }
+  if ($LASTEXITCODE -ne 0) { throw "the test server could not be built" }
 }
 
 # Starts the program, lets it draw a picture of its window and end.
@@ -213,6 +225,76 @@ function Test-Link([string]$exe) {
   "a link further up is fine"
 }
 
+# The window with the real client against the test server on this computer, never the real WhatsApp: it links by a picture of the screen,
+# gets a message, starts again and is logged out. Its files have to lie where they belong and be closed to others.
+function Test-Account {
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  $home_ = "$temp\account-home"
+  $empty = "$temp\account-empty"
+  New-Item -ItemType Directory $home_, $empty | Out-Null
+  $server = Start-Process "$temp\fakeserver.exe" -PassThru -RedirectStandardOutput "$temp\ready.txt" -RedirectStandardError "$temp\fakeserver.txt"
+  $before = $env:LOCALAPPDATA
+  $env:LOCALAPPDATA = $home_
+  $w = $null
+  try {
+    Wait-Until "the test server is there" { (Get-Content "$temp\ready.txt" -Raw) -match "root_key" }
+    $ready = Get-Content "$temp\ready.txt" -Raw | ConvertFrom-Json
+    $to = @("--url", $ready.ws, "--root", $ready.root_key)
+    $state = { Invoke-RestMethod "$($ready.control)/state" }
+    $start = { param($more) Start-Process "$temp\window-probe.exe" -ArgumentList ($to + $more) -WorkingDirectory $empty -PassThru -RedirectStandardError "$temp\window.txt" }
+    $close = { param($p) $null = $p.Handle; $p.Refresh(); $null = $p.CloseMainWindow(); if (-not $p.WaitForExit(20000)) { throw "the window does not close" } }
+
+    $w = & $start @()
+    Start-Sleep -Seconds 4
+    Save-Screen "$out\pictures\whatsblood-windows-account-before.png"
+    if ((& $state).dials -ne 0) { throw "a connection without a yes" }
+    & $close $w
+
+    $w = & $start @("--agreed")
+    Wait-Until "the phone has read the code from the screen" {
+      Save-Screen "$temp\code.png"
+      try { (Invoke-RestMethod "$($ready.control)/scan-image" -Method Post -InFile "$temp\code.png" -ContentType "image/png") -match "ok" } catch { $false }
+    }
+    Wait-Until "linked" { (& $state).phase -eq "ready" }
+    $null = Invoke-RestMethod "$($ready.control)/send" -Method Post -Body "The moon is up" -ContentType "text/plain"
+    Wait-Until "the message has arrived" { (& $state).delivered }
+    Start-Sleep -Seconds 2
+    Save-Screen "$out\pictures\whatsblood-windows-account-linked.png"
+    & $close $w
+    Wait-Until "the server sees that nobody is there" { (& $state).phase -eq "closed" }
+
+    "its files"
+    Get-ChildItem $home_ -Recurse | ForEach-Object { "$($_.FullName.Substring($home_.Length)) $($_.Length)" }
+    if (Get-ChildItem $empty -Force) { throw "files in the folder it was started from: $((Get-ChildItem $empty -Recurse -Force).FullName)" }
+    $keys = Get-ChildItem $home_ -Recurse -Directory -Filter "*-keys"
+    if (@($keys).Count -ne 1) { throw "there is not one folder for the keys: $($keys.FullName)" }
+    foreach ($place in @($keys.Parent.FullName, $keys.FullName) + @(Get-ChildItem $keys.FullName -File).FullName) {
+      $who = (Get-Acl $place).Access | Where-Object { $_.AccessControlType -eq "Allow" } | ForEach-Object { $_.IdentityReference.Value }
+      "$($place.Substring($home_.Length)): $($who -join ", ")"
+      $others = $who | Where-Object { $_ -match "\\Users$|Everyone|Authenticated Users" }
+      if ($others) { throw "$others may open $place" }
+    }
+
+    $w = & $start @()
+    Wait-Until "there again after a new start" { (& $state).phase -eq "ready" }
+    Start-Sleep -Seconds 2
+    Save-Screen "$out\pictures\whatsblood-windows-account-again.png"
+    $w.Refresh()
+    "memory of its own with an account: $([math]::Round($w.PrivateMemorySize64 / 1MB)) MB"
+    $null = Invoke-RestMethod "$($ready.control)/unlink" -Method Post
+    Start-Sleep -Seconds 3
+    Save-Screen "$out\pictures\whatsblood-windows-account-out.png"
+    & $close $w
+  } catch {
+    "what was said"; Get-Content "$temp\window.txt", "$temp\fakeserver.txt" -Tail 30 -ErrorAction SilentlyContinue
+    Save-Screen "$out\pictures\whatsblood-windows-account-wrong.png"
+    throw
+  } finally {
+    $env:LOCALAPPDATA = $before
+    foreach ($p in $w, $server) { if ($p -and -not $p.HasExited) { $p.Kill(); $p.WaitForExit() } }
+  }
+}
+
 function Wait-Until([string]$what, [scriptblock]$done) {
   for ($i = 0; $i -lt 60; $i++) { if (& $done) { return }; Start-Sleep -Milliseconds 500 }
   throw "after 30 seconds still not: $what"
@@ -268,6 +350,9 @@ function Invoke-Try {
 
   "links"
   Test-Link $exe
+
+  "an account"
+  Test-Account
 
   "a notification"
   # It only tells what it sees: whether Windows shows one depends on the computer, and a person looks at the pictures.
