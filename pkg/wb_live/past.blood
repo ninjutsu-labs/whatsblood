@@ -37,7 +37,7 @@ fn Loads.release(move l: Loads) {
 /// The longest file that is fetched. Real ones have some megabytes.
 priv const MAX_FILE: u64 = 2_000_000_000
 /// So much is read from the network, hashed, or unpacked at once.
-priv const PIECE: u64 = 1 << 18
+const PIECE: u64 = 1 << 18
 /// And so many messages are saved in one step.
 priv const PAST_STEP: u64 = 500
 /// A part that cannot be fetched is tried so often. Then it waits for the next start.
@@ -103,7 +103,7 @@ priv enum Stage {
     Wanted
     Fetching
     /// Is it the file that the phone has made? `fresh` when it was fetched just now.
-    Checking { check: wb_protocol.HistoryCheck, fresh: bool }
+    Checking { check: wb_protocol.FileCheck, fresh: bool }
     /// Who is who, and which chats are there.
     Looking(wb_protocol.HistoryOutline)
     /// `seen` messages are read, and `batch` of them is not saved.
@@ -121,7 +121,7 @@ fn Live.digests(l: Live, d: Digest) -> bool needs { std.sys.Clock } {
     match d.stage {
         .Checking { .. } | .Looking(_) | .Reading { .. } => true,
         .Idle => l.more_past,
-        .Wanted => d.failed < MAX_LOADS && !(l.hosts.is_empty() && l.asked_hosts) && std.sys.Clock.now() >= d.not_before,
+        .Wanted => !l.getting && d.failed < MAX_LOADS && !(l.hosts.is_empty() && l.asked_hosts) && std.sys.Clock.now() >= d.not_before,
         // The helper rings the bell.
         .Fetching => false,
     }
@@ -214,6 +214,7 @@ priv fn Live.digest_piece(mut l: Live, mut d: Digest, mut line: Line, w: Wire, l
             if !l.digests(d) { return .None }
             if l.hosts.is_empty() {
                 l.asked_hosts = true
+                l.asked_hosts_at = std.sys.Clock.now()
                 return l.perform(mut line, w, l.client.ask_hosts(), mut none)
             }
             let urls: Vec<str> = []
@@ -352,6 +353,7 @@ fn Live.past_of(mut l: Live, chat: wb_protocol.Jid, m: wb_protocol.PastMessage) 
     let from = m.from ?? chat.clone()
     let body: wb_model.Body = match m.said {
         .Text { text, .. } => .Text { text: text.clone() },
+        .File(f) => body_of(f),
         .Delete { .. } => .Deleted,
         _ => .Unsupported,
     }
@@ -361,6 +363,7 @@ fn Live.past_of(mut l: Live, chat: wb_protocol.Jid, m: wb_protocol.PastMessage) 
         ticks: if !m.mine { .Incoming } else { match m.progress { .Waiting => .Waiting, .Sent => .Sent, .Delivered => .Delivered, .Read => .Read } }
     }
     if m.said is .Text { quote: .Some(q), .. } { out.quote = .Some(l.quote_of(q, from, out.name)) }
+    if m.said is .File(f) { if f.quote is .Some(q) { out.quote = .Some(l.quote_of(q, from, out.name)) } }
     for r in m.reactions { out.reactions.push(wb_model.Reaction { from: match r.from { .Some(j) => j.chat(), .None => wb_model.ME.clone() }, emoji: r.emoji.clone() }) }
     out.reactions = wb_model.one_each(out.reactions.clone())
     out

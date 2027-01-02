@@ -79,6 +79,8 @@ pub enum Event {
     History
     /// Where files are fetched from. Any of them will do. None when the server has refused.
     MediaHosts(Vec<str>)
+    /// Our phone has answered `ask_for_file`. `found`: the file is on the server again.
+    FileAgain { chat: Jid, id: str, found: bool }
     /// Chats as the phone knows them. Nothing in them is new.
     PastChats(Vec<PastChat>)
     /// What people call themselves. It names those who have no name yet.
@@ -354,6 +356,9 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
     } else if n.tag == "notification" && n.text("type") == .Some("w:gp2") {
         c.acknowledge(n)
         c.on_group_notice(n)?
+    } else if n.tag == "notification" && n.text("type") == .Some("mediaretry") {
+        c.acknowledge(n)
+        c.on_file_again(n)?
     } else if n.tag == "notification" && n.text("type") == .Some("picture") {
         c.acknowledge(n)
         c.on_picture_notice(n)?

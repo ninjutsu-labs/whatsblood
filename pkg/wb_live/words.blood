@@ -23,6 +23,10 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
                     m.body = .Text { text: text.clone() }
                     if quote is .Some(q) { m.quote = .Some(l.quote_of(q, from, m.name)) }
                 },
+                .File(f) => {
+                    m.body = body_of(f)
+                    if f.quote is .Some(q) { m.quote = .Some(l.quote_of(q, from, m.name)) }
+                },
                 .Unsupported { .. } => (),
                 .React { to, emoji } => return .Some(.Reacted { chat: place, id: to.clone(), from: who, emoji: emoji.clone() }),
                 // Only who wrote a message may change it. The others get no answer, and nothing happens.
@@ -61,6 +65,27 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
         .NotSent { id, chat, .. } => .Some(.Ticked { chat: name_now(chat, same), id: id.clone(), ticks: .Failed }),
         _ => .None,
     }
+}
+
+/// A file as the window shows it. What the message does not say where to find is gone already.
+fn body_of(f: wb_protocol.Media) -> wb_model.Body {
+    let file = wb_model.File {
+        name: if f.name.is_empty() { "" } else { file_name(f.name) }, mime: f.mime.clone(), bytes: f.bytes, width: f.width, height: f.height, seconds: f.seconds
+        state: if f.place is .None { .Failed } else { .Remote }, form: match f.kind { .Gif => .Gif, .Voice => .Voice, .Sticker => .Sticker, _ => .Plain }
+        small: f.small.clone(), wave: f.wave.clone()
+    }
+    match f.kind {
+        .Photo | .Sticker => .Photo { file, caption: f.caption.clone() },
+        .Video | .Gif => .Video { file, caption: f.caption.clone() },
+        .Audio | .Voice => .Audio { file },
+        .Document => .Document { file, caption: f.caption.clone() },
+    }
+}
+
+/// The name of a document from outside, for the eye: on one line, and without a way to any folder.
+priv fn file_name(name: str) -> str {
+    let out = neat(name).replace("/", "_").replace("\\", "_").replace(":", "_")
+    if out.is_empty() || out.starts_with(".") { "_$out" } else { out }
 }
 
 fn wrote(who: str, chat: str, id: str, same: [SamePerson], before: [wb_model.Event]) -> bool needs { Keep } fails { wb_protocol.VaultError } {

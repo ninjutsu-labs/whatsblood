@@ -148,8 +148,13 @@ message MessageKey {
 message Message {
   optional string conversation = 1;
   optional SenderKeyDistributionMessage senderKeyDistributionMessage = 2;
+  optional ImageMessage imageMessage = 3;
   optional ExtendedTextMessage extendedTextMessage = 6;
+  optional DocumentMessage documentMessage = 7;
+  optional AudioMessage audioMessage = 8;
+  optional VideoMessage videoMessage = 9;
   optional ProtocolMessage protocolMessage = 12;
+  optional StickerMessage stickerMessage = 26;
   optional DeviceSentMessage deviceSentMessage = 31;
   optional FutureProofMessage viewOnceMessage = 37;
   optional FutureProofMessage ephemeralMessage = 40;
@@ -158,6 +163,79 @@ message Message {
   optional FutureProofMessage viewOnceMessageV2 = 55;
   optional FutureProofMessage editedMessage = 58;
   optional FutureProofMessage viewOnceMessageV2Extension = 59;
+}
+
+message ImageMessage {
+  optional string mimetype = 2;
+  optional string caption = 3;
+  optional bytes fileSHA256 = 4;
+  optional uint64 fileLength = 5;
+  optional uint32 height = 6;
+  optional uint32 width = 7;
+  optional bytes mediaKey = 8;
+  optional bytes fileEncSHA256 = 9;
+  optional string directPath = 11;
+  optional bytes JPEGThumbnail = 16;
+  optional ContextInfo contextInfo = 17;
+  optional bool viewOnce = 25;
+}
+
+message VideoMessage {
+  optional string mimetype = 2;
+  optional bytes fileSHA256 = 3;
+  optional uint64 fileLength = 4;
+  optional uint32 seconds = 5;
+  optional bytes mediaKey = 6;
+  optional string caption = 7;
+  optional bool gifPlayback = 8;
+  optional uint32 height = 9;
+  optional uint32 width = 10;
+  optional bytes fileEncSHA256 = 11;
+  optional string directPath = 13;
+  optional bytes JPEGThumbnail = 16;
+  optional ContextInfo contextInfo = 17;
+  optional bool viewOnce = 20;
+}
+
+message AudioMessage {
+  optional string mimetype = 2;
+  optional bytes fileSHA256 = 3;
+  optional uint64 fileLength = 4;
+  optional uint32 seconds = 5;
+  optional bool PTT = 6;
+  optional bytes mediaKey = 7;
+  optional bytes fileEncSHA256 = 8;
+  optional string directPath = 9;
+  optional ContextInfo contextInfo = 17;
+  optional bytes waveform = 19;
+  optional bool viewOnce = 21;
+}
+
+message DocumentMessage {
+  optional string mimetype = 2;
+  optional string title = 3;
+  optional bytes fileSHA256 = 4;
+  optional uint64 fileLength = 5;
+  optional bytes mediaKey = 7;
+  optional string fileName = 8;
+  optional bytes fileEncSHA256 = 9;
+  optional string directPath = 10;
+  optional bytes JPEGThumbnail = 16;
+  optional ContextInfo contextInfo = 17;
+  optional string caption = 20;
+}
+
+message StickerMessage {
+  optional bytes fileSHA256 = 2;
+  optional bytes fileEncSHA256 = 3;
+  optional bytes mediaKey = 4;
+  optional string mimetype = 5;
+  optional uint32 height = 6;
+  optional uint32 width = 7;
+  optional string directPath = 8;
+  optional uint64 fileLength = 9;
+  optional bool isAnimated = 13;
+  optional ContextInfo contextInfo = 17;
 }
 
 message SenderKeyDistributionMessage {
@@ -302,4 +380,10 @@ message Reaction {
 
 message ServerErrorReceipt {
   optional string stanzaID = 1;
+}
+
+message MediaRetryNotification {
+  optional string stanzaID = 1;
+  optional string directPath = 2;
+  optional int32 result = 3;
 }

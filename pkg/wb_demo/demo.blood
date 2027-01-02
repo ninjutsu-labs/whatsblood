@@ -356,6 +356,6 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
         }
         // The host answers these two: it has the disk and the search index.
         .Fetch { .. } | .Search { .. } => {}
-        .Typing { .. } | .Trust { .. } => {}
+        .Typing { .. } | .Visible { .. } | .Trust { .. } => {}
     }
 }

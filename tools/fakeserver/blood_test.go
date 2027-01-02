@@ -924,7 +924,7 @@ func TestOurClientReadsAllKinds(t *testing.T) {
 		"message " + chat + " me " + mine + " Ticks.Sent Only at night (to " + first + " of " + minaLID.User + ": Are you there?)",
 		"reacted " + mine + " " + chat + " 🦇",
 		"edited " + first + " Are you awake?",
-		"message " + chat + " " + chat + " FAKE" + got[len(got)-2][strings.Index(got[len(got)-2], "FAKE")+4:][:6] + " Ticks.Incoming <unsupported>",
+		"message " + chat + " " + chat + " FAKE" + got[len(got)-2][strings.Index(got[len(got)-2], "FAKE")+4:][:6] + " Ticks.Incoming <photo my cellar 0 FileState.Failed small 0>",
 		"deleted " + mine,
 	}
 	if !slices.Equal(got, want) {

@@ -75,6 +75,7 @@ type State struct {
 	Asked      int      `json:"asked"`       // questions for the devices of somebody
 	Parts      []string `json:"parts"`       // ids of the parts of the history that the client has taken note of
 	Fetched    int      `json:"fetched"`     // downloads of files
+	Resumed    int      `json:"resumed"`     // those among them that went on in the middle
 	Kinds      []string `json:"kinds"`       // each kind of thing that the client has ever said, once
 	GroupsTold int      `json:"groups_told"` // answers about who is in a group
 	LastError  string   `json:"last_error"`
@@ -108,7 +109,8 @@ type Server struct {
 
 	contacts    []*contact              // all devices but the linked one
 	mute        bool                    // no answer to a client that wants to unlink itself
-	files       map[string]*historyFile // by path
+	files       map[string]*stored      // by path
+	kept        []*upload               // files of messages, on the phone
 	announced   map[string]*historyFile // by the id of the message
 	troubles    []Trouble               // for the next downloads
 	refuse      int                     // the error for the next message
@@ -170,7 +172,7 @@ func NewServer(opts Options) (*Server, error) {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ws/chat", s.serveChat)
-	mux.HandleFunc("GET /v/history/", s.serveFile)
+	mux.HandleFunc("GET /v/file/", s.serveFile)
 	s.http = &http.Server{Handler: mux, ReadHeaderTimeout: stepTimeout}
 	go func() { _ = s.http.Serve(s.listen) }()
 	return s, nil
@@ -557,7 +559,11 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 		return s.takeMessage(ctx, conn, node)
 	case "receipt":
 		if kind == "server-error" {
-			if err := s.uploadAgain(id, node); err != nil {
+			again := s.uploadAgain
+			if node.Attrs["category"] != "peer" {
+				again = func(id string, node *waBinary.Node) error { return s.uploadFile(ctx, id, node) }
+			}
+			if err := again(id, node); err != nil {
 				return err
 			}
 		}

@@ -1,0 +1,128 @@
+namespace wb_live
+
+/// A message with a file, as the protocol gives it.
+priv fn media(kind: wb_protocol.FileKind, mime: str, size: u64, name: str) -> wb_protocol.Media {
+    wb_protocol.Media { kind, mime: mime.clone(), bytes: size, name: name.clone(), caption: "look", small: [1, 2], wave: [5], place: .Some(wb_protocol.Place.made_up(kind, mime, size)) }
+}
+
+priv fn wish(id: str, by_hand: bool, size: u64) -> Wish { Wish { chat: "1@lid", id: id.clone(), by_hand, place: wb_protocol.Place.made_up(.Photo, "image/jpeg", size) } }
+
+test "every kind of file becomes what the window can show" {
+    let out = ""
+    let all: [wb_protocol.FileKind; 7] = [.Photo, .Sticker, .Video, .Gif, .Audio, .Voice, .Document]
+    for kind in all {
+        let (word, f) = match body_of(media(kind, "a/b", 7, "x")) {
+            .Photo { file, .. } => ("photo", file), .Video { file, .. } => ("video", file), .Audio { file } => ("audio", file), .Document { file, .. } => ("document", file), _ => return
+        }
+        assert f.state is .Remote && f.bytes == 7 && f.small == [1, 2] && f.wave == [5] && f.path == ""
+        out.push("$word ${f.form}, ")
+    }
+    assert out == "photo Form.Plain, photo Form.Sticker, video Form.Plain, video Form.Gif, audio Form.Plain, audio Form.Voice, document Form.Plain, "
+    let lost = media(.Photo, "", 1, "")
+    lost.place = .None
+    assert body_of(lost) is .Photo { file, caption } && file.state is .Failed && caption == "look"
+}
+
+test "the name of a document leads to no other folder" {
+    for (name, want) in [("will.pdf", "will.pdf"), ("../../.bashrc", "_.._.._.bashrc"), ("C:\\a\\b.exe", "C__a_b.exe"), (".hidden", "_.hidden"), ("two\nlines", "two lines"), ("", "")] {
+        assert body_of(media(.Document, "", 1, name)) is .Document { file, .. } && file.name == want
+    }
+}
+
+test "a file gets an ending that we know, and never one from the sender" {
+    for (mime, want) in [("image/jpeg", ".jpg"), ("audio/ogg; codecs=opus", ".ogg"), ("application/pdf", ".pdf"), ("application/x-msdownload", ""), ("../x", ""), ("", ""), ("text/html", "")] {
+        assert ending(wb_protocol.Place.made_up(.Document, mime, 1)) == want
+    }
+}
+
+priv fn itself(kind: wb_protocol.FileKind, size: u64, from: str, friends: Map<str, bool>) -> bool {
+    let p = wb_protocol.Place.made_up(kind, "", size)
+    p.from = wb_protocol.Jid.from_chat(from)
+    comes_by_itself(p, friends)
+}
+
+test "only small pictures and voice notes of friends come by themselves" {
+    let friends: Map<str, bool> = Map.new()
+    let _ = friends.insert("1@lid", true)
+    assert itself(.Photo, 5, "1@lid", friends) && itself(.Sticker, 5, "1@lid", friends) && itself(.Voice, 5, "1@lid", friends) && itself(.Photo, MAX_ITSELF, "1@lid", friends)
+    // `from` is empty when it is ours.
+    assert itself(.Photo, 5, "", friends)
+    assert !itself(.Photo, 5, "2@lid", friends) && !itself(.Photo, MAX_ITSELF + 1, "1@lid", friends)
+    assert !itself(.Video, 5, "1@lid", friends) && !itself(.Gif, 5, "1@lid", friends) && !itself(.Audio, 5, "1@lid", friends) && !itself(.Document, 5, "1@lid", friends)
+}
+
+test "a friend is somebody whom the address book knows" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            let _ = Keep.commit([], [], [.Chats { chats: [
+                wb_model.Chat { id: "1@lid", name: "Mina" }, wb_model.Chat { id: "2@lid", name: "~Mina" }, wb_model.Chat { id: "3@lid", name: "+155" }, wb_model.Chat { id: "4@lid", name: "4@lid" }
+                wb_model.Chat { id: "5@lid", name: "" }, wb_model.Chat { id: "6@g.us", name: "Crew", group: true }
+            ] }])?
+            let all = friends()?
+            assert all.len() == 1 && all.contains("1@lid")
+        }
+    }
+}
+
+test "a click comes first, two at a time, and never the same file twice at once" {
+    let f = Files { dir: "", wishes: [wish("A", false, 1), wish("B", true, 2), wish("C", true, 2)] }
+    let order = ""
+    for _ in 0..3 {
+        let i = f.next(5) ?? break
+        f.wishes[i].running = true
+        order.push(f.wishes[i].id)
+    }
+    // C has the same file as B.
+    assert order == "BA"
+    f.wishes[1].running = false
+    f.wishes[1].not_before = 9
+    assert f.next(5) == .Some(2u64) && f.next(9) == .Some(1u64)
+    f.wishes[1].asked_phone = 1
+    f.wishes[2].running = true
+    assert f.next(9) is .None
+}
+
+test "what is off the screen again does not come, and a click stays" {
+    provide { std.sys.Host } {
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        let f = Files { dir: "", wishes: [wish("A", false, 1), wish("B", true, 2), wish("C", false, 3)] }
+        f.wishes[2].running = true
+        provide { ShelfKeep(shared) } {
+            assert f.takes(.Visible { chat: "1@lid", ids: ["X"] }, w) && f.takes(.Fetch { chat: "1@lid", id: "C" }, w) && f.takes(.Fetch { chat: "1@lid", id: "Y" }, w)
+            assert !f.takes(.Open { chat: "1@lid" }, w)
+            l.sort_wishes(mut f, w)?
+        }
+        let left = ""
+        for x in f.wishes { left.push("${x.id}${if x.by_hand { "!" } else { "" }} ") }
+        assert left == "B! C! "
+        // Nobody knows where X and Y are, and only the click gets an answer.
+        let all: Vec<News> = []
+        let _ = w.news.drain(mut all)
+        let told = ""
+        for n in all { if n is .Event(.FileChanged { id, state, .. }) { told.push("$id $state, ") } }
+        assert told == "C FileState.Loading, Y FileState.Loading, Y FileState.Failed, "
+        f.drop(w)
+        assert f.wishes.is_empty()
+    }
+}
+
+test "what a break has left goes, and a file that was fetched lately can go on" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/files")?
+        for name in ["a.jpg", "b.part", "c.part", "d.new"] { std.sys.Fs.write(std.path.join("/files", name), [1])? }
+        let day: i64 = 24 * 3600 * 1_000_000_000
+        for (name, age) in [("a.jpg", 90i64), ("b.part", 8), ("c.part", 6)] { std.sys.Fs.set_times(std.path.join("/files", name), .Omit, .At(std.time.Timestamp { ns: (100 - age) * day }))? }
+        sweep("/files", 100 * day)
+        sweep("/nothing", 100 * day)
+        let left: Vec<str> = []
+        for f in std.sys.Fs.list("/files")? { left.push(f.name.clone()) }
+        left.sort()
+        assert left == ["a.jpg", "c.part"]
+    }
+}

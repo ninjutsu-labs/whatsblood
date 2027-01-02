@@ -95,8 +95,6 @@ priv const MAX_PART: u64 = 8_000_000_000
 priv const MAX_ITEM: u64 = 8_000_000
 /// A part says at most this much about its chats and people. They lie in memory.
 priv const MAX_LISTED: u64 = 300_000
-/// The file ends with so much of its MAC.
-priv const MAC: u64 = 10
 /// So much is unpacked at once.
 priv const UNPACK: u64 = 65_536
 
@@ -111,7 +109,7 @@ fn HistoryPart.from(id: str, h: schema.HistorySyncNotification) -> Option<Histor
         hash = wb_signal.key32(h.fileEncSHA256 ?? return .None) ?? return .None
         key = wb_signal.key32(h.mediaKey ?? return .None) ?? return .None
         // It becomes a part of an address, and nobody else may choose the server.
-        if !(h.directPath ?? "").starts_with("/") { return .None }
+        if !is_path(h.directPath ?? "") { return .None }
     }
     .Some(HistoryPart {
         id: id.clone(), kind: h.syncType ?? 0, chunk: h.chunkOrder ?? 0, progress: std.num.min(h.progress ?? 0, 100), path: (h.directPath ?? "").clone()
@@ -138,67 +136,20 @@ fn HistoryPart.load(id: str, data: [u8]) -> HistoryPart fails { VaultError } {
 /// Where the file lies on each of the media servers, and `.None` when there is nothing to fetch.
 pub fn HistoryPart.address(p: HistoryPart) -> Option<str> {
     if !p.inside.is_empty() { return .None }
-    let join = if p.path.contains("?") { "&" } else { "?" }
-    .Some("${p.path}${join}hash=${std.enc.base64_str(p.hash, .Url)}&mms-type=md-msg-hist&__wa-mms=")
+    .Some(file_address(p.path, p.hash, "md-msg-hist"))
 }
 
 /// The small part that came along with the message, instead of a file.
 pub fn HistoryPart.contents(p: HistoryPart) -> [u8] from { p } { p.inside }
 
-priv struct FileKeys { iv: [u8; 16], cipher: [u8; 32], mac: [u8; 32] }
-
-priv fn HistoryPart.keys(p: HistoryPart) -> FileKeys {
-    let all = wb_signal.hkdf_sha256(p.key, [], std.bytes.of_str("WhatsApp History Keys"), 112)
-    let out = FileKeys { iv: [0; 16], cipher: [0; 32], mac: [0; 32] }
-    for i in 0..16 { out.iv[i] = all[i] }
-    for i in 0..32 { out.cipher[i] = all[16 + i]; out.mac[i] = all[48 + i] }
-    std.mem.volatile_zero(mut all)
-    out
-}
+priv fn HistoryPart.keys(p: HistoryPart) -> FileKeys { FileKeys.from_key(p.key, "WhatsApp History Keys") }
 
 /// What the phone needs to see that we have its key and want the file again.
-fn HistoryPart.plea(p: HistoryPart) -> Option<(Vec<u8>, Vec<u8>)> needs { std.sys.Random } {
-    let iv: Option<Vec<u8>> = try wb_signal.random_bytes(12)
-    let nonce = iv ?? return .None
-    let key = wb_signal.hkdf_sha256(p.key, [], std.bytes.of_str("WhatsApp Media Retry Notification"), 32)
-    let out = std.bytes.Bytes.new()
-    let text = (schema.ServerErrorReceipt { stanzaID: .Some(p.id.clone()) }).encode()
-    try { std.crypto.aes_gcm_seal(key, nonce, std.bytes.of_str(p.id), text, mut out)? } catch { std.crypto.AeadError.InvalidKeyLength | std.crypto.AeadError.InvalidNonceLength | std.crypto.AeadError.InputTooLong | std.crypto.AeadError.BadTag => return .None }
-    .Some((out.view_of().to_vec(), nonce))
-}
+fn HistoryPart.plea(p: HistoryPart) -> Option<Node> needs { std.sys.Random } { plea(p.id, p.key) }
 
 // ---- Is it the right file?
 
-pub struct HistoryCheck {
-    priv sum: std.crypto.Sha256
-    priv mac: std.crypto.HmacSha256
-    /// The last bytes so far. They may be the MAC.
-    priv tail: Vec<u8> = []
-    priv hash: [u8; 32]
-}
-
-pub fn HistoryPart.check(p: HistoryPart) -> HistoryCheck {
-    let k = p.keys()
-    let mac = std.crypto.HmacSha256.new(k.mac)
-    mac.update(k.iv)
-    HistoryCheck { sum: std.crypto.Sha256.new(), mac: move mac, hash: p.hash }
-}
-
-pub fn HistoryCheck.add(mut c: HistoryCheck, piece: [u8]) {
-    c.sum.update(piece)
-    c.tail.push_bytes(piece)
-    if c.tail.len() <= MAC { return }
-    let ready = c.tail.len() - MAC
-    c.mac.update(c.tail[0..ready])
-    c.tail = c.tail[ready..c.tail.len()].to_vec()
-}
-
-/// Was this the whole file, just as our phone has made it?
-pub fn HistoryCheck.good(move c: HistoryCheck) -> bool {
-    let HistoryCheck { sum, mac, tail, hash } = move c
-    let mac = mac.finish()
-    std.crypto.ct_eq(sum.finish(), hash) && std.crypto.ct_eq(tail, mac[0..MAC])
-}
+pub fn HistoryPart.check(p: HistoryPart) -> FileCheck { FileCheck.new(p.keys(), p.hash) }
 
 // ---- Reading
 
@@ -439,8 +390,10 @@ priv fn HistoryReader.described(mut r: HistoryReader) -> PastChat fails { Histor
         if name is .Some(text) { if Jid.from_chat(text) is .Some(j) { if person(j) != chat { other = .Some(without_device(person(j))) } } }
     }
     let name = (c.name ?? "").clone()
+    // The first is from the address book. Whoever gave the second, it was not our person.
+    let self_named = name == "" && chat.server != GROUP_SERVER && (c.displayName ?? "") != ""
     if name == "" { name = (c.displayName ?? "").clone() }
-    PastChat { chat, name, unread: c.unreadCount ?? 0, other, messages: r.count, complete: c.endOfHistoryTransfer ?? false }
+    PastChat { chat, name, self_named, unread: c.unreadCount ?? 0, other, messages: r.count, complete: c.endOfHistoryTransfer ?? false }
 }
 
 /// Looks through a whole part. Call `HistoryOutline.add` with each piece of the file.

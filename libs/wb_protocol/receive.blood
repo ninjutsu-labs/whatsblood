@@ -184,6 +184,8 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str,
     if what is .Said(it) {
         // Only the server says that this was written in a group, and it could be a private message.
         let moved = (chat.server == GROUP_SERVER || chat.server == BROADCAST_SERVER) && !s.mine && !here
+        if it is .Delete { of } { if !moved { c.forget_file(chat, of, if s.mine { .None } else { .Some(from.clone()) })? } }
+        if it is .File(f) { if !moved && chat.server != BROADCAST_SERVER { c.remember_file(chat, l.id, if s.mine { .None } else { .Some(from.clone()) }, f)? } }
         c.events.push(.Message { id: l.id.clone(), chat, from, mine: s.mine, name: l.name.clone(), at: l.at, said: if moved { .Unsupported { kind: "group" } } else { it.clone() } })
     }
 }

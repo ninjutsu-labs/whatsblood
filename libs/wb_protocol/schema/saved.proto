@@ -55,3 +55,18 @@ message SavedHistory {
   // So many of its messages are saved.
   uint64 done = 8;
 }
+
+// Where the file of a message is, as long as the message is not deleted.
+message SavedFile {
+  uint32 kind = 1;
+  string path = 2;
+  // The key, the hash of the encrypted file and that of the file itself.
+  bytes key = 3;
+  bytes hash = 4;
+  bytes plain = 5;
+  // Who wrote the message, for the question to our phone.
+  bool mine = 6;
+  string from = 7;
+  uint64 size = 8;
+  string mime = 9;
+}

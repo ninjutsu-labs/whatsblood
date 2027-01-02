@@ -8,6 +8,10 @@ pub enum Ticks { Incoming, Waiting, Sent, Delivered, Read, Failed }
 @derive(Copy, Eq, Show)
 pub enum FileState { Remote, Loading, Ready, Failed }
 
+/// How a file wants to be shown. A sticker is a photo, a GIF is a video that plays by itself, a voice note is an audio.
+@derive(Copy, Eq, Show)
+pub enum Form { Plain, Gif, Voice, Sticker }
+
 /// A photo, video, audio file or document. `path` is empty until the file is on this computer. While
 /// `state` is `Loading` it is on its way, mine to the server and that of others from it. When my own
 /// file is `Failed`, its message waits until somebody tries again or cancels.
@@ -23,6 +27,11 @@ pub struct File {
     pub state: FileState = .Remote
     /// How much of `bytes` is through, while it is `Loading`. Never saved.
     pub done: u64 = 0
+    pub form: Form = .Plain
+    /// A small JPEG that came inside the message, at most 64 KB, or nothing. From outside, like the file itself.
+    pub small: Vec<u8> = []
+    /// For a voice note: how loud it is over its time, up to 64 heights from 0 to 100.
+    pub wave: Vec<u8> = []
 }
 
 /// As what a file is sent.
@@ -201,7 +210,10 @@ pub enum Command {
     MarkRead { chat: str }
     Typing { chat: str, on: bool }
     Search { serial: u64, text: str }
-    /// Bring a file that is still `Remote` to this computer.
+    /// These messages are on the screen now, and their files are still `Remote`. The backend decides which of them come
+    /// by themselves. Sent when scrolling stops.
+    Visible { chat: str, ids: Vec<str> }
+    /// Bring a file that is still `Remote` to this computer. Somebody has asked for it.
     Fetch { chat: str, id: str }
     /// Yes to the new security key of `person`, see `Event.NewKey`. Nobody else hears of it.
     Trust { person: str }

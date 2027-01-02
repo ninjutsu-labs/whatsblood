@@ -25,7 +25,12 @@ WAAdv.ADVSignedDeviceIdentityHMAC: details HMAC accountType
 
 # What is inside an encrypted message
 WACommon.MessageKey: remoteJID fromMe ID participant
-WAWebProtobufsE2E.Message: conversation extendedTextMessage protocolMessage deviceSentMessage viewOnceMessage ephemeralMessage reactionMessage documentWithCaptionMessage viewOnceMessageV2 editedMessage viewOnceMessageV2Extension senderKeyDistributionMessage
+WAWebProtobufsE2E.Message: conversation extendedTextMessage protocolMessage deviceSentMessage viewOnceMessage ephemeralMessage reactionMessage documentWithCaptionMessage viewOnceMessageV2 editedMessage viewOnceMessageV2Extension senderKeyDistributionMessage imageMessage videoMessage audioMessage documentMessage stickerMessage
+WAWebProtobufsE2E.ImageMessage: mimetype caption fileSHA256 fileLength height width mediaKey fileEncSHA256 directPath JPEGThumbnail contextInfo viewOnce
+WAWebProtobufsE2E.VideoMessage: mimetype fileSHA256 fileLength seconds mediaKey caption gifPlayback height width fileEncSHA256 directPath JPEGThumbnail contextInfo viewOnce
+WAWebProtobufsE2E.AudioMessage: mimetype fileSHA256 fileLength seconds PTT mediaKey fileEncSHA256 directPath contextInfo waveform viewOnce
+WAWebProtobufsE2E.DocumentMessage: mimetype title fileSHA256 fileLength mediaKey fileName fileEncSHA256 directPath JPEGThumbnail contextInfo caption
+WAWebProtobufsE2E.StickerMessage: fileSHA256 fileEncSHA256 mediaKey mimetype height width directPath fileLength isAnimated contextInfo
 WAWebProtobufsE2E.SenderKeyDistributionMessage: groupID axolotlSenderKeyDistributionMessage
 WAWebProtobufsE2E.ExtendedTextMessage: text contextInfo
 WAWebProtobufsE2E.ContextInfo: stanzaID participant quotedMessage remoteJID mentionedJID isForwarded expiration ephemeralSettingTimestamp
@@ -48,3 +53,4 @@ WAWebProtobufsWeb.Reaction: key text senderTimestampMS
 
 # Asking the phone to upload a file again
 WAMmsRetry.ServerErrorReceipt: stanzaID
+WAMmsRetry.MediaRetryNotification: stanzaID directPath result

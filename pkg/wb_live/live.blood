@@ -105,6 +105,9 @@ pub fn Wire.release(move w: Wire) {
     bell.release()
 }
 
+/// Wakes the client, for its helpers.
+fn Wire.ring(w: Wire) { w.bell.ring() }
+
 fn Wire.tell(w: Wire, move e: wb_model.Event) { let _ = w.news.try_send(.Event(move e)) }
 
 /// How a connection ended.
@@ -162,6 +165,11 @@ struct Live {
     names: Map<str, str> = Map.new()
     /// The groups that are in the list of chats.
     groups: Option<Map<str, bool>> = .None
+    /// Our phone has answered: the chat, the message, and whether its file is on the server again.
+    again: Vec<(str, str, bool)> = []
+    /// Files of messages are being fetched. The history waits for them.
+    getting: bool = false
+    asked_hosts_at: u64 = 0
     /// Somebody has a new key, and the window has asked about it.
     doubts: bool = false
 }
@@ -262,12 +270,19 @@ fn Wire.work(w: Wire, t: Target, dir: str) -> Over
     needs { Keep, Locksmith, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
     let loads = Loads.new()
     defer Loads.release(move loads)
+    let gets = Gets.new()
+    defer Gets.release(move gets)
     let over: Over = .HungUp
     scope {
         let helper = fork { fetch_all(loads, w.bell, t.is_local()) }
-        over = w.connect(t, dir, loads)
+        let one = fork { run_errands(gets, w, t.is_local()) }
+        let two = fork { run_errands(gets, w, t.is_local()) }
+        over = w.connect(t, dir, loads, gets)
         loads.asked.close()
+        gets.asked.close()
         std.tasks.Task.cancel(move helper)
+        std.tasks.Task.cancel(move one)
+        std.tasks.Task.cancel(move two)
     }
     // What was written in the last moment is not lost.
     if over is .GaveUp { w.drop_asks({ c => w.keep_for_later(c, t) }) }
@@ -275,10 +290,13 @@ fn Wire.work(w: Wire, t: Target, dir: str) -> Over
 }
 
 /// Connects again and again.
-priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads) -> Over
+priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> Over
     needs { Keep, Locksmith, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let p = Patience {}
     let d = Digest.new(std.path.join(dir, PART))
+    let f = Files { dir: std.path.join(dir, FILES) }
+    sweep(f.dir, std.time.wall_ns())
+    defer f.drop(w)
     loop {
         w.note(Fact.dial(p.tries))
         w.tell(.Linked { link: .Connecting })
@@ -289,7 +307,7 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads) -> Over
                 let l = Live { client, local: t.is_local(), dir: dir.clone() }
                 // A question without an answer comes again after each start. If the disk fails, `talk` says so.
                 if p.tries == 0 { l.tell_new_keys(w) ?? () }
-                end = provide { Wakeful(w.bell.ring) } { l.talk(w, t, mut d, loads) }
+                end = provide { Wakeful(w.bell.ring) } { l.talk(w, t, mut d, loads, mut f, gets) }
                 coded = l.coded && !l.linked
                 let held = if l.ready { std.sys.Clock.now() - l.since } else { 0 }
                 // Also when the server breaks the line because of the message.
@@ -341,7 +359,7 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads) -> Over
         }
         w.note(Fact.pause(p.pause()))
         w.write_down(dir)
-        if w.rest(p.pause(), t) is .Some(over) { return over }
+        if w.rest(p.pause(), t, mut f) is .Some(over) { return over }
     }
 }
 
@@ -360,7 +378,7 @@ priv fn start(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, std.sy
 
 /// Waits before the next try. What is written meanwhile is saved at once, and goes out after the next
 /// login. Gives something when there is no next try.
-priv fn Wire.rest(w: Wire, seconds: u64, t: Target) -> Option<Over> needs { Keep, std.sys.Clock, std.sys.Random } {
+priv fn Wire.rest(w: Wire, seconds: u64, t: Target, mut f: Files) -> Option<Over> needs { Keep, std.sys.Clock, std.sys.Random } {
     // Not every program in the world shall come back in the same second.
     let chance: u64 = 0
     let bytes: Option<Vec<u8>> = try wb_signal.random_bytes(1)
@@ -371,7 +389,7 @@ priv fn Wire.rest(w: Wire, seconds: u64, t: Target) -> Option<Over> needs { Keep
         if now >= until { return if w.asks.is_closed() { .Some(.HungUp) } else { .None } }
         let got = w.asks.recv_timeout(until - now)
         match move got {
-            .Ok(.Do(c)) => w.keep_for_later(c, t),
+            .Ok(.Do(c)) => if !f.takes(c, w) { w.keep_for_later(c, t) },
             // There is no line over which anybody could be told.
             .Ok(.Unlink) => return .Some(.Unlinked { phone_knows: false }),
             .Err(why) => if why is .Closed { return .Some(.HungUp) },
@@ -411,6 +429,7 @@ fn Wire.keep_for_later(w: Wire, c: wb_model.Command, t: Target) needs { Keep, st
 
 /// Shows a message as not sent. It could not even be saved.
 fn Wire.failed(w: Wire, c: wb_model.Command) needs { std.sys.Clock } {
+    if c is .Fetch { chat, id } { w.tell(.FileChanged { chat: chat.clone(), id: id.clone(), path: "", state: .Failed }) }
     if my_message(c) is .Some(m) {
         m.ticks = .Failed
         w.tell(.Arrived { message: m })
@@ -428,17 +447,17 @@ priv fn Live.leave(mut l: Live, mut line: Line, w: Wire) -> Option<End>
 }
 
 /// One connection, from dialling to its end.
-priv fn Live.talk(mut l: Live, w: Wire, t: Target, mut d: Digest, loads: Loads) -> End
+priv fn Live.talk(mut l: Live, w: Wire, t: Target, mut d: Digest, loads: Loads, mut f: Files, gets: Gets) -> End
     needs { Keep, Locksmith, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let line = try { Line.open(t, l.client.device)? } catch { e => return .Broken(e) }
     l.opened = std.sys.Clock.now()
-    let end = l.serve(mut line, w, t, mut d, loads)
+    let end = l.serve(mut line, w, t, mut d, loads, mut f, gets)
     line.close()
     // The server confirms it in one of two ways, and a line that breaks confirms nothing.
     if l.leaving > 0 { .Unlinked(end is .LoggedOut) } else { end }
 }
 
-priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Digest, loads: Loads) -> End
+priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Digest, loads: Loads, mut f: Files, gets: Gets) -> End
     needs { Keep, Locksmith, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     loop {
         // First the bell, then the commands: what comes in between rings again.
@@ -452,6 +471,7 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
                 if l.leaving == 0 { lost = l.leave(mut line, w) }
                 continue
             }
+            if f.takes(c, w) { continue }
             if t.read_only && !is_quiet(c) { w.failed(c); continue }
             if lost is .Some(_) { w.keep_for_later(c, t); continue }
             match l.order(c) {
@@ -472,8 +492,9 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
             if lost is .Some(end) { return end }
             if l.chase(mut line, w) is .Some(end) { return end }
         }
+        if l.get_files(mut f, mut line, w, gets) is .Some(end) { return end }
         if l.digest(mut d, mut line, w, loads) is .Some(end) { return end }
-        let wake = d.wakes()
+        let wake = std.num.min(d.wakes(), f.wakes(l))
         if l.leaving > 0 { wake = l.leaving } else {
             match l.change_key(w, d) {
                 .Ok(next) => wake = std.num.min(wake, next),
@@ -628,6 +649,7 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
             .Untrusted { .. } => asks = true,
             .History => l.more_past = true,
             .MediaHosts(all) => l.hosts = all.clone(),
+            .FileAgain { chat, id, found } => l.again.push((chat.chat(), id.clone(), found)),
             .PastChats(all) => {
                 let chats = try { l.chats_of(all)? } catch { why => return .Some(.Disk(why)) }
                 events.push(.Chats { chats })

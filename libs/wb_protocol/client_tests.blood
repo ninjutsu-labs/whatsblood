@@ -405,6 +405,7 @@ fn said_line(s: Said) -> str {
             .Some(q) => "$text (to ${q.id} of ${(q.from ?? server_jid()).user}: ${q.text})",
             .None => text.clone(),
         },
+        .File(f) => "${f.kind} ${f.name} ${f.caption}${if f.place is .None { " nowhere" } else { "" }}${if f.quote is .Some(q) { " to ${q.id}" } else { "" }}",
         .Edit { of, text } => "edit $of $text",
         .Delete { of } => "delete $of",
         .React { to, emoji } => "react $to $emoji",
