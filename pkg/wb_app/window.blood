@@ -567,13 +567,14 @@ pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind
     d.exchange_looks(mut sh, l)
     d.show_film(mut sh, l)
     d.show_mic(l)
-    d.show_code(mut sh)
     if d.account { d.exchange_news(l) }
     d.talk()
     d.exchange(l)
     d.photos(mut sh)
     d.talk()
     d.exchange(l)
+    // After the news, or new codes would wait until something else wakes the window.
+    d.show_code(mut sh)
     d.rest_painter()
     let _ = d.paint_emoji(mut sh)
     let kind = d.step(mut sh)

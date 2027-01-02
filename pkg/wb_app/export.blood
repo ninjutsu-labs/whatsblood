@@ -177,9 +177,11 @@ fn State.export_start(mut s: State, chat: str, files: bool) {
 
 /// Where it goes, or nowhere.
 pub fn State.export_to(mut s: State, serial: u64, place: Option<ExportPlace>) {
+    let waits = s.export is .Some(x) && x.serial == serial && x.step == .Choosing
+    let .Some(p) = place else { if waits { s.export = .None }; return }
+    // It was given up meanwhile. What was made there goes again.
+    if !waits { s.asks.push(.Export { it: .ExportEnd { serial, place: p.clone(), keep: false } }); return }
     let .Some(now) = s.export else { return }
-    if now.serial != serial || now.step != .Choosing { return }
-    let .Some(p) = place else { s.export = .None; return }
     let e = now.clone()
     e.place = p.clone()
     e.step = .Reading
@@ -270,8 +272,11 @@ pub fn State.export_stop(mut s: State, why: str) {
     s.export = .None
 }
 
+/// Somebody does not want it any more, or its chat is gone. While it gets its name it is whole already, and stays.
+pub fn State.export_quits(mut s: State, why: str) { if s.export is .Some(e) && e.step != .Ending { s.export_stop(why) } }
+
 /// The chat is gone, or is another one now.
-fn State.export_loses(mut s: State, chat: str) { if s.export is .Some(e) && e.chat == chat && e.step != .Done { s.export_stop(words.EXPORT_CHANGED) } }
+fn State.export_loses(mut s: State, chat: str) { if s.export is .Some(e) && e.chat == chat && e.step != .Done { s.export_quits(words.EXPORT_CHANGED) } }
 
 /// Below the name of the app: how far it is, and where it is when it is done.
 pub fn export_bar(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
@@ -287,7 +292,7 @@ pub fn export_bar(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             if done {
                 word_button(mut v, "show", words.SHOW_IN_FOLDER, true, t, .ExportShow)
                 word_button(mut v, "close", words.CLOSE, false, t, .ExportStop)
-            } else { word_button(mut v, "stop", words.STOP, false, t, .ExportStop) }
+            } else if e.step != .Ending { word_button(mut v, "stop", words.STOP, false, t, .ExportStop) }
         })
     })
 }
@@ -295,14 +300,17 @@ pub fn export_bar(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
 /// A folder of its own beside the file. One that is there already is never used, or something in it could be replaced.
 pub fn export_place(at: str, files: bool, stamp: i64) -> Option<ExportPlace> needs { std.sys.Fs } {
     let part = "${at}.${stamp}.part"
-    if std.sys.Fs.exists(part) ?? true { return .None }
+    // Made here and only here. Whatever lies there already, a link too, is somebody else's.
+    let .Ok(fd) = try std.sys.Fs.open(part, .CreateNew) else { return .None }
+    let _ = try std.sys.Fs.close(move fd)
     if !files { return .Some(ExportPlace { at: at.clone(), part: move part }) }
     let stem = if at.ends_with(".txt") { at[0..at.len() - 4] } else { at[0..at.len()] }
     for k in 1..100 {
         let folder = "${stem} ${words.FILES_OF}${if k == 1 { "" } else { " ${k}" }}"
         if std.sys.Fs.exists(folder) ?? true { continue }
-        return match (try std.sys.Fs.create_dir_mode(folder, 0o700)) { .Ok(_) => .Some(ExportPlace { at: at.clone(), part: move part, folder: move folder }), .Err(_) => .None }
+        return match (try std.sys.Fs.create_dir_mode(folder, 0o700)) { .Ok(_) => .Some(ExportPlace { at: at.clone(), part: move part, folder: move folder }), .Err(_) => { drop_file(part); .None } }
     }
+    drop_file(part)
     .None
 }
 
@@ -321,8 +329,10 @@ pub fn export_piece(p: ExportPlace, lines: Vec<ExportLine>) -> Option<u64> needs
 }
 
 priv fn append_to(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let fd = std.sys.Fs.open(path, .Append)?
-    let wrote = try std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())
+    // Never makes a file, and follows no link that was put in its place.
+    // `write_at` goes on until everything is written, or fails. So a full disk never leaves a hole that nobody is told of.
+    let fd = std.sys.Fs.open(path, .WriteOnlyNoFollow)?
+    let wrote = try { let _ = std.sys.Fs.write_at(fd, std.sys.Fs.size(fd)?, std.bytes.of_str(text).view_of())? }
     std.sys.Fs.close(move fd)?
     move wrote?
 }

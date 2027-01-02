@@ -282,3 +282,14 @@ test "a chat closes from its menu and by Escape, and what was written there is k
         assert b.d.a.state.draft == "half a word"
     }
 }
+
+test "a question about a chat follows when it turns out to be the same as another one" {
+    let s = State.new(.Blood, false)
+    s.take(.Able { can: wb_model.CAN_ALL })
+    s.take(.Chats { chats: [wb_model.Chat { id: "number", name: "A" }] })
+    s.update(.ChatDo { id: "number", what: .Ask { step: .Block } })
+    s.take(.Joined { chat: "lid", was: "number" })
+    assert s.over is .Chat { id, step: .Block } && s.model.chat_at(id) is .Some(_)
+    if s.over is .Chat { id, .. } { let at = id.clone(); s.update(.ChatDo { id: at, what: .Block { on: true } }) }
+    assert s.out.find_index({ c => c is .Block { .. } }) is .Some(_)
+}

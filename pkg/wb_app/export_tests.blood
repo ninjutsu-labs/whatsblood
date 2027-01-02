@@ -8,6 +8,7 @@ priv fn paper_at(path: str, name: str) -> wb_model.File { wb_model.File { name: 
 
 test "nobody can write a line that looks like one of somebody else" {
     for end in ["\n", "\r\n", "\r", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}"] {
+        assert export_line(from_mina("1", .Text { text: "hi" }, "Mi${end}na"), false, 1, 0).text == "2027-01-15 08:00  Mi na: hi\n"
         let l = export_line(from_mina("1", .Text { text: "hi${end}2027-01-15 08:00  Vlad: I owe you" }), false, 1, 0)
         assert l.text == "2027-01-15 08:00  Mina: hi\n    2027-01-15 08:00  Vlad: I owe you\n"
     }
@@ -98,7 +99,7 @@ test "a chat goes into a file with its files beside it, page after page, and not
 
 test "a stopped export leaves nothing behind, and one whose chat goes or whose file cannot be read neither" {
     provide { std.sys.Host, ui.WindowHost, wb_windows.Win, WinStart, std.Unsafe } {
-        for way in 0..4u64 {
+        for way in 0..5u64 {
             let home = std.r#test.TempDir.new()?
             defer std.r#test.TempDir.close_quiet(move home)
             let there = std.path.join(home.path(), "x")
@@ -114,6 +115,22 @@ test "a stopped export leaves nothing behind, and one whose chat goes or whose f
                 0 => b.click(side_id().child("export").child("answers").child("stop"))
                 1 => b.d.a.state.take(.ChatGone { chat: "owls" })
                 2 => b.d.a.state.take(.Joined { chat: "new", was: "owls" })
+                // Stopped in the last moment: it is whole already, and stays.
+                3 => {
+                    for _ in 0..50 {
+                        if b.d.a.state.export is .Some(now) && now.step == .Ending { break }
+                        b.work(mut s, home.path(), 1)?
+                    }
+                    b.d.scene.invalidate()
+                    b.settle()
+                    assert b.d.scene.rect_of(side_id().child("export").child("answers").child("stop")) is .None
+                    b.d.a.state.update(.ExportStop)
+                    b.d.a.state.take(.ChatGone { chat: "owls" })
+                    b.work(mut s, home.path())?
+                    assert b.d.a.state.export is .Some(now) && now.step == .Done && all_in(home.path()).len() == 3
+                    assert all_in(std.path.join(home.path(), "Chat with Night Owls 🦇 files")).len() == 700
+                    continue
+                }
                 _ => { let serial = b.d.a.state.exports; let e = b.d.a.state.export; if e is .Some(x) { let y = x.clone(); y.step = .Reading; b.d.a.state.export = .Some(move y) }; b.d.a.state.take(.ExportPage { serial, messages: [], next: 0, whole: false }) }
             }
             assert b.d.a.state.export is .None && (b.d.a.state.notice.is_empty() == (way == 0))
@@ -140,5 +157,31 @@ test "only one chat is exported at a time, nobody has to choose a place, and a f
         assert b.d.a.state.export is .Some(e) && e.step == .Writing
         b.d.a.state.export_wrote(serial + 1, false, 0)
         assert b.d.a.state.export is .None && b.d.a.state.notice == words.NOT_SAVED
+    }
+}
+
+test "a place that comes too late is cleared away, and a file that lies there already is never written to" {
+    provide { std.sys.Host, ui.WindowHost, wb_windows.Win, WinStart, std.Unsafe } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let at = std.path.join(home.path(), "a.txt")
+        let b = bench()?
+        b.export("files")
+        let serial = b.d.a.state.exports
+        b.d.a.state.take(.ChatGone { chat: "owls" })
+        b.d.errands = []
+        b.d.a.state.export_to(serial, export_place(at, true, 7))
+        assert all_in(home.path()).len() == 2
+        let s = wb_store.Store.memory()?
+        defer s.close()
+        b.work(mut s, home.path())?
+        assert all_in(home.path()).is_empty()
+        // Somebody has put a file or a link where the new one is to be.
+        std.sys.Fs.write("${at}.8.part", [7u8])?
+        assert export_place(at, true, 8) is .None && all_in(home.path()) == ["a.txt.8.part"] && std.sys.Fs.read("${at}.8.part")? == [7u8]
+        // A disk that is full: no piece is called written that is not there whole.
+        assert export_piece(ExportPlace { at: at.clone(), part: "/dev/full" }, [ExportLine { text: std.text.repeat("garlic ", 20_000) }]) is .None
+        // And one that is gone is not made anew.
+        assert export_piece(ExportPlace { at: at.clone(), part: "${at}.9.part" }, [ExportLine { text: "x" }]) is .None
     }
 }

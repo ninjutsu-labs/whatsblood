@@ -180,7 +180,8 @@ priv fn push_line(mut out: str, text: str, limit: u64) -> bool {
         let next = std.text.next_grapheme(text, at)
         let c: u32 = std.text.decode_char(text, at).c
         if out.len() + (next - at) > limit { return false }
-        if c < 32 || c == 127 || c == 0x2028 || c == 0x2029 {
+        // The second group are signs of old terminals, and one of them ends a line.
+        if c < 32 || (c >= 127 && c < 0xA0) || c == 0x2028 || c == 0x2029 {
             if !out.is_empty() && !out.ends_with(" ") { out.push(" ") }
         } else if !is_sneaky(c) {
             out.push(text[at..next])

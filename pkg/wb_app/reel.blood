@@ -36,6 +36,43 @@ pub fn Desk.begins(mut d: Desk, what: str) -> bool {
     true
 }
 
+/// A movement in the real window, and what is said about it at the end.
+pub struct MoveShown {
+    /// Empty when there is none, or when it is over.
+    pub what: str = ""
+    /// From then on it is tried.
+    pub due: i64 = 0
+    going: bool = false
+    drawn: u64 = 0
+    late: i64 = 0
+    /// When the last picture was there, in microseconds.
+    before: i64 = 0
+}
+
+/// So long it may take until there is something to move, like a photo that has to be read first.
+pub const SHOW_WAITS: i64 = 10_000
+
+/// Begins it when its time has come, in each turn until it works. Gives what there is to say when it never does.
+pub fn MoveShown.start(mut w: MoveShown, mut d: Desk, us: i64) -> Option<str> {
+    if w.what.is_empty() || w.going || d.a.state.now_ms < w.due { return .None }
+    if d.begins(w.what) { w.going = true; w.before = us; return .None }
+    if d.a.state.now_ms < w.due + SHOW_WAITS { return .None }
+    .Some("${std.mem.replace(mut w.what, "")}: could not begin in ${SHOW_WAITS / 1000} seconds")
+}
+
+/// After each turn. Gives what there is to say when it is over, also when its last turn drew nothing.
+pub fn MoveShown.went(mut w: MoveShown, drew: bool, moving: bool, level: str, us: i64) -> Option<str> {
+    if !w.going { return .None }
+    if drew {
+        w.drawn += 1
+        w.late = std.num.max<i64>(w.late, us - w.before)
+        w.before = us
+    }
+    if moving || w.drawn == 0 { return .None }
+    w.going = false
+    .Some("${std.mem.replace(mut w.what, "")}: ${w.drawn} pictures in the window, the longest wait for one ${w.late / 1000} ms, motion $level")
+}
+
 /// Writes the pictures beside `path`, with their number before the end: a-00.png, a-01.png and so on.
 pub fn Desk.reel(mut d: Desk, mut sh: ui.Window, what: str, path: str) -> bool needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
     d.a.state.still = false

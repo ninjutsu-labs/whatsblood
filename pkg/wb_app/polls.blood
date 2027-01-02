@@ -104,6 +104,7 @@ pub fn State.poll_update(mut s: State, m: PollMsg) {
         .Choose { id, option } => {
             let .Some(m) = s.known(id) else { return }
             let .Poll { poll } = m.body else { return }
+            if s.not_to(m.chat) { return }
             s.out.push(.Vote { chat: m.chat.clone(), id: id.clone(), chosen: poll.click(option) })
         }
     }
