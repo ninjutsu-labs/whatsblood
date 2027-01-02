@@ -28,9 +28,11 @@ status, channels and communities are missing.
 - Groups: names and colours of the writers, who has read it, members, make a group, change its name and picture, leave it
 - Contact and group info, with all media, links and files of the chat in one place
 - Search in everything and inside one chat, with the hits marked; starred messages
+- Favourites and own lists, block somebody, export a chat as text
 
 **The app**
 - Settings, three themes, size of the text, everything by keyboard
+- Backgrounds and colours of one's own, for all chats or for one
 - Notifications
 - The screens for linking a phone, to look at
 - Smooth motion
@@ -66,7 +68,7 @@ messages and no blue ticks. Unlinking and deleting everything is one button. The
 - Keep running in the tray, with the number of unread chats at the icon (Blood has no tray yet)
 - Play videos and voice notes inside the app, record voice notes
 - Status, channels
-- Administration of groups, several accounts at once, locked chats
+- Several accounts at once, locked chats (with real encryption, not only hidden)
 
 ## Not planned now
 
