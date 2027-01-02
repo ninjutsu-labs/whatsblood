@@ -157,9 +157,12 @@ function Invoke-Try {
   $null = $p.Handle
   if ($p.WaitForExit(8000)) { throw "the program closed by itself: $($p.ExitCode)" }
   $p.Refresh()
-  "window: '$($p.MainWindowTitle)', memory of its own: $([math]::Round($p.PrivateMemorySize64 / 1MB)) MB"
+  $mb = [math]::Round($p.PrivateMemorySize64 / 1MB)
+  "window: '$($p.MainWindowTitle)', memory of its own: $mb MB"
   try { & "$PSScriptRoot\memory.ps1" -Id $p.Id } catch { "no answer: $_" }
   $p.Kill()
+  # It was 92 MB on 2 January 2027, and 142 with coloured edges of letters.
+  if ($mb -gt 120) { throw "the program takes $mb MB, more than the 120 it may" }
 
   "a notification"
   # It only tells what it sees: whether Windows shows one depends on the computer, and a person looks at the pictures.

@@ -34,6 +34,7 @@ pub fn main() -> u8 {
             let _ = try std.sys.Stdio.write_out(std.bytes.of_str(all_licenses()).view_of())
             return 0
         }
+        plain_letters()
         let line = Line.new()
         defer Line.release(move line)
         // Other threads write a byte into the one end, and the window wakes up at the other. Windows has messages for that.
@@ -284,6 +285,15 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
         }
         "info" => d.a.state.update(.Page { it: .Open })
         "people" => { d.a.state.update(.Page { it: .Open }); d.a.state.update(.Page { it: .Turn { tab: .People } }) }
+        "chatmenu" => {
+            // One of each, so that the picture shows all the signs.
+            d.a.state.take(.ChatState { chat: "owls", pinned: 1, muted: 0, archived: false, marked: false })
+            d.a.state.take(.ChatState { chat: "werewolves", pinned: 0, muted: wb_model.FOREVER, archived: false, marked: false })
+            d.a.state.take(.ChatState { chat: "dentist", pinned: 0, muted: 0, archived: false, marked: true })
+            d.a.state.take(.ChatState { chat: "band", pinned: 0, muted: 0, archived: true, marked: false })
+            d.a.state.update(.ChatMenu { id: "grandma", head: false })
+        }
+        "mute" => d.a.state.update(.ChatDo { id: "owls", what: .Ask { step: .Mute } })
         "prefs" => d.a.state.update(.Prefs { it: .Open })
         "crowd" => d.a.state.update(.Crowd { it: .Start { step: .Chat } })
         "stars" => d.a.state.update(.Page { it: .Stars })

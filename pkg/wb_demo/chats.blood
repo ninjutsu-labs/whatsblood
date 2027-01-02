@@ -12,6 +12,11 @@ pub struct Room {
     pub admins: Vec<str> = []
     /// I left it.
     pub left: bool = false
+    /// See `wb_model.Chat`.
+    pub pinned: i64 = 0
+    pub muted: i64 = 0
+    pub archived: bool = false
+    pub marked: bool = false
     /// `id:Name` of everybody who can write here.
     pub people: Vec<str>
     /// Minutes before now of the last message.

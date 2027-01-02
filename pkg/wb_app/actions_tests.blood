@@ -24,7 +24,7 @@ priv fn Bench.right(mut b: Bench, e: ui.Input) needs { std.sys.Fs, ui.WindowHost
 }
 
 /// A real click with the right button.
-priv fn Bench.right_click(mut b: Bench, id: ui.Id) needs { std.sys.Fs, ui.WindowHost } {
+fn Bench.right_click(mut b: Bench, id: ui.Id) needs { std.sys.Fs, ui.WindowHost } {
     let .Some(r) = b.d.scene.rect_of(id) else { assert false; return }
     let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
     b.put(.Move { x, y })

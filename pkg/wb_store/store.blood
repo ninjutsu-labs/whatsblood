@@ -537,6 +537,7 @@ pub fn Store.answer(mut s: Store, c: wb_model.Command) -> Option<wb_model.Event>
             .Some(.StarredPage { serial, messages, more })
         }
         .AskPeople { .. } | .NewChat { .. } | .NewGroup { .. } | .AddMembers { .. } | .RemoveMember { .. } | .SetAdmin { .. } | .Rename { .. } | .SetAbout { .. } | .Leave { .. } => .None
+        .Pin { .. } | .Mute { .. } | .Archive { .. } | .Mark { .. } | .ClearChat { .. } | .DropChat { .. } => .None
         .Here { .. } | .AskInfo { .. } | .AskReceipts { .. } | .SendText { .. } | .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Edit { .. } | .Delete { .. } | .Star { .. } | .Forward { .. } | .Typing { .. } | .Visible { .. } | .Fetch { .. } | .Trust { .. } | .SendPoll { .. } | .Vote { .. } | .SetVanish { .. } => .None
     }
 }

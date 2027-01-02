@@ -1,0 +1,40 @@
+/// Pinned, muted, archived, marked as unread, cleared and deleted chats in the demo.
+namespace wb_demo
+
+fn Demo.chat_state(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<wb_model.Event>) {
+    let (serial, chat) = match c {
+        .Pin { serial, chat, .. } | .Mute { serial, chat, .. } | .Archive { serial, chat, .. } | .Mark { serial, chat, .. } | .ClearChat { serial, chat, .. } | .DropChat { serial, chat } => (serial, chat.clone())
+        _ => return
+    }
+    let .Some(i) = d.at(chat) else { out.push(.Done { serial, why: .Other }); return }
+    let now = now_ms / 1000
+    match c {
+        .Pin { on, .. } => d.chatters[i].room.pinned = if on { now } else { 0 }
+        .Mute { until, .. } => d.chatters[i].room.muted = until
+        .Archive { on, .. } => {
+            d.chatters[i].room.archived = on
+            // As on the phone.
+            if on { d.chatters[i].room.pinned = 0 }
+        }
+        .Mark { on, .. } => d.chatters[i].room.marked = on
+        .ClearChat { stars, .. } => {
+            d.chatters[i].messages.retain({ m => stars && m.starred })
+            d.chatters[i].room.unread = 0
+            out.push(.Cleared { chat: chat.clone(), until: now, stars })
+            out.push(.Chats { chats: [list_row(d.chatters[i], now)] })
+        }
+        .DropChat { .. } => {
+            if d.chatters[i].room.group && !d.chatters[i].room.left { out.push(.Done { serial, why: .NotAllowed }); return }
+            let _ = try d.chatters.remove(i)
+            d.forget_due(chat)
+            out.push(.Cleared { chat: chat.clone(), until: now, stars: false })
+            out.push(.ChatGone { chat: chat.clone() })
+        }
+        _ => {}
+    }
+    if d.at(chat) is .Some(i) && !(c is .ClearChat { .. }) {
+        let r = d.chatters[i].room
+        out.push(.ChatState { chat: chat.clone(), pinned: r.pinned, muted: r.muted, archived: r.archived, marked: r.marked })
+    }
+    out.push(.Done { serial, why: .Nothing })
+}

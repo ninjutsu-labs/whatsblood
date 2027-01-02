@@ -127,20 +127,20 @@ priv fn State.start_crowd(mut s: State, step: CrowdStep) {
     }
     s.over = .Crowd
     if step == .Chat || step == .Group || step == .Add {
-        s.crowd_serial += 1
-        s.crowd.asked = s.crowd_serial
-        s.out.push(.AskPeople { serial: s.crowd_serial })
+        s.asked_serial += 1
+        s.crowd.asked = s.asked_serial
+        s.out.push(.AskPeople { serial: s.asked_serial })
     }
     s.asks.push(.FocusPass)
 }
 
 /// The serial of the next question, whose answer is awaited.
 priv fn State.crowd_due(mut s: State) -> u64 {
-    s.crowd_serial += 1
-    s.crowd.due = s.crowd_serial
+    s.asked_serial += 1
+    s.crowd.due = s.asked_serial
     s.crowd.trouble = ""
     s.crowd.refused = []
-    s.crowd_serial
+    s.asked_serial
 }
 
 /// Whether the step has what it needs.

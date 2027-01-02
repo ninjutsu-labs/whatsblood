@@ -51,3 +51,11 @@ test "the window says why nothing can be sent" {
     assert words.of_link(.Replaced) == words.REPLACED && words.of_link(.LoggedOut) == words.LOGGED_OUT
     assert words.of_link(.Connecting) == words.NO_LINK
 }
+
+test "on Windows the program asks for letters with grey edges, and elsewhere for nothing" {
+    provide { std.sys.Host, WinStart } {
+        let before = from_env(LETTERS, "")
+        plain_letters()
+        assert from_env(LETTERS, "") == (if !before.is_empty() { before } else if std.os.target() is .Windows { "0" } else { "" })
+    }
+}
