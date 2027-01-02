@@ -18,6 +18,7 @@ pub fn open_demo(width: f32, height: f32, now_ms: f64, calm: bool) -> u64 needs 
     let state = wb_app.State.new(.Blood, true)
     state.now_ms = now
     state.still = calm
+    state.in_page = true
     for e in move first { state.take(move e) }
     let .Some(a) = wb_app.scenery(move state) else { return 0 }
     a.glyphs.width = width
@@ -54,6 +55,7 @@ fn State.with_files(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
 fn State.turn(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
     s.d.serve()
     // What only a computer can do: files, folders, the clipboard with pictures.
+    for e in s.d.errands { if e is .Pick || e is .Open { .. } || e is .Web { .. } || e is .Show { .. } || e is .Save { .. } { s.d.a.state.say(wb_app.words.IN_APP_ONLY) } }
     s.d.errands.clear()
     s.d.signs.clear()
     if !s.d.copy.is_empty() {

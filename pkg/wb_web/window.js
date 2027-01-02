@@ -6,7 +6,8 @@ const FONT = 'system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif'
 const MONO = 'ui-monospace, Menlo, Consolas, monospace'
 const WEIGHTS = [400, 500, 600, 700, 400, 300, 400]
 const KEYS = { Tab: 9, Enter: 13, Escape: 27, Backspace: 127, ArrowUp: 0xF700, ArrowDown: 0xF701, ArrowLeft: 0xF702, ArrowRight: 0xF703, Delete: 0xF728, Home: 0xF729, End: 0xF72B, PageUp: 0xF72C, PageDown: 0xF72D }
-const ROLES = ['group', 'grid', 'group', 'list', 'listitem', 'heading', 'note', 'button', '', 'switch', 'dialog', 'group', 'radio', 'img']
+const ROLES = ['', 'grid', 'group', 'list', 'listitem', 'heading', '', 'button', 'textbox', 'switch', 'dialog', 'group', 'radio', 'img']
+const TEXT = 6, FIELD = 8
 const EV = { tick: 1, resize: 2, move: 3, down: 4, up: 5, scroll: 6, key: 7, blur: 12, focus: 13 }
 const OVERLAY = 4, NONE = 0xffffffff
 // A few systems have a letter without colour for an emoji. Where there is nothing but emoji, the coloured font goes first.
@@ -20,6 +21,18 @@ const half = w => {
   return e === 31 ? 0 : w & 0x8000 ? -v : v
 }
 const light = c => Math.round(255 * Math.min(1, c <= 0.0031308 ? 12.92 * Math.max(0, c) : 1.055 * c ** (1 / 2.4) - 0.055))
+
+/** Fetches the program. Packed it is less than half as large, and not every server packs it on the way. */
+export async function loadDemo(address) {
+  const program = body => WebAssembly.compileStreaming(new Response(body, { headers: { 'content-type': 'application/wasm' } }))
+  if (self.DecompressionStream) {
+    const packed = await fetch(`${address}.gz`)
+    if (packed.ok) return program(packed.body.pipeThrough(new DecompressionStream('gzip')))
+  }
+  const plain = await fetch(address)
+  if (!plain.ok) throw Error(`${address}: ${plain.status}`)
+  return program(plain.body)
+}
 
 /** Starts the demo in `place`, an empty element with a size. `leave` is called when Escape has nothing more to close. */
 export async function openDemo(place, module, { calm = false, leave = () => {} } = {}) {
@@ -254,11 +267,10 @@ export async function openDemo(place, module, { calm = false, leave = () => {} }
     const moved = new Set()
     for (let i = 0; i < n; i++) {
       const p = at + i * 64, id = v.getBigUint64(p, true), role = v.getUint8(p + 56), flags = v.getUint8(p + 57)
-      // The field with the focus is the real one.
-      if (role === 8) { labels.set(id, read(names + v.getUint32(p + 32, true), v.getUint32(p + 36, true))); continue }
       let el = nodes.get(id)
       if (!el) {
         el = document.createElement('div')
+        el.id = `${place.id || 'demo'}-${id}`
         el.onclick = ev => { ev.stopPropagation(); press(el.where) }
         nodes.set(id, el)
       }
@@ -267,8 +279,15 @@ export async function openDemo(place, module, { calm = false, leave = () => {} }
       const value = read(names + v.getUint32(p + 40, true), v.getUint32(p + 44, true))
       el.where = [x + w / 2, y + t / 2]
       el.style.cssText = `position:fixed;transform:translate(${x}px,${y}px);width:${w}px;height:${t}px`
-      el.setAttribute('role', ROLES[role] ?? 'group')
-      el.setAttribute('aria-label', value ? `${label} ${value}` : label)
+      // Words are words. What has neither a role nor a name only holds others.
+      const name = value && role !== FIELD ? `${label} ${value}` : label
+      if (role === FIELD) labels.set(id, label)
+      if (role === TEXT && !el.firstElementChild) { if (el.textContent !== name) el.textContent = name }
+      else {
+        const says = name && !ROLES[role] ? 'group' : ROLES[role]
+        if (says) el.setAttribute('role', says); else el.removeAttribute('role')
+        if (name) el.setAttribute('aria-label', name); else el.removeAttribute('aria-label')
+      }
       for (const [name, on, bit] of [['aria-checked', role === 9 || role === 12, 1], ['aria-expanded', flags & 2, 2], ['aria-disabled', flags & 8, 8]]) {
         if (on) el.setAttribute(name, String(!!(flags & bit))); else el.removeAttribute(name)
       }
@@ -317,7 +336,14 @@ export async function openDemo(place, module, { calm = false, leave = () => {} }
     blood_ui_clipboard_write(_host, at, n) { navigator.clipboard?.writeText(read(at, n)).catch(() => {}); return 1n },
     blood_ui_a11y_update(_host, at, n, gone, goneN, names, _n, focus, changed) {
       describe(Number(at), Number(n), Number(gone), Number(goneN), Number(names))
-      if (changed) focused = focus
+      if (changed) {
+        // The field with the focus is the real one, so its place in the tree is empty so long.
+        if (nodes.get(focused)) nodes.get(focused).hidden = false
+        focused = focus
+        const el = nodes.get(focused), field = el?.getAttribute('role') === 'textbox'
+        if (el) el.hidden = field
+        if (el && !field) place.setAttribute('aria-activedescendant', el.id); else place.removeAttribute('aria-activedescendant')
+      }
       return 1n
     },
     blood_ui_present_frame(_host, q, qn, t, tn, i, iN, r, rn, words, wn, s, sn, p, pn, c, cn) {
@@ -451,6 +477,8 @@ export async function openDemo(place, module, { calm = false, leave = () => {} }
   }
   let finger = null, slide = 0
   canvas.addEventListener('pointerdown', ev => {
+    // Otherwise a click made up by the browser follows a tap and takes the focus from the field.
+    ev.preventDefault()
     cancelAnimationFrame(slide)
     byTouch = ev.pointerType === 'touch'
     canvas.setPointerCapture(ev.pointerId)
@@ -462,7 +490,6 @@ export async function openDemo(place, module, { calm = false, leave = () => {} }
     place.focus({ preventScroll: true })
     const button = ev.button === 2 ? 1 : ev.button === 1 ? 2 : 0
     send(EV.move, 0, ...p); send(EV.down, button << 16 | (ev.shiftKey ? 2 : 0), ...p); turn()
-    ev.preventDefault()
   })
   canvas.addEventListener('pointermove', ev => {
     if (!finger) { if (ev.pointerType !== 'touch') { send(EV.move, 0, ...spot(ev)); turn() } return }
