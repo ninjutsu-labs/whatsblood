@@ -1,0 +1,45 @@
+/// The client between two starts.
+namespace wb_live
+
+test "between two starts the client says no to what is asked, and hears only a person's wishes" {
+    provide { std.sys.Host } {
+        let w = Wire.new()
+        defer Wire.release(move w)
+        w.ask(.Fetch { chat: "1@lid", id: "A" })
+        w.ask(.AskPeople { serial: 3 })
+        w.start(true)
+        w.start(false)
+        assert w.idle() is .Start { agreed: true }
+        let all: Vec<News> = []
+        let _ = w.news.drain(mut all)
+        assert all.len() == 2 && all[0] is .Event(.FileChanged { state: .Failed, .. }) && all[1] is .Event(.People { serial: 3, .. })
+        assert w.idle() is .Start { agreed: false }
+        w.unlink()
+        assert w.idle() is .Unlink
+        w.hang_up()
+        assert w.idle() is .End
+    }
+}
+
+test "what is thrown away when the client stops is no wish for later, but the end of the link is" {
+    let w = Wire.new()
+    defer Wire.release(move w)
+    w.start(true)
+    assert !w.drop_asks({ _ => () })
+    w.start(true)
+    w.unlink()
+    assert w.drop_asks({ _ => () }) && !w.drop_asks({ _ => () })
+}
+
+test "the window hears that the client waits for the store" {
+    provide { std.sys.MemFs } {
+        let one = OneStore.new(move wb_store.Store.memory()?)
+        defer OneStore.close(move one)
+        assert !one.wanted()
+        one.count(1)
+        assert one.wanted()
+        one.count(-1)
+        provide { StoreKeep(one) } { let _ = Keep.chats()? }
+        assert !one.wanted()
+    }
+}

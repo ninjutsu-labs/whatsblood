@@ -73,6 +73,8 @@ pub enum News {
 enum Ask {
     Do(wb_model.Command)
     Unlink
+    /// Only for a client that has stopped.
+    Start { agreed: bool }
 }
 
 /// Between the window and the client. Both sides may use it at the same time.
@@ -95,18 +97,27 @@ pub fn Wire.ask(w: Wire, move c: wb_model.Command) {
 
 /// Ends the link with the phone and deletes the keys, also without a network. It cannot be taken back, so ask
 /// the person first. `News.Stopped` follows within seconds. Then close the store and call `delete_all`, whether
-/// `News.Unlinked` has come or not: without it there was trouble, and the phone does not know. When the client has
-/// stopped already, nobody hears this: call `delete_all` at once.
+/// `News.Unlinked` has come or not: without it there was trouble, and the phone does not know.
 pub fn Wire.unlink(w: Wire) {
     let _ = w.asks.try_send(.Unlink)
     w.bell.ring()
 }
 
-/// Everything that was asked for and not done. Commands that cannot be done now are given to `later`.
-fn Wire.drop_asks(w: Wire, later: wb_model.Command -> ()) {
+/// Starts the client again after `News.Stopped`, see `run_account`. While it runs, nobody hears this. `agreed` is for this one
+/// start: the person has just read what can happen, and has said yes to linking.
+pub fn Wire.start(w: Wire, agreed: bool) {
+    let _ = w.asks.try_send(.Start { agreed })
+    w.bell.ring()
+}
+
+/// Everything that was asked for and not done. Commands that cannot be done now are given to `later`. True when the
+/// person has asked for the end of the link.
+fn Wire.drop_asks(w: Wire, later: wb_model.Command -> ()) -> bool {
     let rest: Vec<Ask> = []
     let _ = w.asks.drain(mut rest)
-    for a in rest { if a is .Do(c) { later(c) } }
+    let ends = false
+    for a in rest { match a { .Do(c) => later(c), .Unlink => ends = true, .Start { .. } => () } }
+    ends
 }
 
 /// Ends the client, also in the middle of a wait.
@@ -257,6 +268,8 @@ enum Over {
     GaveUp
     /// The keys are still to be deleted.
     Unlinked { phone_knows: bool }
+    /// The same as `GaveUp`, and what was saved for the link can never be read again.
+    KeyLost
 }
 
 /// So long nothing has to come before we do something that can wait.
@@ -339,7 +352,7 @@ fn Wire.work(w: Wire, t: Target, dir: str) -> Over
         std.tasks.Task.cancel(move two)
     }
     // What was written in the last moment is not lost.
-    if over is .GaveUp { w.drop_asks({ c => w.keep_for_later(c, t) }) }
+    if over is .GaveUp && w.drop_asks({ c => w.keep_for_later(c, t) }) { return .Unlinked { phone_knows: false } }
     over
 }
 
@@ -481,6 +494,7 @@ priv fn Wire.rest(w: Wire, seconds: u64, t: Target, mut f: Files, mut watch: Wat
             },
             // There is no line over which anybody could be told.
             .Ok(.Unlink) => return .Some(.Unlinked { phone_knows: false }),
+            .Ok(.Start { .. }) => (),
             .Err(why) => if why is .Closed { return .Some(.HungUp) },
         }
     }
@@ -558,7 +572,7 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
         let lost: Option<End> = .None
         for a in asked {
             let .Do(c) = a else {
-                if l.leaving == 0 { lost = l.leave(mut line, w) }
+                if a is .Unlink && l.leaving == 0 { lost = l.leave(mut line, w) }
                 continue
             }
             if f.takes(c, w) { continue }

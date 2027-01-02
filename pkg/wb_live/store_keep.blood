@@ -3,54 +3,103 @@ namespace wb_live
 
 priv fn fault(e: bsqlite.Error) -> wb_protocol.VaultError { if wb_store.is_damage(e) { .Damaged } else { .Unreadable } }
 
-/// The client and others may use the store, one after the other.
-pub layer StoreKeep(shared: std.sync.Shared<std.sync.Mutex<wb_store.Store>>): Keep needs { std.sys.Fs } {
+/// The store of the app, for the client and for the window, one after the other.
+pub struct OneStore {
+    /// The window takes it with `std.sync.Shared.with_mutex`, for one short step. What takes long is done in several steps, or asks
+    /// `wanted` in between.
+    pub store: std.sync.Shared<std.sync.Mutex<wb_store.Store>>
+    priv clients: std.sync.Shared<std.sync.Atomic<i64>>
+}
+
+pub fn OneStore.new(move s: wb_store.Store) -> OneStore {
+    OneStore { store: std.sync.Shared.new_mutex<wb_store.Store>(move s), clients: std.sync.Shared.new_atomic<i64>(0) }
+}
+
+/// Whether the client waits for the store, when the window has it.
+pub fn OneStore.wanted(one: OneStore) -> bool { one.count(0) > 0 }
+
+/// Gives how many there were before.
+fn OneStore.count(one: OneStore, more: i64) -> i64 { std.sync.Shared.with(one.clients, { a => a.fetch_add(more, .SeqCst) }) }
+
+/// Closes the file, once nobody uses it any more.
+pub fn OneStore.close(move one: OneStore) needs { std.sys.Fs } {
+    let OneStore { store, clients } = move one
+    std.sync.Shared.release_atomic<i64>(move clients)
+    std.sync.Shared.release_mutex_with<wb_store.Store>(move store) { move s => s.close() }
+}
+
+/// The client keeps everything in the store of the app.
+pub layer StoreKeep(one: OneStore): Keep needs { std.sys.Fs } {
     fn secret(key: str) -> Option<Vec<u8>> fails { wb_protocol.VaultError } {
-        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Option<Vec<u8>>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.secret(key)? } })
+        one.count(1)
+        defer one.count(-1)
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Option<Vec<u8>>, bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try { s.revive()?; s.secret(key)? } })
         try { got? } catch { e => fail fault(e) }
     }
     fn secret_keys(prefix: str) -> Vec<str> fails { wb_protocol.VaultError } {
-        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<str>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.secret_keys(prefix)? } })
+        one.count(1)
+        defer one.count(-1)
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<str>, bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try { s.revive()?; s.secret_keys(prefix)? } })
         try { got? } catch { e => fail fault(e) }
     }
     fn author(chat: str, id: str) -> Option<str> fails { wb_protocol.VaultError } {
-        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Option<str>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.author(chat, id)? } })
+        one.count(1)
+        defer one.count(-1)
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Option<str>, bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try { s.revive()?; s.author(chat, id)? } })
         try { got? } catch { e => fail fault(e) }
     }
     fn unread_after(chat: str, ids: [str]) -> Option<u64> fails { wb_protocol.VaultError } {
-        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<wb_model.Message>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.page(chat, "", 200)?.0 } })
+        one.count(1)
+        defer one.count(-1)
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<wb_model.Message>, bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try { s.revive()?; s.page(chat, "", 200)?.0 } })
         others_after(try { got? } catch { e => fail fault(e) }, ids)
     }
     fn chats() -> Vec<wb_model.Chat> fails { wb_protocol.VaultError } {
-        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<wb_model.Chat>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.chats()? } })
+        one.count(1)
+        defer one.count(-1)
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<wb_model.Chat>, bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try { s.revive()?; s.chats()? } })
         try { got? } catch { e => fail fault(e) }
     }
     fn gone(again: bool) -> Option<Vec<wb_store.Gone>> fails { wb_protocol.VaultError } {
-        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Option<Vec<wb_store.Gone>>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.gone(again)? } })
+        one.count(1)
+        defer one.count(-1)
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Option<Vec<wb_store.Gone>>, bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try { s.revive()?; s.gone(again)? } })
         try { got? } catch { e => fail fault(e) }
     }
     fn shows(path: str) -> bool fails { wb_protocol.VaultError } {
-        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<bool, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.shows(path)? } })
+        one.count(1)
+        defer one.count(-1)
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<bool, bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try { s.revive()?; s.shows(path)? } })
         try { got? } catch { e => fail fault(e) }
     }
     fn tidied(done: [wb_store.Gone], stuck: [wb_store.Gone]) fails { wb_protocol.VaultError } {
-        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<(), bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.tidied(done, stuck)? } })
+        one.count(1)
+        defer one.count(-1)
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<(), bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try { s.revive()?; s.tidied(done, stuck)? } })
         try { got? } catch { e => fail fault(e) }
     }
     fn reached(chat: str, id: str) -> Vec<wb_store.Reached> fails { wb_protocol.VaultError } {
-        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<wb_store.Reached>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.reached(chat, id)? } })
+        one.count(1)
+        defer one.count(-1)
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<wb_store.Reached>, bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try { s.revive()?; s.reached(chat, id)? } })
         try { got? } catch { e => fail fault(e) }
     }
     fn counted(chat: str, id: str) -> wb_store.ReachCount fails { wb_protocol.VaultError } {
-        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<wb_store.ReachCount, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.counted(chat, id)? } })
+        one.count(1)
+        defer one.count(-1)
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<wb_store.ReachCount, bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try { s.revive()?; s.counted(chat, id)? } })
         try { got? } catch { e => fail fault(e) }
     }
     fn trusts(server: i64, here: i64) -> bool fails { wb_protocol.VaultError } {
-        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<bool, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.trusts(server, here)? } })
+        one.count(1)
+        defer one.count(-1)
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<bool, bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try { s.revive()?; s.trusts(server, here)? } })
         try { got? } catch { e => fail fault(e) }
     }
     fn over(now: i64) -> (Vec<wb_model.Event>, Option<i64>) fails { wb_protocol.VaultError } {
-        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<(Vec<wb_model.Event>, Option<i64>), bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; (s.over(now)?, s.next_over()?) } })
+        one.count(1)
+        defer one.count(-1)
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<(Vec<wb_model.Event>, Option<i64>), bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try { s.revive()?; (s.over(now)?, s.next_over()?) } })
         try { got? } catch { e => fail fault(e) }
     }
     fn commit(secrets: [wb_protocol.Change], same: [SamePerson], events: [wb_model.Event], reached: [wb_store.Reached]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
@@ -59,7 +108,9 @@ pub layer StoreKeep(shared: std.sync.Shared<std.sync.Mutex<wb_store.Store>>): Ke
         let told: Vec<wb_model.Event> = []
         for p in same { told.push(.Joined { chat: p.lid.clone(), was: p.number.clone() }) }
         for e in events { told.push(e.clone()) }
-        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<wb_model.Event>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.commit_all(all, told, reached)? } })
+        one.count(1)
+        defer one.count(-1)
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<wb_model.Event>, bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try { s.revive()?; s.commit_all(all, told, reached)? } })
         try { got? } catch { e => fail fault(e) }
     }
 }
