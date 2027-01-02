@@ -1,0 +1,19 @@
+namespace wb_windows
+
+test "without a microphone it says so, and with one it opens, listens and closes" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Win, std.Unsafe, std.sys.Host } {
+        match (try open_mic()) {
+            .Ok(m) => {
+                let mic = move m
+                std.time.sleep(std.time.millis(350))
+                assert mic.take() is .Some(bytes) && bytes.len() % 2 == 0 && bytes.len() <= MIC_RATE * 2
+                let rest = mic.close()
+                assert rest.len() % 2 == 0
+                // Closing twice does no harm.
+                assert mic.close().is_empty()
+            }
+            .Err(t) => assert !t.text.is_empty()
+        }
+    }
+}
