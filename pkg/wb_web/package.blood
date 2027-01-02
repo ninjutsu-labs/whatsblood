@@ -1,0 +1,16 @@
+/// PROOF, not for main. The demo in a web page: the same `draw` and `on` as the window, with the made-up chats.
+Package {
+    name: "wb_web"
+    entry: "wb_web.open_surface"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.web", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.doc", source: .Blood }
+        Dep { name: "ui.authority", source: .Blood }
+        Dep { name: "abi", source: .Blood }
+        Dep { name: "wb_model" }
+        Dep { name: "wb_demo" }
+        Dep { name: "wb_app", allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+    ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "set_widths", "read_surface_*"] }
+}

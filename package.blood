@@ -1,0 +1,2 @@
+/// Only says which program this workspace makes.
+Package { name: "whatsblood", entry: "wb_app.main", deps: [] }

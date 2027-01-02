@@ -1,0 +1,60 @@
+/// PROOF: how wide the browser's letters are. The page measures them once and hands them over, because
+/// Blood's own host for browsers counts every letter as equally wide.
+namespace wb_web
+
+/// Letters with a width of their own, for each of `FACES` faces: the numbers 0 to 0x24f of Unicode.
+pub const LETTERS: u64 = 0x250
+pub const FACES: u64 = 6
+
+/// Widths for a font of one pixel.
+pub struct Widths { pub of: Vec<f32> = [] }
+
+fn Widths.letter(w: Widths, face: u8, c: u32) -> f32 {
+    if c == 0x200du32 || (c >= 0xfe00u32 && c <= 0xfe0fu32) { return 0.0 }
+    if c >= 0x1f000u32 || (c >= 0x2600u32 && c < 0x2800u32) { return 1.25 }
+    let row = if face.to_u64() < FACES { face.to_u64() } else { 0u64 }
+    let at = row * LETTERS + c.to_u64()
+    if c.to_u64() < LETTERS && at < w.of.len() { w.of[at] } else { 0.6 }
+}
+
+struct Line { widest: f32, lines: u64 }
+
+/// Breaks at spaces, and inside a word only when it alone is too long.
+fn Widths.set(w: Widths, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32, room: f32) -> Line {
+    let size = font.effective_pt()
+    let (i, end) = (at.to_u64(), std.num.min<u64>(at.to_u64() + len.to_u64(), bytes.len()))
+    let (x, word, widest, lines) = (0.0f32, 0.0f32, 0.0f32, 1u64)
+    while i < end {
+        let b = bytes[i].to_u32()
+        let (c, n) = if b < 0x80u32 { (b, 1u64) } else if b < 0xe0u32 { (b & 0x1fu32, 2u64) } else if b < 0xf0u32 { (b & 0x0fu32, 3u64) } else { (b & 0x07u32, 4u64) }
+        for k in 1..n { if i + k < end { c = (c << 6u32) | (bytes[i + k].to_u32() & 0x3fu32) } }
+        i += n
+        if c == 10u32 { widest = std.num.max<f32>(widest, x); x = 0.0; word = 0.0; lines += 1; continue }
+        let step = w.letter(font.face, c) * size
+        if x + step > room && c != 32u32 && x > 0.0 {
+            lines += 1
+            // The word moves to the next line as a whole, if it did not begin the line.
+            if word > 0.0 && word < x { widest = std.num.max<f32>(widest, x - word); x = word } else { widest = std.num.max<f32>(widest, x); x = 0.0; word = 0.0 }
+        }
+        x += step
+        word = if c == 32u32 { 0.0 } else { word + step }
+    }
+    Line { widest: std.num.max<f32>(widest, x), lines }
+}
+
+impl ui.engine.TextSystem for Widths {
+    fn line(t: Widths, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> ui.engine.GlyphMetrics {
+        let l = t.set(font, bytes, at, len, 1.0e9)
+        let k = font.effective_scale()
+        font.set_lines(ui.engine.GlyphMetrics { w: l.widest.ceil(), h: 16.0 * k, base: 12.0 * k, cap: 9.0 * k }, 1)
+    }
+    fn wrap(t: Widths, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32, width: f32) -> ui.engine.GlyphMetrics {
+        let l = t.set(font, bytes, at, len, width)
+        let k = font.effective_scale()
+        font.set_lines(ui.engine.GlyphMetrics { w: l.widest.ceil(), h: 16.0 * k * l.lines.to_f32(), base: 12.0 * k, cap: 9.0 * k }, l.lines)
+    }
+    fn empty(t: Widths, font: ui.Font) -> ui.engine.GlyphMetrics {
+        let k = font.effective_scale()
+        font.set_lines(ui.engine.GlyphMetrics { w: 0.0, h: 16.0 * k, base: 12.0 * k, cap: 9.0 * k }, 1)
+    }
+}
