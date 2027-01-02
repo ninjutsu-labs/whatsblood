@@ -62,6 +62,7 @@ test "unlinking asks first, does nothing in the demo, and says when the phone do
     s.update(.Link { it: .AskUnlink })
     assert s.over is .None
     s.can_unlink = true
+    s.listed = true
     s.update(.Link { it: .Unlink })
     assert s.asks.is_empty()
     s.update(.Link { it: .AskUnlink })
@@ -326,4 +327,22 @@ test "real clicks on every button of the card about the connection do what it sa
         let locked = halted(.Banned { seconds: 60 })?
         assert locked.d.scene.rect_of(halt_id("retry")) is .None && !(locked.d.scene.rect_of(halt_id("log")) is .None)
     }
+}
+
+test "a yes from before a halt starts nothing after it" {
+    let s = with_chats()
+    s.update(.Link { it: .Retry })
+    s.linking.wants = .Some(true)
+    s.take(.Halted { why: .OtherAccount { phone_knows: true } })
+    s.asks = []
+    s.hear(.Stopped)
+    assert s.asks.is_empty()
+}
+
+test "as long as the chats could not be read there is no client to ask for the unlinking" {
+    let s = State.new(.Blood, false)
+    s.can_unlink = true
+    s.update(.Link { it: .AskUnlink })
+    s.update(.Link { it: .Unlink })
+    assert s.asks.contains(.Forget) && !s.asks.contains(.Unlink)
 }

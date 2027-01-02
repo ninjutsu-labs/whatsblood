@@ -14,7 +14,7 @@ pub enum Job {
     List { now: i64 }
     /// The link has ended and everything is to be deleted, so the store is closed.
     Over
-    /// The file is damaged for good, and the person wants everything deleted. Only an account does it.
+    /// The person wants everything deleted, and the chats could never be read, so there is no client. Only an account does it.
     Forget
     /// What the full check of the file found.
     Health { health: wb_store.Health, now: i64 }
@@ -147,6 +147,8 @@ struct Keeper {
     listed: bool = false
     /// Nobody may use the store any more.
     over: bool = false
+    /// The person wants everything deleted, and there is no client that could tell the phone.
+    forget: bool = false
 }
 
 priv const HITS: u64 = 50
@@ -284,8 +286,8 @@ priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job
         // A message that still waits to be saved goes first, or it would come back after it was deleted.
         .Tell { event } => { while !k.saves.is_empty() && (try k.save(mut s, l)) is .Ok(_) {}; let _ = try s.commit([], [move event]); l.say([], true) }
         .Over => k.over = true
-        // With a file that can be read the client does it.
-        .Forget => {}
+        // The client has never started, or the window would have asked it.
+        .Forget => { k.forget = true; k.over = true }
         .List { now } => { s.now = now; match try s.chats() { .Ok(list) => l.say([.Chats { chats: list }], true), .Err(_) => l.say([], true) } }
         .Needed => {
             while !k.saves.is_empty() && (try k.save(mut s, l)) is .Ok(_) {}

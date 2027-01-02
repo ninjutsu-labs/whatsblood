@@ -168,6 +168,9 @@ test "a message whose time is over by this clock is nowhere to be seen, and come
         assert left.len() == 1 && left[0].id == "one" && !more && s.page("b", "", 10)?.0.is_empty()
         assert s.search("two", 10)?.is_empty() && s.search("one", 10)?.len() == 1 && s.starred("", "", 10)?.0.is_empty()
         for c in s.chats()? { assert !c.last.contains("two") && !c.last.contains("lone") && (c.id != "a" || c.last.contains("one") && c.last_at == 10) }
+        // The order is that of what can be seen.
+        s.save([wb_model.Message { chat: "c", ..plain("late", 15, 0) }])?
+        assert [c.id.clone() for c in s.chats()?] == ["b", "c", "a"]
         // It was only hidden.
         s.now = 30
         assert s.page("a", "", 10)?.0.len() == 2 && s.search("two", 10)?.len() == 1 && s.starred("", "", 10)?.0.len() == 1 && s.chats()?[0].last.contains("lone")

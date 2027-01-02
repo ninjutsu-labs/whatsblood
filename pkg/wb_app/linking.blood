@@ -167,6 +167,8 @@ fn State.halts(mut s: State, why: wb_model.Halt) {
     s.linking.halt_at = s.now_ms
     if why is .WrongClock { .. } { return }
     s.linking.agreed = false
+    // A yes from before this was for another moment.
+    s.linking.wants = .None
     s.linking.coming = .Nothing
     s.model.codes = []
     if !(s.linking.page is .Leaving || s.linking.page is .Gone { .. }) { s.linking.page = .None }
@@ -218,7 +220,7 @@ pub fn State.link_update(mut s: State, m: LinkMsg) {
                 s.stickers = []
                 s.asks.push(.SaveStickers { text: "" })
                 s.linking.page = .Leaving
-                s.asks.push(if s.file_broken { .Forget } else { .Unlink })
+                s.asks.push(if s.file_broken || !s.listed { .Forget } else { .Unlink })
             }
         }
         .Retry => s.start_client(false)

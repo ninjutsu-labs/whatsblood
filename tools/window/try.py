@@ -95,7 +95,7 @@ class Story:
         env = {**os.environ, "DISPLAY": self.display}
         for what in ("CONFIG", "CACHE", "DATA"):
             env[f"XDG_{what}_HOME"] = str(self.dir / what.lower())
-        self.w = self.start("window", program, "--url", self.ready["ws"], "--root", self.ready["root_key"], *more, env=env)
+        self.w = self.start("window", program, "--url", self.ready["ws"], "--root", self.ready["root_key"], "--app-folder", *more, env=env)
 
     def close(self):
         self.w.terminate()

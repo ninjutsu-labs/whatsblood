@@ -30,8 +30,10 @@ pub fn with_client(args: Vec<str>, t: wb_live.Target) -> u8
     let args = args.clone()
     if option(args, "--store").is_empty() {
         let place = folders(std.os.target() is .Windows).account
-        // Nobody else may see the names of what lies there. Should it be a link, its owner has decided that.
-        let _ = private_folder(place)
+        // Nobody else may see the names of what lies there. A link is the choice of whoever has the folder above it, and then the folder for the
+        // files is looked at on its own. One of somebody else is never used.
+        let found = private_folder(place)
+        if !(found is .Link) && goes_on(after_folder(found, place), is_watched(args), Look.from_word(option(args, "--look"))) is .Some(code) { return code }
         args.push("--store")
         args.push(std.path.join_in(std.path.host_flavor(), place, "chats.db"))
     }

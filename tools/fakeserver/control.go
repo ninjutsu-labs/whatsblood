@@ -20,6 +20,9 @@ import (
 
 const maxControlBody = 32 << 20
 
+// Ten years in seconds.
+const maxAhead = 10 * 366 * 24 * 3600
+
 // readQRImage finds the QR code in a PNG picture and returns its text.
 func readQRImage(data []byte) (string, error) {
 	picture, _, err := image.Decode(bytes.NewReader(data))
@@ -89,6 +92,9 @@ func controlHandler(s *Server) http.Handler {
 		ahead, err := strconv.Atoi(string(bytes.TrimSpace(body)))
 		if err != nil {
 			return err
+		}
+		if ahead < -maxAhead || ahead > maxAhead {
+			return errors.New("at most ten years")
 		}
 		return s.SetClock(time.Duration(ahead) * time.Second)
 	})

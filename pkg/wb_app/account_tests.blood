@@ -125,3 +125,31 @@ test "a window that only reads sends the client nothing that others could notice
     ] { assert way_of(c, true) == .Nobody && way_of(c, false) == .Client }
     assert way_of(.Open { chat: chat.clone() }, true) == .Store && way_of(.Trust { person: chat.clone() }, true) == .Client
 }
+
+test "everything can be deleted also when the chats could never be read" {
+    provide { std.sys.Host, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        // Something else has its name, so it cannot be opened, and it is not damaged either.
+        let path = std.path.join(home.path(), "new.db")
+        std.sys.Fs.make_dir_all(path)?
+        let keys = std.path.join(home.path(), "keys")
+        std.sys.Fs.make_dir_all(keys)?
+        std.sys.Fs.write(std.path.join(keys, "key-1"), std.bytes.of_str("old"))?
+        let looked = std.sync.Channel.new<str>(0)
+        defer std.sync.Channel.release(move looked)
+        let l = Line.new()
+        defer Line.release(move l)
+        provide { NoNet(looked) } { scope {
+            let t = fork { keep_account(path, l, 0, "", 0, nowhere(), keys) }
+            assert l.answers.recv_timeout(20_000_000_000) is .Ok(first) && !first.broken && first.events.len() == 1 && first.events[0] is .Trouble { .. }
+            assert l.asks.try_send(.Forget) is .Ok(_)
+            let gone = false
+            while l.answers.recv_timeout(20_000_000_000) is .Ok(a) { if a.deleted is .Some(all) { gone = all; break } }
+            assert gone
+            l.hang_up()
+            let _ = std.tasks.Task.join(move t)
+        } }
+        assert looked.len() == 0 && !std.sys.Fs.exists(keys)? && !std.sys.Fs.exists(path)?
+    }
+}

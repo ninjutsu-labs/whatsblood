@@ -49,12 +49,14 @@ fn keep_account(path: str, l: Line, now: i64, files: str, calm_ns: u64, t: wb_li
                     ended
                 }
                 k.work(one, l, calm_ns)
+                // The client may still wait for the word that the chats can be read.
+                if k.forget { std.sync.Channel.close(l.listed) }
                 // When the link has ended this comes too late to matter, and otherwise the window is gone.
                 l.wire.hang_up()
                 std.tasks.Task.join(move client) is .Ok(ended) && ended
             }
             wb_live.OneStore.close(move one)
-            if !over { return }
+            if !over && !k.forget { return }
             delete_here(path, l, keys)
         }
     }

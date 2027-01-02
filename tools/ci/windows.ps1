@@ -241,7 +241,7 @@ function Test-Account {
   try {
     Wait-Until "the test server is there" { (Get-Content "$temp\ready.txt" -Raw) -match "root_key" }
     $ready = Get-Content "$temp\ready.txt" -Raw | ConvertFrom-Json
-    $to = @("--url", $ready.ws, "--root", $ready.root_key)
+    $to = @("--url", $ready.ws, "--root", $ready.root_key, "--app-folder")
     $state = { Invoke-RestMethod "$($ready.control)/state" }
     $start = { param($more) Start-Process "$temp\window-probe.exe" -ArgumentList ($to + $more) -WorkingDirectory $empty -PassThru -RedirectStandardError "$temp\window.txt" }
     $close = { param($p) $null = $p.Handle; $p.Refresh(); $null = $p.CloseMainWindow(); if (-not $p.WaitForExit(20000)) { throw "the window does not close" } }
