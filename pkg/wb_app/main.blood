@@ -125,8 +125,8 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
         if saved is .Some(word) { wanted = word.clone() }
         std.sys.Fs.make_dir_all(settings) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the settings folder; the theme will not be kept.") }
     } else { look_file = "" }
-    // Who only draws pictures or measures leaves everything as it is.
-    let keeps = option(args, "--shot").is_empty() && option(args, "--pace").is_empty()
+    // Who only draws pictures, measures or looks at a movement leaves everything as it is.
+    let keeps = option(args, "--shot").is_empty() && option(args, "--pace").is_empty() && option(args, "--move").is_empty()
     if !keeps { look_file = ""; habit_file = "" }
     let look = Look.from_word(wanted.trim())
     let shot = option(args, "--shot")
@@ -248,7 +248,7 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.
     let (what, due) = (show.clone(), d.a.state.now_ms + 1500)
     let (drawn, late, before) = (0u64, 0i64, 0i64)
     while open {
-        if !what.is_empty() && d.a.state.now_ms >= due && drawn == 0 { let _ = d.begins(what); before = (std.perf.now_ns() / 1000).to_i64() }
+        if !what.is_empty() && before == 0 && d.a.state.now_ms >= due { if d.begins(what) { before = (std.perf.now_ns() / 1000).to_i64() } else { what = "" } }
         d.set_clock(ui.WindowHost.now_ns())
         let kind = d.turn(mut sh, line)
         if !(kind is .Idle) { let _ = sh.present(mut d.scene, kind, d.is_moving()) }
