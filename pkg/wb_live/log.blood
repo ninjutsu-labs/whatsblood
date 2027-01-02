@@ -161,6 +161,7 @@ fn Fact.event(e: wb_protocol.Event) -> Option<Fact> {
         .PartSaved { progress } => "history part saved, $progress percent",
         .PartBroken { lost } => "history part broken, ${if lost { "given up" } else { "asked again" }}",
         .Refused(why) => "refused, ${short_number(why)}",
+        .Wait(seconds) => "the server wants us to wait $seconds s",
         .Stopped { reason, seconds } => "stopped, ${short_number(reason)}, for $seconds s",
         .Reconnect | .LoggedOut | .Replaced | .Outdated | .Message { .. } | .Person { .. } | .Sent { .. } | .Receipt { .. } | .ReadHere { .. } | .History | .Past { .. } => return .None,
     }

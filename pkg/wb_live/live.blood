@@ -235,6 +235,8 @@ struct Live {
     /// The server has said no, or that it has trouble itself.
     said_no: bool = false
     busy: bool = false
+    /// It wants us to stay away for so many seconds.
+    wait: u64 = 0
     /// The counters in `Patience` are saved, and go when this connection holds.
     counted: bool = false
     /// A QR code was shown.
@@ -434,6 +436,7 @@ priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, 
                 if !(end is .Again) && !(end is .HungUp) {
                     let went = l.went(end)
                     p.count(held, went, l.answered, open, now_seconds())
+                    p.wait(l.wait)
                     w.note(Fact.went(went))
                 }
             },
@@ -935,6 +938,7 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
                 l.busy = true
                 if end is .None { end = .Some(if l.linked { .Again } else { .Broken(.Closed) }) }
             },
+            .Wait(seconds) => l.wait = seconds,
             .LoggedOut => end = .Some(.LoggedOut),
             .Replaced => end = .Some(.Replaced),
             .Outdated => end = .Some(.Outdated),

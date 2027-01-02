@@ -152,6 +152,22 @@ test "a stop at once lasts over a new start until somebody clicks, and a newer v
     assert Patience.load(n.encode(), 1000).stops() is .None
 }
 
+test "a time that the server names is kept, also over a new start, and only once" {
+    let p = Patience {}
+    p.count(0, .Cut, true, .None, 1000)
+    p.wait(90)
+    assert p.pause() == 90 && !p.is_clear() && Patience.load(p.save() ?? [], 1030).left(1030) == 60
+    p.count(0, .Cut, true, .None, 1100)
+    assert p.pause() == 2
+    for _ in 0..9 { p.count(0, .Cut, true, .None, 1100) }
+    p.wait(5)
+    assert p.pause() == LONGEST_SHORT
+    p.wait(std.u64.MAX)
+    assert p.pause() == 24 * 3600
+    p.click()
+    assert p.pause() == 0
+}
+
 test "the counters go when the connection holds, and not before" {
     provide { std.sys.Host } {
         let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})

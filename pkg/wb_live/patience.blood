@@ -19,6 +19,8 @@ priv const MAX_SILENT: u64 = 3
 const HELD: u64 = 60 * SECOND
 /// And after so long the next one comes at once.
 const STEADY: u64 = 600 * SECOND
+/// When the server names a time to wait, we keep to it, up to a day.
+priv const LONGEST_WAIT: u64 = 24 * 3600
 /// A person ends a pause at once, but no more often than this, in seconds.
 const CLICKS: u64 = 10
 
@@ -47,6 +49,8 @@ struct Patience {
     /// It has stopped at once, and until when the account is locked, in seconds since 1970. 0 when nobody has said it.
     priv halt: Option<wb_model.Halt> = .None
     priv until: i64 = 0
+    /// So many seconds the server wants us to stay away, this time.
+    priv asked: u64 = 0
     priv last: Went = .Away
     /// When the last one ended, in seconds since 1970.
     priv at: i64 = 0
@@ -69,6 +73,7 @@ fn Patience.count(mut p: Patience, held: u64, went: Went, answered: bool, open: 
     }
     p.last = went
     p.at = now
+    p.asked = 0
     match open {
         .Some(id) => {
             p.times = if id == p.silent { p.times + 1 } else { 1 }
@@ -84,6 +89,9 @@ fn Patience.set_back(mut p: Patience) {
     p.cut = 0
 }
 
+/// After `count`.
+fn Patience.wait(mut p: Patience, seconds: u64) { p.asked = std.num.min(seconds, LONGEST_WAIT) }
+
 /// The server has said something after which nobody tries again.
 fn Patience.stop(mut p: Patience, why: wb_model.Halt, now: i64) {
     p.halt = .Some(why)
@@ -95,6 +103,7 @@ fn Patience.click(mut p: Patience) {
     p.set_back()
     p.halt = .None
     p.tries = 0
+    p.asked = 0
 }
 
 /// Why only a person may start the next try, if it is so.
@@ -106,7 +115,7 @@ fn Patience.stops(p: Patience) -> Option<wb_model.Halt> {
 
 /// Seconds until the next try, without the part that is left to chance.
 fn Patience.pause(p: Patience) -> u64 {
-    pause_after(p.tries, if p.last is .Away { LONGEST_PAUSE } else if p.refused > 0 { LONGEST_REFUSED } else { LONGEST_SHORT })
+    std.num.max(p.asked, pause_after(p.tries, if p.last is .Away { LONGEST_PAUSE } else if p.refused > 0 { LONGEST_REFUSED } else { LONGEST_SHORT }))
 }
 
 /// Somebody was there, so the person hears when the next try comes.
@@ -135,7 +144,7 @@ const PATIENCE: str = "patience"
 fn Patience.save(p: Patience) -> Option<Vec<u8>> {
     if p.is_clear() { return .None }
     let all: Vec<wb_protocol.Attr> = []
-    for (name, n) in [("tries", p.tries), ("refused", p.refused), ("unclear", p.unclear), ("cut", p.cut), ("t", std.num.max(p.at, 0).to_u64())] {
+    for (name, n) in [("tries", p.tries), ("refused", p.refused), ("unclear", p.unclear), ("cut", p.cut), ("wait", p.asked), ("t", std.num.max(p.at, 0).to_u64())] {
         all.push(wb_protocol.Attr { key: name.clone(), value: .Text("$n") })
     }
     if p.halt is .Some(why) {
@@ -153,7 +162,7 @@ priv fn version() -> str { "${wb_protocol.WEB_VERSION[0]}.${wb_protocol.WEB_VERS
 /// Begins anew when it is damaged.
 fn Patience.load(data: [u8], now: i64) -> Patience {
     let .Ok(n) = try wb_protocol.Node.decode(data) else { return Patience {} }
-    let p = Patience { refused: n.number("refused"), unclear: n.number("unclear"), cut: n.number("cut"), at: std.num.min(n.number("t"), 1 << 40).to_i64() }
+    let p = Patience { refused: n.number("refused"), unclear: n.number("unclear"), cut: n.number("cut"), asked: std.num.min(n.number("wait"), LONGEST_WAIT), at: std.num.min(n.number("t"), 1 << 40).to_i64() }
     p.until = std.num.min(n.number("until"), 1 << 41).to_i64()
     p.halt = match n.text("halt") ?? "" {
         "locked" => .Some(.Banned { seconds: std.num.max(p.until - now, 0).to_u64() }),
@@ -170,7 +179,7 @@ fn Patience.load(data: [u8], now: i64) -> Patience {
 }
 
 /// There is nothing to remember.
-fn Patience.is_clear(p: Patience) -> bool { p.halt is .None && p.refused == 0 && p.unclear == 0 && p.cut == 0 }
+fn Patience.is_clear(p: Patience) -> bool { p.halt is .None && p.refused == 0 && p.unclear == 0 && p.cut == 0 && p.asked == 0 }
 
 /// Seconds that are left of the last pause. A clock that was changed makes it no longer.
 fn Patience.left(p: Patience, now: i64) -> u64 {
