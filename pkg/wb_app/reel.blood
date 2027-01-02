@@ -8,10 +8,11 @@ priv const PICTURE_NS: u64 = 16_666_667
 /// Goes on by one picture's time.
 pub fn Desk.tick(mut d: Desk) { d.scene.input_with(mut d.a, .Tick { now_ns: d.scene.now_ns + PICTURE_NS }, draw, on) }
 
-/// What begins to move. False when there is no such movement, or nothing it could happen to.
+/// What begins to move. False when there is no such movement, or nothing it could happen to. In the chats of a person nothing is
+/// sent and no chat is opened, which could tell others that it was read.
 pub fn Desk.begins(mut d: Desk, what: str) -> bool {
     let n = d.a.state.model.messages.len()
-    if n == 0 { return false }
+    if n == 0 || (d.stored && (what == "send" || what == "chat")) { return false }
     let last = d.a.state.model.messages[n - 1].id.clone()
     let chat = d.a.state.model.current.clone()
     match what {

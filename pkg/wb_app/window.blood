@@ -58,6 +58,8 @@ pub struct Desk {
     priv to_pass: bool = false
     /// Where the chosen look is kept, empty for nowhere.
     pub look_file: str = ""
+    /// When the system was asked last whether it wants less motion.
+    pub calm_at: i64 = 0
     /// The file with the last used emoji, empty when nothing is kept.
     pub habit_file: str = ""
     pub sticker_file: str = ""

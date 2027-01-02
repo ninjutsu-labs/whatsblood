@@ -125,8 +125,9 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
         if saved is .Some(word) { wanted = word.clone() }
         std.sys.Fs.make_dir_all(settings) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the settings folder; the theme will not be kept.") }
     } else { look_file = "" }
-    // Who only draws pictures leaves everything as it is.
-    if !option(args, "--shot").is_empty() { look_file = "" }
+    // Who only draws pictures or measures leaves everything as it is.
+    let keeps = option(args, "--shot").is_empty() && option(args, "--pace").is_empty()
+    if !keeps { look_file = ""; habit_file = "" }
     let look = Look.from_word(wanted.trim())
     let shot = option(args, "--shot")
     let now = std.time.wall_ns() / 1_000_000
@@ -138,12 +139,12 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
         let habit: Option<str> = try std.sys.Fs.read_text(habit_file)
         if habit is .Some(text) { state.habit = EmojiHabit.read(text) }
     }
-    let sticker_file = if shot.is_empty() { shelf_file(option(args, "--store"), settings) } else { "" }
+    let sticker_file = if keeps { shelf_file(option(args, "--store"), settings) } else { "" }
     if !sticker_file.is_empty() {
         let kept: Option<str> = try std.sys.Fs.read_text(sticker_file)
         if kept is .Some(text) { state.stickers = read_stickers(text) }
     }
-    let prefs_file = if shot.is_empty() { std.path.join(settings, "settings") } else { "" }
+    let prefs_file = if keeps { std.path.join(settings, "settings") } else { "" }
     if !prefs_file.is_empty() {
         let prefs: Option<str> = try std.sys.Fs.read_text(prefs_file)
         if prefs is .Some(text) { state.prefs = Prefs.read(text) }
@@ -172,7 +173,7 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
     }
     defer sh.close()
     resize(mut sh, size_now, 100, width, HEIGHT)
-    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, width, HEIGHT), demo: move demo, files, look_file, habit_file, sticker_file, prefs_file, config: if shot.is_empty() { std.path.parent(settings) ?? "" } else { "" }, stored, store: option(args, "--store"), owed: if stored { 1 } else { 0 } }
+    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, width, HEIGHT), demo: move demo, files, look_file, habit_file, sticker_file, prefs_file, config: if keeps { std.path.parent(settings) ?? "" } else { "" }, stored, store: option(args, "--store"), owed: if stored { 1 } else { 0 } }
     if stored { d.first_chat(chat, line) }
     d.a.logo = logo(mut sh)
     d.a.glyphs.on = std.os.target() is .Windows
@@ -199,6 +200,14 @@ priv fn Desk.first_chat(mut d: Desk, chat: str, line: Line) {
     for e in move events { d.a.state.take(move e) }
     let id = if !chat.is_empty() { chat.clone() } else if d.a.state.model.chats.is_empty() { "" } else { d.a.state.model.chats[0].id.clone() }
     d.a.state.update(.OpenChat { id })
+}
+
+/// Asks the system whether it wants less motion, at most once a minute.
+pub fn Desk.ask_calm(mut d: Desk) {
+    let now = d.a.state.now_ms
+    if d.calm_at != 0 && now >= d.calm_at && now - d.calm_at < 60_000 { return }
+    d.calm_at = now
+    d.errands.push(.Calm)
 }
 
 /// How long the window may sleep: until the demo's next event, or the next minute for the clock.
@@ -229,7 +238,7 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.
     d.a.state.still = false
     // The system says when it has the keys.
     d.a.state.update(.Prefs { it: .Focus { on: false } })
-    d.errands.push(.Calm)
+    d.ask_calm()
     let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let text = ui.OutlineText {}
     let look = d.a.state.look
@@ -268,7 +277,7 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.
             else if !d.a.state.focused && (kind == ui.engine.EV_FOCUS || kind == ui.engine.EV_KEY || kind == ui.engine.EV_DOWN) {
                 d.a.state.update(.Prefs { it: .Focus { on: true } })
                 // Who changed it in the settings of the system comes back from there.
-                d.errands.push(.Calm)
+                d.ask_calm()
             }
             ev[i].kind = 0
         }

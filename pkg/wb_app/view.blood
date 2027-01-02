@@ -174,7 +174,7 @@ priv fn chat_row(a: Scenery, c: wb_model.Chat, marked: bool, t: Theme, mut v: ui
         radius: 10.0, pad: ui.Insets.xy(10.0, 0.0), hover_bg: .Some(t.hover)
         bg: if marked { .Some(t.hover) } else { .None }
         // Only after the order changed. Otherwise scrolling would also be a movement.
-        transition: if s.now_ms < s.sliding_until { .Curve(SOFT_SPRING.enter) } else { .Inherit }
+        transition: if s.is_sliding() { .Curve(SOFT_SPRING.enter) } else { .Inherit }
     })
     let st_time = ink(mut v, 12.0, if c.unread > 0 { t.accent_text } else { t.muted }, false)
     // By its name and not by its place, so that it is known when it goes elsewhere.

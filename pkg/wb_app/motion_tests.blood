@@ -131,8 +131,15 @@ test "the three choices for motion are real buttons" {
         b.d.scene.invalidate()
         b.settle()
         for (k, to) in [(2u64, Moves.Off), (1, .Reduced), (0, .Full)] {
+            let before = b.d.a.state.prefs.moves
+            b.d.a.state.asks = []
+            b.d.a.state.update(.Move { it: .Wish { to } })
+            // What is written down is what was chosen, and only when it is something else.
+            assert b.d.a.state.asks.len() == (if before == to { 0 } else { 1 })
+            for a in b.d.a.state.asks { assert a is .SavePrefs { text } && Prefs.read(text).moves == to }
+            b.d.a.state.prefs.moves = before
             b.click(over_panel().child("list").child("motion").child("choices").child("c${k}"))
-            assert b.d.a.state.prefs.moves == to && Prefs.read(b.d.a.state.prefs.text()).moves == to
+            assert b.d.a.state.prefs.moves == to
         }
     }
 }
@@ -315,6 +322,47 @@ test "after linking one drop falls, takes no click, and is gone within a second"
             }
             let _ = b.pass(40)
             assert b.d.a.state.drop is .None && b.d.scene.rect_of(drop) is .None
+        }
+    }
+}
+
+test "a clock that was set back leaves nothing moving for long" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        let s = b.d.a.state.clone()
+        let id = s.model.messages[s.model.messages.len() - 1].id.clone()
+        s.fresh = [(id.clone(), s.now_ms)]
+        s.sliding_until = s.now_ms + 100
+        assert s.is_fresh(id) && s.is_sliding()
+        s.now_ms -= 3_600_000
+        assert !s.is_fresh(id) && !s.is_sliding()
+        // The clock of the pictures too.
+        s.pop(id, "🦇")
+        assert s.move_on(5_000_000_000) && s.move_on(4_000_000_000) && s.move_on(9_000_000_000)
+        assert s.pops.is_empty()
+    }
+}
+
+test "a picture of a movement sends nothing and opens nothing in the chats of a person" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        let (chat, n) = (b.d.a.state.model.current.clone(), b.d.a.state.model.messages.len())
+        b.d.stored = true
+        for what in ["send", "chat"] { assert !b.d.begins(what) }
+        assert b.d.a.state.model.current == chat && b.d.a.state.model.messages.len() == n && b.d.a.state.out.is_empty()
+        b.d.stored = false
+        assert b.d.begins("send")
+    }
+}
+
+test "the system is asked about motion once a minute at most" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.errands = []
+        for (after, want) in [(0i64, 1u64), (30_000, 1), (31_000, 2), (-3_600_000, 3)] {
+            b.d.a.state.now_ms += after
+            b.d.ask_calm()
+            assert b.d.errands.len() == want
         }
     }
 }

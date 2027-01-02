@@ -170,8 +170,10 @@ pub fn State.colors(s: State) -> Theme {
 /// A phone was linked. That happens once, so it may be seen.
 pub fn State.drip(mut s: State) { if s.level() is .Full { s.drop = .Some(0) } }
 
-/// In seconds. 0 before the first frame.
-priv fn since(began: u64, clock: u64) -> f32 { if began == 0 || clock <= began { 0.0 } else { ((clock - began).to_f64() / 1_000_000_000.0).to_f32() } }
+/// In nanoseconds. 0 before the first frame.
+priv fn past(began: u64, clock: u64) -> u64 { if began == 0 { 0 } else { clock.saturating_sub(began) } }
+/// The same in seconds.
+priv fn since(began: u64, clock: u64) -> f32 { (past(began, clock).to_f64() / 1_000_000_000.0).to_f32() }
 
 /// One small drop of blood falls into the window and is gone.
 pub fn drop_of_blood(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
@@ -191,10 +193,10 @@ pub fn drop_of_blood(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
 pub fn State.move_on(mut s: State, clock: u64) -> bool {
     if s.pops.is_empty() && s.blend is .None && s.drop is .None { return false }
     s.clock = clock
-    if s.blend is .Some(b) { s.blend = if b.began == 0 { .Some(Blend { from: b.from, began: clock }) } else if clock - b.began < POP_NS { .Some(b) } else { .None } }
+    if s.blend is .Some(b) { s.blend = if b.began == 0 { .Some(Blend { from: b.from, began: clock }) } else if past(b.began, clock) < POP_NS { .Some(b) } else { .None } }
     if s.drop is .Some(began) { s.drop = if began == 0 { .Some(clock) } else if since(began, clock) < FALL + DRY { .Some(began) } else { .None } }
     for i in 0..s.pops.len() { if s.pops[i].began == 0 { s.pops[i].began = clock } }
-    s.pops.retain(|p| clock - p.began < POP_NS)
+    s.pops.retain(|p| past(p.began, clock) < POP_NS)
     true
 }
 
@@ -209,7 +211,7 @@ pub fn State.pop_size(s: State, id: str, emoji: str) -> f32 {
 
 /// Just came, and not in a crowd.
 pub fn State.is_fresh(s: State, id: str) -> bool {
-    s.fresh.len() <= RUSH_MOST && s.fresh.find_index({ f => f.0 == id && s.now_ms - f.1 < RUSH_MS }) is .Some(_)
+    s.fresh.len() <= RUSH_MOST && s.fresh.find_index({ f => f.0 == id && s.now_ms >= f.1 && s.now_ms - f.1 < RUSH_MS }) is .Some(_)
 }
 
 /// The chats on screen, from the top.
@@ -228,9 +230,16 @@ pub fn State.chats_moved(mut s: State) {
     s.stood = move now
 }
 
+/// Not when somebody has set the clock of the computer back: the end would be far away then.
+pub fn State.is_sliding(s: State) -> bool { s.now_ms < s.sliding_until && s.sliding_until - s.now_ms <= SLIDE_MS }
+
 pub fn State.move_update(mut s: State, m: MoveMsg) {
     match m {
-        .Wish { to } => s.prefs.moves = to
+        .Wish { to } => {
+            let other = to != s.prefs.moves
+            s.prefs.moves = to
+            if other { s.asks.push(.SavePrefs { text: s.prefs.text() }) }
+        }
         .System { calm } => s.calm_system = calm
     }
     if !(s.level() is .Full) && s.glide is .Some(g) { let goal = g.goal.clone(); s.glide_to(move goal) }
