@@ -33,7 +33,7 @@ fn Client.confirm_part(mut c: Client, id: str) needs { Vault } fails { VaultErro
     if c.entry(part_key(id))? is .Some(_) { c.tell_phone(id, "hist_sync", [], .Empty) }
 }
 
-priv fn Client.tell_phone(mut c: Client, id: str, kind: str, more: [Attr], content: Content) {
+fn Client.tell_phone(mut c: Client, id: str, kind: str, more: [Attr], content: Content) {
     let phone = c.device.jid ?? return
     let attrs: Vec<Attr> = [attr("id", id), attr("type", kind), address("to", without_device(phone))]
     for a in more { attrs.push(a.clone()) }
@@ -104,7 +104,7 @@ priv fn Client.met(mut c: Client, o: Outline) needs { Vault } fails { VaultError
     let chats: Vec<PastChat> = []
     for p in o.chats {
         if !shown(p.chat) { continue }
-        let now = PastChat { chat: c.canonical(p.chat)?, name: p.name.clone(), unread: p.unread, other: .None, messages: p.messages, complete: p.complete }
+        let now = PastChat { chat: c.canonical(p.chat)?, name: p.name.clone(), self_named: p.self_named, unread: p.unread, other: .None, messages: p.messages, complete: p.complete }
         if now.name == "" { if c.entry(name_key(now.chat))? is .Some(name) { now.name = (std.bytes.to_str(name) ?? "").clone(); now.self_named = true } }
         chats.push(now)
     }
@@ -143,7 +143,12 @@ priv fn Client.past(mut c: Client, o: Outline, messages: [PastMessage]) needs { 
         if i + 1 < messages.len() && messages[i + 1].chat == messages[i].chat { continue }
         let chat = o.chats[messages[i].chat].chat.clone()
         let now = std.mem.replace(mut all, [])
-        if shown(chat) { c.events.push(.Past { chat: c.now_called(chat, mut known)?, messages: now }) }
+        if !shown(chat) { continue }
+        let place = c.now_called(chat, mut known)?
+        for m in now {
+            if m.said is .File(f) { c.remember_file(place, m.id, if m.mine { .None } else { .Some((m.from ?? place).clone()) }, f)? }
+        }
+        c.events.push(.Past { chat: place, messages: now })
     }
 }
 
@@ -171,11 +176,9 @@ pub fn Client.part_broken(mut c: Client, p: HistoryPart) -> Step needs { Vault, 
     let asked = if before.len() == 1 { before[0].to_u32() } else { MAX_ASKED }
     c.put(part_key(p.id), .None)
     if asked < MAX_ASKED && p.address() is .Some(_) {
-        if p.plea() is .Some((text, iv)) {
+        if p.plea() is .Some(seal) {
             c.put(ASKED, .Some([(asked + 1).to_u8()]))
-            c.tell_phone(p.id, "server-error", [attr("category", PEER)], .Nodes([
-                Node { tag: "encrypt", content: .Nodes([Node { tag: "enc_p", content: .Bytes(text) }, Node { tag: "enc_iv", content: .Bytes(iv) }]) }
-            ]))
+            c.tell_phone(p.id, "server-error", [attr("category", PEER)], .Nodes([seal]))
             c.events.push(.PartBroken { lost: false })
             return c.finish()
         }

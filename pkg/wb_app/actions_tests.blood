@@ -316,7 +316,7 @@ test "several messages are copied with time and name, one alone as it is" {
 test "the question about a new key: one click says yes, and what waited comes" {
     provide { std.sys.Host, ui.WindowHost } {
         let b = bench()?
-        b.d.a.state.take(.NewKey { person: wb_demo.NEW_PHONE, name: "Aunt Agatha", waiting: 1 })
+        b.d.a.state.take(.NewKey { person: wb_demo.NEW_PHONE, name: "Aunt Agatha", waiting: 1, digits: "" })
         b.d.scene.invalidate()
         b.settle()
         let side = ui.key("window").child("parts").child("side").child("new key")

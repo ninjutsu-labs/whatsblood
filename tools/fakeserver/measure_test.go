@@ -250,3 +250,76 @@ func TestMeasureCrowds(t *testing.T) {
 	p.wait("link Link.Connected")
 	t.Logf("the next start takes %v, highest memory %s", time.Since(begin).Round(time.Millisecond), memory(t, p.cmd.Process.Pid))
 }
+
+// WB_MEASURE_STATE=10000 go test -run MeasureState -v . tells how long a whole
+// address book of so many people takes, and then one change in it.
+func TestMeasureState(t *testing.T) {
+	count, err := strconv.Atoi(os.Getenv("WB_MEASURE_STATE"))
+	if err != nil {
+		t.Skip("only when asked for")
+	}
+	s := startServer(t, NoFault)
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep.db"))
+	x := stateOf{t, s, p}
+	var all []StateEntry
+	for i := range count {
+		all = append(all, contactEntry(crowdPN(i), crowdLID(i), fmt.Sprintf("Person number %d", i)))
+	}
+	x.do(s.ChangeState(people, time.Now(), true, append(all, contactEntry(minaPN, minaLID, "Mina from work"))...))
+	x.do(s.Snapshot(people))
+	x.do(s.ChangeState(chats, time.Now(), false, pinEntry(minaPN, true)))
+	x.do(s.SendText("hello"))
+	p.wait("message")
+	t.Logf("highest memory before: %s", memory(t, p.cmd.Process.Pid))
+	begin := time.Now()
+	x.do(s.ShareStateKeys())
+	p.waitLong("state ", 5*time.Minute)
+	t.Logf("%d people after %v, highest memory %s", count, time.Since(begin).Round(time.Millisecond), memory(t, p.cmd.Process.Pid))
+	begin = time.Now()
+	x.change(people, contactEntry(minaPN, minaLID, "Mina"))
+	p.wait("renamed " + minaLID.String() + " Mina")
+	t.Logf("one change after %v", time.Since(begin).Round(time.Millisecond))
+}
+
+// WB_MEASURE_CLEAR=20000 go test -run MeasureClear -v . tells how long it
+// takes to clear a chat of so many messages.
+func TestMeasureClear(t *testing.T) {
+	count, err := strconv.Atoi(os.Getenv("WB_MEASURE_CLEAR"))
+	if err != nil {
+		t.Skip("only when asked for")
+	}
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	linkProbe(t, s, file).kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	where, err := s.PileUp(count, 1, 1_800_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := stateOf{t, s, startProbe(t, s, file)}
+	x.p.waitLong("link Link.Connected", 5*time.Minute)
+	s.NewStateKey()
+	x.do(s.ShareStateKeys())
+	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
+	begin := time.Now()
+	x.change(actions, clearEntry(where[0], time.Unix(1_900_000_000, 0), false))
+	x.p.waitLong("cleared", time.Minute)
+	t.Logf("%d messages are gone after %v, highest memory %s", count, time.Since(begin).Round(time.Millisecond), memory(t, x.p.cmd.Process.Pid))
+}
+
+// WB_MEASURE_STUCK=1 go test -run MeasureStuck -v . tells when a file server
+// that stops in the middle is given up. Nothing else can be fetched meanwhile.
+func TestMeasureStuck(t *testing.T) {
+	if os.Getenv("WB_MEASURE_STUCK") == "" {
+		t.Skip("only when asked for")
+	}
+	s := startServer(t, NoFault)
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep.db"))
+	plain := noise(100_000, 1)
+	id := sendImage(t, s, p, plain)
+	s.SpoilFiles(FileStuck)
+	begin := time.Now()
+	p.say("fetch " + minaLID.String() + " " + id)
+	p.waitLong("file "+id+" FileState.Ready", 3*time.Minute)
+	t.Logf("here after %v", time.Since(begin).Round(time.Second))
+}

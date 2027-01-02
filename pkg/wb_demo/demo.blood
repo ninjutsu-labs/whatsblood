@@ -195,7 +195,7 @@ pub fn Demo.start(now_ms: i64, mut out: Vec<wb_model.Event>) -> Demo {
         (4, "owls"), (19, "grandma"), (41, "owls"), (66, "werewolves"), (95, "helsing"), (130, "owls"), (170, "band")
     ]
     for (after, chat) in script { d.say(chat, now_ms + after * 1000, 2600) }
-    d.later(now_ms + 30_000, .NewKey { person: NEW_PHONE, name: "Aunt Agatha", waiting: 1 })
+    d.later(now_ms + 30_000, .NewKey { person: NEW_PHONE, name: "Aunt Agatha", waiting: 1, digits: "" })
     d
 }
 
@@ -472,11 +472,11 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
         .AskPeople { .. } | .NewChat { .. } | .NewGroup { .. } | .AddMembers { .. } | .RemoveMember { .. } | .SetAdmin { .. } | .Rename { .. } | .SetAbout { .. } | .Leave { .. } => d.crowd(c, now_ms, mut out)
         // The host answers these: it has the disk and the search index.
         .Fetch { .. } | .Search { .. } | .SearchIn { .. } | .AskShelf { .. } | .AskStarred { .. } => {}
-        .Typing { .. } => {}
+        .Typing { .. } | .Visible { .. } => {}
         // What waited comes after the yes.
         .Trust { person } => {
             if person != NEW_PHONE { return }
-            d.emit(.NewKey { person: person.clone(), name: "", waiting: 0 }, mut out)
+            d.emit(.NewKey { person: person.clone(), name: "", waiting: 0, digits: "" }, mut out)
             d.say(person, now_ms, 300)
         }
     }

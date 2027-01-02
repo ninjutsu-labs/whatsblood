@@ -25,7 +25,7 @@ fn Member.writes(mut m: Member, group: str, id: str, text: str, with_key: bool) 
     m.sends(group, id, text_message(text), with_key)?
 }
 
-priv fn Member.sends(mut m: Member, group: str, id: str, what: schema.Message, with_key: bool) -> Node needs { std.sys.Random } fails { wb_signal.SignalError } {
+fn Member.sends(mut m: Member, group: str, id: str, what: schema.Message, with_key: bool) -> Node needs { std.sys.Random } fails { wb_signal.SignalError } {
     let parts: Vec<Node> = []
     if with_key {
         let n = message(id, m.at, m.peer.record.seal(4711, padded(m.invitation(group)))?)

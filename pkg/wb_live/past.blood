@@ -37,7 +37,7 @@ fn Loads.release(move l: Loads) {
 /// The longest file that is fetched. Real ones have some megabytes.
 priv const MAX_FILE: u64 = 2_000_000_000
 /// So much is read from the network, hashed, or unpacked at once.
-priv const PIECE: u64 = 1 << 18
+const PIECE: u64 = 1 << 18
 /// And so many messages are saved in one step.
 priv const PAST_STEP: u64 = 500
 /// A part that cannot be fetched is tried so often. Then it waits for the next start.
@@ -103,7 +103,7 @@ priv enum Stage {
     Wanted
     Fetching
     /// Is it the file that the phone has made? `fresh` when it was fetched just now.
-    Checking { check: wb_protocol.HistoryCheck, fresh: bool }
+    Checking { check: wb_protocol.FileCheck, fresh: bool }
     /// Who is who, and which chats are there.
     Looking(wb_protocol.HistoryOutline)
     /// `seen` messages are read, and `batch` of them is not saved.
@@ -121,7 +121,7 @@ fn Live.digests(l: Live, d: Digest) -> bool needs { std.sys.Clock } {
     match d.stage {
         .Checking { .. } | .Looking(_) | .Reading { .. } => true,
         .Idle => l.more_past,
-        .Wanted => d.failed < MAX_LOADS && !(l.hosts.is_empty() && l.asked_hosts) && std.sys.Clock.now() >= d.not_before,
+        .Wanted => !l.getting && d.failed < MAX_LOADS && !(l.hosts.is_empty() && l.asked_hosts) && std.sys.Clock.now() >= d.not_before,
         // The helper rings the bell.
         .Fetching => false,
     }
@@ -214,6 +214,7 @@ priv fn Live.digest_piece(mut l: Live, mut d: Digest, mut line: Line, w: Wire, l
             if !l.digests(d) { return .None }
             if l.hosts.is_empty() {
                 l.asked_hosts = true
+                l.asked_hosts_at = std.sys.Clock.now()
                 return l.perform(mut line, w, l.client.ask_hosts(), mut none)
             }
             let urls: Vec<str> = []
@@ -312,7 +313,7 @@ priv fn Digest.tell(mut d: Digest, w: Wire, now: bool) needs { std.sys.Clock } {
 // ---- In the words of the window
 
 /// A chat as it goes into the store. What is here already counts more than what the phone knew.
-fn Live.chats_of(l: Live, all: [wb_protocol.PastChat]) -> Vec<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
+fn Live.chats_of(mut l: Live, all: [wb_protocol.PastChat]) -> Vec<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
     let here: Map<str, wb_model.Chat> = Map.new()
     for c in Keep.chats()? { let _ = here.insert(c.id.clone(), c.clone()) }
     let out: Vec<wb_model.Chat> = []
@@ -325,6 +326,8 @@ fn Live.chats_of(l: Live, all: [wb_protocol.PastChat]) -> Vec<wb_model.Chat> nee
             c.unread = old.unread
             if c.name.is_empty() && old.name != id { c.name = old.name.clone() }
         }
+        if !group { if l.contact(p.chat)? is .Some(name) { c.name = name } }
+        l.describe(mut c, p.chat)?
         // Else the store would take the name of the first who wrote.
         if c.name.is_empty() { c.name = if group { l.title_of_group(p.chat)? } else if p.chat.server == wb_protocol.USER_SERVER { "+${p.chat.user}" } else { "" } }
         out.push(c)
@@ -352,15 +355,17 @@ fn Live.past_of(mut l: Live, chat: wb_protocol.Jid, m: wb_protocol.PastMessage) 
     let from = m.from ?? chat.clone()
     let body: wb_model.Body = match m.said {
         .Text { text, .. } => .Text { text: text.clone() },
+        .File(f) => body_of(f),
         .Delete { .. } => .Deleted,
         _ => .Unsupported,
     }
-    let name = if m.mine { "You" } else if m.name != "" { self_named(m.name) } else { l.called(from)? }
+    let name = if m.mine { "You" } else if m.name != "" { l.calls(from, m.name)? } else { l.called(from)? }
     let out = wb_model.Message {
         id: m.id.clone(), chat: chat.chat(), from: if m.mine { wb_model.ME.clone() } else { from.chat() }, name, at: m.at, body, edited: m.edited
         ticks: if !m.mine { .Incoming } else { match m.progress { .Waiting => .Waiting, .Sent => .Sent, .Delivered => .Delivered, .Read => .Read } }
     }
     if m.said is .Text { quote: .Some(q), .. } { out.quote = .Some(l.quote_of(q, from, out.name)) }
+    if m.said is .File(f) { if f.quote is .Some(q) { out.quote = .Some(l.quote_of(q, from, out.name)) } }
     for r in m.reactions { out.reactions.push(wb_model.Reaction { from: match r.from { .Some(j) => j.chat(), .None => wb_model.ME.clone() }, emoji: r.emoji.clone() }) }
     out.reactions = wb_model.one_each(out.reactions.clone())
     out
@@ -368,6 +373,7 @@ fn Live.past_of(mut l: Live, chat: wb_protocol.Jid, m: wb_protocol.PastMessage) 
 
 /// The name of somebody, or else the number.
 fn Live.called(mut l: Live, who: wb_protocol.Jid) -> str needs { Keep } fails { wb_protocol.VaultError } {
+    if l.contact(who)? is .Some(name) { return name }
     if (try l.names.get(who.chat())) is .Ok(name) { return name.clone() }
     let name = match provide { KeepVault } { l.client.name_of(who)? } { .Some(own) => self_named(own), .None => who.user.clone() }
     if l.names.len() > 10_000 { l.names = Map.new() }

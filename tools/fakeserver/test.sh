@@ -51,6 +51,8 @@ done
 cat "$dir"/*.log > "$dir/log"
 ran="$(grep -cE '^--- (PASS|SKIP|FAIL)' "$dir/log" || true)"
 echo "ran $ran of $((want)), skipped $(grep -c '^--- SKIP' "$dir/log" || true), the slowest:"
+# What is measured is shown in a green run too, so that one sees it creep.
+grep -oE 'measured: .*' "$dir/log" || true
 sed -nE 's/^--- [A-Z]+: (Test[^ ]+) \(([0-9.]+)s\)$/\2 s  \1/p' "$dir/log" | sort -rn | sed -n 1,5p
 [ "$bad" = 0 ] || fail "Go tests failed" "read the groups above"
 [ "$ran" -eq "$want" ] || fail "a test did not run" "compare go test -list with the output"

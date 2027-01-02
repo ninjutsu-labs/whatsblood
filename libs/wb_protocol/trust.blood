@@ -117,6 +117,23 @@ pub fn Client.waiting_for_trust(c: Client) -> Vec<(Jid, u64)> needs { Vault } fa
     out
 }
 
+/// The 60 digits that we and this person can compare, for the key that waits for a yes, or else for the one in use.
+/// `.None` when we do not know their key or their phone number.
+///
+/// The way to calculate it is public, and tested. Which name of a person WhatsApp takes for it is not: here it is the
+/// phone number. Compare one with a real phone before it is shown, because a wrong one looks like an attack.
+pub fn Client.security_number(c: Client, who: Jid) -> Option<str> needs { Vault } fails { VaultError } {
+    let now = without_device(c.canonical(person(who))?)
+    let number = if now.server == USER_SERVER { now.clone() } else { c.number_of(now)? ?? return .None }
+    let key: Option<Vec<u8>> = .None
+    for place in [doubted_key(now.chat()), doubted_key(number.chat()), account_key(now.chat()), account_key(number.chat())] {
+        if key is .None { key = c.entry(place)? }
+    }
+    let theirs = wb_signal.key32(key ?? return .None) ?? fail VaultError.Damaged
+    let me = c.device.jid ?? return .None
+    .Some(wb_signal.security_number(c.device.account() ?? return .None, me.user, theirs, number.user))
+}
+
 priv fn add_to(mut all: Vec<(Jid, u64)>, who: Jid, n: u64) {
     for a in mut all { if a.0 == who { a.1 += n; return } }
     all.push((who.clone(), n))

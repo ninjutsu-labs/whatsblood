@@ -23,6 +23,7 @@ let text = record.open(their_answer)?
 | `aes.blood`, `curve.blood` | Private functions of Blood's standard library, carried over; in `curve.blood` three types are no longer `Copy` (MIT, notice kept) |
 | `messages.blood`, `session.blood` | The messages and sessions, written from [Signal's public specifications](https://signal.org/docs/) |
 | `group.blood` | Messages to a group: one key for each device that writes |
+| `number.blood` | The security number: 60 digits that two people compare |
 
 **Tested against others:** NIST's examples, Go's AES, and signatures and messages made by libsignal (`vectors_tests.blood`, from
 `go run . -print signal` in `tools/fakeserver`). A random network that loses, delays, repeats and changes messages runs in every test;

@@ -405,6 +405,7 @@ fn said_line(s: Said) -> str {
             .Some(q) => "$text (to ${q.id} of ${(q.from ?? server_jid()).user}: ${q.text})",
             .None => text.clone(),
         },
+        .File(f) => "${f.kind} ${f.name} ${f.caption}${if f.place is .None { " nowhere" } else { "" }}${if f.quote is .Some(q) { " to ${q.id}" } else { "" }}",
         .Edit { of, text } => "edit $of $text",
         .Delete { of } => "delete $of",
         .React { to, emoji } => "react $to $emoji",
@@ -604,6 +605,8 @@ test "a disk that fails changes nothing and sends nothing" {
         assert s.changes.len() == 0 && s.events.len() == 0 && s.nodes.len() == 0
         assert outcome(mut a, one)? == "Mina: one | receipt:inactive"
         // A damaged session is an error too, and not "unknown sender".
+        // The step before is on the disk: the client does not look at its own copy of it any more.
+        let _ = a.on(Node { tag: "nothing" })?
         for (key, value) in a.disk.clone().entries() { if key.starts_with("session/") { a.disk.insert(key.clone(), value[0..40].to_vec()) } }
         let two = message("2", mina(), p.writes("two", 1)?)
         assert (try a.on(two)) is .Err(.Damaged)
@@ -787,6 +790,28 @@ test "only a device that the account has signed may write in my name" {
         assert outcome(mut a, p.claims(.Some(signed_for(a.account, other_account.public)?), 7)?)? == "impostor | ack"
         assert a.count("session/") == 0
         assert outcome(mut a, p.claims(.Some(signed_for(a.account, laptop.public)?), 7)?)? == "to 100000000000002: hello | receipt:sender"
+    }
+}
+
+fn state_key_for_us() -> schema.Message {
+    let key = schema.AppStateSyncKey { keyID: .Some(schema.AppStateSyncKeyId { keyID: .Some([0u8, 0, 1]) }), keyData: .Some(schema.AppStateSyncKeyData { keyData: .Some([7u8; 32].to_vec()) }) }
+    ordered(schema.ProtocolMessage { appStateSyncKeyShare: .Some(schema.AppStateSyncKeyShare { keys: [key] }) })
+}
+
+test "keys for the state of the chats come from our own phone and from nobody else" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        // A friend, and then a laptop of ours that may write in our name.
+        let p = peer(a, true)?
+        let _ = a.on(message("K1", mina(), p.record.seal(1, padded(state_key_for_us()))?))?
+        let laptop = wb_signal.KeyPair.generate()?
+        let q = own_peer(a, laptop)?
+        let k = message("K2", jid("100000000000001", "lid", 7), q.record.seal(1, padded(state_key_for_us()))?)
+        assert outcome(mut a, proven_by(k, signed_for(a.account, laptop.public)?))? == "| receipt:sender"
+        assert a.count("statekey/") == 0
+        let phone = own_peer(a, a.account.clone())?
+        let _ = a.on(with(message("K3", jid("100000000000001", "lid", 0), phone.record.seal(1, padded(state_key_for_us()))?), attr("category", "peer")))?
+        assert a.count("statekey/") == 1
     }
 }
 

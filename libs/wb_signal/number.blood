@@ -1,0 +1,36 @@
+/// The security number: 60 digits that two people compare, to know that nobody sits between them.
+///
+/// Written from the public descriptions of Signal and WhatsApp, without their code: each half belongs to one person and
+/// is made from the key of the account and the name of the person, hashed 5,200 times. The smaller half comes first, so both see the
+/// same. Each half takes 30 bytes of the hash, five bytes for five digits.
+namespace wb_signal
+
+priv const ROUNDS: u64 = 5200
+
+/// The names have to be the same on both sides, for example the phone numbers.
+pub fn security_number(my_key: [u8; 32], my_name: str, their_key: [u8; 32], their_name: str) -> str {
+    let (a, b) = (half_number(my_key, my_name), half_number(their_key, their_name))
+    if a < b { "$a$b" } else { "$b$a" }
+}
+
+priv fn half_number(key: [u8; 32], name: str) -> str {
+    let public: Vec<u8> = [5]
+    public.push_bytes(key)
+    // The version of this way to calculate comes first.
+    let data: Vec<u8> = [0, 0]
+    data.push_bytes(public)
+    data.push_bytes(std.bytes.of_str(name))
+    for _ in 0..ROUNDS {
+        data.push_bytes(public)
+        data = sha512(data).to_vec()
+    }
+    let out = ""
+    for i in 0..6 {
+        let five: u64 = 0
+        for b in data[5 * i..5 * i + 5] { five = five * 256 + b.to_u64() }
+        let digits = "${five % 100_000}"
+        for _ in digits.len()..5 { out.push("0") }
+        out.push(digits)
+    }
+    out
+}

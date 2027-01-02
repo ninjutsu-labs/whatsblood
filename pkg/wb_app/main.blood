@@ -212,7 +212,7 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
             d.a.state.take(.Arrived { message: wb_model.Message { id: "shown-1", chat, from: wb_model.ME.clone(), name: "You", at: now, body: .Text { text: "The door code is `1666`:\n```if night {\n    open(door)\n}```\n*Do not* tell ~anybody~ _Van Helsing_. https://example.com" }, ticks: .Read } })
             if over == "link" { d.a.state.update(.OpenLink { address: "https://bank.example@evil.example/login" }) }
         }
-        "key" => d.a.state.take(.NewKey { person: wb_demo.NEW_PHONE, name: "Aunt Agatha", waiting: 2 })
+        "key" => d.a.state.take(.NewKey { person: wb_demo.NEW_PHONE, name: "Aunt Agatha", waiting: 2, digits: "" })
         "menu" | "edit" | "delete" | "forward" | "select" => {
             // A message of mine from just now, because only such a one can be changed and taken back.
             let (chat, now) = (d.a.state.model.current.clone(), d.a.state.now_ms / 1000)

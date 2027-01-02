@@ -8,6 +8,10 @@ pub enum Ticks { Incoming, Waiting, Sent, Delivered, Read, Failed }
 @derive(Copy, Eq, Show)
 pub enum FileState { Remote, Loading, Ready, Failed }
 
+/// How a file wants to be shown. A sticker is a photo, a GIF is a video that plays by itself, a voice note is an audio.
+@derive(Copy, Eq, Show)
+pub enum Form { Plain, Gif, Voice, Sticker }
+
 /// A photo, video, audio file or document. `path` is empty until the file is on this computer. While
 /// `state` is `Loading` it is on its way, mine to the server and that of others from it. When my own
 /// file is `Failed`, its message waits until somebody tries again or cancels.
@@ -23,6 +27,11 @@ pub struct File {
     pub state: FileState = .Remote
     /// How much of `bytes` is through, while it is `Loading`. Never saved.
     pub done: u64 = 0
+    pub form: Form = .Plain
+    /// A small JPEG that came inside the message, at most 64 KB, or nothing. From outside, like the file itself.
+    pub small: Vec<u8> = []
+    /// For a voice note: how loud it is over its time, up to 64 heights from 0 to 100.
+    pub wave: Vec<u8> = []
 }
 
 /// As what a file is sent.
@@ -239,9 +248,19 @@ pub struct Chat {
     pub unread: u64 = 0
     /// Who is writing right now, empty when nobody is.
     pub typing: str = ""
+    /// Since when it is pinned, in seconds since 1970. 0 when it is not. The latest is at the top.
+    pub pinned: i64 = 0
+    /// Until when it is muted. 0 when it is not, `FOREVER` without an end.
+    pub muted: i64 = 0
+    pub archived: bool = false
+    /// Marked as unread by hand, without a count.
+    pub marked: bool = false
     /// So many seconds a new message lives in this chat. 0 means for ever.
     pub vanish: u32 = 0
 }
+
+/// The end of a mute that has none.
+pub const FOREVER: i64 = 9_223_372_036_854_775_807
 
 /// The id every backend uses for messages of this account.
 pub const ME: str = "me"
@@ -296,6 +315,12 @@ pub enum Event {
     Unread { chat: str, count: u64 }
     /// The chat is called like this now, and everything else about it stays.
     Renamed { chat: str, name: str }
+    /// How the chat is now, see the fields of `Chat`. Everything else about it stays.
+    ChatState { chat: str, pinned: i64, muted: i64, archived: bool, marked: bool }
+    /// All messages up to this time are gone. With `stars` those with a star stay.
+    Cleared { chat: str, until: i64, stars: bool }
+    /// The chat itself is gone. Comes after `Cleared`, and only when no message is left.
+    ChatGone { chat: str }
     /// Chat `was` and chat `chat` are the same: it goes on as `chat`, and so does the person `was`
     /// wherever they wrote or reacted. Comes before other events with the new id.
     Joined { chat: str, was: str }
@@ -306,8 +331,9 @@ pub enum Event {
     Trouble { text: str }
     /// This person has a new security key, for example with a new phone, and `waiting` messages wait until somebody says
     /// yes to it with `Command.Trust`. `person` is the id of the chat with them; the messages may be from a group. It comes
-    /// again after each start. With `waiting` 0 the question is answered.
-    NewKey { person: str, name: str, waiting: u64 }
+    /// again after each start. With `waiting` 0 the question is answered. `digits` is the new security number, 60 digits that
+    /// both people can compare, and empty when it is not known.
+    NewKey { person: str, name: str, waiting: u64, digits: str }
     /// The answer to `Command.Search` with the same `serial`.
     Found { serial: u64, hits: Vec<Hit> }
     /// The answer to `Command.SearchIn` with the same `serial`: the messages, newest first. It may come several
@@ -403,7 +429,10 @@ pub enum Command {
     Search { serial: u64, text: str }
     /// The same inside one chat.
     SearchIn { serial: u64, chat: str, text: str }
-    /// Bring a file that is still `Remote` to this computer.
+    /// These messages are on the screen now, and their files are still `Remote`. The backend decides which of them come
+    /// by themselves. Sent when scrolling stops.
+    Visible { chat: str, ids: Vec<str> }
+    /// Bring a file that is still `Remote` to this computer. Somebody has asked for it.
     Fetch { chat: str, id: str }
     /// Yes to the new security key of `person`, see `Event.NewKey`. Nobody else hears of it.
     Trust { person: str }

@@ -377,6 +377,58 @@ test "a file without a number gets one and keeps its messages, and a file of a n
     }
 }
 
+/// A file as a program with so many steps has left it, with a bit of everything that it knew. Version 3 and later.
+priv fn older_file(path: str, steps: u64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw_trusted(path)?
+    let done = try {
+        raise(mut db, "", STEPS[0..steps])?
+        let none = "NULL, NULL, NULL, NULL"
+        let _ = db.exec("
+            INSERT INTO chat(id, name, last, last_at, unread, vanish) VALUES ('a', 'Anna', 'see https://example.org', 12, 2, 86400);
+            INSERT INTO msg VALUES (10240, 'a', '1', 'x', 'X', 10, 1, 'a photo', 0, 0, 'p.jpg', 'image/jpeg', 9, '/p.jpg', 4, 3, 0, 1, $none, 1, 2, 0, 0);
+            INSERT INTO msg VALUES (11264, 'a', '2', 'x', 'X', 11, 0, 'see https://example.org', 0, 0, $none, $none, $none, 0, 0, 99, 0);
+            INSERT INTO secret VALUES ('k', x'0102')")?
+        if steps >= 4 { let _ = db.exec("INSERT INTO shelf VALUES (1, 1, 10240), (1, 3, 11264), (0, 4, 10240)")? }
+    }
+    bsqlite.Database.close(move db)
+    done?
+}
+
+test "a file of version 3 or 4 keeps everything on the way up, and can do what is new" {
+    for steps in [3u64, 4] { provide { std.sys.MemFs } {
+        older_file("/old.db", steps)?
+        let s = Store.open("/old.db")?
+        let result = try {
+            assert version_of(mut s.db)? == STEPS.len.to_i64()
+            assert s.chats()? == [wb_model.Chat { id: "a", name: "Anna", last: "see https://example.org", last_at: 12, unread: 2, vanish: 86_400 }]
+            let (all, _) = s.page("a", "", 50)?
+            assert all.len() == 2 && all[0].starred && all[0].forwarded == 2 && all[1].until == 99 && all[1].body is .Text { .. }
+            assert all[0].body is .Photo { file, caption } && file.path == "/p.jpg" && file.state is .Ready && file.form is .Plain && file.small.is_empty() && caption == "a photo"
+            for (shelf, id) in [(wb_model.Shelf.Media, "1"), (wb_model.Shelf.Links, "2")] {
+                let (found, _) = s.shelf("a", shelf, "", 50)?
+                assert found.len() == 1 && found[0].id == id
+            }
+            let (stars, _) = s.starred("", "", 50)?
+            assert stars.len() == 1 && stars[0].id == "1"
+            assert count(s.db.query_params("SELECT count(*) FROM secret WHERE value = x'0102'", [])?, 0, 0) == 1
+            // What steps 5 and 6 bring.
+            let file = wb_model.File { name: "", mime: "audio/ogg", form: .Voice, small: [1, 2], wave: [0, 100] }
+            let voice = wb_model.Message { body: .Audio { file }, ..msg("3", 13, "") }
+            let _ = s.commit([], [.Arrived { message: voice.clone() }, .ChatState { chat: "a", pinned: 5, muted: wb_model.FOREVER, archived: true, marked: true }])?
+            let (all, _) = s.page("a", "", 50)?
+            assert all.len() == 3 && all[2].body == voice.body
+            assert s.chats()?[0].pinned == 5 && s.chats()?[0].muted == wb_model.FOREVER && s.chats()?[0].archived && s.chats()?[0].marked && s.chats()?[0].vanish == 86_400
+            // A chat that is cleared leaves the page about it too, but for the star.
+            let _ = s.commit([], [.Cleared { chat: "a", until: 20, stars: true }])?
+            let (media, _) = s.shelf("a", .Media, "", 50)?
+            let (links, _) = s.shelf("a", .Links, "", 50)?
+            assert media.len() == 1 && media[0].id == "1" && links.is_empty()
+        }
+        s.close()
+        result?
+    } }
+}
+
 test "each step up is done once, and one that fails leaves the file as it was" {
     provide { std.sys.MemFs } {
         let db = bsqlite.Database.open_memory_rw()?
@@ -400,5 +452,28 @@ test "each step up is done once, and one that fails leaves the file as it was" {
         let left = try after.query_params("SELECT x FROM a", [])
         bsqlite.Database.close(move after)
         assert left is .Ok(rows) && rows.is_empty()
+    }
+}
+
+test "what a file shows before it is here is kept, and goes with the message" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        let result = try {
+            let file = wb_model.File { name: "", mime: "audio/ogg", bytes: 9, form: .Voice, small: [1, 2, 3], wave: [0, 100] }
+            let voice = wb_model.Message { body: .Audio { file }, ..msg("1", 10, "") }
+            let plain = wb_model.Message { body: .Photo { file: wb_model.File { name: "", mime: "" }, caption: "" }, ..msg("2", 11, "") }
+            s.save([voice.clone(), plain.clone()])?
+            let (all, _) = s.page("a", "", 50)?
+            assert all.len() == 2 && all[0].body == voice.body && all[1].body == plain.body
+            // It stays when the file comes, and when the tick changes.
+            let _ = s.commit([], [.FileChanged { chat: "a", id: "1", path: "/v.ogg", state: .Ready }])?
+            let (all, _) = s.page("a", "", 50)?
+            assert all[0].body is .Audio { file } && file.path == "/v.ogg" && file.state is .Ready && file.form is .Voice && file.small == [1, 2, 3] && file.wave == [0, 100]
+            assert count(s.db.query_params("SELECT count(*) FROM look", [])?, 0, 0) == 1
+            let _ = s.commit([], [.Deleted { chat: "a", id: "1" }])?
+            assert count(s.db.query_params("SELECT count(*) FROM look", [])?, 0, 0) == 0
+        }
+        s.close()
+        result?
     }
 }
