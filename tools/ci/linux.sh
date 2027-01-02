@@ -46,6 +46,7 @@ check() {
 # Everybody in them is made up. The pictures are for a person to look at.
 stories() {
   local code=0
+  export PATH="$HOME/.blood/bin:$PATH" BLOOD_CC="$HOME/.local/wb-ui/bin/wgpu-clang"
   make build && tools/window/build.sh build/window-probe && (cd tools/fakeserver && go build -o ../../build/fakeserver .) || return 1
   KILLS=20 python3 -I tools/window/try.py build/window-probe build/fakeserver "$RUNNER_TEMP/stories" || code=$?
   (cd "$RUNNER_TEMP/stories" && find . -name "*.png" -o -name "*.err" -size +0 -o -name log) | tar -C "$RUNNER_TEMP/stories" -czf "$out/stories.tar.gz" -T -

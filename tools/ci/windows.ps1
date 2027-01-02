@@ -257,6 +257,8 @@ function Test-Account {
     Start-Sleep -Seconds 4
     Save-Screen "$out\pictures\whatsblood-windows-account-before.png"
     if ((& $state).dials -ne 0) { throw "a connection without a yes" }
+    "memory before anything is linked"
+    try { & "$PSScriptRoot\memory.ps1" -Id $w.Id -Inside } catch { "no answer: $_" }
     & $close $w
 
     $w = & $start @("--agreed")
@@ -269,6 +271,8 @@ function Test-Account {
     Wait-Until "the message has arrived" { (& $state).delivered }
     Start-Sleep -Seconds 2
     Save-Screen "$out\pictures\whatsblood-windows-account-linked.png"
+    "memory just after linking"
+    try { & "$PSScriptRoot\memory.ps1" -Id $w.Id -Inside } catch { "no answer: $_" }
     & $close $w
     Wait-Until "the server sees that nobody is there" { (& $state).phase -eq "closed" }
 
@@ -293,7 +297,7 @@ function Test-Account {
     $w.Refresh()
     "memory of its own with an account: $([math]::Round($w.PrivateMemorySize64 / 1MB)) MB"
     try { Get-Used $w.Id } catch { "no answer: $_" }
-    try { & "$PSScriptRoot\memory.ps1" -Id $w.Id } catch { "no answer: $_" }
+    try { & "$PSScriptRoot\memory.ps1" -Id $w.Id -Inside } catch { "no answer: $_" }
     $null = Invoke-RestMethod "$($ready.control)/unlink" -Method Post
     Start-Sleep -Seconds 3
     Save-Screen "$out\pictures\whatsblood-windows-account-out.png"
@@ -353,7 +357,7 @@ function Invoke-Try {
   $mb = [math]::Round($p.PrivateMemorySize64 / 1MB)
   "window: '$($p.MainWindowTitle)', memory of its own: $mb MB"
   try { Get-Used $p.Id } catch { "no answer: $_" }
-  try { & "$PSScriptRoot\memory.ps1" -Id $p.Id } catch { "no answer: $_" }
+  try { & "$PSScriptRoot\memory.ps1" -Id $p.Id -Inside } catch { "no answer: $_" }
   $p.Kill()
   # It was 92 MB on 2 January 2027, and 142 with coloured edges of letters.
   if ($mb -gt 120) { throw "the program takes $mb MB, more than the 120 it may" }
