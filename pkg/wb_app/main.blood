@@ -153,7 +153,7 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
     let .Some(a) = scenery(move state) else { return 1 }
 
     let files = files_folder(option(args, "--store"), cache)
-    std.sys.Fs.make_dir_all(files) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the cache folder; files will not open.") }
+    make_private_folder(files) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the cache folder; files will not open.") }
 
     let mode = if shot.is_empty() { ui.SurfaceMode.Standard {} } else { ui.SurfaceMode.Headless { scale: .Retina2x } }
     // For pictures of a narrow window.

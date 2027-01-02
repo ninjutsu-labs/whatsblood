@@ -53,6 +53,13 @@ pub fn make_private(path: str) needs { std.sys.Fs, std.sys.Stdio, WinStart } {
     }
 }
 
+/// Makes the folder for the files that came here. Nobody else may look into it.
+pub fn make_private_folder(path: str) needs { std.sys.Fs, std.sys.Stdio, WinStart } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(path)?
+    if std.os.target() is .Windows || std.sys.Fs.stat(path)?.mode & 0o077 == 0 { return }
+    if WinStart.chmod(std.bytes.of_str("${path}\0").view_of(), 0o700) != 0 { std.sys.Stdio.eprintln(words.others_can_read(path)) }
+}
+
 /// Uses the console of the program that started ours, if there is one. True when words printed there
 /// can be read.
 pub fn join_console() -> bool needs { WinStart } {
