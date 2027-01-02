@@ -152,20 +152,23 @@ function Test-Motion([string]$exe) {
 }
 
 # Who starts the program a second time gets the window that is open already. A window that was killed keeps nobody out.
-function Test-Second([string]$exe) {
+function Test-Second([string]$exe, [string[]]$more) {
+  # A type can be made once only.
+  if (-not ("Try.Front" -as [type])) {
   Add-Type -Namespace Try -Name Front -MemberDefinition @"
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
 [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
 "@
-  $first = Start-Process $exe -PassThru
+  }
+  $first = Start-Process $exe -ArgumentList $more -PassThru
   Start-Sleep -Seconds 3
   $first.Refresh()
   $window = $first.MainWindowHandle
   $null = [Try.Front]::ShowWindow($window, 6) # Small, in the bar at the bottom.
   Start-Sleep -Seconds 1
   "the first window is small: $([Try.Front]::IsIconic($window))"
-  $second = Start-Process $exe -PassThru
+  $second = Start-Process $exe -ArgumentList $more -PassThru
   $null = $second.Handle
   $ended = $second.WaitForExit(10000)
   "the second program ended: $ended, the first window is small: $([Try.Front]::IsIconic($window)), has the keys: $([Try.Front]::GetForegroundWindow() -eq $window)"
@@ -173,7 +176,7 @@ function Test-Second([string]$exe) {
   if ($second.ExitCode -ne 0 -or [Try.Front]::IsIconic($window)) { $first.Kill(); throw "the second program did not bring the first window back: $($second.ExitCode)" }
   $first.Kill()
   $first.WaitForExit()
-  $third = Start-Process $exe -PassThru
+  $third = Start-Process $exe -ArgumentList $more -PassThru
   $null = $third.Handle
   if ($third.WaitForExit(4000)) { throw "a window that was killed keeps others out: $($third.ExitCode)" }
   $third.Kill()
@@ -260,7 +263,8 @@ function Invoke-Try {
   if ($mb -gt 120) { throw "the program takes $mb MB, more than the 120 it may" }
 
   "a second start"
-  Test-Second $exe
+  Test-Second $exe @("--demo")
+  Test-Second $exe @("--store", "`"$temp\second.db`"")
 
   "links"
   Test-Link $exe

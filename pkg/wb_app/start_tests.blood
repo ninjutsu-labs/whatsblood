@@ -107,6 +107,13 @@ priv fn taken(move s: Seat) -> Option<u32> needs { std.sys.Fs } {
     }
 }
 
+test "the file of a lock lies beside the store, however a path is written on this system" {
+    assert lock_file("/a/one.db", .Posix) == "/a/.one.db.lock" && lock_file("one.db", .Posix) == ".one.db.lock"
+    assert lock_file("C:\\Me\\one.db", .Windows) == "C:\\Me\\.one.db.lock"
+    assert lock_file("C:\\Me\\cache/demo", .Windows).ends_with(".demo.lock")
+    assert name_alone("C:\\Me\\one.db-files\\Recorded-1.ogg", .Windows) == "recorded-1.ogg" && name_alone("C:\\Me/Recorded-1.ogg", .Windows) == "recorded-1.ogg"
+}
+
 test "one store has one window, and the next one learns which" {
     provide { std.sys.Host, std.Unsafe, WinStart } {
         let home = std.r#test.TempDir.new()?

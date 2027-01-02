@@ -63,7 +63,7 @@ pub fn clear_recordings(mut s: wb_store.Store, folder: str, now_ms: i64) needs {
     for name in old { if !shown.contains(name.lower()) { drop_file(std.path.join(folder, name)) } }
 }
 
-priv fn name_alone(path: str) -> str { (std.path.file_name(path) ?? path.clone()).lower() }
+fn name_alone(path: str, flavor: std.path.PathFlavor = std.path.host_flavor()) -> str { (std.path.file_name_in(flavor, path) ?? path.clone()).lower() }
 
 /// The list of the stickers one has. That of a store lies with its files, so each has its own, and it goes when they go.
 pub fn shelf_file(store: str, settings: str) -> str { std.path.join(if store.is_empty() { settings.clone() } else { files_folder(store, "") }, SHELF) }

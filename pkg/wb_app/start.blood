@@ -113,13 +113,16 @@ fn end_of_links(path: str) -> str needs { std.sys.Fs } {
     let at = path.clone()
     for _ in 0..16u64 {
         let .Ok(next) = (try std.sys.Fs.read_link(at)) else { return at }
-        at = if std.path.is_abs_in(std.path.host_flavor(), next) { next } else { std.path.join(std.path.parent(at) ?? "", next) }
+        let flavor = std.path.host_flavor()
+        at = if std.path.is_abs_in(flavor, next) { next } else { std.path.join_in(flavor, std.path.parent_in(flavor, at) ?? "", next) }
     }
     at
 }
 
 /// The name that the library gives to the file it locks.
-fn lock_file(place: str) -> str { std.path.join(std.path.parent(place) ?? "", ".${std.path.file_name(place) ?? ""}.lock") }
+fn lock_file(place: str, flavor: std.path.PathFlavor = std.path.host_flavor()) -> str {
+    std.path.join_in(flavor, std.path.parent_in(flavor, place) ?? "", ".${std.path.file_name_in(flavor, place) ?? ""}.lock")
+}
 
 /// Writes into the file that is there. `Fs.write` would put a new one in its place, and the lock would stay with the old one.
 priv fn leave_number(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
