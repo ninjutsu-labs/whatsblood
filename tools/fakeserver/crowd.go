@@ -103,9 +103,6 @@ func (s *Server) SendLate(text string, at int64) error {
 	}
 	node := waBinary.Node{Tag: "message", Attrs: waBinary.Attrs{"from": from.lid, "sender_pn": from.pn, "id": id, "type": "text", "t": at, "notify": from.name},
 		Content: []waBinary.Node{{Tag: "enc", Attrs: waBinary.Attrs{"v": "2", "type": kind}, Content: body}}}
-	s.wait(node)
-	if s.online == nil || s.state.Phase != "ready" {
-		return nil
-	}
-	return s.online.WriteNode(ctx, node)
+	s.deliver(ctx, node)
+	return nil
 }

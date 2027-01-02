@@ -154,6 +154,29 @@ func TestMessagesWaitWhileTheClientIsAway(t *testing.T) {
 	}
 }
 
+// A message that meets a line which has just gone is not lost, as with a real
+// server: it comes at the next login.
+func TestMessagesWaitWhenTheLineIsGone(t *testing.T) {
+	s := startServer(t, NoFault)
+	m := link(t, s)
+	s.lock.Lock()
+	gone := s.online
+	s.lock.Unlock()
+	m.Disconnect()
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	// The moment before the server sees it.
+	s.lock.Lock()
+	s.online, s.state.Phase = gone, "ready"
+	s.lock.Unlock()
+	if err := s.SendText("one"); err != nil {
+		t.Fatal(err)
+	}
+	logInAgain(t, s, m)
+	if got := receive(t, "the message", m.messages); got != "Mina: one" {
+		t.Errorf("got %q", got)
+	}
+}
+
 func TestPhoneUnlinksTheClient(t *testing.T) {
 	s := startServer(t, NoFault)
 	m := link(t, s)

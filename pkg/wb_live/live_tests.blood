@@ -240,6 +240,28 @@ test "what the phone said about a number counts for the chat of the person" {
     }
 }
 
+test "whoever has no name is called by the new number, and the log names neither" {
+    provide { std.sys.Host } {
+        let secrets: Map<str, Vec<u8>> = Map.new()
+        for (key, value) in [("lid/15550100077", "1"), ("number/1", "15550100077"), ("lid/15550100078", "2"), ("number/2", "15550100078"), ("contact/2@lid", "Mina")] { let _ = secrets.insert(key.clone(), std.bytes.of_str(value).clone()) }
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf { secrets })
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        provide { ShelfKeep(shared) } {
+            let more: Vec<wb_model.Event> = []
+            let chats: Vec<wb_model.Event> = [.Chats { chats: [wb_model.Chat { id: "1@lid", name: "+15550100001" }, wb_model.Chat { id: "2@lid", name: "Mina" }] }]
+            let _ = Keep.commit([], [], chats, [])?
+            for user in ["1", "2"] { assert l.save(w, step([.NewNumber { who: wb_protocol.Jid { user: user.clone(), server: "lid" } }]), mut more) is .None }
+            let all: Vec<News> = []
+            let _ = w.news.drain(mut all)
+            assert all.len() == 1 && all[0] is .Event(.Renamed { chat: "1@lid", name: "+15550100077" })
+        }
+        assert Fact.event(.NewNumber { who: wb_protocol.Jid { user: "15550100001", server: "lid" } }) is .Some(f) && f.text == "somebody has a new number"
+    }
+}
+
 test "what cannot be saved is shown as failed, and nothing else is" {
     provide { std.sys.Host } {
         let w = Wire.new()

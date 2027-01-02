@@ -107,17 +107,10 @@ fn Client.may_pair(c: Client, number: Jid, lid: Jid) -> bool needs { Vault } fai
     true
 }
 
-/// From now on this phone number and this LID are one person.
-fn Client.pair_up(mut c: Client, number: str, lid: str) {
-    c.put(lid_key(number), .Some(std.bytes.of_str(lid).clone()))
-    c.put("number/$lid", .Some(std.bytes.of_str(number).clone()))
-    c.events.push(.Person { lid: Jid { user: lid.clone(), server: LID_SERVER }, number: Jid { user: number.clone(), server: USER_SERVER } })
-}
-
 /// Keeps what a genuine message has taught us.
-fn Client.learn(mut c: Client, s: Source) {
+fn Client.learn(mut c: Client, s: Source) needs { Vault } fails { VaultError } {
     if s.learned is .Some((number, lid)) {
-        c.pair_up(number, lid)
+        c.pair_up(number, lid)?
     }
     if s.moved is .Some((number, lid)) { c.events.push(.Moved { number: number.clone(), lid: lid.clone() }) }
 }

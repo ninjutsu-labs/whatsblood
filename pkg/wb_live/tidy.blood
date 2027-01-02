@@ -36,9 +36,9 @@ fn Live.tidy(mut l: Live, mut f: Files, w: Wire) -> Option<End> needs { Keep, st
 }
 
 /// Deletes the file of this message, whole or half, unless another one shows it. False when that has to wait.
-priv fn Files.let_go(f: Files, g: wb_store.Gone, place: Option<wb_protocol.Place>) -> bool needs { Keep, std.sys.Fs } fails { wb_protocol.VaultError } {
+fn Files.let_go(f: Files, g: wb_store.Gone, place: Option<wb_protocol.Place>) -> bool needs { Keep, std.sys.Fs } fails { wb_protocol.VaultError } {
     let paths: Vec<str> = []
-    if !g.path.is_empty() && (std.path.parent(g.path) ?? "") == f.dir { paths.push(g.path.clone()) }
+    if !g.path.is_empty() && plain_folder(std.path.parent(g.path) ?? "") == f.dir { paths.push(g.path.clone()) }
     if place is .Some(p) {
         // A helper works on it. When it is through, this comes again.
         if f.wishes.find_index({ x => x.running && x.place.plain == p.plain }) is .Some(_) { return false }

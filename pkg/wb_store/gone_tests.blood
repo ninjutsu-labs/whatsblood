@@ -68,6 +68,19 @@ test "a file that another message shows stays, and one that came again too" {
     }
 }
 
+test "a file is found by its name in any folder, and by nothing that is only like it" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        let result = try {
+            s.save([shown_photo("1", 10, "C:\\x\\y/a.jpg", []), shown_photo("2", 11, "b.jpg", []), shown_photo("3", 12, "/f/long name.jpg", [])])?
+            for path in ["a.jpg", "/a.jpg", "D:\\a.jpg", "b.jpg", "/z/b.jpg", "/long name.jpg"] { assert s.shows(path)? }
+            for path in ["/f/A.jpg", "ya.jpg", "/f/jpg", "name.jpg", "y/", "", "/f/a.jpg.part"] { assert !s.shows(path)? }
+        }
+        s.close()
+        result?
+    }
+}
+
 test "files that cannot be deleted stand before nobody, and the pages are emptied all the same" {
     provide { std.sys.MemFs } {
         let s = Store.memory()?

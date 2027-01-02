@@ -332,12 +332,18 @@ fn Wire.work(w: Wire, t: Target, dir: str) -> Over
     over
 }
 
+/// The one way to spell this folder, so that the paths of its files stay the same whoever starts us from where.
+fn plain_folder(dir: str) -> str needs { std.sys.Fs } {
+    let whole: Option<str> = try std.sys.Fs.resolve(dir)
+    whole ?? dir.clone()
+}
+
 /// Connects again and again.
 priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> Over
     needs { Keep, Locksmith, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let p = Patience {}
     let d = Digest.new(std.path.join(dir, PART))
-    let f = Files { dir: std.path.join(dir, FILES) }
+    let f = Files { dir: std.path.join(plain_folder(dir), FILES) }
     sweep(f.dir, std.time.wall_ns())
     defer f.drop(w)
     let watch = Watch {}
@@ -657,6 +663,12 @@ priv fn Live.chase(mut l: Live, mut line: Line, w: Wire) -> Option<End>
     if step is .Some(s) { l.perform(mut line, w, s, mut more) } else { .None }
 }
 
+/// Somebody may be called something else now.
+priv fn Live.forget_names(mut l: Live) {
+    l.contacts = Map.new()
+    l.names = Map.new()
+}
+
 priv fn Live.caught_up(mut l: Live, w: Wire) {
     if l.shown { return }
     l.shown = true
@@ -692,9 +704,14 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
         let all: Vec<(str, str)> = match e {
             .Groups(groups) => [(g.jid.chat(), g.name.clone()) for g in groups],
             .GroupNews { chat, what: .Named(name), .. } => [(chat.chat(), name.clone())],
+            .NewNumber { who } => {
+                l.forget_names()
+                // Who has no name is called by the number, and that is another one now.
+                let name = try { l.contact(who)? } catch { why => return .Some(.Disk(why)) }
+                try { titles_in(l.client, [.Contact { who: who.clone(), name: name ?? "" }])? } catch { why => return .Some(.Disk(why)) }
+            },
             .State(changes) => {
-                l.contacts = Map.new()
-                l.names = Map.new()
+                l.forget_names()
                 try { titles_in(l.client, changes)? } catch { why => return .Some(.Disk(why)) }
             },
             _ => [],

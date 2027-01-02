@@ -56,6 +56,32 @@ test "two chats that are one person become one" {
     }
 }
 
+test "somebody else with an address from before is not taken for the person" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let m = from_whom("group", "1", "was", 10, "@A")
+        m.reactions = [wb_model.Reaction { from: "was", emoji: "👍" }]
+        m.mentions = [wb_model.Mention { start: 0, end: 2, person: "was" }]
+        let mine = from_whom("group", "2", wb_model.ME, 11, "mine")
+        s.save([m, mine, from_whom("was", "3", "was", 12, "to me")])?
+        for (who, at, read) in [("was", 5i64, false), ("was", 6, true), ("now", 8, false), ("now", 9, true), ("bert", 7, false)] { let _ = s.commit_all([], [], [Reached { chat: "group", id: "2", who: who.clone(), at, read }])? }
+        s.commit([], [.Joined { chat: "now", was: "was" }])?
+        // The address changes, and somebody else gets the old one.
+        s.commit([], [.Joined { chat: "now", was: "new" }])?
+        s.commit([], [.Arrived { message: from_whom("was", "4", "was", 20, "who are you") }])?
+        s.commit([], [.Arrived { message: from_whom("group", "5", "was", 21, "me too") }])?
+        s.commit([], [.Arrived { message: from_whom("new", "6", "new", 22, "still me") }])?
+        assert [m.id.clone() for m in all_of(mut s, "was")?] == ["4"] && all_of(mut s, "was")?[0].from == "was"
+        let all = all_of(mut s, "group")?
+        assert [x.from.clone() for x in all] == ["now", wb_model.ME, "was"] && all[0].reactions[0].from == "now" && all[0].mentions[0].person == "now"
+        assert std.text.join(["${r.who} ${r.at} ${r.read}" for r in s.reached("group", "2")?], ", ") == "now 6 true, bert 7 false" && s.counted("group", "2")?.all == 2
+        assert s.db.query_params("SELECT got FROM reach WHERE who = 'now' AND got = 5", [])?.len() == 1
+        assert s.author("group", "1")? == .Some("now") && s.author("group", "5")? == .Some("was")
+        assert s.db.query_params("SELECT was FROM also", [])?.len() == 1
+    }
+}
+
 test "a chat without a name takes the one of the other" {
     provide { std.sys.MemFs } {
         let s = Store.memory()?

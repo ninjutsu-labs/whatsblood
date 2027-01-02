@@ -93,7 +93,8 @@ pub fn Client.meet(mut c: Client, o: Outline) -> Step needs { Vault } fails { Va
 priv fn Client.met(mut c: Client, o: Outline) needs { Vault } fails { VaultError } {
     // What we know already stays. The phone may have learned it long ago.
     for (lid, number) in o.people {
-        if c.entry("lid/${number.user}")? is .None && c.may_pair(number, lid)? { c.pair_up(number.user, lid.user) }
+        if c.entry("lid/${number.user}")? is .Some(_) || c.number_of(lid)? is .Some(_) { continue }
+        if c.may_pair(number, lid)? { c.pair_up(number.user, lid.user)? }
     }
     let names: Vec<(Jid, str)> = []
     for (who, name) in o.names {

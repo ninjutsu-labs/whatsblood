@@ -19,7 +19,7 @@ priv const PER_SECOND: i64 = 1024
 /// How a file goes from one version to the next: step 1 makes version 1, and so on. A step that was ever
 /// released is never changed; something new gets a new step at the end. The number is the file's
 /// `user_version`. Files from before there were numbers have 0 and already hold what step 1 makes.
-priv const STEPS: [str; 9] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6, STEP_7, STEP_8, STEP_9]
+priv const STEPS: [str; 10] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6, STEP_7, STEP_8, STEP_9, STEP_10]
 
 /// What the page about a chat collects: 1 media, 2 files, 3 links, each under the number of its chat, and 4 stars of all
 /// chats under the number 0. So nothing has to be looked through for it.
@@ -99,6 +99,15 @@ priv const STEP_8: str = "
 /// Who has my message, and who has read it: when, or 0.
 priv const STEP_9: str = "
     CREATE TABLE reach (msg INTEGER NOT NULL, who TEXT NOT NULL, got INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (msg, who)) WITHOUT ROWID
+"
+
+/// Files are found by their name alone: the same folder can be spelled in many ways, and it can move. What stands behind the
+/// last slash of either kind is the name, see `name_in`.
+priv const STEP_10: str = "
+    DROP INDEX msg_path;
+    ALTER TABLE msg ADD COLUMN stored TEXT;
+    UPDATE msg SET stored = substr(path, length(rtrim(path, replace(replace(path, '/', ''), '\\', ''))) + 1) WHERE path > '';
+    CREATE INDEX msg_stored ON msg (stored) WHERE stored > ''
 "
 
 /// Brings a file up to the newest version, each step wholly or not at all. `settings` is set every time.
@@ -340,7 +349,8 @@ priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64, old: Optio
     values.push(n(m.forwarded.to_u64()))
     values.push(.Int(m.until))
     values.push(n(if m.body is .Poll { poll } { poll.most.to_u64() } else { 0 }))
-    let _ = db.exec_params("INSERT INTO msg VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values.view_of())?
+    values.push(match wb_model.file_of(m.body) { .Some(f) => t(name_in(f.path)), .None => .Null })
+    let _ = db.exec_params("INSERT INTO msg VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values.view_of())?
     let _ = db.exec_params("INSERT INTO words(rowid, text) VALUES (?, ?)", [.Int(row), t(marked(sought(m.body), month_of(row), chat))])?
     let _ = db.exec_params("INSERT OR IGNORE INTO month VALUES (?)", [.Int(month_of(row))])?
     if wb_model.file_of(m.body) is .Some(f) {
