@@ -78,14 +78,17 @@ function Save-Screen([string]$png) {
   $g.Dispose(); $b.Dispose()
 }
 
-# A message comes while another window has the keys. Then a click where Windows shows it, at the bottom right.
+# A message comes while another window has the keys and covers ours. Windows is set to "do not disturb" on this computer, so it shows
+# no banner: the notification lies in the list that opens with the Windows key and N. It is found there by its words and clicked.
 function Show-Notification([string]$exe) {
-  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
   Add-Type -Namespace Try -Name User -MemberDefinition @"
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint how, uint x, uint y, uint data, UIntPtr more);
+[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint how, UIntPtr more);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
 "@
   $p = Start-Process $exe -PassThru
   Start-Sleep -Seconds 3
@@ -94,16 +97,29 @@ function Show-Notification([string]$exe) {
     Start-Sleep -Seconds 2
     $other.Refresh(); $p.Refresh()
     $null = [Try.User]::SetForegroundWindow($other.MainWindowHandle)
-    "the program has the keys: $([Try.User]::GetForegroundWindow() -eq $p.MainWindowHandle)"
-    for ($i = 1; $i -le 3; $i++) { Start-Sleep -Seconds 3; Save-Screen "$out\pictures\whatsblood-windows-screen-$i.png" }
+    $null = [Try.User]::ShowWindow($other.MainWindowHandle, 3) # As large as the screen.
+    "before: the program has the keys: $([Try.User]::GetForegroundWindow() -eq $p.MainWindowHandle)"
+    Start-Sleep -Seconds 6
     "its name in the registry: $((Get-ItemProperty "HKCU:\Software\Classes\AppUserModelId\Whatsblood" -ErrorAction SilentlyContinue).DisplayName)"
-    $r = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    $null = [Try.User]::SetCursorPos($r.Right - 200, $r.Bottom - 80)
+    foreach ($k in @(0x5B, 0), @(0x4E, 0), @(0x4E, 2), @(0x5B, 2)) { [Try.User]::keybd_event($k[0], 0, $k[1], [UIntPtr]::Zero) }
+    Start-Sleep -Seconds 3
+    Save-Screen "$out\pictures\whatsblood-windows-screen-list.png"
+    "with the list open: the program has the keys: $([Try.User]::GetForegroundWindow() -eq $p.MainWindowHandle)"
+    $found = $null
+    foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll("Children", [Windows.Automation.Condition]::TrueCondition)) {
+      if ($w.Current.ProcessId -in $p.Id, $other.Id) { continue }
+      foreach ($e in $w.FindAll("Descendants", [Windows.Automation.Condition]::TrueCondition)) {
+        if ($e.Current.Name -like "*Night Owls*" -and -not $e.Current.BoundingRectangle.IsEmpty) { $found = $e; "found: $($e.Current.ControlType.ProgrammaticName) '$($e.Current.Name)' at $($e.Current.BoundingRectangle)" }
+      }
+    }
+    if (-not $found) { "NOT SEEN: no notification with these words"; return }
+    $r = $found.Current.BoundingRectangle
+    $null = [Try.User]::SetCursorPos($r.X + $r.Width / 2, $r.Y + $r.Height / 2)
     [Try.User]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
     [Try.User]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Seconds 1
+    Start-Sleep -Seconds 2
     Save-Screen "$out\pictures\whatsblood-windows-screen-clicked.png"
-    "after a click on the notification the program has the keys: $([Try.User]::GetForegroundWindow() -eq $p.MainWindowHandle)"
+    "after the click: the program has the keys: $([Try.User]::GetForegroundWindow() -eq $p.MainWindowHandle)"
   } finally { foreach ($x in $other, $p) { if (-not $x.HasExited) { $x.Kill() } } }
 }
 
