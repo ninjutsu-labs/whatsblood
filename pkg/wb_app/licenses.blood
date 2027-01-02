@@ -1666,7 +1666,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 "## }
-    License { name: "Unicode", about: "Tables about letters, in Blood: Unicode License", file: "assets/licenses/unicode.txt", text: r##"UNICODE LICENSE V3
+    License { name: "Unicode", about: "Tables about letters in Blood, and the names of the emoji: Unicode License", file: "assets/licenses/unicode.txt", text: r##"UNICODE LICENSE V3
 
 COPYRIGHT AND PERMISSION NOTICE
 

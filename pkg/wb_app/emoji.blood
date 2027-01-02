@@ -288,6 +288,7 @@ pub const PAINTER_STAYS: i64 = 5000
 /// Gives the painter's memory back when no new emoji came for a while.
 pub fn Desk.rest_painter(mut d: Desk) needs { wb_windows.Win } {
     if d.a.state.now_ms < d.painted_at + PAINTER_STAYS && d.a.state.now_ms >= d.painted_at { return }
+    d.flags = .None
     if std.mem.replace(mut d.painter, .None) is .Some(p) { let p = move p; p.close() }
 }
 
@@ -347,6 +348,12 @@ pub fn Desk.keep_emoji(mut d: Desk, mut sh: ui.Window, move glyphs: Vec<Glyph>, 
     d.scene.invalidate()
 }
 
+priv fn Desk.flag_of(d: Desk, g: Glyph) -> Option<Vec<u8>> {
+    if !is_flag(g.text) { return .None }
+    let .Some(f) = d.flags else { return .None }
+    f.draw(g.text, g.side)
+}
+
 /// Lets Windows paint the emoji that will be on screen and have no picture yet. Each size has its own
 /// painter. True when there is something new to draw.
 pub fn Desk.paint_emoji(mut d: Desk, mut sh: ui.Window) -> bool needs { ui.WindowHost, wb_windows.Win } {
@@ -359,6 +366,7 @@ pub fn Desk.paint_emoji(mut d: Desk, mut sh: ui.Window) -> bool needs { ui.Windo
     let missing = d.a.emoji_missing()
     if missing.is_empty() { return false }
     let painted: Vec<Option<Vec<u8>>> = []
+    if missing.find_index({ g => is_flag(g.text) }) is .Some(_) && d.flags is .None { d.flags = FlagSheet.open() }
     let have = std.mem.replace(mut d.painter, .None)
     if have is .None && !d.no_painter {
         have = wb_windows.Painter.new()
@@ -368,12 +376,12 @@ pub fn Desk.paint_emoji(mut d: Desk, mut sh: ui.Window) -> bool needs { ui.Windo
     match move have {
         .Some(p) => {
             let p = move p
-            for g in missing { painted.push(p.draw(g.text, g.side)) }
+            for g in missing { painted.push(if d.flag_of(g) is .Some(own) { .Some(move own) } else { p.draw(g.text, g.side) }) }
             d.painter = .Some(move p)
-            d.painted_at = d.a.state.now_ms
         }
-        .None => { for _ in missing { painted.push(.None) } }
+        .None => { for g in missing { painted.push(d.flag_of(g)) } }
     }
+    d.painted_at = d.a.state.now_ms
     d.keep_emoji(mut sh, move missing, painted)
     true
 }

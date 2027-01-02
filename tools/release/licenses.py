@@ -16,7 +16,7 @@ TEXTS = [
     ("Our other libraries", "libs/wb_signal, libs/wb_qr, libs/wb_desktop, libs/wb_windows: MIT", "libs/wb_desktop/LICENSE"),
     ("Blood", "The language, its window library and its database: MIT", "assets/licenses/blood.txt"),
     ("Parts of Blood", "What Blood contains of others", "assets/licenses/blood-parts.md"),
-    ("Unicode", "Tables about letters, in Blood: Unicode License", "assets/licenses/unicode.txt"),
+    ("Unicode", "Tables about letters in Blood, and the names of the emoji: Unicode License", "assets/licenses/unicode.txt"),
     ("wgpu-native", "The graphics library on Linux: MIT", "assets/licenses/wgpu-native.txt"),
     ("Parts of wgpu-native", "What that library contains of others, on Linux", "assets/licenses/wgpu-native-parts.txt"),
 ]

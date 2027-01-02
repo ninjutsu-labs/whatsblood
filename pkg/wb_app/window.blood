@@ -33,6 +33,8 @@ pub struct Desk {
     /// What paints the emoji, while there are new ones.
     pub painter: Option<wb_windows.Painter> = .None
     priv no_painter: bool = false
+    /// Our own flags, while emoji are being painted.
+    pub flags: Option<FlagSheet> = .None
     /// When the last emoji was painted, in milliseconds. The painter takes much memory, so it does not stay.
     pub painted_at: i64 = 0
     /// The message field gets the focus after the next picture.
