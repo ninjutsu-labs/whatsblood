@@ -1,7 +1,7 @@
 # Roadmap: what WhatsApp can do, and when Whatsblood gets it
 
-The order can change. A version comes out when it is good, so there are no dates. What works today is in the
-[readme](../README.md#what-works-today).
+The order can change. A version comes out when it is good, so there are no dates. What works today is in
+[the whole list](features.md).
 
 ## 0.1 "First Blood": the whole window, with made-up chats
 
