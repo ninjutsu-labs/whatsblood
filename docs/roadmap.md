@@ -67,6 +67,7 @@ messages and no blue ticks. Unlinking and deleting everything is one button. The
   community appear as normal groups
 - Keep running in the tray, with the number of unread chats at the icon (Blood has no tray yet)
 - Play videos and voice notes inside the app, record voice notes
+- Events
 - Status, channels
 - Voice and video calls. Their buttons and pages are prepared in 0.1 and say that calls come later
 - Several accounts at once, locked chats (with real encryption, not only hidden)

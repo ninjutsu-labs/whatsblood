@@ -43,7 +43,6 @@ cannot change it yet) · ⬜ not yet · ❌ not planned
 | Block somebody | ⬜ | ⬜ | ⬜ | ⬜ |
 | Export a chat | ⬜ | ⬜ | ⬜ | ⬜ |
 | Locked chats | ⬜ | ⬜ | ⬜ | ⬜ |
-| Communities | ⬜ | ⬜ | ⬜ | ⬜ |
 
 | **Groups** | Windows | Linux | macOS | Real WhatsApp |
 |---|:---:|:---:|:---:|:---:|
@@ -67,7 +66,8 @@ cannot change it yet) · ⬜ not yet · ❌ not planned
 | Ticks, and who has read it | ✅ | ✅ | ⬜ | 🧪 |
 | "Typing", online and last seen | ✅ | ✅ | ⬜ | ⬜ |
 | Messages to view once | ⬜ | ⬜ | ⬜ | ⬜ |
-| Previews of links | ⬜ | ⬜ | ⬜ | ⬜ |
+| Show the preview of a link | ⬜ | ⬜ | ⬜ | ⬜ |
+| Make a preview for a link you send | ⬜ | ⬜ | ⬜ | ⬜ |
 
 | **Photos, videos and files** | Windows | Linux | macOS | Real WhatsApp |
 |---|:---:|:---:|:---:|:---:|
@@ -107,8 +107,12 @@ cannot change it yet) · ⬜ not yet · ❌ not planned
 
 | **The rest** | Windows | Linux | macOS | Real WhatsApp |
 |---|:---:|:---:|:---:|:---:|
-| Status | ⬜ | ⬜ | ⬜ | ⬜ |
-| Channels | ⬜ | ⬜ | ⬜ | ⬜ |
+| Communities, with their groups and announcements | ⬜ | ⬜ | ⬜ | ⬜ |
+| Events: plan one, say yes or no | ⬜ | ⬜ | ⬜ | ⬜ |
+| See the status of others | ⬜ | ⬜ | ⬜ | ⬜ |
+| Post a status | ⬜ | ⬜ | ⬜ | ⬜ |
+| Follow and read channels | ⬜ | ⬜ | ⬜ | ⬜ |
+| Make a channel | ⬜ | ⬜ | ⬜ | ⬜ |
 | Voice and video calls (we prepare the buttons and pages now, the calls themselves come much later) | ⬜ | ⬜ | ⬜ | ⬜ |
 | Payments, Meta AI | ❌ | ❌ | ❌ | ❌ |
 
