@@ -56,6 +56,10 @@ doing nothing still 0 ms. The memory was 150 MB.
 With files, the state of the chats and the kept names merged, under a load of about 30: a chat up to 28 ms, the biggest 14 ms, a frame while
 scrolling up to 8.8 ms (600 frames), typing 1.1 ms, 150 MB. At rest one of four rounds counted 10 ms, the smallest step there is, the others 0.
 
+With the menu of a chat, stickers, GIFs and voice notes, on the same day under a load of 35 to 38 (one run): opening a chat took 11.4 ms in the
+middle and 20.9 ms at worst, the biggest chat 9.6 ms, our own work for a frame while scrolling 6.2 ms at worst, typing 1.3 ms at worst, and
+showing a frame while scrolling 17.4 ms at worst. At rest the program did nothing in 10 seconds. Memory stayed at 150 MB.
+
 On Windows (the test server, 2 January) the program had 142 MB of its own with coloured edges of letters (ClearType) and 92 MB without them,
 one measurement each. Side by side the letters look equally sharp, so the program turns the coloured edges off. `BLOOD_UI_CLEARTYPE=1` brings
 them back for a comparison.
