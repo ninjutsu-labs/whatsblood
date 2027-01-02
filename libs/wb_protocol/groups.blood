@@ -99,7 +99,7 @@ pub fn Client.group(c: Client, group: Jid) -> Option<GroupInfo> needs { Vault } 
     GroupInfo.read(try { Node.decode(data)? } catch { _ => fail VaultError.Damaged })
 }
 
-priv fn Client.keep_crowd(mut c: Client, g: GroupInfo) { c.put(crowd_key(g.jid), .Some(g.node().encode())) }
+fn Client.keep_crowd(mut c: Client, g: GroupInfo) { c.put(crowd_key(g.jid), .Some(g.node().encode())) }
 
 /// After each login, until the server has answered once.
 fn Client.ask_groups(mut c: Client) needs { Vault } fails { VaultError } {
@@ -123,7 +123,7 @@ fn Client.wonder(mut c: Client, group: Jid) needs { Vault } fails { VaultError }
     c.ask_group(group, Node { tag: "query", attrs: [attr("request", "interactive")] })
 }
 
-priv fn Client.ask_group(mut c: Client, to: Jid, what: Node) {
+fn Client.ask_group(mut c: Client, to: Jid, what: Node) {
     c.question += 1
     let id = "$GROUP_QUESTION${c.question}"
     let _ = c.asking.asked.insert(to.user.clone(), true)
@@ -175,11 +175,7 @@ fn Client.on_group_notice(mut c: Client, n: Node) needs { Vault } fails { VaultE
                 news.push(.Made)
             } else if what_happened(child, by, g.members) is .Some(it) {
                 g.change(it, by)
-                if c.asking.waits_for(chat) {
-                    c.asking.late.push((chat.clone(), it.clone(), by.clone()))
-                    // So much happens, and no answer comes. One that comes now would be too old: the next login asks again.
-                    if c.asking.late.len() > MAX_LATE { c.asking.open = Map.new(); c.asking.late = [] }
-                }
+                c.noted(chat, it, by)
                 news.push(it)
             }
         }
@@ -189,6 +185,14 @@ fn Client.on_group_notice(mut c: Client, n: Node) needs { Vault } fails { VaultE
     for i in 0..news.len() {
         c.events.push(.GroupNews { id: "$id/$i", chat: chat.clone(), by: by.clone(), name: n.text("notify") ?? "", at: std.text.parse_i64(n.text("t") ?? "") ?? 0, what: news[i].clone() })
     }
+}
+
+/// An answer that is still on its way may be older than this change.
+fn Client.noted(mut c: Client, chat: Jid, what: GroupNews, by: Option<Jid>) {
+    if !c.asking.waits_for(chat) { return }
+    c.asking.late.push((chat.clone(), what.clone(), by.clone()))
+    // So much happens, and no answer comes. One that comes now would be too old: the next login asks again.
+    if c.asking.late.len() > MAX_LATE { c.asking.open = Map.new(); c.asking.late = [] }
 }
 
 /// A group has another picture. Those of people are no news.
@@ -232,7 +236,7 @@ priv fn what_happened(n: Node, by: Option<Jid>, known: [GroupMember]) -> Option<
     }
 }
 
-priv fn GroupInfo.change(mut g: GroupInfo, what: GroupNews, by: Option<Jid>) {
+fn GroupInfo.change(mut g: GroupInfo, what: GroupNews, by: Option<Jid>) {
     match what {
         .Joined => if by is .Some(j) { g.add(GroupMember { jid: j.clone() }) },
         .Left => if by is .Some(j) { g.drop(j) },
@@ -267,11 +271,12 @@ priv fn about_in(n: Node) -> Option<str> {
     .Some((std.bytes.to_str(body.bytes()) ?? return .None).clone())
 }
 
-priv fn members_in(n: Node) -> Vec<GroupMember> {
+fn members_in(n: Node) -> Vec<GroupMember> {
     let out: Vec<GroupMember> = []
     if n.content is .Nodes(all) {
         for p in all {
-            if p.tag != "participant" { continue }
+            // Whoever could not be added is named too.
+            if p.tag != "participant" || hindered(p) is .Some(_) { continue }
             let one = without_device(person(p.address("jid") ?? continue))
             let other: Option<Jid> = match p.address(if one.server == LID_SERVER { "phone_number" } else { "lid" }) { .Some(j) => .Some(without_device(person(j))), .None => .None }
             let role: Role = match p.text("type") ?? "" { "superadmin" => .Owner, "admin" => .Admin, _ => .Member }
@@ -284,7 +289,7 @@ priv fn members_in(n: Node) -> Vec<GroupMember> {
 }
 
 /// A group as the server describes it, and as it lies on our disk.
-priv fn GroupInfo.read(n: Node) -> Option<GroupInfo> {
+fn GroupInfo.read(n: Node) -> Option<GroupInfo> {
     let id = n.text("id") ?? return .None
     if id.is_empty() { return .None }
     // Some answers name it with the server.

@@ -27,6 +27,10 @@ priv fn Live.phone(l: Live, who: wb_protocol.Jid) -> str needs { Keep } fails { 
     match provide { KeepVault } { l.client.number_of(who)? } { .Some(number) => phone_of(number), .None => "" }
 }
 
+fn Live.number(l: Live, who: wb_protocol.Jid) -> Option<wb_protocol.Jid> needs { Keep } fails { wb_protocol.VaultError } {
+    if who.server == wb_protocol.USER_SERVER { .Some(who.clone()) } else { provide { KeepVault } { l.client.number_of(who)? } }
+}
+
 /// What is known about a chat on this computer. Nobody is asked, so it works without a network too.
 fn Live.info(mut l: Live, chat: str) -> Option<wb_model.Info> needs { Keep } fails { wb_protocol.VaultError } {
     let j = wb_protocol.Jid.from_chat(chat) ?? return .None

@@ -1,0 +1,188 @@
+namespace wb_protocol
+
+priv const CHOIR: Jid = Jid { user: "120363000000000009", server: GROUP_SERVER }
+
+priv fn lid_of(n: u64) -> Jid { Jid { user: "10000000000000$n", server: LID_SERVER } }
+
+/// A client that is logged in, with a group of me, 2 and 9.
+priv fn orderly(read_only: bool) -> App needs { std.sys.Random } fails { wb_signal.CryptoError } {
+    let a = new_app()?
+    a.c.device.jid = .Some(Jid { user: "15550100001", server: USER_SERVER, device: 7 })
+    a.c.device.lid = .Some(Jid { user: "100000000000001", server: LID_SERVER, device: 7 })
+    a.c.read_only = read_only
+    a.c.keep_crowd(GroupInfo { jid: CHOIR, name: "Choir", about: "old", members: [GroupMember { jid: lid_of(1), role: .Owner }, GroupMember { jid: lid_of(2) }, GroupMember { jid: lid_of(9) }] })
+    a.keep(a.c.finish())
+    a
+}
+
+priv fn App.orders(mut a: App, serial: u64, what: Order) -> Step needs { std.sys.Random } fails { VaultError } {
+    let s = provide { Disk(a.disk) } { a.c.order(serial, what)? }
+    a.keep(s)
+    s
+}
+
+priv fn App.choir(a: App) -> GroupInfo fails { VaultError } { (provide { Disk(a.disk) } { a.c.group(CHOIR)? }) ?? fail VaultError.Damaged }
+
+priv fn reply(question: Node, kind: str, children: Vec<Node>) -> Node {
+    Node { tag: "iq", attrs: [attr("id", question.text("id") ?? ""), attr("type", kind), address("from", question.address("to") ?? server_jid())], content: .Nodes(children.clone()) }
+}
+
+priv fn failed(code: str) -> Vec<Node> { [Node { tag: "error", attrs: [attr("code", code)] }] }
+
+priv fn about_them(tag: str, people: [(u64, str)]) -> Vec<Node> {
+    let all: Vec<Node> = []
+    for p in people { all.push(Node { tag: "participant", attrs: if p.1.is_empty() { [address("jid", lid_of(p.0))] } else { [address("jid", lid_of(p.0)), attr("error", p.1)] } }) }
+    [Node { tag: tag.clone(), content: .Nodes(all) }]
+}
+
+/// What came of an order, in one line; and who is in the group after it.
+priv fn App.hears(mut a: App, n: Node) -> str needs { std.sys.Random } fails { VaultError } {
+    let out = ""
+    for e in a.on(n)?.events {
+        if e is .Ordered { serial, chat, why, refused } {
+            out.push("$serial ${match chat { .Some(j) => j.chat(), .None => "-" }} ${match why { .Some(h) => "$h", .None => "ok" }}")
+            for r in refused { out.push(" ${r.0.user[14..]}:${r.1}") }
+            out.push("; ")
+        }
+    }
+    for m in a.choir()?.members { out.push("${m.jid.user[14..]}${match m.role { .Owner => "**", .Admin => "*", .Member => "" }}") }
+    out
+}
+
+test "what the server answers to a change of a group counts at once, for each of several people" {
+    provide { std.sys.Host } {
+        for (what, tag, kind, answer, want) in [
+            (Order.Add { group: CHOIR, people: [lid_of(3), lid_of(4), lid_of(5), lid_of(2)] }, "add", "result", about_them("add", [(3, ""), (4, "403"), (5, "404"), (2, "409")]), "7 - ok 4:Hindrance.Private 5:Hindrance.NotThere; 1**932")
+            (Order.Add { group: CHOIR, people: [lid_of(4)] }, "add", "result", about_them("add", [(4, "408")]), "7 - ok 4:Hindrance.Private; 1**29")
+            // An answer without a word about anybody proves nothing.
+            (Order.Add { group: CHOIR, people: [lid_of(4)] }, "add", "result", about_them("add", []), "7 - Hindrance.Other; 1**29")
+            (Order.Add { group: CHOIR, people: [lid_of(4)] }, "add", "error", failed("419"), "7 - Hindrance.Full; 1**29")
+            (Order.Remove { group: CHOIR, who: lid_of(2) }, "remove", "result", about_them("remove", [(2, "")]), "7 - ok; 1**9")
+            (Order.Remove { group: CHOIR, who: lid_of(2) }, "remove", "result", about_them("remove", [(2, "403")]), "7 - Hindrance.NotAllowed; 1**29")
+            (Order.Remove { group: CHOIR, who: lid_of(2) }, "remove", "result", about_them("remove", []), "7 - Hindrance.Other; 1**29")
+            (Order.Lead { group: CHOIR, who: lid_of(9), on: true }, "promote", "result", about_them("promote", []), "7 - Hindrance.Other; 1**29")
+            (Order.Remove { group: CHOIR, who: lid_of(2) }, "remove", "result", [], "7 - Hindrance.Other; 1**29")
+            (Order.Lead { group: CHOIR, who: lid_of(9), on: true }, "promote", "result", about_them("promote", [(9, "")]), "7 - ok; 1**29*")
+            (Order.Lead { group: CHOIR, who: lid_of(9), on: false }, "demote", "error", failed("401"), "7 - Hindrance.NotAllowed; 1**29")
+            (Order.Leave { group: CHOIR }, "leave", "result", [], "7 - ok; 29"), (Order.Leave { group: CHOIR }, "leave", "error", failed("404"), "7 - Hindrance.NotThere; 1**29")
+            (Order.Leave { group: CHOIR }, "leave", "error", [], "7 - Hindrance.Other; 1**29")
+        ] {
+            let a = orderly(false)?
+            let step = a.orders(7, what)?
+            assert step.nodes.len() == 1 && step.events.is_empty() && step.nodes[0].text("type") == .Some("set") && step.nodes[0].child(tag) is .Some(_)
+            assert a.hears(reply(step.nodes[0], kind, answer))? == want
+            // The same answer again is no answer to anything.
+            assert !a.hears(reply(step.nodes[0], kind, answer))?.contains("7 ")
+        }
+    }
+}
+
+priv fn described(group: Jid, id: str) -> Vec<Node> {
+    let all: Vec<Node> = [Node { tag: "participant", attrs: [address("jid", lid_of(1))] }]
+    if !id.is_empty() { all.push(Node { tag: "description", attrs: [attr("id", id)], content: .Nodes([Node { tag: "body", content: .Bytes(std.bytes.of_str("before").clone()) }]) }) }
+    [Node { tag: "group", attrs: [attr("id", group.user), attr("subject", "x")], content: .Nodes(all) }]
+}
+
+test "a new description names the one that the server has now, and nobody is named twice" {
+    provide { std.sys.Host } {
+        let a = orderly(false)?
+        for (about, before) in [("new", "D1"), ("", "D2"), ("newer", "")] {
+            let question = a.orders(1, .Describe { group: CHOIR, about: about.clone() })?.nodes[0].clone()
+            assert question.text("type") == .Some("get") && question.child("query") is .Some(_)
+            let s = a.on(reply(question, "result", described(CHOIR, before)))?
+            assert s.nodes.len() == 1 && s.events.is_empty() && s.nodes[0].text("type") == .Some("set")
+            let d = s.nodes[0].child("description") ?? fail VaultError.Damaged
+            assert (d.text("prev") ?? "") == before && (d.text("delete") is .Some(_)) == about.is_empty() && !(d.text("id") ?? "").is_empty()
+            assert a.hears(reply(s.nodes[0], "result", []))? == "1 - ok; 1**29" && a.choir()?.about == about
+        }
+        // No answer, one about another group, and a no to each half.
+        let refusals: Vec<(str, Vec<Node>, str)> = [("result", [], "1 - Hindrance.Other; 1**29"), ("result", described(Jid { user: "7", server: GROUP_SERVER }, "D1"), "1 - Hindrance.Other; 1**29"), ("error", failed("403"), "1 - Hindrance.NotAllowed; 1**29")]
+        for (kind, answer, want) in refusals {
+            let question = a.orders(1, .Describe { group: CHOIR, about: "x" })?.nodes[0].clone()
+            assert a.hears(reply(question, kind, answer))? == want
+        }
+        let question = a.orders(1, .Describe { group: CHOIR, about: "x" })?.nodes[0].clone()
+        let second = a.on(reply(question, "result", described(CHOIR, "D1")))?.nodes[0].clone()
+        assert a.hears(reply(second, "error", failed("409")))? == "1 - Hindrance.Other; 1**29" && a.choir()?.about == "newer"
+        // Given up: no second half follows a late answer, and what is out already still counts.
+        let question = a.orders(5, .Describe { group: CHOIR, about: "late" })?.nodes[0].clone()
+        a.c.drop_order(5)
+        let s = a.on(reply(question, "result", described(CHOIR, "D1")))?
+        assert s.nodes.is_empty() && s.events.is_empty() && a.choir()?.about == "newer"
+        let question = a.orders(6, .Describe { group: CHOIR, about: "late" })?.nodes[0].clone()
+        let second = a.on(reply(question, "result", described(CHOIR, "D1")))?.nodes[0].clone()
+        a.c.drop_order(6)
+        let _ = a.on(reply(second, "result", []))?
+        assert a.choir()?.about == "late"
+        // Myself, the same person twice, and a device of them.
+        let n = a.orders(1, .Make { name: "x", people: [lid_of(1), lid_of(2), lid_of(2), Jid { device: 3, ..lid_of(2) }] })?.nodes[0].clone()
+        let people: u64 = 0
+        if n.child("create") is .Some(made) && made.content is .Nodes(all) { for p in all { if p.tag == "participant" { people += 1 } } }
+        assert people == 1
+    }
+}
+
+priv fn about_number(attrs: Vec<Attr>, kind: str) -> Vec<Node> {
+    [Node { tag: "usync", content: .Nodes([Node { tag: "list", content: .Nodes([Node { tag: "user", attrs: attrs.clone(), content: .Nodes([Node { tag: "contact", attrs: [attr("type", kind)] }]) }]) }]) }]
+}
+
+test "a number leads to the chat of its person, and never to somebody else's" {
+    provide { std.sys.Host } {
+        let number = Jid { user: "15550100005", server: USER_SERVER }
+        let all: Vec<(Option<Jid>, Vec<Attr>, str, str)> = [
+            (.None, [address("jid", lid_of(5)), address("pn_jid", number)], "in", lid_of(5).chat()), (.None, [address("pn_jid", number)], "in", number.chat()), (.None, [address("pn_jid", number)], "out", ""), (.None, [], "in", "")
+            // We know from a genuine message whose number it is.
+            (.Some(lid_of(5)), [address("jid", lid_of(6))], "in", lid_of(5).chat()), (.Some(lid_of(5)), [address("jid", lid_of(5))], "in", lid_of(5).chat())
+            // My own LID for the number of somebody else.
+            (.None, [address("jid", lid_of(1))], "in", number.chat())
+        ]
+        for (known, attrs, kind, want) in all {
+            let a = orderly(false)?
+            if known is .Some(lid) { a.c.pair_up(number.user, lid.user); a.keep(a.c.finish()) }
+            let n = a.orders(3, .Find { number: number.user.clone() })?.nodes[0].clone()
+            assert n.text("xmlns") == .Some("usync") && n.text("type") == .Some("get")
+            assert a.hears(reply(n, "result", about_number(attrs, kind)))?.starts_with(if want.is_empty() { "3 - Hindrance.NotThere; " } else { "3 $want ok; " })
+        }
+    }
+}
+
+test "a number joins nobody who has another one, and the server may write it in its own way" {
+    provide { std.sys.Host } {
+        let (number, other, same) = (Jid { user: "15550100005", server: USER_SERVER }, Jid { user: "15550100006", server: USER_SERVER }, Jid { user: "155550100005", server: USER_SERVER })
+        let a = orderly(false)?
+        a.c.pair_up(other.user, lid_of(6).user)
+        a.keep(a.c.finish())
+        let n = a.orders(3, .Find { number: number.user.clone() })?.nodes[0].clone()
+        assert a.hears(reply(n, "result", about_number([address("jid", lid_of(6)), address("pn_jid", number)], "in")))?.starts_with("3 ${number.chat()} ok; ")
+        provide { Disk(a.disk) } { assert a.c.number_of(lid_of(6))? == .Some(other.clone()) && a.c.canonical(other)? == lid_of(6) && a.c.canonical(number)? == number }
+        // The one that the server names is joined, and not the one that was typed.
+        let n = a.orders(4, .Find { number: number.user.clone() })?.nodes[0].clone()
+        assert a.hears(reply(n, "result", about_number([address("jid", lid_of(5)), address("pn_jid", same)], "in")))?.starts_with("4 ${lid_of(5).chat()} ok; ")
+        provide { Disk(a.disk) } { assert a.c.number_of(lid_of(5))? == .Some(same) && a.c.canonical(number)? == number }
+    }
+}
+
+test "an answer about a group that is older than our own change does not undo it" {
+    provide { std.sys.Host } {
+        let a = orderly(false)?
+        a.c.ask_group(CHOIR, Node { tag: "query" })
+        let question = a.c.finish()
+        a.keep(question)
+        let n = a.orders(1, .Name { group: CHOIR, name: "Band" })?.nodes[0].clone()
+        assert a.hears(reply(n, "result", []))?.starts_with("1 - ok; ") && a.choir()?.name == "Band"
+        let _ = a.on(reply(question.nodes[0], "result", described(CHOIR, "D1")))?
+        assert a.choir()?.name == "Band" && a.choir()?.about == "before"
+    }
+}
+
+test "a client that only reads sends no order" {
+    provide { std.sys.Host } {
+        let a = orderly(true)?
+        let all: Vec<Order> = [.Find { number: "15550100005" }, .Make { name: "x", people: [] }, .Add { group: CHOIR, people: [lid_of(3)] }, .Remove { group: CHOIR, who: lid_of(2) }
+            .Lead { group: CHOIR, who: lid_of(2), on: true }, .Name { group: CHOIR, name: "x" }, .Describe { group: CHOIR, about: "x" }, .Leave { group: CHOIR }]
+        for what in all {
+            let step = a.orders(1, what)?
+            assert step.nodes.is_empty() && step.changes.is_empty() && step.events.len() == 1 && step.events[0] is .Ordered { why, .. } && why == .Some(.NotAllowed)
+        }
+    }
+}

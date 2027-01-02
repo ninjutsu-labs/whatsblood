@@ -468,7 +468,7 @@ test "there is no client without a yes, and none from a device that was never li
         defer std.sync.Shared.release_mutex<Shelf>(move shared)
         let w = Wire.new()
         defer Wire.release(move w)
-        provide { ShelfKeep(shared) } { w.keep_for_later(.Leave { serial: 1, chat: "7@g.us" }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false, agreed: false }) }
+        provide { ShelfKeep(shared) } { w.keep_for_later(.Pin { serial: 1, chat: "7@g.us", on: true }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false, agreed: false }) }
         assert heard(w) == "1 done NotAllowed, "
         // The window offers only what really works.
         assert Target.whatsapp(false).abilities() == Abilities { can_unlink: true, can_receipt: false, can_be_seen: false }

@@ -135,6 +135,8 @@ priv fn event_line(e: wb_model.Event) -> str {
         .Receipts { reach } => "receipts ${reach.id} read ${std.text.join([x.name.clone() for x in reach.read], ",")} got ${std.text.join([x.name.clone() for x in reach.got], ",")} unknown ${std.text.join(reach.unknown, ",")}",
         .People { serial, people } => "people $serial ${std.text.join(["${p.id} ${p.name} ${p.phone}" for p in people], ",")}",
         .Done { serial, why } => "done $serial $why",
+        .Opened { serial, chat, why } => "opened $serial $why $chat",
+        .Refused { serial, people } => "refused $serial ${std.text.join(["${p.person} ${p.why}" for p in people], ",")}",
         .FileChanged { id, path, state, .. } => "file $id $state $path",
         other => "$other",
     }
@@ -184,6 +186,20 @@ priv fn read_commands(w: wb_live.Wire) needs { std.sys.Stdio } {
                 w.ask(.AskPeople { serial: 7 })
             } else if parts.len() == 2 && parts[0] == "leave" {
                 w.ask(.Leave { serial: 8, chat: parts[1].clone() })
+            } else if parts.len() == 2 && parts[0] == "newchat" {
+                w.ask(.NewChat { serial: 1, phone: parts[1].clone() })
+            } else if parts.len() == 3 && parts[0] == "newgroup" {
+                w.ask(.NewGroup { serial: 2, name: parts[1].clone(), people: [p.clone() for p in parts[2].split(",")] })
+            } else if parts.len() == 3 && parts[0] == "add" {
+                w.ask(.AddMembers { serial: 3, chat: parts[1].clone(), people: [p.clone() for p in parts[2].split(",")] })
+            } else if parts.len() == 3 && parts[0] == "remove" {
+                w.ask(.RemoveMember { serial: 4, chat: parts[1].clone(), person: parts[2].clone() })
+            } else if parts.len() == 3 && (parts[0] == "promote" || parts[0] == "demote") {
+                w.ask(.SetAdmin { serial: 5, chat: parts[1].clone(), person: parts[2].clone(), on: parts[0] == "promote" })
+            } else if parts.len() == 3 && parts[0] == "rename" {
+                w.ask(.Rename { serial: 6, chat: parts[1].clone(), name: parts[2].clone() })
+            } else if parts.len() == 3 && parts[0] == "about" {
+                w.ask(.SetAbout { serial: 7, chat: parts[1].clone(), about: parts[2].clone() })
             } else if parts.len() == 2 && parts[0] == "trust" {
                 w.ask(.Trust { person: parts[1].clone() })
             } else if parts.len() == 3 && parts[0] == "fetch" {
