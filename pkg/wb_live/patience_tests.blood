@@ -137,7 +137,7 @@ test "a stop at once lasts over a new start until somebody clicks, and a newer v
     let data = p.save() ?? []
     assert p.stops() == .Some(.Banned { seconds: 3600 }) && Patience.load(data, 1600).stops() == .Some(.Banned { seconds: 3000 })
     // When the time is over, or was never said, a person still has to want it.
-    assert Patience.load(data, 9000).stops() == .Some(.Banned { seconds: 0 })
+    assert Patience.load(data, 9000).stops() == .Some(.Banned { seconds: 1 })
     p.stop(.Banned { seconds: 0 }, 1000)
     assert Patience.load(p.save() ?? [], 1000).stops() == .Some(.Banned { seconds: 0 })
     p.stop(.Replaced, 1000)

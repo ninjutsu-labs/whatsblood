@@ -165,7 +165,8 @@ fn Patience.load(data: [u8], now: i64) -> Patience {
     let p = Patience { refused: n.number("refused"), unclear: n.number("unclear"), cut: n.number("cut"), asked: std.num.min(n.number("wait"), LONGEST_WAIT), at: std.num.min(n.number("t"), 1 << 40).to_i64() }
     p.until = std.num.min(n.number("until"), 1 << 41).to_i64()
     p.halt = match n.text("halt") ?? "" {
-        "locked" => .Some(.Banned { seconds: std.num.max(p.until - now, 0).to_u64() }),
+        // 0 would mean that nobody knows for how long. This one is over.
+        "locked" => .Some(.Banned { seconds: if p.until == 0 { 0 } else { std.num.max(p.until - now, 1).to_u64() } }),
         "replaced" => .Some(.Replaced),
         "outdated" => if n.text("version") == .Some(version()) { .Some(.Outdated) } else { .None },
         _ => .None,

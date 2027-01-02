@@ -122,7 +122,7 @@ pub fn Wire.start(w: Wire, agreed: bool) {
     if !first {
         // A yes to linking is for a client that has stopped.
         if agreed { return }
-        let (_, waits) = std.sync.Shared.with(w.stopped, { a => a.compare_exchange(PAUSING, 0, .SeqCst, .SeqCst) })
+        let (_, waits) = std.sync.Shared.with(w.stopped, { a => a.compare_exchange(PAUSING, CLICKED, .SeqCst, .SeqCst) })
         if !waits { return }
     }
     let _ = w.asks.try_send(.Start { agreed })
@@ -140,6 +140,17 @@ fn Wire.tell_stopped(w: Wire) {
     std.sync.Shared.with(w.stopped, { a => a.store(STOPPED, .SeqCst) })
     let _ = w.news.try_send(.Stopped)
 }
+
+/// The same, unless a person has clicked after `Halted` already. Then it goes on at once, and was never stopped.
+fn Wire.stop_or_go_on(w: Wire) {
+    for from in [PAUSING, 0] {
+        let (_, done) = std.sync.Shared.with(w.stopped, { a => a.compare_exchange(from, STOPPED, .SeqCst, .SeqCst) })
+        if done { let _ = w.news.try_send(.Stopped); return }
+    }
+}
+
+/// The client has heard the click, and runs.
+fn Wire.hears_click(w: Wire) { std.sync.Shared.with(w.stopped, { a => a.store(0, .SeqCst) }) }
 
 /// Everything that was asked for and not done. Commands that cannot be done now are given to `later`. True when the
 /// person has asked for the end of the link. Who has clicked before `Stopped` is heard after it, but a yes is never kept.
@@ -176,6 +187,8 @@ fn Wire.tell(w: Wire, move e: wb_model.Event) { let _ = w.news.try_send(.Event(m
 /// What a person may start: a client that has stopped, or the next try before its time.
 priv const STOPPED: i64 = 1
 priv const PAUSING: i64 = 2
+/// Somebody has ended the pause, and the client has not heard it yet. Another click does nothing.
+priv const CLICKED: i64 = 3
 
 /// How a connection ended.
 enum End {
@@ -432,7 +445,7 @@ priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, 
                 // Also when the server breaks the line because of the message.
                 let open: Option<str> = .None
                 if l.ready && end is .Broken(_) { if l.client.owed() is .Some(.Confirmation(id)) { open = .Some(id.clone()) } }
-                // After linking the server wants a new connection, and that is no fault. Nor is a window that closes.
+                // After linking the server wants a new connection, and that is no fault: it comes at once. Nor is a window that closes.
                 if !(end is .Again) && !(end is .HungUp) {
                     let went = l.went(end)
                     p.count(held, went, l.answered, open, now_seconds())
@@ -583,6 +596,7 @@ priv fn Wire.rest(w: Wire, pause: Option<u64>, t: Target, mut f: Files, mut watc
                 until = std.num.min(until, then)
                 click = .Some(until)
                 open = false
+                w.hears_click()
                 p.click()
             },
             .Err(why) => if why is .Closed { return .Some(.HungUp) },
@@ -700,6 +714,7 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
         let lost: Option<End> = .None
         for a in asked {
             let .Do(c) = a else {
+                if a is .Start { .. } { w.hears_click() }
                 if a is .Unlink && l.leaving == 0 { lost = l.leave(mut line, w) }
                 continue
             }

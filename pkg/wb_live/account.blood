@@ -50,7 +50,10 @@ fn Wire.idle(w: Wire) -> Next needs { std.sys.Clock } {
         let a = w.asks.recv() catch { std.sync.ChannelClosed { .. } => return .End }
         match move a {
             .Do(c) => w.failed(c, .Offline),
-            .Start { agreed } => return .Start { agreed },
+            .Start { agreed } => {
+                w.hears_click()
+                return .Start { agreed }
+            },
             .Unlink => return .Unlink,
         }
     }

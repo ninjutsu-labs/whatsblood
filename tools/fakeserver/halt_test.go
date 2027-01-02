@@ -74,30 +74,49 @@ func TestOurClientStopsAfterFiveRefusals(t *testing.T) {
 	}
 }
 
-// Who was locked out stays out when the program starts anew, and one click is
-// enough, also when the program is closed soon after it.
+// What has stopped the client at once also holds after a new start, and one
+// click is enough, also when the program is closed soon after it.
 func TestOurClientStaysStoppedOverANewStart(t *testing.T) {
-	s := startServer(t, NoFault)
-	file := filepath.Join(t.TempDir(), "keep.db")
-	linkProbe(t, s, file, "--read-only").quit()
-	waitFor(t, s, "the goodbye", inPhase("closed"))
-	s.RefuseLogins(waBinary.Attrs{"reason": "402", "expire": "7200"})
-	p := stays(t, s, file)
-	p.wait("halted Halt.Banned { seconds: 7200 }")
-	p.wait("stopped")
-	p.quit()
-	before := s.State().Dials
-	p = stays(t, s, file)
-	p.wait("halted Halt.Banned { seconds: 7")
-	p.wait("stopped")
-	if n := s.State().Dials - before; n != 0 {
-		t.Errorf("%d connections after a new start", n)
+	for _, c := range []struct{ name, first, later string }{
+		{"locked", "halted Halt.Banned { seconds: 7200 }", "halted Halt.Banned { seconds: 7"},
+		{"outdated", "halted Halt.Outdated", "halted Halt.Outdated"},
+		{"replaced", "halted Halt.Replaced", "halted Halt.Replaced"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := startServer(t, NoFault)
+			file := filepath.Join(t.TempDir(), "keep.db")
+			linkProbe(t, s, file, "--read-only").quit()
+			waitFor(t, s, "the goodbye", inPhase("closed"))
+			switch c.name {
+			case "locked":
+				s.RefuseLogins(waBinary.Attrs{"reason": "402", "expire": "7200"})
+			case "outdated":
+				s.RefuseLogins(waBinary.Attrs{"reason": "405"})
+			}
+			p := stays(t, s, file)
+			if c.name == "replaced" {
+				p.wait("link Link.Connected")
+				if err := s.Replace(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p.wait(c.first)
+			p.wait("stopped")
+			p.quit()
+			before := s.State().Dials
+			p = stays(t, s, file)
+			p.wait(c.later)
+			p.wait("stopped")
+			if n := s.State().Dials - before; n != 0 {
+				t.Errorf("%d connections after a new start", n)
+			}
+			p.say("start")
+			p.wait("link Link.Connected")
+			p.quit()
+			waitFor(t, s, "the goodbye", inPhase("closed"))
+			stays(t, s, file).wait("link Link.Connected")
+		})
 	}
-	p.say("start")
-	p.wait("link Link.Connected")
-	p.quit()
-	waitFor(t, s, "the goodbye", inPhase("closed"))
-	stays(t, s, file).wait("link Link.Connected")
 }
 
 // A line that is cut after each login is a bad network: the client never stops,

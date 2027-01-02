@@ -37,10 +37,24 @@ test "a click in a pause is heard once, and is no yes" {
     w.start(false)
     // It came in the last moment, so the pause is not over yet, and it lasts until the client has stopped.
     assert !w.ends_pause() && !w.drop_asks({ _ => () })
-    w.tell_stopped()
+    // So it goes on, and no second click counts, nor a yes.
+    w.stop_or_go_on()
+    w.start(false)
+    w.start(true)
+    let all: Vec<News> = []
+    let _ = w.news.drain(mut all)
+    assert all.len() == 1 && all[0] is .Event(.Halted { .. })
     let got: Vec<Ask> = []
     let _ = w.asks.drain(mut got)
     assert got.len() == 1 && got[0] is .Start { agreed: false }
+    w.hears_click()
+    // Without a click it stops, and hears one.
+    w.halt(.Refused)
+    w.stop_or_go_on()
+    let _ = w.news.drain(mut all)
+    assert all[all.len() - 1] is .Stopped
+    w.start(false)
+    assert w.asks.drain(mut got) == 1
     w.halt(.Refused)
     assert w.ends_pause()
     w.start(false)
