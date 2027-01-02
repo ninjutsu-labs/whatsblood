@@ -308,19 +308,25 @@ pub fn Client.file_of(c: Client, chat: Jid, id: str) -> Option<Place> needs { Va
     .Some(p)
 }
 
-/// The message is deleted for everybody, so nobody needs its file any more. Only who wrote it can do that.
+/// The message is deleted for everybody, so nobody needs its file any more, or what its votes are sealed with. Only who wrote it can do that.
 fn Client.forget_file(mut c: Client, chat: Jid, id: str, by: Option<Jid>) needs { Vault } fails { VaultError } {
-    let (key, p) = c.file_entry(chat, id)? ?? return
-    let writer: Option<Jid> = match p.from { .Some(j) => .Some(c.canonical(j)?), .None => .None }
-    if writer == by { c.put(key, .None) }
+    if c.file_entry(chat, id)? is .Some((key, p)) {
+        let writer: Option<Jid> = match p.from { .Some(j) => .Some(c.canonical(j)?), .None => .None }
+        if writer == by { c.put(key, .None) }
+    }
+    if c.poll_entry(chat, id)? is .Some((key, p)) {
+        let writer: Option<Jid> = if p.mine { .None } else { .Some(c.canonical(Jid.from_chat(p.from) ?? fail VaultError.Damaged)?) }
+        if writer == by { c.put(key, .None) }
+    }
 }
 
-/// These messages are gone, so their files must not be fetched again.
+/// These messages are gone, so their files must not be fetched again, and nobody reads votes for them.
 pub fn Client.drop_files(mut c: Client, all: [(Jid, str)]) -> Step needs { Vault } fails { VaultError } {
     for (chat, id) in all {
         let now = c.canonical(chat)?
-        c.put(file_key(now, id), .None)
-        if c.number_of(now)? is .Some(old) { c.put(file_key(old, id), .None) }
+        let places: Vec<Jid> = [now.clone()]
+        if c.number_of(now)? is .Some(old) { places.push(old) }
+        for place in places { for key in [file_key(place, id), poll_key(place, id)] { c.put(key, .None) } }
     }
     c.finish()
 }

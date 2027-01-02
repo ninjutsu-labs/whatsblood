@@ -52,6 +52,8 @@ pub enum Event {
     /// A message we could not decrypt. With `more` the sender was asked to send it again. Without,
     /// we have given up.
     Unreadable { id: str, chat: Jid, from: Jid, mine: bool, name: str, at: i64, why: wb_signal.SignalError, more: bool }
+    /// A vote in a poll that we do not know, or that is not sealed for it. So a count may be too low.
+    LostVote { id: str }
     /// Both addresses belong to the same person. A chat under the number goes on under the LID.
     Person { lid: Jid, number: Jid }
     /// Somebody we know has another phone number than before. `Person` follows and names it. The chat stays, and the old number

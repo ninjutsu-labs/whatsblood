@@ -37,6 +37,7 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
                 },
                 // For a group the server says it, and it knows who may do that.
                 .Timer { seconds } => if chat.server != wb_protocol.GROUP_SERVER { return .Some(.Vanishing { chat: place, seconds }) },
+                .Vote { of, chosen, at: then } => return .Some(.Voted { chat: place, id: of.clone(), vote: wb_model.Vote { from: who, name: m.name, chosen: chosen.clone(), at: then } }),
                 .Keep { of } => return .Some(.Until { chat: place, id: of.clone(), until: 0 }),
                 _ => (),
             }
@@ -90,6 +91,10 @@ fn Live.fill(mut l: Live, mut m: wb_model.Message, said: wb_protocol.Said, named
         .Place { name, address, lat, lon, live, quote } => {
             m.body = .Place { place: wb_model.Place { name: neat(name), address: neat(address), lat, lon, live } }
             quote.clone()
+        },
+        .Poll(q) => {
+            m.body = .Poll { poll: wb_model.Poll { question: l.with_names(q.text, named)?.0, options: [neat(o) for o in q.options], most: q.most } }
+            q.quote.clone()
         },
         .Delete { .. } => {
             m.body = .Deleted

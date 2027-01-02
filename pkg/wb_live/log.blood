@@ -117,6 +117,7 @@ fn Fact.event(e: wb_protocol.Event) -> Option<Fact> {
         .Moved { .. } => "a number has moved to another person",
         .NewNumber { .. } => "somebody has a new number",
         .Impostor { .. } => "an impostor",
+        .LostVote { .. } => "a vote that cannot be read",
         .Unproven { .. } => "a device without a proof",
         .NotSigned { .. } => "a device that is not signed",
         .Untrusted { .. } => "a new identity key",

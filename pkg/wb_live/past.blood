@@ -361,6 +361,17 @@ fn Live.past_of(mut l: Live, chat: wb_protocol.Jid, m: wb_protocol.PastMessage) 
         ticks: if !m.mine { .Incoming } else { match m.progress { .Waiting => .Waiting, .Sent => .Sent, .Delivered => .Delivered, .Read => .Read } }
     }
     l.fill(mut out, m.said, m.beside.named, from)?
+    if out.body is .Poll { poll } {
+        let whole = poll.clone()
+        for v in m.votes {
+            whole.votes.push(match v.from {
+                .Some(j) => wb_model.Vote { from: j.chat(), name: l.called(j)?, chosen: v.chosen.clone(), at: v.at },
+                .None => wb_model.Vote { from: wb_model.ME, name: "You", chosen: v.chosen.clone(), at: v.at },
+            })
+        }
+        whole.tidy()
+        out.body = .Poll { poll: whole }
+    }
     for r in m.reactions { out.reactions.push(wb_model.Reaction { from: match r.from { .Some(j) => j.chat(), .None => wb_model.ME.clone() }, emoji: r.emoji.clone() }) }
     out.reactions = wb_model.one_each(out.reactions.clone())
     out

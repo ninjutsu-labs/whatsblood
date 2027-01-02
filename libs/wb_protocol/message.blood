@@ -35,6 +35,10 @@ pub enum Said {
     React { to: str, emoji: str }
     /// From now on new messages in this chat live so many seconds, 0 for ever. In a group only `GroupNews` counts.
     Timer { seconds: u32 }
+    Poll(Question)
+    /// In the poll `of`, by whoever sends this. It takes the place of their vote before. With nothing chosen they take it back.
+    /// `at` is in milliseconds since 1970, and their word.
+    Vote { of: str, chosen: Vec<u32>, at: i64 }
     /// The message `of` would go by itself, and somebody in the chat has kept it.
     Keep { of: str }
     /// A kind that we do not show yet, in WhatsApp's words: "image", "ptt", "view once".
@@ -44,14 +48,16 @@ pub enum Said {
 /// Whether it stands in the chat by itself. The others change something that is there.
 pub fn Said.is_message(s: Said) -> bool {
     match s {
-        .Text { .. } | .File(_) | .Contacts { .. } | .Place { .. } | .Unsupported { .. } => true
-        .Edit { .. } | .Delete { .. } | .React { .. } | .Timer { .. } | .Keep { .. } => false
+        .Text { .. } | .File(_) | .Contacts { .. } | .Place { .. } | .Poll(_) | .Unsupported { .. } => true
+        .Edit { .. } | .Delete { .. } | .React { .. } | .Timer { .. } | .Keep { .. } | .Vote { .. } => false
     }
 }
 
 /// What to do with the inside of a message.
 enum Meaning {
     Said(Said)
+    /// A vote that is still sealed.
+    Vote(schema.PollUpdateMessage)
     /// The phone has old messages for us.
     History(schema.HistorySyncNotification)
     /// The phone has keys for the state of the chats.
@@ -101,6 +107,9 @@ priv fn inside(m: schema.Message, kind: str, depth: u64) -> Meaning {
     if media_of(m) is .Some(f) { return .Said(.File(f)) }
     if cards_of(m) is .Some(it) { return .Said(it) }
     if place_of(m) is .Some(it) { return .Said(it) }
+    if question_of(m) is .Some(it) { return .Said(it) }
+    if m.pollCreationMessageV4 is .Some(w) { return unwrapped(w.view(), kind, depth) }
+    if m.pollUpdateMessage is .Some(v) { return .Vote(v.clone()) }
     if m.keepInChatMessage is .Some(k) {
         // Nobody knows any more when it would have gone, so who takes that back changes nothing here.
         if (k.keepType ?? 0) != KEEP_FOR_ALL { return .Silent }

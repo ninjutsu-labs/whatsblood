@@ -148,6 +148,7 @@ priv fn Client.past(mut c: Client, o: Outline, messages: [PastMessage]) needs { 
         if o.chats[m.chat].chat.server == GROUP_SERVER { if m.from is .Some(j) { m.from = .Some(c.now_called(j, mut known)?) } }
         else { m.from = .None }
         for r in mut m.reactions { if r.from is .Some(j) { r.from = .Some(c.now_called(j, mut known)?) } }
+        for v in mut m.votes { if v.from is .Some(j) { v.from = .Some(c.now_called(j, mut known)?) } }
         for n in mut m.beside.named { n.who = c.now_called(n.who, mut known)? }
         all.push(m)
         if i + 1 < messages.len() && messages[i + 1].chat == messages[i].chat { continue }
@@ -157,6 +158,9 @@ priv fn Client.past(mut c: Client, o: Outline, messages: [PastMessage]) needs { 
         let place = c.now_called(chat, mut known)?
         for m in now {
             if m.said is .File(f) { c.remember_file(place, m.id, if m.mine { .None } else { .Some((m.from ?? place).clone()) }, f)? }
+        }
+        for m in now {
+            if m.said is .Poll(q) { c.remember_poll(place, m.id, if m.mine { .None } else { .Some((m.from ?? place).clone()) }, q)? }
         }
         c.events.push(.Past { chat: place, messages: now })
     }

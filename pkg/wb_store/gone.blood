@@ -2,7 +2,7 @@
 /// free, but not empty. Whoever deletes a picture believes that it is gone.
 namespace wb_store
 
-/// A message that is gone, and had a file.
+/// A message that is gone, and had a file, or was a poll: the client knows a key for both.
 @derive(Eq, Show)
 pub struct Gone {
     pub chat: str
@@ -27,19 +27,19 @@ fn note_file(mut db: bsqlite.Database, chat: str, id: str, path: str) needs { st
 fn blank(column: str) -> str { "$column = substr(hex(zeroblob(length(CAST($column AS BLOB)))), 1, length(CAST($column AS BLOB)))" }
 
 /// For messages that go for good, before they are erased. Writes over what they said, and notes that they go, in the same
-/// step in which they do. So a crash forgets nothing. Without a file the note has no name, and only says that there are
+/// step in which they do. So a crash forgets nothing. Without a file or a poll (kind 8) the note has no name, and only says that there are
 /// pages to empty.
 fn wipe(mut db: bsqlite.Database, all: [i64]) needs { std.sys.Fs } fails { bsqlite.Error } {
     if all.is_empty() { return }
     let _ = db.exec("INSERT OR IGNORE INTO gone(chat, id, path) VALUES ('', '', '')")?
     for row in all {
-        let _ = db.exec_params("INSERT OR REPLACE INTO gone(chat, id, path) SELECT chat, id, ifnull(path, '') FROM msg WHERE n = ? AND file IS NOT NULL", [.Int(row)])?
+        let _ = db.exec_params("INSERT OR REPLACE INTO gone(chat, id, path) SELECT chat, id, ifnull(path, '') FROM msg WHERE n = ? AND (file IS NOT NULL OR kind = 8)", [.Int(row)])?
         let _ = db.exec_params("UPDATE look SET small = zeroblob(length(small)), wave = zeroblob(length(wave)) WHERE msg = ?", [.Int(row)])?
         let _ = db.exec_params("UPDATE msg SET ${blank("text")}, ${blank("file")}, ${blank("q_text")} WHERE n = ?", [.Int(row)])?
     }
 }
 
-/// Messages with a file that are gone, `.None` when nothing is to be done. Delete the files, and then say so with `tidied`. Empty
+/// Messages with a file and polls that are gone, `.None` when nothing is to be done. Delete the files, and then say so with `tidied`. Empty
 /// while there is only something to do in the database. With `again` come those too whose files could not be deleted before, the
 /// most hopeless ones last.
 /// While a chat is being cleared there is always a note: each step leaves the one without a name, and only the last of `tidied`
@@ -51,7 +51,7 @@ pub fn Store.gone(mut s: Store, again: bool) -> Option<Vec<Gone>> needs { std.sy
     for r in 0..rows.len() {
         let g = Gone { chat: word(rows, r, 0), id: word(rows, r, 1), path: word(rows, r, 2) }
         // It has come again, for example with old messages, and needs its key. The same file comes to lie under the same name.
-        let back = !s.db.query_params("SELECT 1 FROM msg WHERE chat = ? AND id = ? AND file IS NOT NULL", [t(g.chat), t(g.id)])?.is_empty()
+        let back = !s.db.query_params("SELECT 1 FROM msg WHERE chat = ? AND id = ? AND (file IS NOT NULL OR kind = 8)", [t(g.chat), t(g.id)])?.is_empty()
         if back { let _ = s.db.exec_params("DELETE FROM gone WHERE chat = ? AND id = ?", [t(g.chat), t(g.id)])? } else { out.push(move g) }
     }
     if out.is_empty() && s.db.query_params("SELECT 1 FROM gone WHERE stuck = 0 LIMIT 1", [])?.is_empty() { return .None }

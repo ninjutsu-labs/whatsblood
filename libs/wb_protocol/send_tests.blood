@@ -88,7 +88,7 @@ priv fn Gadget.reads(mut g: Gadget, enc: Node) -> str needs { std.sys.Random } f
 }
 
 priv fn text_of(m: schema.Message) -> str {
-    match meaning(m, "") { .Said(s) => said_line(s), .History(_) => "history", .StateKeys(_) => "keys", .Silent => "silent" }
+    match meaning(m, "") { .Said(s) => said_line(s), .History(_) => "history", .StateKeys(_) => "keys", .Vote(_) => "vote", .Silent => "silent" }
 }
 
 fn answer_to(n: Node, content: Node) -> Node {

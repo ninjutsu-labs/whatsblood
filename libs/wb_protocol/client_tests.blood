@@ -411,6 +411,8 @@ fn said_line(s: Said) -> str {
         .React { to, emoji } => "react $to $emoji",
         .Contacts { cards, quote } => "cards ${std.text.join(["${c.name}: ${std.text.join(c.phones, ", ")}" for c in cards], "; ")}${if quote is .Some(q) { " to ${q.id}" } else { "" }}",
         .Place { name, address, lat, lon, live, quote } => "${if live { "live " } else { "" }}place $name/$address $lat $lon${if quote is .Some(q) { " to ${q.id}" } else { "" }}",
+        .Poll(q) => "poll ${q.text} ${std.text.join(q.options, "/")} ${q.most}${if q.secret is .None { " without a secret" } else { "" }}${if q.quote is .Some(x) { " to ${x.id}" } else { "" }}",
+        .Vote { of, chosen, at } => "vote $of $chosen $at",
         .Timer { seconds } => "timer $seconds",
         .Keep { of } => "keep $of",
         .Unsupported { kind } => "<$kind>",

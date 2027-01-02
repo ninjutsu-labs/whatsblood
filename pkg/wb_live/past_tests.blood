@@ -66,6 +66,11 @@ test "an old chat knows how long its messages live, and what is known here count
             let said: wb_protocol.Said = .Place { name: "Castle", address: "", lat: 1, lon: 2, live: false, quote: .None }
             let m = l.past_of(at("2@lid"), wb_protocol.PastMessage { id: "A", chat: 0, from: .None, mine: false, name: "", at: 7, edited: false, progress: .Read, said, reactions: [], beside: wb_protocol.Beside { forwarded: 4 }, until: 70 })?
             assert m.body is .Place { .. } && m.forwarded == 4 && m.until == 70
+            let votes: Vec<wb_protocol.PastVote> = [wb_protocol.PastVote { from: .Some(at("2@lid")), chosen: [1], at: 5 }, wb_protocol.PastVote { from: .None, chosen: [0], at: 6 }, wb_protocol.PastVote { from: .Some(at("2@lid")), chosen: [0], at: 4 }]
+            let said: wb_protocol.Said = .Poll(wb_protocol.Question { text: "When?", options: ["now", "la\nter"], most: 1 })
+            let m = l.past_of(at(TEAM), wb_protocol.PastMessage { id: "P", chat: 0, from: .Some(at("2@lid")), mine: false, name: "", at: 7, edited: false, progress: .Read, said, reactions: [], votes })?
+            assert m.body is .Poll { poll } && poll.question == "When?" && poll.options == ["now", "la ter"] && poll.most == 1
+            assert m.body is .Poll { poll } && ["${v.from} ${v.name} ${v.chosen}" for v in poll.votes] == ["2@lid 2 [1]", "${wb_model.ME} You [0]"]
         }
     }
 }

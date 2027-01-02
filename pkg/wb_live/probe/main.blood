@@ -80,6 +80,7 @@ priv fn line_of(m: wb_model.Message) -> str {
         .Audio { file } => "<audio ${file_line(file)}>", .Document { file, caption } => "<document $caption ${file_line(file)}>"
         .Contacts { contacts } => "<cards ${std.text.join(["${c.name} ${std.text.join(c.phones, "/")}" for c in contacts], ", ")}>"
         .Place { place } => "<${if place.live { "live " } else { "" }}place ${place.name} ${place.lat} ${place.lon}>"
+        .Poll { poll } => "<poll ${poll.question} ${std.text.join(poll.options, "/")} ${poll.most}>"
         _ => "<unsupported>" }
     if !m.mentions.is_empty() { body.push(" (names ${std.text.join([x.person.clone() for x in m.mentions], ",")})") }
     if m.forwarded > 0 { body.push(" (forwarded ${m.forwarded})") }
@@ -140,6 +141,7 @@ priv fn event_line(e: wb_model.Event) -> str {
         .Gone { id, .. } => "gone $id",
         .Edited { id, text, .. } => "edited $id $text",
         .Deleted { id, .. } => "deleted $id",
+        .Voted { id, vote, .. } => "voted $id ${vote.from} ${vote.name} ${vote.chosen}",
         .Until { id, until, .. } => "until $id $until",
         .Vanishing { chat, seconds } => "vanishing $chat $seconds",
         .Reacted { id, from, emoji, .. } => "reacted $id $from $emoji",

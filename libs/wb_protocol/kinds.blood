@@ -110,6 +110,8 @@ priv fn beside_in(m: schema.Message, depth: u64) -> Beside {
     if m.contactsArrayMessage is .Some(x) { return from_info(x.view().contextInfo) }
     if m.locationMessage is .Some(x) { return from_info(x.view().contextInfo) }
     if m.liveLocationMessage is .Some(x) { return from_info(x.view().contextInfo) }
+    if m.pollCreationMessageV4 is .Some(w) { return beside_under(w.view(), depth) }
+    if poll_in(m) is .Some(x) { return from_info(x.view().contextInfo) }
     Beside {}
 }
 

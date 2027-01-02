@@ -183,11 +183,24 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str,
     if what is .History(h) { if s.mine && !shared { c.announced(l.id, h) } }
     // And only our own phone has keys for us.
     if what is .StateKeys(k) { if s.mine && !shared && s.from.device == 0 { c.on_state_keys(k)? } }
-    if what is .Said(it) {
+    let vote: Option<Said> = .None
+    if what is .Vote(v) {
+        // In a group only what was sealed for the group counts, as with every other message.
+        if chat.server != GROUP_SERVER || s.mine || here { vote = c.vote(chat, s, v, l.at)? }
+        if vote is .None { c.events.push(.LostVote { id: l.id.clone() }) }
+    }
+    if what is .Said(it) { vote = .Some(it.clone()) }
+    if vote is .Some(it) {
         // Only the server says that this was written in a group, and it could be a private message.
         let moved = (chat.server == GROUP_SERVER || chat.server == BROADCAST_SERVER) && !s.mine && !here
         if it is .Delete { of } { if !moved { c.forget_file(chat, of, if s.mine { .None } else { .Some(from.clone()) })? } }
         if it is .File(f) { if !moved && chat.server != BROADCAST_SERVER { c.remember_file(chat, l.id, if s.mine { .None } else { .Some(from.clone()) }, f)? } }
+        if it is .Poll(q) { if !moved && chat.server != BROADCAST_SERVER {
+            // Around a message of our own devices the secret stands outside.
+            let whole_one = q.clone()
+            if q.secret is .None { whole_one.secret = VoteSecret.find(whole, 0) }
+            c.remember_poll(chat, l.id, if s.mine { .None } else { .Some(from.clone()) }, whole_one)?
+        } }
         let fresh = !s.mine && it.is_message()
         let more = beside(m)
         for n in mut more.named { n.who = c.canonical(n.who)? }

@@ -328,7 +328,7 @@ test "the log has our own words only" {
     let secret = "15550101234 Mina hello"
     let told = ""
     let all: Vec<wb_protocol.Event> = [
-        .Codes(["code one"]), .Behind(7), .Impostor { id: secret.clone(), from: who.clone() }, .Unproven { id: secret.clone(), from: who.clone() }, .NotSigned { device: who.clone() },
+        .Codes(["code one"]), .Behind(7), .Impostor { id: secret.clone(), from: who.clone() }, .LostVote { id: secret.clone() }, .Unproven { id: secret.clone(), from: who.clone() }, .NotSigned { device: who.clone() },
         .Unreadable { id: secret.clone(), chat: who.clone(), from: who.clone(), mine: false, name: secret.clone(), at: 1, why: .BadMac, more: true }, .Untrusted { id: secret.clone(), from: who.clone() },
         .Moved { number: who.clone(), lid: who.clone() }, .NotSent { id: secret.clone(), chat: who.clone(), why: .Refused(secret.clone()) }, .NotSent { id: secret.clone(), chat: who.clone(), why: .Refused("463") },
         .WrongName { id: secret.clone(), from: who.clone(), owner: secret.clone() }, .Repeated(secret.clone()), .MediaHosts([secret.clone()]), .Names([(who.clone(), secret.clone())]),
@@ -336,7 +336,7 @@ test "the log has our own words only" {
         .Message { id: secret.clone(), chat: who.clone(), from: who.clone(), mine: false, name: secret.clone(), at: 1, said: .Text { text: secret.clone(), quote: .None } },
     ]
     for e in all { if Fact.event(e) is .Some(f) { told.push("${f.line()}; ") } }
-    assert told == "1 codes; 7 waiting; an impostor; a device without a proof; a device that is not signed; unreadable, bad mac, asked again; a new identity key; a number has moved to another person; not sent, refused with ?; not sent, refused with 463; a wrong name; a message came twice; 1 hosts for files; history, 1 names; refused, ?; refused, ?; stopped, ?, for 60 s; stopped, 402, for 60 s; "
+    assert told == "1 codes; 7 waiting; an impostor; a vote that cannot be read; a device without a proof; a device that is not signed; unreadable, bad mac, asked again; a new identity key; a number has moved to another person; not sent, refused with ?; not sent, refused with 463; a wrong name; a message came twice; 1 hosts for files; history, 1 names; refused, ?; refused, ?; stopped, ?, for 60 s; stopped, 402, for 60 s; "
     let kinds: Vec<wb_protocol.Kind> = []
     for i in 0..3 {
         let n = wb_protocol.Node { tag: if i == 2 { secret.clone() } else { "message" }, attrs: [
@@ -485,17 +485,21 @@ test "cards, places, names in a text and the life of a message come into the win
             let contacts = wb_protocol.Said.Contacts { cards: [wb_protocol.Card { name: "Ada\nB", phones: ["+1 555\n01"] }], quote }
             let place = wb_protocol.Said.Place { name: "Castle", address: "Hill", lat: 5, lon: -6, live: true, quote: .None }
             let say = wb_protocol.Said.Text { text: "@30 hi", quote: .None }
-            let what = [("A", contacts), ("B", place), ("C", say.clone()), ("D", say), ("D", .Edit { of: "D", text: "for @10" }), ("E", .Keep { of: "C" }), ("F", .Timer { seconds: 90 })]
+            let what = [("A", contacts), ("B", place), ("C", say.clone()), ("D", say), ("D", .Edit { of: "D", text: "for @10" }), ("E", .Keep { of: "C" }), ("F", .Timer { seconds: 90 }), ("P", .Poll(wb_protocol.Question { text: "@30?", options: ["now", "later"] })), ("V", .Vote { of: "P", chosen: [1], at: 7 })]
             let all: Vec<wb_protocol.Event> = [.Message { id: id.clone(), chat: mina.clone(), from: mina.clone(), mine: false, name: "Mina", at: 100, said: said.clone(), beside: beside.clone() } for (id, said) in what]
             // What a message in a group says about the whole group counts for nothing.
             all.push(.Message { id: "G", chat: team.clone(), from: mina.clone(), mine: false, name: "Mina", at: 100, said: .Timer { seconds: 5 } })
             assert l.save(w, step(all), mut none) is .None
             let page = std.sync.Shared.with_mutex<wb_store.Store, Result<(Vec<wb_model.Message>, bool), bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try s.page("20@lid", "", 10) })?.0
-            assert ["${m.id} ${m.until} ${m.forwarded}" for m in page] == ["A 160 2", "B 160 2", "C 0 2", "D 160 2"]
+            assert ["${m.id} ${m.until} ${m.forwarded}" for m in page] == ["A 160 2", "B 160 2", "C 0 2", "D 160 2", "P 160 2"]
             assert page[0].body == .Contacts { contacts: [wb_model.Contact { name: "Ada B", phones: ["+1 555 01"] }] } && (page[0].quote ?? wb_model.Quote { id: "", name: "", text: "" }).text == "for @Ben Ö"
             assert page[1].body == .Place { place: wb_model.Place { name: "Castle", address: "Hill", lat: 5, lon: -6, live: true } }
             assert page[2].body == .Text { text: "@Ben Ö hi" } && page[2].mentions.len() == 1
             assert page[3].body == .Text { text: "for @You" } && page[3].mentions[0].person == wb_model.ME
+            assert page[4].body is .Poll { poll } && poll.question == "@Ben Ö?" && poll.votes == [wb_model.Vote { from: "20@lid", name: "~Mina", chosen: [1], at: 7 }]
+            // The client has to forget what the votes are sealed with.
+            let _ = Keep.commit([], [], [.Gone { chat: "20@lid", id: "P" }, .Gone { chat: "20@lid", id: "C" }], [])?
+            assert [g.id.clone() for g in Keep.gone(true)? ?? []] == ["P"]
             assert ["${c.id} ${c.vanish}" for c in Keep.chats()?] == ["20@lid 90", "30@lid 0", "7@g.us 0"]
         }
     } }

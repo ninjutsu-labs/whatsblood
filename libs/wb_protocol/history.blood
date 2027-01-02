@@ -79,6 +79,8 @@ pub struct PastMessage {
     pub edited: bool
     pub progress: Progress
     pub reactions: Vec<PastReaction>
+    /// Only a poll has some.
+    pub votes: Vec<PastVote> = []
     pub beside: Beside = Beside {}
     /// When it goes by itself, in seconds as `at`. 0 when it stays, also because somebody has kept it.
     pub until: i64 = 0
@@ -474,12 +476,19 @@ fn past_message(data: [u8], chat: u64) -> Past {
         if !(k.fromMe ?? false) { who = .Some(without_device(person(Jid.from_chat(k.participant ?? k.remoteJID ?? "") ?? continue))) }
         if (r.text ?? "") != "" { reactions.push(PastReaction { from: who, emoji: (r.text ?? "").clone() }) }
     }
+    let votes: Vec<PastVote> = []
+    if said is .Poll(q) {
+        votes = old_votes(q, m.pollUpdates)
+        let whole = q.clone()
+        if q.secret is .None { whole.secret = VoteSecret.new(m.messageSecret) }
+        said = .Poll(whole)
+    }
     let more = if m.message is .Some(inner) { beside(inner) } else { Beside {} }
     let at = (m.messageTimestamp ?? 0).to_i64()
     let kept = if m.keepInChat is .Some(k) { (k.keepType ?? 0) == KEEP_FOR_ALL } else { false }
     let until = if kept { 0 } else { goes_at(std.num.max(at, (m.ephemeralStartTimestamp ?? 0).to_i64()), if more.lives != 0 { more.lives } else { m.ephemeralDuration ?? 0 }) }
     .Message(PastMessage {
-        id, chat, from, mine, name: (m.pushName ?? "").clone(), at, said, edited, reactions, beside: more, until
+        id, chat, from, mine, name: (m.pushName ?? "").clone(), at, said, edited, reactions, votes, beside: more, until
         progress: match m.status ?? 2 { 0 | 1 => .Waiting, 2 => .Sent, 3 => .Delivered, _ => .Read }
     })
 }
