@@ -86,3 +86,28 @@ test "old messages wait until all new ones are here, and until nobody wants to u
         }
     }
 }
+
+test "a part that cannot be read is left alone until somebody can be asked for a better one" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let loads = Loads.new()
+        defer Loads.release(move loads)
+        let none: Vec<u8> = [0u8 for _ in 0..32]
+        let part = (wb_protocol.schema.SavedHistory { kind: 0, chunk: 1, progress: 50, hash: none.clone(), key: none.clone(), inside: [1, 2, 3, 4] }).encode()
+        provide { ShelfKeep(shared) } {
+            let _ = Keep.commit([wb_protocol.Change { key: "history/P", value: .Some(part) }], [], [], [])?
+            let d = Digest.new("/nowhere/part")
+            let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+            assert l.digest_alone(mut d, w, loads) && !l.digest_alone(mut d, w, loads)
+            assert Keep.secret("history/P")? is .Some(_) && w.news.try_recv() is .Err(_)
+            // The next connection finds it, and says that it is lost: there is no file to ask for.
+            let online = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?), ready: true, shown: true }
+            assert online.digests(d)
+            let .Ok(.Some(step)) = online.digest_step(mut d, w, loads) else { assert false; return }
+            assert step.events.any({ e => e is .PartBroken { lost: true } })
+        }
+    }
+}

@@ -62,12 +62,42 @@ func TestOurClientStopsAfterFiveRefusals(t *testing.T) {
 	if s.refusals() != 1 {
 		t.Error("the client came again after a new start")
 	}
+	// The number is the first thing to look for.
+	if log, err := os.ReadFile(filepath.Join(keysOf(file), "log")); err != nil || strings.Count(string(log), "stopped, 418") != 5 {
+		t.Errorf("the log does not name the reason five times, %v", err)
+	}
 	// One more no is not the sixth, but the first.
 	p.say("start")
 	p.waitLong("link Link.Connected", 20*time.Second)
 	if s.refusals() != 0 {
 		t.Error("the click has done nothing")
 	}
+}
+
+// Who was locked out stays out when the program starts anew, and one click is
+// enough, also when the program is closed soon after it.
+func TestOurClientStaysStoppedOverANewStart(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	linkProbe(t, s, file, "--read-only").quit()
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	s.RefuseLogins(waBinary.Attrs{"reason": "402", "expire": "7200"})
+	p := stays(t, s, file)
+	p.wait("halted Halt.Banned { seconds: 7200 }")
+	p.wait("stopped")
+	p.quit()
+	before := s.State().Dials
+	p = stays(t, s, file)
+	p.wait("halted Halt.Banned { seconds: 7")
+	p.wait("stopped")
+	if n := s.State().Dials - before; n != 0 {
+		t.Errorf("%d connections after a new start", n)
+	}
+	p.say("start")
+	p.wait("link Link.Connected")
+	p.quit()
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	stays(t, s, file).wait("link Link.Connected")
 }
 
 // A line that is cut after each login is a bad network: the client never stops,
@@ -98,6 +128,48 @@ func TestOurClientGoesOnWithABadNetwork(t *testing.T) {
 	}
 	if s.refusals() != 0 {
 		t.Errorf("%d cuts are left", s.refusals())
+	}
+}
+
+// The server may name a time to wait. A new start does not shorten it.
+func TestOurClientWaitsAsLongAsTheServerWants(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	linkProbe(t, s, file, "--read-only").quit()
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	s.RefuseLogins(waBinary.Attrs{"reason": "503", "backoff": "7"})
+	p := stays(t, s, file)
+	p.wait("pause")
+	begin := time.Now()
+	p.quit()
+	p = stays(t, s, file)
+	p.waitLong("link Link.Connected", 20*time.Second)
+	// The time is kept in whole seconds.
+	if d := time.Since(begin); d < 5*time.Second {
+		t.Errorf("it came after %v", d)
+	}
+}
+
+// A click ends each pause, but not more often than every 10 seconds.
+func TestOurClientDoesNotComeWithEachClick(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	linkProbe(t, s, file, "--read-only").quit()
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	busy := waBinary.Attrs{"reason": "503", "backoff": "600"}
+	s.RefuseLogins(busy, busy)
+	p := stays(t, s, file)
+	p.wait("pause")
+	begin := time.Now()
+	p.say("start")
+	p.wait("pause")
+	if d := time.Since(begin); d > 5*time.Second {
+		t.Errorf("the first click was heard after %v", d)
+	}
+	p.say("start")
+	p.waitLong("link Link.Connected", 30*time.Second)
+	if d := time.Since(begin); d < 9*time.Second {
+		t.Errorf("the second click was heard after %v", d)
 	}
 }
 

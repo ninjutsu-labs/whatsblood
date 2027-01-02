@@ -311,6 +311,12 @@ test "other ends of a connection keep the keys" {
         assert a.on(Node { tag: "stream:error", content: .Nodes([conflict]) })?.events[0] is .Replaced
         assert a.on(Node { tag: "stream:error", attrs: [attr("code", "515")] })?.events[0] is .Reconnect
         assert a.on(Node { tag: "stream:error", attrs: [attr("code", "503")] })?.events[0] is .Reconnect
+        // Trouble of its own, and no answer to us.
+        assert a.on(Node { tag: "stream:error", attrs: [attr("code", "500")] })?.events[0] is .Reconnect
+        for tag in ["stream:error", "failure"] {
+            let all = a.on(Node { tag: tag.clone(), attrs: [attr(if tag == "failure" { "reason" } else { "code" }, "503"), attr("backoff", "90")] })?.events
+            assert all.len() == 2 && all[0] is .Wait(90) && all[1] is .Reconnect
+        }
         // 401 alone does not say that the device was removed.
         assert a.on(Node { tag: "stream:error", attrs: [attr("code", "401")] })?.events[0] is .Stopped { seconds: 0, .. }
         assert a.on(Node { tag: "failure", attrs: [attr("reason", "405")] })?.events[0] is .Outdated

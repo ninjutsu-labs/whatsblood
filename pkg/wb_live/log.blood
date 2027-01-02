@@ -85,7 +85,7 @@ fn Fact.end(e: End) -> Fact {
             .LoggedOut => "logged out",
             .Replaced => "replaced by another connection",
             .Outdated => "our version is too old",
-            .Stopped => "refused for good",
+            .Locked(_) => "the account is locked",
             .Unasked => "not linked, and nobody has said yes to it",
             .Unlinked(known) => "unlinked by the person, ${if known { "confirmed" } else { "not confirmed" }}",
             .OtherAccount(known) => "the chats belong to another account, the link is taken back, ${if known { "confirmed" } else { "not confirmed" }}",
@@ -161,6 +161,7 @@ fn Fact.event(e: wb_protocol.Event) -> Option<Fact> {
         .PartSaved { progress } => "history part saved, $progress percent",
         .PartBroken { lost } => "history part broken, ${if lost { "given up" } else { "asked again" }}",
         .Refused(why) => "refused, ${short_number(why)}",
+        .Wait(seconds) => "the server wants us to wait $seconds s",
         .Stopped { reason, seconds } => "stopped, ${short_number(reason)}, for $seconds s",
         .Reconnect | .LoggedOut | .Replaced | .Outdated | .Message { .. } | .Person { .. } | .Sent { .. } | .Receipt { .. } | .ReadHere { .. } | .History | .Past { .. } => return .None,
     }

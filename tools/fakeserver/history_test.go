@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types/events"
 )
@@ -240,6 +241,71 @@ func TestOurClientGoesOnWithTheHistory(t *testing.T) {
 			t.Fatal("the client never comes to an end")
 		}
 	}
+}
+
+// What is on this computer already is saved also when the client may not connect
+// any more, and nobody who wants to go on has to wait for that.
+func TestOurClientSavesTheHistoryWithoutAConnection(t *testing.T) {
+	for _, click := range []bool{false, true} {
+		t.Run(fmt.Sprintf("click %v", click), func(t *testing.T) {
+			s := startServer(t, NoFault)
+			file := filepath.Join(t.TempDir(), "keep.db")
+			p := linkProbe(t, s, file, "--read-only")
+			past := Past{Count: 40_000, Chats: 40, Start: 1_700_000_000}
+			if err := s.SendPast(past, 1); err != nil {
+				t.Fatal(err)
+			}
+			if line := p.wait("past "); line == "past 100" {
+				t.Fatal("the history was too short for this test")
+			}
+			p.kill()
+			waitFor(t, s, "the client to be gone", inPhase("closed"))
+			s.RefuseLogins(waBinary.Attrs{"reason": "402", "expire": "60"})
+			p = stays(t, s, file)
+			p.wait("halted Halt.Banned")
+			if click {
+				p.say("start")
+				p.wait("link Link.Connected")
+			}
+			p.wait("past 100")
+			if !click {
+				p.wait("stopped")
+			}
+			if n := s.State().Fetched; n != 1 {
+				t.Errorf("%d downloads", n)
+			}
+			p.quit()
+			checkPast(t, file, past)
+		})
+	}
+}
+
+// Half a file is no file. Without a connection there is no other, so the client
+// stops, and fetches it when it is back.
+func TestOurClientWaitsWithHalfAFile(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	p := linkProbe(t, s, file, "--read-only")
+	s.SpoilFiles(FileStuck)
+	past := Past{Count: 2000, Chats: 10, Start: 1_700_000_000}
+	if err := s.SendPast(past, 1); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, "the download", func(st State) bool { return st.Fetched == 1 && s.Waiting() == 0 })
+	p.kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	s.RefuseLogins(waBinary.Attrs{"reason": "402", "expire": "60"})
+	p = stays(t, s, file)
+	p.wait("halted Halt.Banned")
+	p.wait("stopped")
+	if n := s.State().Fetched; n != 1 {
+		t.Errorf("%d downloads without a connection", n)
+	}
+	p.say("start")
+	p.wait("past 100")
+	p.quit()
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	checkPast(t, file, past)
 }
 
 // New messages do not wait for old ones. Each computer is as fast as it is, so

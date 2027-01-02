@@ -26,6 +26,27 @@ test "between two starts the client says no to what is asked, and hears only a p
     }
 }
 
+test "a click in a pause is heard once, and is no yes" {
+    let w = Wire.new()
+    defer Wire.release(move w)
+    w.halt(.Refused)
+    w.start(true)
+    let none: Vec<Ask> = []
+    assert w.asks.drain(mut none) == 0
+    w.start(false)
+    w.start(false)
+    // It came in the last moment, so the pause is not over yet, and it lasts until the client has stopped.
+    assert !w.ends_pause() && !w.drop_asks({ _ => () })
+    w.tell_stopped()
+    let got: Vec<Ask> = []
+    let _ = w.asks.drain(mut got)
+    assert got.len() == 1 && got[0] is .Start { agreed: false }
+    w.halt(.Refused)
+    assert w.ends_pause()
+    w.start(false)
+    assert w.asks.drain(mut got) == 0
+}
+
 test "what is thrown away when the client stops is no wish for later, but the end of the link is" {
     let w = Wire.new()
     defer Wire.release(move w)
