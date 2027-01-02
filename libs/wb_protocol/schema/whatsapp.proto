@@ -419,6 +419,7 @@ message Conversation {
   optional bool markedAsUnread = 19;
   optional uint32 pinned = 24;
   optional uint64 muteEndTime = 25;
+  optional bool isParentGroup = 35;
   optional string displayName = 38;
   optional string pnJID = 39;
   optional string lidJID = 42;

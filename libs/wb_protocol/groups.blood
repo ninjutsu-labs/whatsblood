@@ -208,12 +208,19 @@ fn Client.on_group_notice(mut c: Client, n: Node) needs { Vault } fails { VaultE
             } else if what_happened(child, by, g.members) is .Some(it) {
                 g.change(it, by)
                 c.noted(chat, it, by)
-                if it is .GroupCame { .. } | .GroupWent { .. } { c.tie_other(g, child, it, by)? }
+                if it is .GroupCame { .. } | .GroupWent { .. } {
+                    if ties_below(child) { g.is_community = true }
+                    c.tie_other(g, child, it, by)?
+                }
                 news.push(it)
             }
         }
     }
-    if known { c.keep_crowd(g); c.judge(chat)? } else { c.wonder(chat)? }
+    if known { c.keep_crowd(g); c.judge(chat)? } else {
+        c.wonder(chat)?
+        // Only a community hears of its groups in this way. It is asked for, and until then nobody takes it for a chat.
+        if g.is_community { c.keep_crowd(g) }
+    }
     let id = n.text("id") ?? ""
     for i in 0..news.len() {
         c.events.push(.GroupNews { id: "$id/$i", chat: chat.clone(), by: by.clone(), name: n.text("notify") ?? "", at: std.text.parse_i64(n.text("t") ?? "") ?? 0, what: news[i].clone() })

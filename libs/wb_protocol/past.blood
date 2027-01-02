@@ -104,7 +104,7 @@ priv fn Client.met(mut c: Client, o: Outline) needs { Vault } fails { VaultError
     }
     let chats: Vec<PastChat> = []
     for p in o.chats {
-        if !shown(p.chat) { continue }
+        if !p.shown() { continue }
         let now = PastChat { chat: c.canonical(p.chat)?, name: p.name.clone(), self_named: p.self_named, unread: p.unread, other: .None, messages: p.messages, complete: p.complete, lives: p.lives, lives_since: p.lives_since }
         if now.name == "" { if c.entry(name_key(now.chat))? is .Some(name) { now.name = (std.bytes.to_str(name) ?? "").clone(); now.self_named = true } }
         // Somebody has changed it since then, perhaps to "for ever".
@@ -129,8 +129,8 @@ pub fn Client.name_of(c: Client, who: Jid) -> Option<str> needs { Vault } fails 
     .Some((std.bytes.to_str(name) ?? fail VaultError.Damaged).clone())
 }
 
-/// Status updates, channels and bots are no chats.
-priv fn shown(chat: Jid) -> bool { chat.server == USER_SERVER || chat.server == LID_SERVER || chat.server == GROUP_SERVER }
+/// Communities, status updates, channels and bots are no chats.
+priv fn PastChat.shown(p: PastChat) -> bool { !p.is_community && (p.chat.server == USER_SERVER || p.chat.server == LID_SERVER || p.chat.server == GROUP_SERVER) }
 
 /// Keeps these messages of a part. `done` is the number of all that were read so far, also those that gave
 /// nothing. `o` comes from the same part.
@@ -154,9 +154,9 @@ priv fn Client.past(mut c: Client, o: Outline, messages: [PastMessage]) needs { 
         for n in mut m.beside.named { n.who = c.now_called(n.who, mut known)? }
         all.push(m)
         if i + 1 < messages.len() && messages[i + 1].chat == messages[i].chat { continue }
-        let chat = o.chats[messages[i].chat].chat.clone()
         let now = std.mem.replace(mut all, [])
-        if !shown(chat) { continue }
+        if !o.chats[messages[i].chat].shown() { continue }
+        let chat = o.chats[messages[i].chat].chat.clone()
         let place = c.now_called(chat, mut known)?
         now = c.by_now(place, now)?
         for m in now {

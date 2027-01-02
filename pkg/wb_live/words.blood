@@ -59,6 +59,7 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
             .None
         },
         .GroupNews { id, chat, by, name, at, what } => {
+            if l.only_holds(chat)? { return .None }
             let text = l.sentence(by, name, what)?
             let from = match by { .Some(j) => if l.client.is_me(j) { wb_model.ME.clone() } else { name_now(j, same) }, .None => "" }
             .Some(.Arrived { message: wb_model.Message { id: "notice/$id", chat: chat.chat(), from, name: if by is .Some(j) { l.calls(j, name)? } else { self_named(name) }, at, body: .Notice { text } } })
@@ -238,10 +239,18 @@ fn Live.new_chat(mut l: Live, e: wb_protocol.Event, same: [SamePerson], titles: 
             if chat.server != wb_protocol.GROUP_SERVER && !said.is_message() && !beside.deleted { return .None }
             chat.clone()
         },
-        .GroupNews { chat, .. } => chat.clone(),
+        .GroupNews { chat, .. } => {
+            if l.only_holds(chat)? { return .None }
+            chat.clone()
+        },
         _ => return .None,
     }
     l.row_for(chat, same, titles, false, e is .Message { mine: false, name, .. } && !name.is_empty())?
+}
+
+/// A community: nobody writes in it, so it is no chat, and what happens in it has no place to stand.
+fn Live.only_holds(l: Live, chat: wb_protocol.Jid) -> bool needs { Keep } fails { wb_protocol.VaultError } {
+    provide { KeepVault } { l.client.group(chat)? } is .Some(g) && g.is_community
 }
 
 /// The chats in our list, and whether their title is only a stopgap, which one of a group never is. Put it back into `chats`.

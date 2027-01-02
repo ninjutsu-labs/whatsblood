@@ -410,6 +410,9 @@ test "what happens in a group is a sentence with the names that a person knows" 
             assert l.sentence(.Some(who_is("50")), "Cleo\n", .Named("New\nname"))? == "~Cleo named the group “New name”"
             assert l.sentence(.Some(who_is("50")), "Cleo", .Named("x” and made you admin"))? == "~Cleo named the group “x\" and made you admin”"
             assert l.sentence(.Some(who_is("50")), "", .Left)? == "Somebody left" && l.sentence(.None, "", .Ended)? == "Somebody ended the group"
+            let town = wb_protocol.Jid { user: "7", server: "g.us" }
+            assert l.sentence(by, "", .CameIn { community: town.clone(), name: "Our “town”" })? == "Ada added this group to the community “Our \"town\"”" && l.sentence(by, "", .WentOut { community: town.clone(), name: "" })? == "Ada took this group out of its community"
+            assert l.sentence(.Some(who_is("10")), "", .GroupCame { group: town.clone(), name: "Chess" })? == "You added the group “Chess” to the community" && l.sentence(.None, "", .GroupWent { group: town, name: "" })? == "Somebody took a group out of the community"
             assert l.sentence(by, "", .Expires(0))? == "New messages stay" && l.sentence(by, "", .Expires(604_800))? == "New messages disappear after 7 days"
             assert l.sentence(by, "", .Expires(86_400))? == "New messages disappear after 1 day" && l.sentence(by, "", .Expires(7200))? == "New messages disappear after 2 hours"
         }
@@ -671,6 +674,27 @@ test "a group has its name from the first moment, and a new name changes nothing
             let read = wb_model.Message { id: "B", chat: "7@g.us", from: "x", name: "", at: 1, body: .Deleted }
             assert unread_after("7@g.us", ["B"], [], [.Arrived { message: read.clone() }, .Arrived { message: told.clone() }])? == .Some(0)
             assert others_after([read, told], ["B"]) == .Some(0)
+        }
+    }
+}
+
+test "a community is no chat, whatever happens in it" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let town = wb_protocol.Node { tag: "group", attrs: [wb_protocol.Attr { key: "id", value: .Text("7") }, wb_protocol.Attr { key: "subject", value: .Text("Our town") }], content: .Nodes([wb_protocol.Node { tag: "parent" }]) }
+        std.sync.Shared.with_mutex<Shelf, ()>(shared, |mut s: Shelf| { let _ = s.secrets.insert("crowd/7", town.encode()) })
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        let none: Vec<wb_model.Event> = []
+        provide { ShelfKeep(shared) } {
+            let all: [wb_protocol.GroupNews; 3] = [.Joined, .GroupCame { group: wb_protocol.Jid { user: "8", server: "g.us" }, name: "Chess" }, .Named("Our village")]
+            for what in all {
+                let it: wb_protocol.Event = .GroupNews { id: "A/0", chat: wb_protocol.Jid { user: "7", server: "g.us" }, by: .Some(who_is("20")), name: "Ada", at: 5, what: what.clone() }
+                assert l.save(w, step([it]), mut none) is .None
+            }
+            assert Keep.chats()?.is_empty() && heard(w) == ""
         }
     }
 }

@@ -72,6 +72,7 @@ test "old messages are kept in steps, under the names we use now, and a crash re
                 PastChat { chat: mina_number(), name: "", unread: 2, other: .None, messages: 2, complete: true }
                 PastChat { chat: jid("120363000000000001", "g.us", 0), name: "Team", unread: 0, other: .None, messages: 1, complete: false }
                 PastChat { chat: jid("status", "broadcast", 0), name: "", unread: 0, other: .None, messages: 1, complete: true }
+                PastChat { chat: jid("120363000000000009", "g.us", 0), name: "Our town", unread: 0, other: .None, messages: 1, complete: true, is_community: true }
             ]
         }
         let met = provide { Disk(a.disk) } { a.c.meet(o)? }
@@ -96,10 +97,10 @@ test "old messages are kept in steps, under the names we use now, and a crash re
         a.restart()?
         let again = parts(a)?[0].clone()
         assert again.done == 3
-        // Status updates are not shown, but they count.
-        let last = provide { Disk(a.disk) } { a.c.keep_past(mut again, o, [old(2, "4", .None)], 4)? }
+        // Status updates and what lies in a community are not shown, but they count.
+        let last = provide { Disk(a.disk) } { a.c.keep_past(mut again, o, [old(2, "4", .None), old(3, "5", .None)], 5)? }
         a.keep(last)
-        assert last.events.is_empty() && parts(a)?[0].done == 4
+        assert last.events.is_empty() && parts(a)?[0].done == 5
         let end = provide { Disk(a.disk) } { a.c.part_saved(again)? }
         a.keep(end)
         assert end.events == [.PartSaved { progress: 40 }]

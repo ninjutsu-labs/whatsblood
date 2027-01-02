@@ -83,10 +83,12 @@ fn tie_in(n: Node) -> Option<GroupNews> {
     }
 }
 
+/// The community itself says it, and not a sister.
+fn ties_below(n: Node) -> bool { (n.text("link_type") ?? n.text("unlink_type") ?? "") == "sub_group" }
+
 /// `teller` has said that another group came or went. That one may be ours too, and need not hear of it itself.
 fn Client.tie_other(mut c: Client, teller: GroupInfo, n: Node, what: GroupNews, by: Option<Jid>) needs { Vault } fails { VaultError } {
-    // A sister tells it, or the community itself.
-    let community = if (n.text("link_type") ?? n.text("unlink_type") ?? "") == "sub_group" { teller.jid.clone() } else { (teller.community ?? return).clone() }
+    let community = if ties_below(n) { teller.jid.clone() } else { (teller.community ?? return).clone() }
     let (group, now): (Jid, GroupNews) = match what {
         .GroupCame { group, .. } => (group.clone(), .CameIn { community, name: teller.name.clone() }),
         .GroupWent { group, .. } => (group.clone(), .WentOut { community, name: teller.name.clone() }),

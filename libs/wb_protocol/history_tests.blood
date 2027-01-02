@@ -138,6 +138,7 @@ test "a part gives chats, people, names and every kind of message" {
             }
             schema.Conversation { ID: .Some(TEAM), displayName: .Some("Team"), messages: [schema.HistorySyncMsg { message: .Some(in_team) }] }
             schema.Conversation { ID: .Some("15550100009@s.whatsapp.net") }
+            schema.Conversation { ID: .Some("120363000000000009@g.us"), name: .Some("Our town"), isParentGroup: .Some(true) }
         ]
         pushnames: [schema.Pushname { ID: .Some("100000000000003@lid"), pushname: .Some("Boris") }]
         phoneNumberToLidMappings: [schema.PhoneNumberToLIDMapping { pnJID: .Some("15550100003@s.whatsapp.net"), lidJID: .Some("100000000000003@lid") }]
@@ -156,7 +157,8 @@ test "a part gives chats, people, names and every kind of message" {
     ]
     assert std.text.join(all, "\n") == std.text.join(want, "\n")
     let chats = ["${c.chat.chat()} ${c.name} ${c.unread} ${c.messages} ${c.complete}" for c in o.chats]
-    assert chats == ["$ANNA Anna 3 6 true", "$TEAM Team 0 1 false", "15550100009@s.whatsapp.net  0 0 false"]
+    assert chats == ["$ANNA Anna 3 6 true", "$TEAM Team 0 1 false", "15550100009@s.whatsapp.net  0 0 false", "120363000000000009@g.us Our town 0 0 false"]
+    assert [c.is_community for c in o.chats] == [false, false, false, true]
     let people = ["${a.user}=${b.user}" for (a, b) in o.people]
     assert people == ["100000000000002=15550100002", "100000000000003=15550100003"]
     assert o.names.len() == 1 && o.names[0].1 == "Boris"

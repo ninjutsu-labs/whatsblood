@@ -112,6 +112,31 @@ test "a change of a community that comes before an older answer is not lost" {
     }
 }
 
+test "whether an admin has to agree changes with a notice" {
+    provide { std.sys.Host } {
+        let a = app_in_town()?
+        for on in [false, true, false] {
+            let mode = Node { tag: "membership_approval_mode", content: .Nodes([plain("group_join", [attr("state", if on { "on" } else { "off" })])]) }
+            let s = a.on(town_notice("1", TOWN_CHOIR, [mode]))?
+            assert s.events.len() == 1 && s.events[0] is .GroupNews { what: .AsksFirst(now), .. } && now == on
+            a.restart()?
+            assert (provide { Disk(a.disk) } { a.c.group(town_jid(TOWN_CHOIR))? }) is .Some(g) && g.asks == on
+        }
+    }
+}
+
+test "a community that nobody has told of is known as one from its first notice, and asked for" {
+    provide { std.sys.Host } {
+        let a = app_in_town()?
+        let asked = g2(a.on(town_notice("1", "700", [tie("link", "sub_group", CREW, "The team")]))?)
+        assert asked.len() == 1 && asked[0].address("to") == .Some(town_jid("700"))
+        assert (provide { Disk(a.disk) } { a.c.group(town_jid("700"))? }) is .Some(g) && g.is_community
+        // A sister is no community.
+        let _ = a.on(town_notice("2", "701", [tie("link", "sibling_group", CREW, "The team")]))?
+        assert (provide { Disk(a.disk) } { a.c.group(town_jid("701"))? }) is .None
+    }
+}
+
 test "who has left a community does not see it any more, and one that is known only by a group of it is asked for" {
     provide { std.sys.Host } {
         let a = app_in_town()?
