@@ -209,6 +209,8 @@ pub struct State {
     pub passing: Passing = Passing {}
     pub habit: EmojiHabit = EmojiHabit {}
     pub page: Page = Page {}
+    /// About the open group, as soon as the client said it.
+    pub room: Option<wb_model.Info> = .None
     /// Of the last question for a list of the page.
     pub page_serial: u64 = 0
     pub new_poll: NewPoll = NewPoll {}
@@ -368,6 +370,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     let mine = match e { .Arrived { message } => message.from == wb_model.ME, _ => false }
     let joined = false
     if s.over is .Info || s.over is .Stars { s.page_hears(e) }
+    if e is .Info { info } && s.chat_now(info.chat) == s.model.current { s.room = .Some(info.clone()) }
     if e is .Arrived { message } && message.body is .Poll { .. } && message.from == wb_model.ME { s.poll_arrived(message) }
     if e is .Gone { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
     if e is .Deleted { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
@@ -494,6 +497,8 @@ fn State.open(mut s: State, id: str) {
     s.over = .None
     s.expanded = Set.new<str>()
     s.out.push(.Open { chat: id.clone() })
+    s.room = .None
+    if s.in_group() { s.out.push(.AskInfo { chat: id.clone() }) }
     s.asks.push(.FocusText)
     s.seen()
 }
@@ -535,14 +540,33 @@ fn State.new_id(mut s: State) -> str {
     "out-${s.now_ms}-${s.sent}"
 }
 
+/// Whether the open chat is a group.
+pub fn State.in_group(s: State) -> bool { if s.model.chat_at(s.model.current) is .Some(i) { s.model.chats[i].group } else { false } }
+
+/// Whether I may write in the open chat. `.None`: the client did not say it yet.
+pub fn State.may_write(s: State) -> Option<bool> {
+    if !s.in_group() { return .Some(true) }
+    if s.room is .Some(i) { .Some(i.may_write) } else { .None }
+}
+
+/// Every way of sending asks here first. What was written stays.
+pub fn State.write_open(mut s: State) -> bool {
+    match s.may_write() {
+        .Some(true) => true
+        .Some(false) => { s.say(words.ONLY_ADMINS); false }
+        .None => { s.say(words.NOT_KNOWN_YET); false }
+    }
+}
+
 priv fn State.send(mut s: State) {
     // Enter is no answer to "throw all away?".
     if s.over is .Discard { s.over = .None; return }
     if s.over is .About || s.over is .Delete { .. } || s.over is .Forward { .. } { return }
     if s.over is .Menu { .. } { s.take_lit(); return }
-    if s.editing is .Some(_) { s.finish_edit(); return }
     let text = s.draft.trim().clone()
     if s.model.current.is_empty() { return }
+    if (s.editing is .Some(_) || !s.tray.files.is_empty() || !text.is_empty()) && !s.write_open() { return }
+    if s.editing is .Some(_) { s.finish_edit(); return }
     if !s.tray.files.is_empty() { s.stop_typing(); s.send_files(); return }
     if text.is_empty() { return }
     s.stop_typing()
@@ -671,7 +695,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         }
         .Reply { id } => {
             let .Some(i) = s.model.message_at(id) else { return }
-            if s.model.messages[i].body is .Deleted { return }
+            if s.model.messages[i].body is .Deleted || s.may_write() == .Some(false) { return }
             s.stop_edit()
             s.chosen = ""
             s.reply = .Some(wb_model.Quote {

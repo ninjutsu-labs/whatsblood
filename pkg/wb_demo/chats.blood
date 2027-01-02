@@ -6,6 +6,8 @@ pub struct Room {
     pub id: str
     pub name: str
     pub group: bool = false
+    /// Only admins write here, and I am none.
+    pub closed: bool = false
     /// `id:Name` of everybody who can write here.
     pub people: Vec<str>
     /// Minutes before now of the last message.
@@ -161,6 +163,12 @@ pub fn rooms() -> Vec<Room> {
             answers: ["We tried to deliver at noon. Nobody opened."]
         }
         Room { id: "neighbour", name: "New Neighbour", people: ["neighbour:New Neighbour"], ago: 20000, vanish: 60, lines: [], answers: ["Oh, hello! Is it you who plays the organ?"] }
+        Room {
+            id: "moon", name: "Full Moon Warnings", group: true, closed: true, people: ["wolf:Wolfgang", "luna:Luna", "rex:Rex"], ago: 24000
+            about: "One message a month. Please stay indoors."
+            lines: ["Wolfgang: Tonight. Please lock the sheep away.", "Wolfgang: All clear. Whose shoe is this?"]
+            answers: []
+        }
         Room {
             id: "mirror", name: "Mirror Repair", people: ["mirror:Mirror Repair"], ago: 26000
             lines: [">The mirror is broken, I cannot see myself", "We checked. The mirror is fine.", "😐"]

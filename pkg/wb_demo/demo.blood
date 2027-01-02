@@ -354,7 +354,7 @@ priv fn info_of(r: Room) -> wb_model.Info {
         }
         members.push(wb_model.Member { id: wb_model.ME.clone(), name: "You", me: true })
     }
-    wb_model.Info { chat: r.id.clone(), about: r.about.clone(), phone: if r.group { "" } else { "+00 000 ${1000 + r.id.len() * 111}" }, members, may_change: true }
+    wb_model.Info { chat: r.id.clone(), about: r.about.clone(), phone: if r.group { "" } else { "+00 000 ${1000 + r.id.len() * 111}" }, members, may_change: !r.closed, may_write: !r.closed }
 }
 
 /// Answers a command, at once or later through `tick`.

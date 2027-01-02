@@ -1,0 +1,57 @@
+/// Groups in which I may not write, or not yet.
+namespace wb_app
+
+priv fn in_room() -> State {
+    let s = State.new(.Blood, true)
+    s.take(.Chats { chats: [wb_model.Chat { id: "g", name: "Group", group: true }, wb_model.Chat { id: "a", name: "A" }] })
+    s.update(.OpenChat { id: "g" })
+    s.draft = "hello"
+    s
+}
+priv fn sends(s: State) -> u64 {
+    let n: u64 = 0
+    for c in s.out { if c is .SendText { .. } || c is .SendPoll { .. } || c is .SendFiles { .. } { n += 1 } }
+    n
+}
+
+test "in a group nothing is sent before the client allows it, and the words stay" {
+    let s = in_room()
+    assert s.out.contains(.AskInfo { chat: "g" }) && s.may_write() is .None
+    s.update(.Send)
+    assert sends(s) == 0 && s.draft == "hello" && s.notice == words.NOT_KNOWN_YET
+    // About another chat it says nothing.
+    s.take(.Info { info: wb_model.Info { chat: "a", may_write: true } })
+    s.update(.Send)
+    assert sends(s) == 0
+    s.take(.Info { info: wb_model.Info { chat: "g", may_write: true } })
+    s.update(.Send)
+    assert sends(s) == 1 && s.draft.is_empty()
+}
+
+test "a client that leaves it out closes the group, and a yes does not go along to the next one" {
+    let s = in_room()
+    s.take(.Info { info: wb_model.Info { chat: "g" } })
+    s.update(.Send)
+    s.add_files(["/x.pdf"])
+    assert sends(s) == 0 && s.tray.files.is_empty() && s.notice == words.ONLY_ADMINS
+    s.take(.Info { info: wb_model.Info { chat: "g", may_write: true } })
+    s.update(.OpenChat { id: "a" })
+    assert s.may_write() == .Some(true)
+    s.update(.OpenChat { id: "g" })
+    assert s.may_write() is .None
+}
+
+test "where only admins write there is no message field, and everything else works" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.update(.OpenChat { id: "moon" })
+        b.d.scene.invalidate()
+        b.settle()
+        let low = main_part().child("compose")
+        assert b.d.scene.rect_of(low.child("closed")) is .Some(_) && b.d.scene.rect_of(low.child("bar")) is .None
+        b.d.a.state.update(.OpenChat { id: "owls" })
+        b.d.scene.invalidate()
+        b.settle()
+        assert b.d.scene.rect_of(low.child("bar")) is .Some(_)
+    }
+}

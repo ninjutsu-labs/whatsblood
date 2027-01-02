@@ -95,8 +95,9 @@ pub struct Info {
     pub members: Vec<Member> = []
     /// Whether I may change the name, what it is about, and how long messages live.
     pub may_change: bool = false
-    /// In some groups only admins write, and nobody does after leaving.
-    pub may_write: bool = true
+    /// In some groups only admins write, and nobody does after leaving. Like everything a role allows: no, unless the client
+    /// says yes. A chat with one person is always open.
+    pub may_write: bool = false
 }
 
 /// A point on the earth, in millionths of a degree. A live one was true when it was sent, and may have moved since.
