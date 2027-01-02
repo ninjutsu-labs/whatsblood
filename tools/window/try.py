@@ -92,20 +92,11 @@ class Story:
             time.sleep(0.2)
         self.wrong(f"not within {seconds} s: {what}")
 
-    def window(self, *more, off=0):
-        """`off`: so many seconds the clock of the computer is wrong, for the window only."""
+    def window(self, *more):
         env = {**os.environ, "DISPLAY": self.display}
-        if off:
-            env |= {"LD_PRELOAD": str(self.shift()), "CLOCK_OFF": str(off)}
         for what in ("CONFIG", "CACHE", "DATA"):
             env[f"XDG_{what}_HOME"] = str(self.dir / what.lower())
         self.w = self.start("window", program, "--url", self.ready["ws"], "--root", self.ready["root_key"], "--app-folder", *more, env=env)
-
-    def shift(self):
-        made = self.dir / "clock.so"
-        if not made.exists():
-            subprocess.run(["cc", "-shared", "-fPIC", "-o", str(made), str(Path(__file__).with_name("clock.c")), "-ldl"], check=True)
-        return made
 
     def file(self):
         return next((self.dir / "data").rglob("chats.db"))
@@ -285,7 +276,7 @@ def wrong_clock(off):
             finally:
                 db.close()
 
-        s.window(off=off)
+        s.window("--clock", str(off))
         # Otherwise nothing was wrong, and the rest would prove nothing. The log says the one or the other.
         s.until("the client has seen the wrong clock", lambda: "the clock here is" in s.log() or "or a wrong clock" in s.log(), 30)
         time.sleep(8)
