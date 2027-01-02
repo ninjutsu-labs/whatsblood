@@ -48,23 +48,76 @@ h1{font-size:clamp(3.6rem,13vw,9.6rem);margin-left:-.02em}
 @keyframes d{from{transform:translateY(var(--l))}to{transform:none}}
 
 h2{text-wrap:balance;font-size:clamp(2rem,4.6vw,3.1rem);margin-bottom:1.4rem}
-.why{display:grid;grid-template-columns:5fr 7fr;gap:1.5rem 4rem;padding-bottom:5rem}
-dt{font-weight:700;font-size:1.25rem}
-dd{margin:0 0 1.5rem;max-width:36em}
+/* A chat with the mascot. Without a script all questions and answers stand there. */
+.ask{display:grid;grid-template-columns:5fr 7fr;gap:2rem 4rem;padding-bottom:5rem;align-items:center}
+.who svg{display:block;width:clamp(9rem,20vw,15rem);margin-bottom:1.2rem}
+.eye{transition:transform .12s ease-out}
+.lids{transform-origin:256px 172px;animation:blink 5.5s infinite}
+@keyframes blink{0%,95%,100%{transform:none}97.5%{transform:scaleY(.08)}}
+.chips{display:flex;flex-wrap:wrap;gap:.6rem}
+.chips[hidden]{display:none}
+.chips button{font:inherit;font-size:1.05rem;color:var(--clot);background:#fff;border:2px solid var(--blood);border-radius:2rem;padding:.4rem 1.1rem;cursor:pointer;transition:transform .15s,background .15s}
+.chips button:hover{background:var(--blood);color:#fff;transform:translateY(-2px)}
+.chips button.old{border-color:#e5b3b9}
+.talk{display:flex;flex-direction:column;justify-content:flex-end;gap:.7rem;background:var(--clot);border-radius:1.4rem;padding:1.5rem;min-height:27rem}
+.live{height:27rem;overflow:hidden}
+.talk p{max-width:82%;padding:.65rem 1rem .75rem;border-radius:1.1rem;line-height:1.45;overflow-wrap:break-word}
+.q{align-self:flex-end;background:var(--blood);color:#fff;border-bottom-right-radius:.25rem!important}
+.a{align-self:flex-start;background:#4a1520;color:#ffecec;border-bottom-left-radius:.25rem!important}
+.live p{animation:come .35s cubic-bezier(.2,1.3,.5,1) both}
+@keyframes come{from{opacity:0;transform:translateY(1rem) scale(.96)}}
+.types{display:flex;gap:.35rem;padding:1.05rem 1.1rem!important}
+.types i{width:.55rem;height:.7rem;background:#ff8a98;-webkit-mask:var(--drop);mask:var(--drop);animation:hop .9s infinite}
+.types i:nth-child(2){animation-delay:.15s}.types i:nth-child(3){animation-delay:.3s}
+@keyframes hop{0%,60%,100%{transform:none}30%{transform:translateY(-.35rem)}}
+
 .state{background:var(--skin);padding:4.5rem 0}
-.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:2rem 3rem}
-.cols h3{font-size:1.25rem;margin-bottom:.6rem}
-.cols ul{padding-left:1.1rem}
-.cols li{margin-bottom:.35rem}
-.cols li::marker{color:var(--blood)}
+/* Blood bags on a rail. How full they are comes from the list of features, see tools/features.py. */
+.rail{display:grid;grid-template-columns:repeat(4,1fr);gap:2rem;margin-top:2.5rem;border-top:.55rem solid var(--clot)}
+.sack{position:relative;font:inherit;color:inherit;background:none;border:0;padding:2rem 0 3.5rem;cursor:pointer}
+.sack::before{content:"";position:absolute;top:0;left:50%;width:.3rem;height:2.2rem;margin-left:-.15rem;background:var(--clot)}
+.sack::after{content:"";position:absolute;bottom:0;left:50%;width:.8rem;height:3.5rem;margin-left:-.4rem;background:#f3cdd1;clip-path:inset(0 0 1.7rem round 0 0 .4rem .4rem)}
+.glass{position:relative;display:block;height:15rem;max-width:13.5rem;margin:auto;overflow:hidden;background:#fff;border:.25rem solid #f3cdd1;border-radius:1.6rem 1.6rem 2.8rem 2.8rem}
+.fill{position:absolute;inset:auto 0 0;height:calc(var(--p)*1%);background:var(--blood);transition:height 1.6s cubic-bezier(.3,.9,.4,1)}
+.fill::before{content:"";position:absolute;left:0;bottom:calc(100% - 1px);width:200%;height:.6rem;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 10' preserveAspectRatio='none'%3E%3Cpath fill='%23b5112b' d='M0 5Q30 -4 60 5T120 5V10H0Z'/%3E%3C/svg%3E") 0 0/50% 100%;animation:wave 7s linear infinite}
+.dry .fill{display:none}
+.wait .fill{height:0}
+@keyframes wave{to{transform:translateX(-50%)}}
+.tag{position:absolute;inset:2.6rem .9rem auto;background:var(--skin);border-radius:.6rem;padding:.7rem .4rem .8rem;line-height:1.25;box-shadow:0 0 0 1px #f3cdd1}
+.tag b{display:block;font-family:"Fredoka",system-ui,sans-serif;font-size:2.7rem;line-height:1.1;color:var(--blood)}
+.sack:hover .glass{border-color:var(--blood)}
+.sack .glass{transform-origin:50% -2rem}
+.sack:hover .glass{animation:swing 1.4s ease-out}
+.sack:hover .fill::before{animation-duration:1.6s}
+@keyframes swing{20%{transform:rotate(3deg)}45%{transform:rotate(-2.2deg)}70%{transform:rotate(1.2deg)}100%{transform:none}}
+.sack[aria-pressed=true] .glass{border-color:var(--clot)}
+.sack[aria-pressed=true]::after{background:var(--blood);clip-path:none;border-radius:0}
+.sack[aria-pressed=true] .tag{background:var(--clot);color:#fff}
+.sack[aria-pressed=true] .tag b{color:#fff}
+.panel{border-top:.25rem solid var(--blood);padding-top:1.6rem}
+.say{max-width:42em;min-height:3.2em;margin-bottom:1.4rem}
+.groups{columns:3;column-gap:3rem}
+.groups section{break-inside:avoid;margin-bottom:2rem}
+.groups h3{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;font-size:1.2rem;margin-bottom:.5rem}
+.groups h3 span{font-size:1rem;font-weight:400;white-space:nowrap}
+.groups ul{list-style:none;padding:0}
+.groups li{position:relative;padding-left:1.7rem;margin-bottom:.45rem;font-size:1.05rem;line-height:1.4}
+.groups li::before{content:"";position:absolute;left:0;top:.1em;width:1rem;height:1.25rem;background:linear-gradient(var(--a),var(--a)) 0 100%/100% var(--h,100%) no-repeat #f3cdd1;--a:var(--blood);transition:background-size .5s;-webkit-mask:var(--drop);mask:var(--drop)}
+body{--drop:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 20'%3E%3Cpath d='M8 0C10 5 15 8 15 13A7 7 0 0 1 1 13C1 8 6 5 8 0Z'/%3E%3C/svg%3E") 0 0/100% 100% no-repeat}
+li.h{--h:50%}
+li.n,li.x{--h:0%;color:#7d4a53}
+li.x{text-decoration:line-through}
+li.o,.groups section[hidden]{display:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.more{display:flex;flex-wrap:wrap;gap:.5rem 2rem;font-weight:650}
 footer{background:var(--clot);color:#ffdfe2;padding:4rem 0}
 footer .in{display:grid;grid-template-columns:auto 1fr;gap:1rem 3rem;align-items:center}
 footer svg{width:clamp(7rem,16vw,11rem)}
 footer p{max-width:44em;margin-bottom:.9rem}
 footer strong{color:#fff}
-@media (max-width:52rem){.lead,.why,.cols{grid-template-columns:1fr}.bag{margin:0 0 1.5rem .5rem}.pick span{margin-left:0;width:100%}}
-@media (max-width:34rem){footer .in{grid-template-columns:1fr}}
-@media (prefers-reduced-motion:reduce){.d{animation:none}}
+@media (max-width:52rem){.lead,.ask{grid-template-columns:1fr}.groups{columns:2}.rail{gap:1rem}.tag{inset-inline:.4rem}.tag b{font-size:2.1rem}.bag{margin:0 0 1.5rem .5rem}.pick span{margin-left:0;width:100%}}
+@media (max-width:34rem){.talk{min-height:0}.live{height:23rem}.groups{columns:1}.rail{grid-template-columns:1fr 1fr}.sack{padding-bottom:1.5rem}.sack::after{display:none}.glass{height:11rem}.tag{top:1.6rem}footer .in{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.d,.fill::before,.lids,.live p,.types i,.sack:hover .glass{animation:none}.eye,.fill,.groups li::before{transition:none}}
 </style>
 </head>
 <body>
@@ -92,28 +145,123 @@ footer strong{color:#fff}
 <svg class="edge" viewBox="0 0 1440 166" preserveAspectRatio="xMidYMin slice" aria-hidden="true"><path fill="var(--blood)" d="M28 -1H112V0Q90 0 90 22V42A20 20 0 0 1 50 42V22Q50 0 28 0Z"/><rect class="d" style="--t:6s;--l:-70px" fill="var(--blood)" x="50" y="-77" width="40" height="205" rx="20"/><path fill="var(--blood)" d="M145 -1H191V0Q179 0 179 12V23A11 11 0 0 1 157 23V12Q157 0 145 0Z"/><rect class="d" style="--t:8s;--l:-33px" fill="var(--blood)" x="157" y="-36" width="22" height="96" rx="11"/><path fill="var(--blood)" d="M230 -1H294V0Q277 0 277 16V32A15 15 0 0 1 247 32V16Q247 0 230 0Z"/><rect class="d" style="--t:7s;--l:-53px" fill="var(--blood)" x="247" y="-58" width="30" height="154" rx="15"/><path fill="var(--blood)" d="M411 -1H449V0Q439 0 439 10V19A9 9 0 0 1 421 19V10Q421 0 411 0Z"/><rect class="d" style="--t:9s;--l:-21px" fill="var(--blood)" x="421" y="-23" width="18" height="61" rx="9"/><path fill="var(--blood)" d="M628 -1H682V0Q668 0 668 14V27A13 13 0 0 1 642 27V14Q642 0 628 0Z"/><rect class="d" style="--t:8s;--l:-30px" fill="var(--blood)" x="642" y="-32" width="26" height="86" rx="13"/><path fill="var(--blood)" d="M839 -1H881V0Q870 0 870 11V21A10 10 0 0 1 850 21V11Q850 0 839 0Z"/><rect class="d" style="--t:7s;--l:-20px" fill="var(--blood)" x="850" y="-22" width="20" height="58" rx="10"/><path fill="var(--blood)" d="M1006 -1H1074V0Q1056 0 1056 18V34A16 16 0 0 1 1024 34V18Q1024 0 1006 0Z"/><rect class="d" style="--t:9s;--l:-46px" fill="var(--blood)" x="1024" y="-50" width="32" height="134" rx="16"/><path fill="var(--blood)" d="M1118 -1H1218V0Q1192 0 1192 26V50A24 24 0 0 1 1144 50V26Q1144 0 1118 0Z"/><rect class="d" style="--t:7s;--l:-86px" fill="var(--blood)" x="1144" y="-94" width="48" height="250" rx="24"/><path fill="var(--blood)" d="M1237 -1H1287V0Q1274 0 1274 13V25A12 12 0 0 1 1250 25V13Q1250 0 1237 0Z"/><rect class="d" style="--t:8s;--l:-38px" fill="var(--blood)" x="1250" y="-42" width="24" height="112" rx="12"/><path fill="var(--blood)" d="M1334 -1H1410V0Q1390 0 1390 20V38A18 18 0 0 1 1354 38V20Q1354 0 1334 0Z"/><rect class="d" style="--t:10s;--l:-66px" fill="var(--blood)" x="1354" y="-72" width="36" height="192" rx="18"/></svg>
 
 <main>
-  <section class="in why">
-    <h2>What we want it to be</h2>
-    <dl>
-      <dt>Fast, even with a huge history</dt>
-      <dd>It should feel the same with two million messages as with two thousand. That is how we test it.</dd>
-      <dt>Light</dt>
-      <dd>One native program with no browser inside. The goal is under 100 MB of memory.</dd>
-      <dt>Yours</dt>
-      <dd>Your chats stay on your computer. No telemetry.</dd>
-      <dt>Blood, as far as it goes</dt>
-      <dd>We just wanted to play around with <a href="https://github.com/anomalyco/blood">Blood</a>, a young programming language. The target is 100%.</dd>
-    </dl>
+  <section class="in ask">
+    <div class="who">
+      <svg viewBox="70 70 372 384" aria-hidden="true"><path fill="url(#mb)" d="M160 84H352A76 76 0 0 1 428 160V252A76 76 0 0 1 352 328C344 328 340 336 340 348V366A19 19 0 0 1 302 366V350C302 336 296 328 284 328H268C254 328 248 338 248 352V414A25 25 0 0 1 198 414V352C198 338 192 328 178 328H160A76 76 0 0 1 84 252V160A76 76 0 0 1 160 84Z"/><path d="M122 176A52 52 0 0 1 172 122" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="15" stroke-linecap="round"/><g class="lids"><ellipse cx="200" cy="172" rx="21" ry="27" fill="#fff"/><ellipse cx="312" cy="172" rx="21" ry="27" fill="#fff"/><g class="eye"><circle cx="200" cy="174" r="11" fill="#14060a"/><circle cx="312" cy="174" r="11" fill="#14060a"/></g></g><path d="M168 226Q256 250 344 226Q328 298 256 298Q184 298 168 226Z" fill="#3a0610"/><path d="M190 232L228 238L212 280Z" fill="#fff"/><path d="M322 232L284 238L300 280Z" fill="#fff"/></svg>
+      <h2>Ask it something</h2>
+      <div class="chips" hidden></div>
+    </div>
+    <div class="talk" role="log" aria-label="Questions and answers">
+      <p class="q">Is it fast?</p>
+      <p class="a">It should feel the same with two million messages as with two thousand. That is how we test it.</p>
+      <p class="q">Does it eat my memory?</p>
+      <p class="a">One native program with no browser inside. The goal is under 100 MB.</p>
+      <p class="q">Who can read my chats?</p>
+      <p class="a">They stay on your computer. No telemetry.</p>
+      <p class="q">Why in Blood?</p>
+      <p class="a">We just wanted to play around with <a href="https://github.com/anomalyco/blood">Blood</a>, a young programming language. The target is 100%.</p>
+      <p class="q">Can I use it now?</p>
+      <p class="a">Only the demo, built from the code. It cannot connect to WhatsApp yet. I drip as fast as I can.</p>
+    </div>
   </section>
 
   <section class="state">
     <div class="in">
       <h2>How far along is it?</h2>
-      <div class="cols">
-        <div><h3>Runs in the demo</h3><ul><li>Chats and groups</li><li>Replies and reactions</li><li>Photos and files</li><li>Emoji</li><li>Search</li><li>Three themes</li></ul></div>
-        <div><h3>Being built</h3><ul><li>Linking to your phone</li><li>Encryption</li><li>Sending and receiving</li><li>Sending photos and files</li></ul></div>
-        <div><h3>Not in version 1</h3><ul><li>Calls</li><li>Recording voice notes</li><li>Sending stickers</li></ul></div>
-      </div>
+      <!-- percent -->
+<div class="rail" role="group" aria-label="Show the list for">
+<button class="sack" type="button" aria-pressed="true" style="--p:55"><span class="glass"><span class="fill"></span><span class="tag"><b>55%</b>Windows</span></span></button>
+<button class="sack" type="button" aria-pressed="false" style="--p:49"><span class="glass"><span class="fill"></span><span class="tag"><b>49%</b>Linux</span></span></button>
+<button class="sack dry" type="button" aria-pressed="false" style="--p:0"><span class="glass"><span class="fill"></span><span class="tag"><b>0%</b>macOS</span></span></button>
+<button class="sack" type="button" aria-pressed="false" style="--p:38"><span class="glass"><span class="fill"></span><span class="tag"><b>38%</b>Real WhatsApp</span></span></button>
+</div>
+<div class="panel">
+<p class="say" aria-live="polite">Works in the demo on Windows, with made-up chats.</p>
+<div class="groups">
+<section><h3>Chats <span></span></h3><ul>
+<li class="f" data-s="ffnf">Direct chats and groups<span class="sr"></span></li>
+<li class="f" data-s="ffnf">Start a new chat, with a contact or a phone number<span class="sr"></span></li>
+<li class="f" data-s="ffnf">Filters for unread and groups<span class="sr"></span></li>
+<li class="f" data-s="ffnh">Pin, mute, archive, mark as unread<span class="sr"></span></li>
+<li class="f" data-s="ffnh">Clear and delete a chat<span class="sr"></span></li>
+<li class="f" data-s="ffnf">Page about a chat: media, files, links, members<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Page about a person: about, groups in common<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Filters for favourites and own lists, with the number of unread chats<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Block somebody<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Export a chat<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Locked chats<span class="sr"></span></li>
+</ul></section>
+<section><h3>Groups <span></span></h3><ul>
+<li class="f" data-s="ffnf">Make a group, change its name and description, leave it<span class="sr"></span></li>
+<li class="f" data-s="ffnf">Add and remove members, make admins<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Change the picture of a group<span class="sr"></span></li>
+<li class="n" data-s="nnnn">See who joined or left, and search the members<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Invite to a group and join one by link<span class="sr"></span></li>
+</ul></section>
+<section><h3>Messages <span></span></h3><ul>
+<li class="f" data-s="ffnf">Text, links, every emoji, <strong>bold</strong> and <em>italic</em><span class="sr"></span></li>
+<li class="f" data-s="ffnf">Reply<span class="sr"></span></li>
+<li class="f" data-s="ffnh">React, edit, delete, star<span class="sr"></span></li>
+<li class="f" data-s="ffnn">Forward, select several<span class="sr"></span></li>
+<li class="f" data-s="ffnh">Name people with @<span class="sr"></span></li>
+<li class="f" data-s="ffnh">Polls<span class="sr"></span></li>
+<li class="f" data-s="ffnh">Disappearing messages<span class="sr"></span></li>
+<li class="f" data-s="ffnf">See contact cards and places<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Send contact cards and places<span class="sr"></span></li>
+<li class="f" data-s="ffnf">Ticks, and who has read it<span class="sr"></span></li>
+<li class="f" data-s="ffnn">"Typing", online and last seen<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Messages to view once<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Show the preview of a link<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Make a preview for a link you send<span class="sr"></span></li>
+</ul></section>
+<section><h3>Photos, videos and files <span></span></h3><ul>
+<li class="f" data-s="ffnf">See photos and files, full size, zoom, save<span class="sr"></span></li>
+<li class="f" data-s="ffnn">Send one or many, with a caption<span class="sr"></span></li>
+<li class="f" data-s="ffnn">Paste from the clipboard<span class="sr"></span></li>
+<li class="f" data-s="fnnn">Drag and drop<span class="sr"></span></li>
+<li class="f" data-s="fhnf">Watch videos<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Crop or draw on a photo<span class="sr"></span></li>
+</ul></section>
+<section><h3>Voice notes, stickers and GIFs <span></span></h3><ul>
+<li class="f" data-s="fhnf">Hear voice notes<span class="sr"></span></li>
+<li class="f" data-s="fnnn">Record voice notes<span class="sr"></span></li>
+<li class="f" data-s="ffnf">See stickers<span class="sr"></span></li>
+<li class="f" data-s="ffnn">Send stickers, make your own from a picture<span class="sr"></span></li>
+<li class="f" data-s="fhnf">Play GIFs<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Send GIFs<span class="sr"></span></li>
+</ul></section>
+<section><h3>The app <span></span></h3><ul>
+<li class="f" data-s="ffnf">Search in all chats, or inside one<span class="sr"></span></li>
+<li class="f" data-s="ffnn">Notifications, start with the computer<span class="sr"></span></li>
+<li class="f" data-s="ffno">Three themes, text size, soft animations<span class="sr"></span></li>
+<li class="f" data-s="ffno">Settings for privacy, storage and the Enter key<span class="sr"></span></li>
+<li class="n" data-s="nnno">Own backgrounds and colours<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Own profile: picture, name, about<span class="sr"></span></li>
+<li class="n" data-s="nnno">Icon beside the clock, several accounts, updates by itself<span class="sr"></span></li>
+</ul></section>
+<section><h3>Your account <span></span></h3><ul>
+<li class="o" data-s="ooof">Link your phone by QR code<span class="sr"></span></li>
+<li class="o" data-s="ooof">End-to-end encryption<span class="sr"></span></li>
+<li class="o" data-s="ooof">Load the history, catch up after a break<span class="sr"></span></li>
+<li class="o" data-s="ooof">Unlink and delete everything<span class="sr"></span></li>
+<li class="o" data-s="ooon">Import an old backup<span class="sr"></span></li>
+</ul></section>
+<section><h3>The rest <span></span></h3><ul>
+<li class="n" data-s="nnnn">Communities: announcements and all their groups in one place<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Join a group of a community, or ask to join<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Make a community, add groups to it<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Events: plan one, say yes or no<span class="sr"></span></li>
+<li class="n" data-s="nnnn">See the status of others<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Post a status<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Follow and read channels<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Make a channel<span class="sr"></span></li>
+<li class="n" data-s="nnnn">Voice and video calls<span class="sr"></span></li>
+<li class="x" data-s="xxxx">Payments, Meta AI<span class="sr"></span></li>
+</ul></section>
+</div>
+</div>
+      <!-- /percent -->
+      <p class="more"><a href="https://github.com/ninjutsu-labs/whatsblood/blob/main/docs/features.md">All systems side by side</a> <a href="https://github.com/ninjutsu-labs/whatsblood/blob/main/docs/roadmap.md">What comes when</a></p>
     </div>
   </section>
 </main>
@@ -141,6 +289,42 @@ document.querySelectorAll('.pick button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('.pick button').forEach(o=>o.setAttribute('aria-pressed',o===b));
   img.src='screenshots/'+b.dataset.t+'.png';img.alt=alt[b.dataset.t];
 });
+
+// The chat: a question is asked, the mascot types, and answers.
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches,talk=document.querySelector('.talk'),chips=document.querySelector('.chips');
+const pairs=[...talk.querySelectorAll('.q')].map(q=>[q.textContent,q.nextElementSibling.innerHTML]);
+let busy=false;
+function put(kind,inner){const p=document.createElement('p');p.className=kind;p.innerHTML=inner;talk.append(p);while(talk.children.length>12)talk.firstChild.remove();return p}
+function ask(i){
+  if(busy)return;busy=true;
+  chips.children[i].classList.add('old');put('q',pairs[i][0]);
+  if(calm){put('a',pairs[i][1]);busy=false;return}
+  setTimeout(()=>{const t=put('a types','<i></i><i></i><i></i>');setTimeout(()=>{t.remove();put('a',pairs[i][1]);busy=false},900)},350);
+}
+pairs.forEach(([q],i)=>{const b=document.createElement('button');b.type='button';b.textContent=q;b.onclick=()=>ask(i);chips.append(b)});
+chips.hidden=false;talk.textContent='';talk.classList.add('live');
+const seen=(el,f)=>'IntersectionObserver' in window?new IntersectionObserver((e,o)=>{if(e.some(x=>x.isIntersecting)){o.disconnect();f()}},{threshold:.4}).observe(el):f();
+seen(talk,()=>ask(0));
+// Its eyes follow the pointer.
+const eye=document.querySelector('.who .eye');
+if(!calm)addEventListener('pointermove',e=>{const r=eye.getBoundingClientRect(),x=e.clientX-r.x-r.width/2,y=e.clientY-r.y-r.height/2,d=Math.hypot(x,y)||1,n=Math.min(1,d/160);eye.style.transform=`translate(${x/d*9*n}px,${y/d*13*n}px)`},{passive:true});
+
+// The list shows the system whose bag was chosen.
+const rail=document.querySelector('.rail'),bags=[...rail.querySelectorAll('.sack')],words={f:'works',h:'works in part',n:'not yet',x:'not planned'};
+const say=['Works in the demo on Windows, with made-up chats.','Works in the demo on Linux. Half a drop: it opens in your own player.','There is no version for macOS yet.','Works with our own test server and is not switched on in the app yet. Half a drop: it shows it, but cannot change it.'];
+function show(k){
+  bags.forEach((b,i)=>b.setAttribute('aria-pressed',i===k));
+  document.querySelector('.say').textContent=say[k];
+  document.querySelectorAll('.groups section').forEach(s=>{
+    let all=0,done=0;
+    s.querySelectorAll('li').forEach(l=>{const c=l.dataset.s[k];l.className=c;l.querySelector('.sr').textContent=words[c]?': '+words[c]:'';if('fhn'.includes(c))all++;if(c==='f')done++;if(c==='h')done+=.5});
+    s.hidden=!s.querySelector('li:not(.o)');
+    s.querySelector('h3 span').textContent=all?String(done).replace('.5','½').replace(/^0½/,'½')+' of '+all:'';
+  });
+}
+bags.forEach((b,i)=>b.onclick=()=>show(i));show(0);
+// The bags fill once, when they come into view.
+rail.classList.add('wait');seen(rail,()=>rail.classList.remove('wait'));
 </script>
 </body>
 </html>

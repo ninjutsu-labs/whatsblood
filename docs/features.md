@@ -122,5 +122,5 @@ There is no version for macOS yet. The first version that links a real phone wil
 | Post a status | ⬜ | ⬜ | ⬜ | ⬜ |
 | Follow and read channels | ⬜ | ⬜ | ⬜ | ⬜ |
 | Make a channel | ⬜ | ⬜ | ⬜ | ⬜ |
-| Voice and video calls (we prepare the buttons and pages now, the calls themselves come much later) | ⬜ | ⬜ | ⬜ | ⬜ |
+| Voice and video calls | ⬜ | ⬜ | ⬜ | ⬜ |
 | Payments, Meta AI | ❌ | ❌ | ❌ | ❌ |
