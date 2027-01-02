@@ -77,9 +77,11 @@ function Wait-Until([string]$what, [scriptblock]$done) {
 function Invoke-Try {
   $exe = "$out\whatsblood-windows-x64-portable.exe"
   Test-Picture $exe "$out\pictures\whatsblood-windows.png"
+  # A server comes without what plays videos; every Windows at home has it.
+  $null = Install-WindowsFeature Server-Media-Foundation
   # The emoji come from Windows itself, so somebody should see them.
   Test-Picture $exe "$out\pictures\whatsblood-windows-emoji.png" @("--over", "emoji")
-  foreach ($name in "files", "sending", "hanging", "about", "license") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name) }
+  foreach ($name in "files", "sending", "hanging", "photo", "film", "find", "about", "license") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name) }
   # Blood orders Hebrew and Arabic differently on each system, so somebody should see them too.
   Test-Picture $exe "$out\pictures\whatsblood-windows-names.png" @("--over", "names", "--chat", "cousins")
 
@@ -115,7 +117,7 @@ function Invoke-Try {
   "install, start, remove"
   $app = "$env:LOCALAPPDATA\Programs\Whatsblood"
   $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Whatsblood.lnk"
-  $chats = "$env:APPDATA\Whatsblood\kept.txt"
+  $chats = "$env:LOCALAPPDATA\Whatsblood\kept.txt"
   $quiet = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
   New-Item -ItemType File -Force $chats | Out-Null
   $p = Start-Process "$out\whatsblood-windows-x64-setup.exe" -ArgumentList ($quiet + "/LOG=`"$temp\setup.txt`"") -PassThru

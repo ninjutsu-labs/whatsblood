@@ -28,7 +28,7 @@ priv fn joins(c: u32) -> bool {
 }
 
 /// Chinese and Japanese are written without spaces, so each sign counts as a word.
-priv fn stands_alone(c: u32) -> bool { (c >= 0x3040 && c <= 0x30ff) || (c >= 0x3400 && c <= 0x9fff) || (c >= 0x20000 && c <= 0x323af) }
+pub fn stands_alone(c: u32) -> bool { (c >= 0x3040 && c <= 0x30ff) || (c >= 0x3400 && c <= 0x9fff) || (c >= 0x20000 && c <= 0x323af) }
 
 /// The words of a text. Everything that is no letter or digit only separates.
 pub fn words_of(text: str) -> Vec<str> {

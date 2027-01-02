@@ -31,21 +31,63 @@ priv fn coloured(pixels: [u8]) -> (u64, u64) {
 
 test "Windows draws emoji in colour, and other systems say that they cannot" {
     provide { std.Unsafe, Win } {
-        let painter = Painter.new(64)
+        let painter = Painter.new()
         if !(std.os.target() is .Windows) { assert painter is .None; return }
-        let .Some(p) = painter else { assert false; return }
+        let .Some(made) = painter else { assert false; return }
+        let p = move made
+        defer p.close()
         // A drop, a laughing face, a family of three joined ones, a thumb with a skin colour, a heart.
         for emoji in ["🩸", "😂", "👨‍👩‍👧", "👍🏽", "❤️"] {
-            let .Some(pixels) = p.draw(emoji) else { assert false; return }
+            let .Some(pixels) = p.draw(emoji, 64) else { assert false; return }
             let (colored, used) = coloured(pixels.view_of())
             let _ = dbg("${emoji}: ${used} pixels, ${colored} with colour")
             assert used > 600 && colored > used / 3
         }
         // Windows has no pictures of flags, so they stay text, like letters.
-        assert p.draw("🇦🇹") is .None && p.draw("A") is .None && p.draw("⚪") is .Some(_)
+        assert p.draw("🇦🇹", 64) is .None && p.draw("A", 64) is .None && p.draw("⚪", 64) is .Some(_)
         // Nothing of the one before shines through.
-        let .Some(a) = p.draw("😂") else { assert false; return }
-        let .Some(b) = p.draw("😂") else { assert false; return }
+        let .Some(a) = p.draw("😂", 64) else { assert false; return }
+        let .Some(b) = p.draw("😂", 64) else { assert false; return }
         assert a == b
+    }
+}
+
+/// What the program has for itself, in MB, as the Task Manager counts it.
+shareable extern service Used {
+    @target(os: "windows")
+    fn program() -> u64 = "GetCurrentProcess"
+    @target(os: "windows")
+    fn memory(program: u64, @ptr mut out: [u8], len: u32) -> i32 = "K32GetProcessMemoryInfo"
+}
+
+priv fn used() -> i64 needs { Used } {
+    let all: Vec<u8> = bytes_of(80, 4)
+    all.append_move([0 for _ in 0..76])
+    let _ = Used.memory(Used.program(), mut all[..], 80)
+    (number(all.view_of(), 72, 8) / 1_000_000).to_i64()
+}
+
+test "painting emoji in many sizes gives its memory back" {
+    provide { std.Unsafe, Win, Used } {
+        if !(std.os.target() is .Windows) { return }
+        let first = used()
+        let most = first
+        for round in 0..3 {
+            let .Some(made) = Painter.new() else { assert false; return }
+            let p = move made
+            let began = std.perf.now_ns()
+            for size in [20u32, 27, 38, 54, 76, 108] {
+                for emoji in ["🩸", "😂", "🦇", "👍🏽"] { assert p.draw(emoji, size) is .Some(x) && x.len() == size.to_u64() * size.to_u64() * 4 }
+            }
+            let now = used()
+            if now > most { most = now }
+            let _ = dbg("round ${round}: 24 emoji in ${(std.perf.now_ns() - began) / 1_000_000} ms, ${now} MB")
+            p.close()
+            // Twice does no harm, and nothing is drawn after it.
+            p.close()
+            assert p.draw("🩸", 20) is .None
+            let _ = dbg("closed: ${used()} MB, at first ${first} MB")
+        }
+        assert used() - first < 25
     }
 }

@@ -18,6 +18,7 @@ TEXTS = [
     ("Parts of Blood", "What Blood contains of others", "assets/licenses/blood-parts.md"),
     ("Unicode", "Tables about letters, in Blood: Unicode License", "assets/licenses/unicode.txt"),
     ("wgpu-native", "The graphics library on Linux: MIT", "assets/licenses/wgpu-native.txt"),
+    ("Parts of wgpu-native", "What that library contains of others, on Linux", "assets/licenses/wgpu-native-parts.txt"),
 ]
 
 

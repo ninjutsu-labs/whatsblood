@@ -37,6 +37,15 @@ test "the thread saves, searches, sends and ends when the window hangs up" {
             ask(l, .Search { serial: 2, text: "garlic" })
             let mine = answer(l)
             assert mine[0] is .Found { hits, .. } && hits.len() == 1 && hits[0].id == "mine"
+            // Inside one chat: only its messages, in parts, and the last one says that it is the last.
+            let _ = l.asks.try_send(.Save { messages: [text("other", "b", "bert", 1000, "bat")], quiet: false })
+            let _ = answer(l)
+            ask(l, .SearchIn { serial: 3, chat: "a", text: "bat" })
+            let inside = answer(l)
+            assert inside.len() > 1 && inside[0] is .FoundIn { done, .. } && !done
+            assert inside[inside.len() - 1] is .FoundIn { serial, ids, done } && serial == 3 && done && ids.len() == 200 && ids[0] == "m199" && !ids.contains("other")
+            ask(l, .SearchIn { serial: 4, chat: "nobody", text: "bat" })
+            assert answer(l) == [wb_model.Event.FoundIn { serial: 4, ids: [], done: true }]
             l.hang_up()
             let _ = std.tasks.Task.join(move t)
         }
@@ -313,5 +322,41 @@ test "a file that became something else while it was closed is damage, not a rea
             l.hang_up()
             let _ = std.tasks.Task.join(move t)
         }
+    }
+}
+
+test "the first search of the demo finds what was handed over just before it" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let l = Line.new()
+        defer Line.release(move l)
+        // Both wait already when the thread begins.
+        let _ = l.asks.try_send(.Save { messages: some(200), quiet: false })
+        ask(l, .SearchIn { serial: 1, chat: "a", text: "bat" })
+        scope {
+            let t = fork { keep_history("", l, 0) }
+            assert answer(l).is_empty()
+            let found = answer(l)
+            assert found[found.len() - 1] is .FoundIn { ids, done, .. } && done && ids.len() == 200
+            l.hang_up()
+            let _ = std.tasks.Task.join(move t)
+        }
+    }
+}
+
+test "a page that never comes is not waited for" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = bench()?
+        let l = Line.new()
+        defer Line.release(move l)
+        // The message to go to is there already, while an older page is still on its way.
+        b.d.a.state.goal = b.d.a.state.model.messages[0].id.clone()
+        b.d.a.state.pages_due = 1
+        b.d.owed = 1
+        b.d.exchange(l)
+        assert b.d.a.state.pages_due == 1 && !b.d.a.state.goal.is_empty() && b.d.a.state.stick
+        // The answer comes, and there is no page in it.
+        let _ = l.answers.try_send(Answer { events: [] })
+        b.d.exchange(l)
+        assert b.d.a.state.pages_due == 0 && b.d.a.state.goal.is_empty() && !b.d.a.state.stick
     }
 }

@@ -1,0 +1,109 @@
+namespace wb_app
+
+priv const FRAME: Frame = Frame { w: 800.0, h: 600.0, room_w: 1000.0, room_h: 700.0 }
+
+priv fn same(a: f32, b: f32) -> bool { (a - b).abs() < 0.01 }
+
+test "what lies under the mouse stays there while the photo grows" {
+    let z = Zoom {}.toward(2.0, 100.0, 50.0, FRAME)
+    assert z.k == 2.0
+    // The point of the photo under the mouse, before and after.
+    assert same((100.0 - z.x) / z.k, 100.0) && same((50.0 - z.y) / z.k, 50.0)
+    let more = z.toward(1.5, -200.0, 120.0, FRAME)
+    assert same((-200.0 - more.x) / more.k, (-200.0 - z.x) / z.k) && same((120.0 - more.y) / more.k, (120.0 - z.y) / z.k)
+}
+
+test "the photo cannot be lost: it ends at the edge of the window, and at its largest and smallest" {
+    let far = Zoom { k: 2.0, x: 9999.0, y: -9999.0 }.held(FRAME)
+    assert far == Zoom { k: 2.0, x: 300.0, y: -250.0 }
+    assert Zoom { k: 1.0, x: 50.0, y: 50.0 }.held(FRAME) == Zoom {}
+    assert Zoom { k: 99.0 }.held(FRAME).k == ZOOM_MOST && Zoom { k: 0.1 }.held(FRAME).k == 1.0
+    let back = Zoom {}.toward(3.0, 390.0, 290.0, FRAME).toward(0.01, -300.0, 0.0, FRAME)
+    assert back == Zoom {}
+}
+
+test "wheel, click, drag and keys: the whole way through the viewer with a real mouse" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = bench()?
+        let row = b.send_photos(3)
+        b.wait(20_000)
+        b.d.a.state.update(.Newest)
+        b.see()
+        b.click(bubble_id(row).child("group").index(0).child("t0"))
+        b.see()
+        assert b.d.a.state.over == .Photo { id: "p0" } && b.d.a.full("p0") is .Some(p) && p.w > 0.0
+        // The neighbour is decoded before anybody asks for it, and nothing else is kept in full.
+        assert b.d.a.full("p1") is .Some(_) && b.d.a.full("p2") is .None && b.d.a.strip.len() >= 3
+        // The wheel enlarges at the mouse.
+        b.put(.Move { x: 700.0, y: 420.0 })
+        b.put(.Wheel { x: 700.0, y: 420.0, dy: -120.0 })
+        b.see()
+        let z = b.d.a.state.zoom
+        assert z.k > 1.3 && z.k < 1.5
+        // Enlarged, a press that moves pushes the photo, and does not close anything.
+        b.put(.Wheel { x: 700.0, y: 420.0, dy: -250.0 })
+        b.see()
+        let big = b.d.a.state.zoom
+        assert big.k > 2.5 && big.x < 0.0 && big.y < 0.0
+        b.put(.Down { x: 640.0, y: 400.0 })
+        b.put(.Move { x: 670.0, y: 410.0 })
+        b.put(.Up { x: 670.0, y: 410.0 })
+        assert b.d.a.state.over is .Photo { .. } && same(b.d.a.state.zoom.x, big.x + 30.0) && same(b.d.a.state.zoom.y, big.y + 10.0) && b.d.a.state.hold is .None
+        // A click makes it whole again, another one enlarges there.
+        for want in [1.0f32, 2.5] {
+            b.put(.Down { x: 640.0, y: 400.0 })
+            b.put(.Up { x: 641.0, y: 400.0 })
+            assert b.d.a.state.zoom.k == want && b.d.a.state.over is .Photo { .. }
+        }
+        b.put(.Key { key: letter('0') })
+        assert b.d.a.state.zoom == Zoom {}
+        b.put(.Key { key: letter('+') })
+        assert same(b.d.a.state.zoom.k, 1.5)
+        // The next photo begins whole.
+        b.put(.Key { key: .Right })
+        assert b.d.a.state.over == .Photo { id: "p1" } && b.d.a.state.zoom == Zoom {}
+        b.see()
+        assert b.d.a.fulls.len() == 3
+        // The strip: a click on the last small one.
+        let all = ui.key("window").child("photo").child("edges").child("foot").child("strip").child("all")
+        let last = b.d.a.state.photos_near("p1", STRIP).len() - 1
+        b.click(all.index(last))
+        assert b.d.a.state.over == .Photo { id: "p2" }
+        b.see()
+        assert b.d.a.full("p0") is .None
+        // Beside the photo a click closes the viewer, and everything that was decoded for it goes.
+        b.put(.Move { x: 1270.0, y: 400.0 })
+        b.put(.Down { x: 1270.0, y: 400.0 })
+        b.put(.Up { x: 1270.0, y: 400.0 })
+        assert b.d.a.state.over is .None
+        b.see()
+        assert b.d.a.fulls.is_empty() && b.d.a.strip.is_empty()
+    }
+}
+
+test "a broken photo says so in the viewer, and the ones beside it still open" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = bench()?
+        let _ = b.send_photos(2)
+        b.wait(20_000)
+        std.sys.Fs.write("/broken.jpg", std.bytes.of_str("no photo"))?
+        b.d.a.state.take(.FileChanged { chat: "owls", id: "p0", path: "/broken.jpg", state: .Ready })
+        b.d.a.state.show_photo("p0")
+        b.see()
+        assert b.d.a.state.model.message_at("p0") is .Some(_)
+        assert b.d.a.full("p0") is .Some(_)
+        assert b.d.a.full("p0") is .Some(p) && p.w == 0.0
+        assert b.d.a.full("p1") is .Some(q) && q.w > 0.0
+        // It is not tried again and again.
+        b.d.viewer_photos(mut b.sh)
+        assert b.d.glances.is_empty()
+        b.put(.Key { key: .Right })
+        assert b.d.a.state.over == .Photo { id: "p1" }
+        // Whoever writes here does not write into the message below, and can after it is closed.
+        b.put(.Commit { text: "x" })
+        assert b.d.a.state.draft == ""
+        b.put(.Key { key: .Escape })
+        b.put(.Commit { text: "x" })
+        assert b.d.a.state.over is .None && b.d.a.state.draft == "x"
+    }
+}

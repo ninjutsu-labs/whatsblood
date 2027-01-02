@@ -66,9 +66,11 @@ After 30 seconds idle at 1280x800 with a chat open and 2 million messages: **147
 
 - A real driver comes on top of the rest. **On a Windows computer with a graphics card the Task Manager shows 113.9 MB** (version
   0.1.0, demo, 0 % processor at rest), so the goal is missed there too. What these are is not looked at yet.
-- **On GitHub's Windows computer, which has no graphics card, it is 206 MB** (demo at rest, "private memory", 2 January 2027; 204 MB the
-  day before). Windows draws everything by itself there, in the memory of the program. It is measured at every build, so a change that
-  makes it grow is seen; it says little about a computer with a card.
+- **On GitHub's Windows computer, which has no graphics card, it is 138 MB** (demo at rest, "private memory", 2 January 2027).
+  Windows draws everything by itself there, in the memory of the program. It is measured at every build, so a change that makes it
+  grow is seen; it says little about a computer with a card.
+- **The colour of the emoji had cost about 65 MB there:** 125 MB before them, 196 to 206 MB with them. Each size of emoji kept a
+  drawing engine of Windows for itself. Now one draws all sizes, and is given back five seconds after the last new emoji.
 - **The history costs next to nothing:** the heap is 42 MB with 2 million messages and 39 MB in a demo chat without any message.
 - The app keeps at most 860 messages of one chat in memory.
 
@@ -79,9 +81,20 @@ environment variable and no call does it. It takes a build from source with one 
 then the blocks start at 8 and 4 MiB. We have not tried that. On Windows it does not matter, because Blood uses Direct3D 12
 there, without `wgpu-native`.
 
+## Photos in a conversation
+
+They are decoded on a thread of their own, at the size in which they are shown. A chat with large photos, before and after:
+
+| | In the window's thread | Beside it |
+|---|---|---|
+| Slowest frame while they appear | 171.6 ms | **1.4 ms** |
+| The newest photo is on screen after | 191 ms | **109 ms** |
+
 ## Search in the database alone
 
-`build/bench ask` on a warm file, slowest of four, 50 results. "First" is when the window shows the first ones.
+`build/bench ask` on a warm file, slowest of four, 50 results, inside one chat up to 1000, because one steps through
+them. "First" is when the window shows the first ones. The rest comes month by month from another thread, and typing on stops
+it. Inside a chat "all" means up to 1000 results, for which every month is read; the load was 19 there.
 
 | Search | First | All |
 |---|---|---|
@@ -93,8 +106,8 @@ there, without `wgpu-native`.
 | a word that is only in the oldest month | 6 ms | 5 ms |
 | two frequent words that never meet (50,000 messages each) | | 12 ms |
 | a word that does not exist | | 5 ms |
-| in the biggest chat: `b`, `the`, a word that is not there | 9, 4 ms | 7, 3, 17 ms |
-| in a small chat: `b`, `the`, two words that never meet | 5, 2 ms | 37, 19, 11 ms |
+| in the biggest chat: `b`, `the`, `pancakes`, a word that is not there | 12, 5, 1 ms | 11, 4, 181, 18 ms |
+| in a small chat: `b`, `the`, two words that never meet | 5, 2 ms | 335, 133, 11 ms |
 
 **How:** a plain full-text index does not do it. With 2 million messages a one-letter search ends with "query exceeds resource
 limit", because bsqlite collects all hits before it gives the newest. So every word is stored with its month in front. The
@@ -111,7 +124,7 @@ keeps no checksum of the content.
 
 ## Tests
 
-357 tests of all packages, among them a power cut at every single write while saving, and a full disk:
+419 tests of all packages, among them a power cut at every single write while saving, and a full disk:
 
 | `blood test --all-reaching` | |
 |---|---|

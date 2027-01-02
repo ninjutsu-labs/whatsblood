@@ -85,6 +85,41 @@ pub fn Desk.pace(mut d: Desk, mut sh: ui.Window, line: Line, start: i64) needs {
         keys.all.push(d.beat(mut sh, line, mut show))
     }
     keys.line("a frame while typing, our work")
+    d.pace_photos(mut sh, line)
+}
+
+/// Four photos as large as those of a phone come into the open chat. While they are decoded the window has to
+/// go on: what counts is the longest time it did not answer.
+priv fn Desk.pace_photos(mut d: Desk, mut sh: ui.Window, line: Line) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost, wb_windows.Win } {
+    let (w, h) = (4000u32, 3000u32)
+    let pixels: Vec<u8> = []
+    pixels.reserve(w.to_u64() * h.to_u64() * 4)
+    for y in 0..h.to_u64() { for x in 0..w.to_u64() {
+        // Something between a smooth sky and a meadow, so that it is as large as a real photo.
+        let n = (x * 7919 + y * 104_729) % 61
+        pixels.push((x * 200 / 4000 + n).to_u8()); pixels.push((y * 190 / 3000 + n).to_u8()); pixels.push((90 + n).to_u8()); pixels.push(255)
+    } }
+    let .Ok(bytes) = (try image.jpeg_encode(image.Image { w, h, pixels }, 85)) else { return }
+    let path = std.path.join(d.files, "pace.jpg")
+    let size = bytes.len()
+    std.sys.Fs.write(path, bytes) catch { std.sys.IoError { .. } => return }
+    d.a.state.update(.Newest)
+    for i in 0..4 {
+        let file = wb_model.File { name: "pace.jpg", mime: "image/jpeg", bytes: size, path: path.clone(), width: w, height: h, state: .Ready }
+        // Captions keep them from becoming a group.
+        d.a.state.take(.Arrived { message: wb_model.Message { id: "pace-${i}", chat: d.a.state.model.current.clone(), from: wb_model.ME.clone(), name: words.YOU.clone()
+            at: d.a.state.now_ms / 1000, body: .Photo { file, caption: "${i}" } } })
+    }
+    let began = std.time.wall_ns()
+    let none = Times {}
+    let each = Times {}
+    while d.a.photo("pace-3") is .None && std.time.wall_ns() - began < 20_000_000_000 {
+        d.scene.invalidate()
+        each.all.push(d.beat(mut sh, line, mut none))
+        std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 })
+    }
+    std.sys.Stdio.eprintln("the newest of four large photos (${wb_model.size_label(size)} each): on screen after ${us(std.time.wall_ns() - began)} ms")
+    each.line("a frame while they are decoded, our work")
 }
 
 /// Sends new messages all the time, as on a very busy day or while an old history comes in. Only for

@@ -14,8 +14,12 @@ pub struct Scenery {
     pub glyphs: Glyphs = Glyphs {}
     /// The bubble that a reaction is being chosen for, as it was last drawn.
     pub spot: Option<ui.Rect> = .None
-    /// The photo of `Over.Photo`, decoded in full.
-    pub full: Option<Picture> = .None
+    /// The photo of `Over.Photo` and the ones beside it, as large as the window.
+    pub fulls: Map<str, Picture> = Map.new<str, Picture>()
+    /// The small ones below it.
+    pub strip: Map<str, Picture> = Map.new<str, Picture>()
+    /// The newest picture of the film that plays.
+    pub film: Option<Picture> = .None
     /// Small pictures of the files that wait to be sent, and the chosen one in large.
     pub thumbs: Map<u64, Picture> = Map.new<u64, Picture>()
     pub big: Option<(u64, Picture)> = .None
@@ -29,11 +33,23 @@ pub struct Picture {
     pub h: f32
     /// Only the middle part, for a tile of a group.
     pub cut: bool = false
+    /// How wide the place was that it was decoded for.
+    pub asked: f32 = 0.0
 }
 
 /// The picture of message `id`, when it was decoded.
 pub fn Scenery.photo(a: Scenery, id: str) -> Option<Picture> {
     let p = a.photos.get(id) catch { NotFound {} => return .None }
+    .Some(p)
+}
+
+pub fn Scenery.full(a: Scenery, id: str) -> Option<Picture> {
+    let p = a.fulls.get(id) catch { NotFound {} => return .None }
+    .Some(p)
+}
+
+pub fn Scenery.small(a: Scenery, id: str) -> Option<Picture> {
+    let p = a.strip.get(id) catch { NotFound {} => return .None }
     .Some(p)
 }
 
@@ -220,10 +236,11 @@ priv fn head(a: Scenery, c: wb_model.Chat, t: Theme, mut v: ui.View<Msg>) {
     v.row("head", ui.Box { style: st, w: .Fill, h: .Fixed(63.0), gap: 12.0, align: .Center }, |mut v| {
         avatar(mut v, c.id, c.name, 40.0)
         v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
-            words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, a.glyphs.width - RAIL_W - SIDE_W - 100.0, 20.0, 15.5, t.text, true)
+            words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, a.glyphs.width - RAIL_W - SIDE_W - 150.0, 20.0, 15.5, t.text, true)
             if !c.typing.is_empty() { v.text("sub", shown(typing_line(c)), st_sub) }
             else if s.demo { v.text("sub", words.DEMO, st_sub) }
         })
+        if s.tray.files.is_empty() { icon_button(mut v, "find", words.FIND, .Search, 40.0, t, t.muted, if s.finding is .Some(_) { .CloseFind } else { .OpenFind }) }
     })
 }
 
@@ -246,6 +263,7 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
                 if a.state.model.chat_at(a.state.model.current) is .Some(i) {
                     head(a, a.state.model.chats[i], t, mut v)
                     line(mut v, "l3", t, false)
+                    find_bar(a, t, mut v)
                     if a.state.tray.files.is_empty() { conversation(a, t, mut v) } else { tray(a, a.state.model.chats[i].name, t, mut v) }
                     composer(a, t, mut v)
                 } else { nothing_open(t, mut v) }
@@ -279,6 +297,11 @@ priv fn keys(mut v: ui.View<Msg>, reading: bool, files: bool, photo: bool) {
     if photo {
         v.key(.Left, ui.Mods {}, .StepPhoto { by: -1 })
         v.key(.Right, ui.Mods {}, .StepPhoto { by: 1 })
+        v.key(letter(' '), ui.Mods {}, .PlayFilm)
+        v.key(letter('+'), ui.Mods {}, .ZoomBy { by: 1.5 })
+        v.key(letter('='), ui.Mods {}, .ZoomBy { by: 1.5 })
+        v.key(letter('-'), ui.Mods {}, .ZoomBy { by: 1.0 / 1.5 })
+        v.key(letter('0'), ui.Mods {}, .ZoomBy { by: 0.0 })
     }
     if reading {
         v.key(.PageUp, ui.Mods {}, .ScrollText { by: -25 })
@@ -299,5 +322,5 @@ priv fn keys(mut v: ui.View<Msg>, reading: bool, files: bool, photo: bool) {
     v.key(letter('e'), cmd, .Show { over: .Emoji })
     v.key(letter('o'), cmd, .Attach)
     v.key(letter('k'), cmd, .FocusSearch)
-    v.key(letter('f'), cmd, .FocusSearch)
+    v.key(letter('f'), cmd, .OpenFind)
 }

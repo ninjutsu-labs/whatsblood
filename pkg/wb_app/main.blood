@@ -8,7 +8,7 @@
 ///   --quiet           the same chats, but nobody writes
 ///   --look NAME       blood, dark or light
 ///   --chat ID         open this chat
-///   --over NAME       emoji, keys, photo, files, sending, throw, hanging, names, about, license or trouble on top
+///   --over NAME       emoji, keys, photo, files, sending, throw, hanging, names, zoom, about, license or trouble on top
 ///   --shot FILE.png   draw once without a window, write the picture, and end
 namespace wb_app
 
@@ -44,6 +44,7 @@ pub fn main() -> u8 {
             let health = fork { keep_health(option(args, "--store"), line) }
             let errands = fork { run_errands(line, session) }
             let looks = fork { run_glances(line) }
+            let films = fork { run_films(line) }
             let busy = fork { if args.contains("--grow") { keep_busy(line, now) } }
             let code = run(args, line)
             line.hang_up()
@@ -52,6 +53,7 @@ pub fn main() -> u8 {
             let _ = std.tasks.Task.join(move history)
             let _ = std.tasks.Task.join(move health)
             let _ = std.tasks.Task.join(move looks)
+            let _ = std.tasks.Task.join(move films)
             let _ = std.tasks.Task.join(move busy)
             code
         }
@@ -60,13 +62,14 @@ pub fn main() -> u8 {
 
 priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, WinStart, ui.WindowHost, wb_windows.Win } {
     let stored = !option(args, "--store").is_empty()
-    let Folders { settings, cache } = folders(std.os.target() is .Windows)
+    let Folders { settings, cache, before } = folders(std.os.target() is .Windows)
     let look_file = std.path.join(settings, "look")
     let wanted = option(args, "--look")
     // A look given on the command line is for this time only.
     if wanted.is_empty() {
         // At the first start there is no such file.
         let saved: Option<str> = try std.sys.Fs.read_text(look_file)
+        if saved is .None && !before.is_empty() { saved = try std.sys.Fs.read_text(std.path.join(before, "look")) }
         if saved is .Some(word) { wanted = word.clone() }
         std.sys.Fs.make_dir_all(settings) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the settings folder; the theme will not be kept.") }
     } else { look_file = "" }
@@ -99,6 +102,7 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     if stored { d.first_chat(chat, line) }
     d.a.logo = logo(mut sh)
     d.a.glyphs.on = std.os.target() is .Windows
+    d.a.state.plays = std.os.target() is .Windows
     let start: Option<i64> = try std.num.parse_i64(option(args, "--pace"))
     if start is .Some(at) { d.pace(mut sh, line, at); return 0 }
     if shot.is_empty() { d.target = wb_windows.Target.new(wb_windows.window_called(words.APP)) }
@@ -129,11 +133,14 @@ priv fn Desk.rest(d: Desk) -> u64 {
     // An answer of the database is a matter of milliseconds.
     if d.owed > 0 { return 2 }
     if d.looking > 0 { return 8 }
+    // The next picture of a film, or the first one after the start or a jump.
+    if d.a.state.film is .Some(f) && !f.broken && (f.going || !f.ready) { return 10 }
     if d.away > 0 { return 60 }
     let now = d.a.state.now_ms
     let wake = now - now % 60_000 + 60_000
     if !d.a.state.notice.is_empty() && d.a.state.notice_until < wake { wake = d.a.state.notice_until }
     if !d.stored && d.demo.next_due() is .Some(at) && at < wake { wake = at }
+    if d.painter is .Some(_) && d.painted_at + PAINTER_STAYS < wake { wake = d.painted_at + PAINTER_STAYS }
     if wake <= now { 1 } else { (wake - now).to_u64() }
 }
 
@@ -197,15 +204,56 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
             d.a.state.now_ms += 1500
             d.talk()
         }
-        "photo" => {
-            let id = ""
-            for m in d.a.state.model.messages { if m.body is .Photo { .. } { id = m.id.clone() } }
-            d.a.state.update(.Show { over: .Photo { id } })
+        "find" => {
+            d.a.state.update(.OpenFind)
+            d.a.state.update(.Find { text: "the" })
+            let _ = d.turn(mut sh, line)
+            while d.owed > 0 { std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 }); let _ = d.turn(mut sh, line) }
+        }
+        // A film, half a second after its start. Where the system cannot play it, the viewer says so.
+        "film" => {
+            let id = "film"
+            let path = std.path.join(d.files, "howling.avi")
+            if (try wb_demo.build_file("howling.avi")) is .Ok(bytes) { let _ = try std.sys.Fs.write(path, bytes) }
+            let file = wb_model.File { name: "howling.avi", path, mime: "video/x-msvideo", state: .Ready, bytes: 3_200_000, width: 320, height: 240, seconds: 4 }
+            d.a.state.take(.Arrived { message: wb_model.Message { id: id.clone(), chat: d.a.state.model.current.clone(), from: "wolf", name: "Wolfgang", at: d.a.state.now_ms / 1000, body: .Video { file, caption: "Best moment of last month" }, ticks: .Incoming } })
+            d.a.state.plays = true
+            d.a.state.update(.Press { id })
+            for _ in 0..600 {
+                let _ = d.turn(mut sh, line)
+                if d.a.state.film is .Some(f) && (f.broken || f.at_ms >= 500) { break }
+                std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
+            }
+            d.a.state.update(.PlayFilm)
+        }
+        "photo" | "zoom" => {
+            // Photos of different people at different times, with words between them.
+            let now = d.a.state.now_ms / 1000
+            let shots: [(str, str, str); 5] = [("cat.jpg", "mina", "Mina"), ("", "vlad", "Vlad"), ("castle.jpg", "vlad", "Vlad"), ("sunset.jpg", "carm", "Carmilla"), ("cat.jpg", "igor", "Igor")]
+            for i in 0..5 {
+                let (name, from, who) = shots[i]
+                let path = std.path.join(d.files, name)
+                if !name.is_empty() && (try wb_demo.build_file(name)) is .Ok(bytes) { let _ = try std.sys.Fs.write(path, bytes) }
+                let body: wb_model.Body = if name.is_empty() { .Text { text: "Mine was better." } }
+                    else { .Photo { file: wb_model.File { name: name.clone(), path, mime: "image/jpeg", state: .Ready, bytes: 84_000, width: 960, height: 640 }, caption: if name == "castle.jpg" { "Home, sweet home" } else { "" } } }
+                d.a.state.take(.Arrived { message: wb_model.Message { id: "shown-${i}", chat: d.a.state.model.current.clone(), from: from.clone(), name: who.clone(), at: now + i.to_i64(), body, ticks: .Incoming } })
+            }
+            d.a.state.show_photo("shown-2")
+            // The left side of the photo in the middle of the window.
+            if over == "zoom" { d.a.state.zoom = Zoom { k: 2.5, x: 500.0, y: 0.0 } }
         }
         _ => {}
     }
     d.scene.invalidate()
     let kind = d.turn(mut sh, line)
+    // The photos are decoded by another thread. Some of them are asked for only when others are there.
+    let calm: u64 = 0
+    for _ in 0..2000 {
+        kind = kind.join(d.turn(mut sh, line))
+        calm = if d.rest() == 8 || d.looking > 0 || !d.glances.is_empty() { 0 } else { calm + 1 }
+        if calm > 3 { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
+    }
     d.scene.invalidate()
     kind = kind.join(d.turn(mut sh, line))
     let _ = sh.present_offscreen(mut d.scene, kind, false)
