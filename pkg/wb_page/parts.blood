@@ -1,0 +1,21 @@
+/// The parts of the page with texts that the program in the page needs too.
+namespace wb_page
+
+pub fn themes() -> str {
+    let out = ""
+    for k in 0..THEMES.len {
+        if k > 0 { out.push("\n") }
+        out.push("<button type=\"button\" data-do=\"0 $k\" aria-pressed=\"${k == 0}\">${THEMES[k].1}</button>")
+    }
+    out
+}
+
+/// All questions and answers, for somebody without JavaScript.
+pub fn talk() -> str {
+    let out = ""
+    for k in 0..TALK.len {
+        if k > 0 { out.push("\n") }
+        out.push("<p class=\"q\">${TALK[k].0}</p>\n<p class=\"a\">${TALK[k].1}</p>")
+    }
+    out
+}

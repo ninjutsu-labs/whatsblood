@@ -1,0 +1,7 @@
+/// The web page: a program that writes it, and a small one that runs in it.
+Package {
+    name: "wb_page"
+    entry: "wb_page.open_page"
+    deps: []
+    ffi: Ffi { symbols: ["open_page", "hear_page", "read_page"] }
+}

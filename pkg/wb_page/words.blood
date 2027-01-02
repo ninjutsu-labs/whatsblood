@@ -1,0 +1,25 @@
+/// What the page says, for the program that writes it and for the one that runs in it.
+namespace wb_page
+
+pub const THEMES: [(str, str, str); 3] = [
+    ("blood", "Blood", "The Whatsblood window in the Blood theme: chats on the left, a group chat on the right")
+    ("dark", "Dark", "The dark theme: a chat with two pictures")
+    ("light", "Light", "The light theme with the emoji picker open")
+]
+
+/// Questions and answers, in HTML.
+pub const TALK: [(str, str); 5] = [
+    ("Is it fast?", "It should feel the same with two million messages as with two thousand. That is how we test it.")
+    ("Does it eat my memory?", "One native program with no browser inside. The goal is under 100 MB.")
+    ("Who can read my chats?", "They stay on your computer. No telemetry.")
+    ("Why in Blood?", "We just wanted to play around with <a href=\"https://github.com/anomalyco/blood\">Blood</a>, a young programming language. The target is 100%.")
+    ("Can I use it now?", "Only the demo, built from the code. It cannot connect to WhatsApp yet. I drip as fast as I can.")
+]
+
+pub const SYSTEMS: [str; 4] = ["Windows", "Linux", "macOS", "Real WhatsApp"]
+pub const ABOUT: [str; 4] = [
+    "Works in the demo on Windows, with made-up chats."
+    "Works in the demo on Linux. Half a drop: it opens in your own player."
+    "There is no version for macOS yet."
+    "Works with our own test server and is not switched on in the app yet. Half a drop: it shows it, but cannot change it."
+]

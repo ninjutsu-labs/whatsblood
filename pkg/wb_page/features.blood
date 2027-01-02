@@ -1,0 +1,107 @@
+/// The list of features, docs/features.md: read, counted, and written as a table and as the part of the page with the bags.
+namespace wb_page
+
+pub struct Feature { what: str, states: [str; 4] }
+pub struct Part { title: str, features: Vec<Feature> }
+
+priv fn cells(line: str) -> Vec<str> {
+    let out: Vec<str> = [c.trim().clone() for c in line.trim().split("|")]
+    // The line begins and ends with a stroke.
+    if out.len() < 2 { return [] }
+    [out[i].clone() for i in 1..out.len() - 1]
+}
+
+/// The letter of a state: works, half, not yet, never, or nothing to do with it.
+pub fn letter(state: str) -> Option<str> {
+    match state {
+        "✅" | "🧪" => .Some("f")
+        "🟡" | "🧪 reads" => .Some("h")
+        "⬜" => .Some("n")
+        "❌" => .Some("x")
+        "–" => .Some("o")
+        _ => .None
+    }
+}
+
+/// `.Err` names the line that cannot be read.
+pub fn read(text: str) -> Result<Vec<Part>, str> {
+    let parts: Vec<Part> = []
+    let after = text.split("<!-- /percent -->")
+    let whole = after[after.len() - 1]
+    for line in whole.split("\n") {
+        if line.starts_with("## ") { parts.push(Part { title: line[3..].trim().clone(), features: [] }); continue }
+        if !line.starts_with("| ") { continue }
+        let c = cells(line)
+        if c.is_empty() || c[0].is_empty() { continue }
+        if c.len() != 5 || parts.is_empty() { return .Err(c[0].clone()) }
+        for k in 1..5 { if letter(c[k]) is .None { return .Err(c[0].clone()) } }
+        let at = parts.len() - 1
+        parts[at].features.push(Feature { what: c[0].clone(), states: [c[1].clone(), c[2].clone(), c[3].clone(), c[4].clone()] })
+    }
+    .Ok(parts)
+}
+
+/// How much of a column works, in percent. A half counts a half, and what has nothing to do with it does not count.
+pub fn percent(parts: Vec<Part>, k: u64) -> u64 {
+    let (halves, all) = (0u64, 0u64)
+    for p in parts { for f in p.features {
+        match letter(f.states[k]) { .Some("f") => { halves += 2; all += 1 }, .Some("h") => { halves += 1; all += 1 }, .Some("n") => { all += 1 }, _ => {} }
+    } }
+    if all == 0 { 0 } else { 100 * halves / (2 * all) }
+}
+
+pub fn table(parts: Vec<Part>) -> str {
+    let out = "| | | |\n|---|---|---:|"
+    for k in 0..4u64 {
+        let p = percent(parts, k)
+        let drops = p / 10
+        out.push("\n| **${SYSTEMS[k]}** | ${"🩸".repeat(drops)}${"▫️".repeat(10 - drops)} | **$p %**${if k == 3 { " with our test server, **0 %** switched on" } else { "" }} |")
+    }
+    out
+}
+
+priv fn safe(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+/// What stands between two of `mark` comes between `tag`s.
+priv fn marked(text: str, mark: str, tag: str) -> str {
+    let bits = text.split(mark)
+    let out = ""
+    for i in 0..bits.len() {
+        // The last one is alone when their number is even.
+        if i > 0 { out.push(if i % 2 == 1 { if i + 1 < bits.len() { "<$tag>" } else { mark } } else { "</$tag>" }) }
+        out.push(bits[i])
+    }
+    out
+}
+
+pub fn bags(parts: Vec<Part>) -> str {
+    let out = "<div class=\"rail\" data-seen=\"1\" role=\"group\" aria-label=\"Show the list for\">\n"
+    for k in 0..4u64 {
+        let p = percent(parts, k)
+        out.push("<button class=\"sack${if p == 0 { " dry" } else { "" }}\" data-do=\"2 $k\" type=\"button\" aria-pressed=\"${k == 0}\" style=\"--p:$p\"><span class=\"glass\"><span class=\"fill\"></span><span class=\"tag\"><b>$p%</b>${SYSTEMS[k]}</span></span></button>\n")
+    }
+    out.push("</div>\n<div class=\"panel\">\n<p class=\"say\" aria-live=\"polite\">${ABOUT[0]}</p>\n<div class=\"groups\">\n")
+    for s in 0..parts.len() {
+        let p = parts[s]
+        out.push("<section data-p=\"$s\"><h3>${safe(p.title).replace("\"", "&quot;").replace("'", "&#x27;")} <span></span></h3><ul>\n")
+        for i in 0..p.features.len() {
+            let f = p.features[i]
+            let code = ""
+            for state in f.states { code.push(letter(state) ?? "") }
+            out.push("<li data-f=\"$s $i\" class=\"${code[0..1]}\" data-s=\"$code\">${marked(marked(safe(f.what), "**", "strong"), "_", "em")}<span class=\"sr\"></span></li>\n")
+        }
+        out.push("</ul></section>\n")
+    }
+    out.push("</div>\n</div>")
+    out
+}
+
+/// Puts the text between `<!-- name -->` and `<!-- /name -->`. `.None` when they are not there exactly once.
+pub fn put(file: str, name: str, text: str) -> Option<str> {
+    let (open, shut) = ("<!-- $name -->\n", "<!-- /$name -->")
+    let (a, b) = (file.split(open), file.split(shut))
+    if a.len() != 2 || b.len() != 2 || a[0].len() > b[0].len() { return .None }
+    // The spaces in front of the second mark stay.
+    let old = b[0].split("\n")
+    .Some("${a[0]}$open$text\n${old[old.len() - 1]}$shut${b[1]}")
+}

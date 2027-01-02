@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The web page in a real browser that nobody sees. Starts the demo in it, opens a chat, writes, takes letters back, sends, changes the
-// theme, looks for a message and leaves, as a computer and as a phone, and once without the program. About 10 s. Needs Chrome or Chromium (CHROME says where) and nothing else.
+// theme, looks for a message and leaves, as a computer and as a phone. Then the page around it, also without its programs and without
+// JavaScript. About 10 s. Needs Chrome or Chromium (CHROME says where) and nothing else.
 //
 //   tools/web/build.sh && node tools/web/try.mjs [FOLDER FOR PICTURES]
 import { spawn } from 'node:child_process'
@@ -19,7 +20,7 @@ const asked = []
 const server = createServer((q, r) => {
   const [, mode, rest] = /^\/(\w+)\/(.*)$/.exec(q.url) ?? [], file = join(site, normalize('/' + (rest || 'index.html')))
   asked.push(`${mode} ${rest}`)
-  if (!mode || !existsSync(file) || mode === 'without' && rest.startsWith('demo/demo')) return r.writeHead(404).end()
+  if (!mode || !existsSync(file) || mode.startsWith('without') && /\.wasm/.test(rest)) return r.writeHead(404).end()
   r.writeHead(200, { 'content-type': KINDS[extname(file)] ?? 'text/plain' }).end(readFileSync(file))
 }).listen(0, '127.0.0.1')
 await new Promise(go => server.on('listening', go))
@@ -52,6 +53,7 @@ async function page(width, height, phone, story) {
   await say('Runtime.enable'); await say('Network.enable'); await say('Page.enable')
   await say('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: phone ? 2 : 1, mobile: phone })
   await say('Emulation.setTouchEmulationEnabled', { enabled: phone })
+  if (story === withoutScript) await say('Emulation.setScriptExecutionDisabled', { value: true })
   await say('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/${story.name}/` })
   const ask = async expression => (await say('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value
   /** Waits until this is true in the page. */
@@ -59,7 +61,7 @@ async function page(width, height, phone, story) {
     for (let i = 0; i < 100; i++) { if (await ask(expression)) return; await sleep(50) }
     throw Error(`${what} (waited 5 s for ${expression})`)
   }
-  await until('the page', `document.readyState === 'complete' && !document.querySelector('.try').hidden`)
+  await until('the page', `document.readyState === 'complete' ${story === withoutScript ? '' : ` && !document.querySelector('.try').hidden`}`)
   if (asked.some(x => x.startsWith(`${story.name} demo/`))) throw Error('the page fetched the demo before anybody asked for it')
   const mouse = (type, x, y) => say('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 })
   const tools = {
@@ -88,7 +90,7 @@ async function page(width, height, phone, story) {
     shot: async name => { if (pictures) writeFileSync(join(pictures, `${name}.png`), Buffer.from((await say('Page.captureScreenshot')).data, 'base64')) },
   }
   try {
-    await ask(`document.querySelector('.try').click()`)
+    if (![words, withoutScript].includes(story)) await ask(`document.querySelector('.try').click()`)
     await story(tools)
   } catch (x) { await tools.shot(`wrong-${story.name}`); throw x }
   await call('Target.closeTarget', { targetId })
@@ -171,8 +173,30 @@ async function computer({ ask, until, click, key, letter, write, compose, place,
   await until('letters after a start that was broken off', `${FIELD} === 'ok'`)
 }
 
-/** The program is not there. */
+const READS = `[...document.querySelectorAll('.talk .a')].filter(x => x.checkVisibility()).length + ' answers, ' + ([...document.querySelectorAll('.groups li')].filter(x => x.checkVisibility()).length > 40 ? 'the list' : 'no list') + ', ' + [...document.querySelectorAll('.sack .fill')].filter(x => x.clientHeight > 20).length + ' bags'`
+const ALL = '5 answers, the list, 3 bags'
+
+/** The page itself, without the demo. */
+async function words({ ask, until }) {
+  const press = name => ask(`[...document.querySelectorAll('button')].find(x => x.textContent.endsWith(${JSON.stringify(name)})).click()`)
+  await until('the page moves', `document.querySelectorAll('.chips button').length === 5`)
+  await press('Light')
+  same('the theme in the picture', await ask(`document.querySelector('#shot').getAttribute('src') + ' ' + document.querySelector('.pick [aria-pressed=true]').textContent`), 'screenshots/light.png Light')
+  await ask(`document.querySelector('.talk').scrollIntoView()`)
+  await until('the first answer by itself', `document.querySelectorAll('.talk .a:not(.types)').length === 1`)
+  await press('Why in Blood?')
+  await until('the next answer, with its link', `document.querySelectorAll('.talk .a:not(.types)').length === 2 && !!document.querySelector('.talk a[href]')`)
+  await press('Real WhatsApp')
+  same('the list of the other bag', await ask(`document.querySelector('.say').textContent.slice(0, 29) + [...document.querySelectorAll('.groups li')].every(x => x.className === x.dataset.s[3])`), 'Works with our own test serve' + true)
+  await until('the bags fill', `(document.querySelector('.rail').scrollIntoView(), !document.querySelector('.rail').classList.contains('wait'))`)
+}
+
+/** No JavaScript at all. */
+async function withoutScript({ ask }) { same('what one can read', await ask(READS), ALL) }
+
+/** The programs are not there. */
 async function without({ ask, until }) {
+  same('what one can read', await ask(READS), ALL)
   await until('the page says so', `document.querySelector('.try').textContent.startsWith('That did not work')`)
   if (await ask(`document.querySelector('#shot').hidden || !document.querySelector('#demo').hidden`)) throw Error('the picture is gone')
 }
@@ -208,9 +232,9 @@ async function phone({ ask, until, tap, drag, write, key, place, shot }) {
 
 let code = 0
 try {
-  await Promise.all([page(1100, 800, false, computer), page(390, 760, true, phone), page(800, 600, false, without)])
+  await Promise.all([page(1100, 800, false, computer), page(390, 760, true, phone), page(800, 600, false, without), page(1000, 700, false, words), page(1000, 700, false, withoutScript)])
   if (wrong.length) throw Error(`the page complained: ${wrong.join('; ')}`)
-  console.log('OK: the demo runs in the page, on a computer and on a phone, next: look at the pictures')
+  console.log('OK: the page and the demo in it run, on a computer and on a phone, next: look at the pictures')
 } catch (x) {
   console.log(`NOT OK: ${x.message}${wrong.length ? `\n${wrong.slice(0, 3).join('\n')}` : ''}, fix: run it with a folder and look at the pictures`)
   code = 1

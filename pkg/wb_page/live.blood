@@ -1,0 +1,141 @@
+/// What moves in the page. The page says what happened, and gets back what to change, one change on a line.
+namespace wb_page
+
+/// What the page can tell.
+const THEME: u32 = 0
+const ASK: u32 = 1
+const BAG: u32 = 2
+const SEEN: u32 = 3
+const TIME: u32 = 4
+const LOOK: u32 = 5
+
+struct Page {
+    /// For each part of the list, the letters of each feature.
+    parts: Vec<Vec<str>>
+    calm: bool
+    /// Which answer is on its way, and whether the mascot already types.
+    asked: Option<u64> = .None
+    types: bool = false
+    lines: u64 = 0
+    out: str = ""
+}
+
+fn Page.change(mut p: Page, what: str, at: str, a: str, b: str) { p.out.push("$what\t$at\t$a\t$b\n") }
+
+@export("open_page")
+pub fn open_page(list: [u8], calm: bool) -> u64 { std.hot.box_new<Page>(start(std.text.from_utf8_lossy(list), calm)) }
+
+fn start(list: str, calm: bool) -> Page {
+    let parts: Vec<Vec<str>> = []
+    // What is no list of four letters each would break `bag`.
+    for part in list.split(";") { parts.push([x.clone() for x in part.split(",") if x.len() == 4]) }
+    let p = Page { parts, calm }
+    let chips = ""
+    for i in 0..TALK.len { chips.push("<button type=\"button\" data-do=\"1 $i\">${TALK[i].0}</button>") }
+    p.change("html", ".chips", chips, "")
+    p.change("show", ".chips", "1", "")
+    p.change("html", ".talk", "", "")
+    p.change("class", ".talk", "live", "1")
+    p.change("class", ".rail", "wait", "1")
+    p.bag(0)
+    p
+}
+
+/// Answers how many bytes there are to read.
+@export("hear_page")
+pub fn hear_page(handle: u64, kind: u32, i: u32, x: f32, y: f32) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.hear(kind, i, x, y)
+    p.out.len().to_u32()
+}
+
+fn Page.hear(mut p: Page, kind: u32, i: u32, x: f32, y: f32) {
+    match kind {
+        THEME => p.theme(i.to_u64())
+        ASK => p.ask(i.to_u64())
+        BAG => p.bag(i.to_u64())
+        SEEN => if i == 0 { p.ask(0) } else { p.change("class", ".rail", "wait", "") }
+        TIME => p.go_on()
+        LOOK => p.look(x, y)
+        _ => {}
+    }
+}
+
+@export("read_page")
+pub fn read_page(handle: u64, mut out: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    if out.len() != p.out.len() { return false }
+    for i in 0..out.len() { out[i] = p.out.byte(i) }
+    p.out = ""
+    true
+}
+
+fn Page.press(mut p: Page, kind: u32, count: u64, on: u64) {
+    for k in 0..count { p.change("set", "[data-do=\"$kind $k\"]", "aria-pressed", if k == on { "true" } else { "false" }) }
+}
+
+fn Page.theme(mut p: Page, k: u64) {
+    if k >= THEMES.len { return }
+    p.press(THEME, THEMES.len, k)
+    p.change("set", "#shot", "src", "screenshots/${THEMES[k].0}.png")
+    p.change("set", "#shot", "alt", THEMES[k].2)
+}
+
+/// A question is asked, the mascot types, and answers.
+fn Page.ask(mut p: Page, i: u64) {
+    if i >= TALK.len || p.asked is .Some(_) { return }
+    p.change("class", "[data-do=\"1 $i\"]", "old", "1")
+    p.say("q", TALK[i].0)
+    if p.calm { p.say("a", TALK[i].1); return }
+    p.asked = .Some(i)
+    p.change("wait", "", "350", "")
+}
+
+fn Page.go_on(mut p: Page) {
+    let .Some(i) = p.asked else { return }
+    if !p.types { p.types = true; p.say("a types", "<i></i><i></i><i></i>"); p.change("wait", "", "900", ""); return }
+    p.types = false
+    p.asked = .None
+    p.lines -= 1
+    p.change("drop", ".types", "", "")
+    p.say("a", TALK[i].1)
+}
+
+fn Page.say(mut p: Page, class: str, html: str) {
+    p.change("add", ".talk", "<p class=\"$class\">$html</p>", "")
+    p.lines += 1
+    if p.lines > 12 { p.lines -= 1; p.change("drop", ".talk p", "", "") }
+}
+
+/// The list for the system whose bag was chosen.
+fn Page.bag(mut p: Page, k: u64) {
+    if k >= 4 { return }
+    p.press(BAG, 4, k)
+    p.change("text", ".say", ABOUT[k], "")
+    for s in 0..p.parts.len() {
+        let (halves, all, seen) = (0u64, 0u64, false)
+        for i in 0..p.parts[s].len() {
+            let code = p.parts[s][i][k..k + 1].clone()
+            let word = match code { "f" => ": works", "h" => ": works in part", "n" => ": not yet", "x" => ": not planned", _ => "" }
+            let at = "[data-f=\"$s $i\"]"
+            p.change("set", at, "class", code)
+            p.change("text", "$at .sr", word, "")
+            if code != "o" { seen = true }
+            if code == "f" || code == "h" || code == "n" { all += 1 }
+            halves += if code == "f" { 2 } else if code == "h" { 1 } else { 0 }
+        }
+        p.change("show", "[data-p=\"$s\"]", if seen { "1" } else { "" }, "")
+        let half = if halves % 2 == 1 { "½" } else { "" }
+        p.change("text", "[data-p=\"$s\"] h3 span", if all == 0 { "" } else if halves == 1 { "½ of $all" } else { "${halves / 2}$half of $all" }, "")
+    }
+}
+
+/// The eyes follow the pointer, which is so far from them.
+fn Page.look(mut p: Page, x: f32, y: f32) {
+    if p.calm { return }
+    let d = std.num.max<f32>((x * x + y * y).sqrt(), 1.0)
+    let n = std.num.min<f32>(d / 160.0, 1.0)
+    p.change("set", ".who .eye", "style", "transform:translate(${x / d * 9.0 * n}px,${y / d * 13.0 * n}px)")
+}

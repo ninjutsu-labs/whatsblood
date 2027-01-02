@@ -5,7 +5,7 @@ export BLOOD_CC ?= $(WB_UI_PREFIX)/bin/wgpu-clang
 export PATH := $(HOME)/.blood/bin:$(PATH)
 APP := build/whatsblood
 
-.PHONY: help setup check lint test test-go build run-demo try-desktop web
+.PHONY: help setup check lint numbers test test-go build run-demo try-desktop web
 
 help:            ## Show this list
 	@grep -hE '^[a-z-]+: *.*##' $(MAKEFILE_LIST) | sed -E 's/: *[^#]*## /\t/' | expand -t 14
@@ -23,7 +23,10 @@ check:           ## The gate: blood check, lint and all tests, Go's too
 
 lint:            ## Only the linter
 	blood lint
-	python3 -I tools/features.py --check
+	blood run wb_page.main -- . --check
+
+numbers:         ## Count docs/features.md again, for README.md and the web page
+	blood run wb_page.main -- .
 
 test:            ## Only the tests
 	blood test --all-reaching

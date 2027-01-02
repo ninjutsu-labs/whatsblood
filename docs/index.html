@@ -80,7 +80,7 @@ h2{text-wrap:balance;font-size:clamp(2rem,4.6vw,3.1rem);margin-bottom:1.4rem}
 @keyframes hop{0%,60%,100%{transform:none}30%{transform:translateY(-.35rem)}}
 
 .state{background:var(--skin);padding:4.5rem 0}
-/* Blood bags on a rail. How full they are comes from the list of features, see tools/features.py. */
+/* Blood bags on a rail. How full they are comes from the list of features, see pkg/wb_page. */
 .rail{display:grid;grid-template-columns:repeat(4,1fr);gap:2rem;margin-top:2.5rem;border-top:.55rem solid var(--clot)}
 .sack{position:relative;font:inherit;color:inherit;background:none;border:0;padding:2rem 0 3.5rem;cursor:pointer}
 .sack::before{content:"";position:absolute;top:0;left:50%;width:.3rem;height:2.2rem;margin-left:-.15rem;background:var(--clot)}
@@ -141,9 +141,11 @@ footer strong{color:#fff}
     </div>
     <div class="shot">
       <div class="pick" role="group" aria-label="Theme in the picture">
-        <button type="button" aria-pressed="true" data-t="blood">Blood</button>
-        <button type="button" aria-pressed="false" data-t="dark">Dark</button>
-        <button type="button" aria-pressed="false" data-t="light">Light</button>
+        <!-- themes -->
+<button type="button" data-do="0 0" aria-pressed="true">Blood</button>
+<button type="button" data-do="0 1" aria-pressed="false">Dark</button>
+<button type="button" data-do="0 2" aria-pressed="false">Light</button>
+        <!-- /themes -->
         <button type="button" class="end" hidden>Close the demo</button>
         <span>The real program in its demo mode. Everybody in it is made up.<span class="esc" hidden> Escape leads out.</span></span>
       </div>
@@ -164,17 +166,19 @@ footer strong{color:#fff}
       <h2>Ask it something</h2>
       <div class="chips" hidden></div>
     </div>
-    <div class="talk" role="log" aria-label="Questions and answers">
-      <p class="q">Is it fast?</p>
-      <p class="a">It should feel the same with two million messages as with two thousand. That is how we test it.</p>
-      <p class="q">Does it eat my memory?</p>
-      <p class="a">One native program with no browser inside. The goal is under 100 MB.</p>
-      <p class="q">Who can read my chats?</p>
-      <p class="a">They stay on your computer. No telemetry.</p>
-      <p class="q">Why in Blood?</p>
-      <p class="a">We just wanted to play around with <a href="https://github.com/anomalyco/blood">Blood</a>, a young programming language. The target is 100%.</p>
-      <p class="q">Can I use it now?</p>
-      <p class="a">Only the demo, built from the code. It cannot connect to WhatsApp yet. I drip as fast as I can.</p>
+    <div class="talk" data-seen="0" role="log" aria-label="Questions and answers">
+      <!-- talk -->
+<p class="q">Is it fast?</p>
+<p class="a">It should feel the same with two million messages as with two thousand. That is how we test it.</p>
+<p class="q">Does it eat my memory?</p>
+<p class="a">One native program with no browser inside. The goal is under 100 MB.</p>
+<p class="q">Who can read my chats?</p>
+<p class="a">They stay on your computer. No telemetry.</p>
+<p class="q">Why in Blood?</p>
+<p class="a">We just wanted to play around with <a href="https://github.com/anomalyco/blood">Blood</a>, a young programming language. The target is 100%.</p>
+<p class="q">Can I use it now?</p>
+<p class="a">Only the demo, built from the code. It cannot connect to WhatsApp yet. I drip as fast as I can.</p>
+      <!-- /talk -->
     </div>
   </section>
 
@@ -182,94 +186,94 @@ footer strong{color:#fff}
     <div class="in">
       <h2>How far along is it?</h2>
       <!-- percent -->
-<div class="rail" role="group" aria-label="Show the list for">
-<button class="sack" type="button" aria-pressed="true" style="--p:60"><span class="glass"><span class="fill"></span><span class="tag"><b>60%</b>Windows</span></span></button>
-<button class="sack" type="button" aria-pressed="false" style="--p:54"><span class="glass"><span class="fill"></span><span class="tag"><b>54%</b>Linux</span></span></button>
-<button class="sack dry" type="button" aria-pressed="false" style="--p:0"><span class="glass"><span class="fill"></span><span class="tag"><b>0%</b>macOS</span></span></button>
-<button class="sack" type="button" aria-pressed="false" style="--p:38"><span class="glass"><span class="fill"></span><span class="tag"><b>38%</b>Real WhatsApp</span></span></button>
+<div class="rail" data-seen="1" role="group" aria-label="Show the list for">
+<button class="sack" data-do="2 0" type="button" aria-pressed="true" style="--p:60"><span class="glass"><span class="fill"></span><span class="tag"><b>60%</b>Windows</span></span></button>
+<button class="sack" data-do="2 1" type="button" aria-pressed="false" style="--p:54"><span class="glass"><span class="fill"></span><span class="tag"><b>54%</b>Linux</span></span></button>
+<button class="sack dry" data-do="2 2" type="button" aria-pressed="false" style="--p:0"><span class="glass"><span class="fill"></span><span class="tag"><b>0%</b>macOS</span></span></button>
+<button class="sack" data-do="2 3" type="button" aria-pressed="false" style="--p:38"><span class="glass"><span class="fill"></span><span class="tag"><b>38%</b>Real WhatsApp</span></span></button>
 </div>
 <div class="panel">
 <p class="say" aria-live="polite">Works in the demo on Windows, with made-up chats.</p>
 <div class="groups">
-<section><h3>Chats <span></span></h3><ul>
-<li class="f" data-s="ffnf">Direct chats and groups<span class="sr"></span></li>
-<li class="f" data-s="ffnf">Start a new chat, with a contact or a phone number<span class="sr"></span></li>
-<li class="f" data-s="ffnf">Filters for unread and groups<span class="sr"></span></li>
-<li class="f" data-s="ffnh">Pin, mute, archive, mark as unread<span class="sr"></span></li>
-<li class="f" data-s="ffnh">Clear and delete a chat<span class="sr"></span></li>
-<li class="f" data-s="ffnf">Page about a chat: media, files, links, members<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Page about a person: about, groups in common<span class="sr"></span></li>
-<li class="f" data-s="ffnn">Filters for favourites and own lists, with the number of unread chats<span class="sr"></span></li>
-<li class="f" data-s="ffnn">Block somebody<span class="sr"></span></li>
-<li class="f" data-s="ffnn">Export a chat<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Locked chats<span class="sr"></span></li>
+<section data-p="0"><h3>Chats <span></span></h3><ul>
+<li data-f="0 0" class="f" data-s="ffnf">Direct chats and groups<span class="sr"></span></li>
+<li data-f="0 1" class="f" data-s="ffnf">Start a new chat, with a contact or a phone number<span class="sr"></span></li>
+<li data-f="0 2" class="f" data-s="ffnf">Filters for unread and groups<span class="sr"></span></li>
+<li data-f="0 3" class="f" data-s="ffnh">Pin, mute, archive, mark as unread<span class="sr"></span></li>
+<li data-f="0 4" class="f" data-s="ffnh">Clear and delete a chat<span class="sr"></span></li>
+<li data-f="0 5" class="f" data-s="ffnf">Page about a chat: media, files, links, members<span class="sr"></span></li>
+<li data-f="0 6" class="n" data-s="nnnn">Page about a person: about, groups in common<span class="sr"></span></li>
+<li data-f="0 7" class="f" data-s="ffnn">Filters for favourites and own lists, with the number of unread chats<span class="sr"></span></li>
+<li data-f="0 8" class="f" data-s="ffnn">Block somebody<span class="sr"></span></li>
+<li data-f="0 9" class="f" data-s="ffnn">Export a chat<span class="sr"></span></li>
+<li data-f="0 10" class="n" data-s="nnnn">Locked chats<span class="sr"></span></li>
 </ul></section>
-<section><h3>Groups <span></span></h3><ul>
-<li class="f" data-s="ffnf">Make a group, change its name and description, leave it<span class="sr"></span></li>
-<li class="f" data-s="ffnf">Add and remove members, make admins<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Change the picture of a group<span class="sr"></span></li>
-<li class="n" data-s="nnnn">See who joined or left, and search the members<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Invite to a group and join one by link<span class="sr"></span></li>
+<section data-p="1"><h3>Groups <span></span></h3><ul>
+<li data-f="1 0" class="f" data-s="ffnf">Make a group, change its name and description, leave it<span class="sr"></span></li>
+<li data-f="1 1" class="f" data-s="ffnf">Add and remove members, make admins<span class="sr"></span></li>
+<li data-f="1 2" class="n" data-s="nnnn">Change the picture of a group<span class="sr"></span></li>
+<li data-f="1 3" class="n" data-s="nnnn">See who joined or left, and search the members<span class="sr"></span></li>
+<li data-f="1 4" class="n" data-s="nnnn">Invite to a group and join one by link<span class="sr"></span></li>
 </ul></section>
-<section><h3>Messages <span></span></h3><ul>
-<li class="f" data-s="ffnf">Text, links, every emoji, <strong>bold</strong> and <em>italic</em><span class="sr"></span></li>
-<li class="f" data-s="ffnf">Reply<span class="sr"></span></li>
-<li class="f" data-s="ffnh">React, edit, delete, star<span class="sr"></span></li>
-<li class="f" data-s="ffnn">Forward, select several<span class="sr"></span></li>
-<li class="f" data-s="ffnh">Name people with @<span class="sr"></span></li>
-<li class="f" data-s="ffnh">Polls<span class="sr"></span></li>
-<li class="f" data-s="ffnh">Disappearing messages<span class="sr"></span></li>
-<li class="f" data-s="ffnf">See contact cards and places<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Send contact cards and places<span class="sr"></span></li>
-<li class="f" data-s="ffnf">Ticks, and who has read it<span class="sr"></span></li>
-<li class="f" data-s="ffnn">"Typing", online and last seen<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Messages to view once<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Show the preview of a link<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Make a preview for a link you send<span class="sr"></span></li>
+<section data-p="2"><h3>Messages <span></span></h3><ul>
+<li data-f="2 0" class="f" data-s="ffnf">Text, links, every emoji, <strong>bold</strong> and <em>italic</em><span class="sr"></span></li>
+<li data-f="2 1" class="f" data-s="ffnf">Reply<span class="sr"></span></li>
+<li data-f="2 2" class="f" data-s="ffnh">React, edit, delete, star<span class="sr"></span></li>
+<li data-f="2 3" class="f" data-s="ffnn">Forward, select several<span class="sr"></span></li>
+<li data-f="2 4" class="f" data-s="ffnh">Name people with @<span class="sr"></span></li>
+<li data-f="2 5" class="f" data-s="ffnh">Polls<span class="sr"></span></li>
+<li data-f="2 6" class="f" data-s="ffnh">Disappearing messages<span class="sr"></span></li>
+<li data-f="2 7" class="f" data-s="ffnf">See contact cards and places<span class="sr"></span></li>
+<li data-f="2 8" class="n" data-s="nnnn">Send contact cards and places<span class="sr"></span></li>
+<li data-f="2 9" class="f" data-s="ffnf">Ticks, and who has read it<span class="sr"></span></li>
+<li data-f="2 10" class="f" data-s="ffnn">"Typing", online and last seen<span class="sr"></span></li>
+<li data-f="2 11" class="n" data-s="nnnn">Messages to view once<span class="sr"></span></li>
+<li data-f="2 12" class="n" data-s="nnnn">Show the preview of a link<span class="sr"></span></li>
+<li data-f="2 13" class="n" data-s="nnnn">Make a preview for a link you send<span class="sr"></span></li>
 </ul></section>
-<section><h3>Photos, videos and files <span></span></h3><ul>
-<li class="f" data-s="ffnf">See photos and files, full size, zoom, save<span class="sr"></span></li>
-<li class="f" data-s="ffnn">Send one or many, with a caption<span class="sr"></span></li>
-<li class="f" data-s="ffnn">Paste from the clipboard<span class="sr"></span></li>
-<li class="f" data-s="fnnn">Drag and drop<span class="sr"></span></li>
-<li class="f" data-s="fhnf">Watch videos<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Crop or draw on a photo<span class="sr"></span></li>
+<section data-p="3"><h3>Photos, videos and files <span></span></h3><ul>
+<li data-f="3 0" class="f" data-s="ffnf">See photos and files, full size, zoom, save<span class="sr"></span></li>
+<li data-f="3 1" class="f" data-s="ffnn">Send one or many, with a caption<span class="sr"></span></li>
+<li data-f="3 2" class="f" data-s="ffnn">Paste from the clipboard<span class="sr"></span></li>
+<li data-f="3 3" class="f" data-s="fnnn">Drag and drop<span class="sr"></span></li>
+<li data-f="3 4" class="f" data-s="fhnf">Watch videos<span class="sr"></span></li>
+<li data-f="3 5" class="n" data-s="nnnn">Crop or draw on a photo<span class="sr"></span></li>
 </ul></section>
-<section><h3>Voice notes, stickers and GIFs <span></span></h3><ul>
-<li class="f" data-s="fhnf">Hear voice notes<span class="sr"></span></li>
-<li class="f" data-s="fnnn">Record voice notes<span class="sr"></span></li>
-<li class="f" data-s="ffnf">See stickers<span class="sr"></span></li>
-<li class="f" data-s="ffnn">Send stickers, make your own from a picture<span class="sr"></span></li>
-<li class="f" data-s="fhnf">Play GIFs<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Send GIFs<span class="sr"></span></li>
+<section data-p="4"><h3>Voice notes, stickers and GIFs <span></span></h3><ul>
+<li data-f="4 0" class="f" data-s="fhnf">Hear voice notes<span class="sr"></span></li>
+<li data-f="4 1" class="f" data-s="fnnn">Record voice notes<span class="sr"></span></li>
+<li data-f="4 2" class="f" data-s="ffnf">See stickers<span class="sr"></span></li>
+<li data-f="4 3" class="f" data-s="ffnn">Send stickers, make your own from a picture<span class="sr"></span></li>
+<li data-f="4 4" class="f" data-s="fhnf">Play GIFs<span class="sr"></span></li>
+<li data-f="4 5" class="n" data-s="nnnn">Send GIFs<span class="sr"></span></li>
 </ul></section>
-<section><h3>The app <span></span></h3><ul>
-<li class="f" data-s="ffnf">Search in all chats, or inside one<span class="sr"></span></li>
-<li class="f" data-s="ffnn">Notifications, start with the computer<span class="sr"></span></li>
-<li class="f" data-s="ffno">Three themes, text size, soft animations<span class="sr"></span></li>
-<li class="f" data-s="ffno">Settings for privacy, storage and the Enter key<span class="sr"></span></li>
-<li class="n" data-s="nnno">Own backgrounds and colours<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Own profile: picture, name, about<span class="sr"></span></li>
-<li class="n" data-s="nnno">Icon beside the clock, several accounts, updates by itself<span class="sr"></span></li>
+<section data-p="5"><h3>The app <span></span></h3><ul>
+<li data-f="5 0" class="f" data-s="ffnf">Search in all chats, or inside one<span class="sr"></span></li>
+<li data-f="5 1" class="f" data-s="ffnn">Notifications, start with the computer<span class="sr"></span></li>
+<li data-f="5 2" class="f" data-s="ffno">Three themes, text size, soft animations<span class="sr"></span></li>
+<li data-f="5 3" class="f" data-s="ffno">Settings for privacy, storage and the Enter key<span class="sr"></span></li>
+<li data-f="5 4" class="n" data-s="nnno">Own backgrounds and colours<span class="sr"></span></li>
+<li data-f="5 5" class="n" data-s="nnnn">Own profile: picture, name, about<span class="sr"></span></li>
+<li data-f="5 6" class="n" data-s="nnno">Icon beside the clock, several accounts, updates by itself<span class="sr"></span></li>
 </ul></section>
-<section><h3>Your account <span></span></h3><ul>
-<li class="o" data-s="ooof">Link your phone by QR code<span class="sr"></span></li>
-<li class="o" data-s="ooof">End-to-end encryption<span class="sr"></span></li>
-<li class="o" data-s="ooof">Load the history, catch up after a break<span class="sr"></span></li>
-<li class="o" data-s="ooof">Unlink and delete everything<span class="sr"></span></li>
-<li class="o" data-s="ooon">Import an old backup<span class="sr"></span></li>
+<section data-p="6"><h3>Your account <span></span></h3><ul>
+<li data-f="6 0" class="o" data-s="ooof">Link your phone by QR code<span class="sr"></span></li>
+<li data-f="6 1" class="o" data-s="ooof">End-to-end encryption<span class="sr"></span></li>
+<li data-f="6 2" class="o" data-s="ooof">Load the history, catch up after a break<span class="sr"></span></li>
+<li data-f="6 3" class="o" data-s="ooof">Unlink and delete everything<span class="sr"></span></li>
+<li data-f="6 4" class="o" data-s="ooon">Import an old backup<span class="sr"></span></li>
 </ul></section>
-<section><h3>The rest <span></span></h3><ul>
-<li class="n" data-s="nnnn">Communities: announcements and all their groups in one place<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Join a group of a community, or ask to join<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Make a community, add groups to it<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Events: plan one, say yes or no<span class="sr"></span></li>
-<li class="n" data-s="nnnn">See the status of others<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Post a status<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Follow and read channels<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Make a channel<span class="sr"></span></li>
-<li class="n" data-s="nnnn">Voice and video calls<span class="sr"></span></li>
-<li class="x" data-s="xxxx">Payments, Meta AI<span class="sr"></span></li>
+<section data-p="7"><h3>The rest <span></span></h3><ul>
+<li data-f="7 0" class="n" data-s="nnnn">Communities: announcements and all their groups in one place<span class="sr"></span></li>
+<li data-f="7 1" class="n" data-s="nnnn">Join a group of a community, or ask to join<span class="sr"></span></li>
+<li data-f="7 2" class="n" data-s="nnnn">Make a community, add groups to it<span class="sr"></span></li>
+<li data-f="7 3" class="n" data-s="nnnn">Events: plan one, say yes or no<span class="sr"></span></li>
+<li data-f="7 4" class="n" data-s="nnnn">See the status of others<span class="sr"></span></li>
+<li data-f="7 5" class="n" data-s="nnnn">Post a status<span class="sr"></span></li>
+<li data-f="7 6" class="n" data-s="nnnn">Follow and read channels<span class="sr"></span></li>
+<li data-f="7 7" class="n" data-s="nnnn">Make a channel<span class="sr"></span></li>
+<li data-f="7 8" class="n" data-s="nnnn">Voice and video calls<span class="sr"></span></li>
+<li data-f="7 9" class="x" data-s="xxxx">Payments, Meta AI<span class="sr"></span></li>
 </ul></section>
 </div>
 </div>
@@ -297,18 +301,37 @@ footer strong{color:#fff}
   </div>
 </footer>
 <script>
-const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
-const img=document.getElementById('shot'),alt={blood:'The Whatsblood window in the Blood theme: chats on the left, a group chat on the right',dark:'The dark theme: a chat with two pictures',light:'The light theme with the emoji picker open'};
-const themes=document.querySelectorAll('.pick [data-t]');
-themes.forEach(b=>b.onclick=()=>{
-  themes.forEach(o=>o.setAttribute('aria-pressed',o===b));
-  img.src='screenshots/'+b.dataset.t+'.png';img.alt=alt[b.dataset.t];
-});
+// The page moves in Blood, see pkg/wb_page/live.blood. This says what happened and does what it answers. Without it everything is there to read.
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches,$=s=>document.querySelector(s),all=s=>document.querySelectorAll(s),img=$('#shot');
+const act={
+  html:(s,v)=>$(s).innerHTML=v,text:(s,v)=>$(s).textContent=v,set:(s,n,v)=>$(s).setAttribute(n,v),show:(s,on)=>$(s).hidden=!on,
+  class:(s,n,on)=>$(s).classList.toggle(n,!!on),add:(s,v)=>$(s).insertAdjacentHTML('beforeend',v),drop:s=>$(s)?.remove(),wait:(_,ms)=>setTimeout(()=>hear(4),ms)
+};
+let hear=()=>{};
+(async()=>{
+  const got=await fetch('page.wasm');if(!got.ok)return;
+  const e=(await WebAssembly.instantiate(await got.arrayBuffer())).instance.exports;
+  const list=new TextEncoder().encode([...all('.groups section')].map(s=>[...s.querySelectorAll('li')].map(l=>l.dataset.s).join()).join(';'));
+  const at=e.blood_alloc(list.length,1);new Uint8Array(e.memory.buffer,at,list.length).set(list);
+  const page=e.open_page(at,list.length,calm);e.blood_free(at,list.length);
+  hear=(kind,i=0,x=0,y=0)=>{
+    const n=e.hear_page(page,kind,i,x,y);if(!n)return;
+    const at=e.blood_alloc(n,1);e.read_page(page,at,n);
+    const text=new TextDecoder().decode(new Uint8Array(e.memory.buffer,at,n));e.blood_free(at,n);
+    for(const line of text.split('\n'))if(line){const [what,...rest]=line.split('\t');act[what](...rest)}
+  };
+  hear(9);
+  addEventListener('click',ev=>{const b=ev.target.closest('[data-do]');if(b)hear(...b.dataset.do.split(' '))});
+  const eye=$('.who .eye');
+  if(!calm)addEventListener('pointermove',ev=>{const r=eye.getBoundingClientRect();hear(5,0,ev.clientX-r.x-r.width/2,ev.clientY-r.y-r.height/2)},{passive:true});
+  const seen=new IntersectionObserver(es=>es.forEach(x=>{if(x.isIntersecting){seen.unobserve(x.target);hear(3,x.target.dataset.seen)}}),{threshold:.4});
+  all('[data-seen]').forEach(x=>seen.observe(x));
+})().catch(console.warn);
 
 // The real program, in Blood and WebAssembly. It is fetched after a click, and the picture stays until it has drawn.
 const start=document.querySelector('.try'),jump=document.querySelector('button.go'),end=document.querySelector('.end'),box=document.getElementById('demo'),esc=document.querySelector('.esc');
 let demo=null,tries=0;
-function swap(on){box.hidden=end.hidden=esc.hidden=!on;img.hidden=start.hidden=jump.hidden=on;themes.forEach(b=>b.hidden=on)}
+function swap(on){box.hidden=end.hidden=esc.hidden=!on;img.hidden=start.hidden=jump.hidden=on;all('.pick [data-do]').forEach(b=>b.hidden=on)}
 function stop(){tries++;demo?.close();demo=null;box.replaceChildren();swap(false);start.disabled=false;start.textContent='Try it here'}
 start.onclick=async()=>{
   const mine=++tries;
@@ -326,42 +349,6 @@ start.onclick=async()=>{
 end.onclick=()=>{stop();start.focus()};
 jump.onclick=()=>{img.scrollIntoView({block:'center',behavior:calm?'auto':'smooth'});start.click()};
 start.hidden=jump.hidden=!('WebAssembly' in window);
-
-// The chat: a question is asked, the mascot types, and answers.
-const talk=document.querySelector('.talk'),chips=document.querySelector('.chips');
-const pairs=[...talk.querySelectorAll('.q')].map(q=>[q.textContent,q.nextElementSibling.innerHTML]);
-let busy=false;
-function put(kind,inner){const p=document.createElement('p');p.className=kind;p.innerHTML=inner;talk.append(p);while(talk.children.length>12)talk.firstChild.remove();return p}
-function ask(i){
-  if(busy)return;busy=true;
-  chips.children[i].classList.add('old');put('q',pairs[i][0]);
-  if(calm){put('a',pairs[i][1]);busy=false;return}
-  setTimeout(()=>{const t=put('a types','<i></i><i></i><i></i>');setTimeout(()=>{t.remove();put('a',pairs[i][1]);busy=false},900)},350);
-}
-pairs.forEach(([q],i)=>{const b=document.createElement('button');b.type='button';b.textContent=q;b.onclick=()=>ask(i);chips.append(b)});
-chips.hidden=false;talk.textContent='';talk.classList.add('live');
-const seen=(el,f)=>'IntersectionObserver' in window?new IntersectionObserver((e,o)=>{if(e.some(x=>x.isIntersecting)){o.disconnect();f()}},{threshold:.4}).observe(el):f();
-seen(talk,()=>ask(0));
-// Its eyes follow the pointer.
-const eye=document.querySelector('.who .eye');
-if(!calm)addEventListener('pointermove',e=>{const r=eye.getBoundingClientRect(),x=e.clientX-r.x-r.width/2,y=e.clientY-r.y-r.height/2,d=Math.hypot(x,y)||1,n=Math.min(1,d/160);eye.style.transform=`translate(${x/d*9*n}px,${y/d*13*n}px)`},{passive:true});
-
-// The list shows the system whose bag was chosen.
-const rail=document.querySelector('.rail'),bags=[...rail.querySelectorAll('.sack')],words={f:'works',h:'works in part',n:'not yet',x:'not planned'};
-const say=['Works in the demo on Windows, with made-up chats.','Works in the demo on Linux. Half a drop: it opens in your own player.','There is no version for macOS yet.','Works with our own test server and is not switched on in the app yet. Half a drop: it shows it, but cannot change it.'];
-function show(k){
-  bags.forEach((b,i)=>b.setAttribute('aria-pressed',i===k));
-  document.querySelector('.say').textContent=say[k];
-  document.querySelectorAll('.groups section').forEach(s=>{
-    let all=0,done=0;
-    s.querySelectorAll('li').forEach(l=>{const c=l.dataset.s[k];l.className=c;l.querySelector('.sr').textContent=words[c]?': '+words[c]:'';if('fhn'.includes(c))all++;if(c==='f')done++;if(c==='h')done+=.5});
-    s.hidden=!s.querySelector('li:not(.o)');
-    s.querySelector('h3 span').textContent=all?String(done).replace('.5','½').replace(/^0½/,'½')+' of '+all:'';
-  });
-}
-bags.forEach((b,i)=>b.onclick=()=>show(i));show(0);
-// The bags fill once, when they come into view.
-rail.classList.add('wait');seen(rail,()=>rail.classList.remove('wait'));
 </script>
 </body>
 </html>
