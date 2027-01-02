@@ -11,6 +11,8 @@ struct Box {
     secrets: Map<str, Vec<u8>> = Map.new()
     /// The saved messages, one line each.
     lines: Vec<str> = []
+    /// What the chats are called. It is not in the file, so a chat out of the file is called "?".
+    titles: Map<str, str> = Map.new()
 }
 
 layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs { std.sys.Fs } {
@@ -33,7 +35,13 @@ layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs
         })
     }
     fn unread_after(chat: str, ids: [str]) -> Option<u64> { .None }
-    fn chats() -> Vec<wb_model.Chat> { [] }
+    fn chats() -> Vec<wb_model.Chat> {
+        std.sync.Shared.with_mutex<Box, Vec<wb_model.Chat>>(shared, |mut box: Box| {
+            let out: Vec<wb_model.Chat> = []
+            for (id, name) in box.titles.entries() { out.push(wb_model.Chat { id: id.clone(), name: name.clone(), group: id.ends_with("@g.us") }) }
+            out
+        })
+    }
     fn reached(_chat: str, _id: str) -> Vec<wb_store.Reached> { [] }
     fn counted(_chat: str, _id: str) -> wb_store.ReachCount { wb_store.ReachCount {} }
     fn gone(_again: bool) -> Option<Vec<wb_store.Gone>> { .None }
@@ -51,8 +59,9 @@ layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs
                     .None => { let _ = box.secrets.remove(c.key) },
                 }
             }
+            for s in same { if box.titles.remove(s.number) is .Some(name) { if !box.titles.contains(s.lid) { let _ = box.titles.insert(s.lid.clone(), name) } } }
             for s in same { for i in 0..box.lines.len() { box.lines[i] = box.lines[i].replace(" ${s.number} ", " ${s.lid} ").replace(" ${s.number} ", " ${s.lid} ") } }
-            for e in events { if e is .Trouble { .. } || e is .Linked { .. } || e is .Codes { .. } { continue }; box.lines.push(event_line(e)) }
+            for e in events { if e is .Trouble { .. } || e is .Linked { .. } || e is .Codes { .. } { continue }; box.lines.push(event_line(e)); box.names(e) }
             (box.path.clone(), box.text())
         })
         try {
@@ -60,6 +69,19 @@ layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs
             std.sys.Fs.rename("$path.new", path)?
         } catch { _ => fail wb_protocol.VaultError.Unreadable }
         events.to_vec()
+    }
+}
+
+/// As the real store does it: who writes first gives the chat its name.
+priv fn Box.names(mut b: Box, e: wb_model.Event) {
+    match e {
+        .Chats { chats } => for c in chats { let _ = b.titles.insert(c.id.clone(), if c.name.is_empty() { c.id.clone() } else { c.name.clone() }) },
+        .Renamed { chat, name } => { let _ = b.titles.insert(chat.clone(), name.clone()) },
+        .Arrived { message } => {
+            let old = b.titles.get(message.chat) ?? message.chat
+            if old == message.chat { let _ = b.titles.insert(message.chat.clone(), if message.from == wb_model.ME { message.chat.clone() } else { message.name.clone() }) }
+        },
+        _ => (),
     }
 }
 
@@ -100,7 +122,10 @@ priv fn load(path: str) -> Box needs { std.sys.Fs } fails { std.sys.IoError } {
         let parts = l.split(" ")
         if parts.len() == 3 && parts[0] == "key" {
             if from_hex(parts[2]) is .Some(value) { b.secrets.insert(parts[1].clone(), value) }
-        } else if l.len() > 0 { b.lines.push(l.clone()) }
+        } else if l.len() > 0 {
+            if parts.len() > 1 && parts[0] == "message" { let _ = b.titles.insert(parts[1].clone(), "?") }
+            b.lines.push(l.clone())
+        }
     }
     b
 }
