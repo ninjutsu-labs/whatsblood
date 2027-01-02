@@ -203,6 +203,8 @@ pub struct State {
     pub passing: Passing = Passing {}
     pub habit: EmojiHabit = EmojiHabit {}
     pub page: Page = Page {}
+    /// Of the last question for a list of the page.
+    pub page_serial: u64 = 0
     pub new_poll: NewPoll = NewPoll {}
     /// The chat it is for, and those of other chats.
     pub poll_chat: str = ""

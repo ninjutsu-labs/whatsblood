@@ -21,7 +21,7 @@ test "a click on the name opens the page, with its people in order and its first
     provide { std.sys.Host, ui.WindowHost } {
         let b = owls_open()?
         assert b.d.a.state.over is .Info && b.d.a.state.page.info is .Some(i) && i.members.len() == 5 && i.about.contains("midnight")
-        assert asked(b) == [.AskShelf { chat: "owls", shelf: .Media, before: "" }]
+        assert asked(b) == [.AskShelf { serial: 1, chat: "owls", shelf: .Media, before: "" }]
         b.click(over_panel().child("tabs").child("t3"))
         assert b.d.scene.rect_of(over_panel().child("list").index(4)) is .Some(_)
         b.put(.Key { key: .Escape })
@@ -34,17 +34,17 @@ test "an entry leads to its message, more can be asked for, and an answer that c
         let b = owls_open()?
         b.click(over_panel().child("tabs").child("t2"))
         // The first question was for the other shelf.
-        b.d.a.state.take(.ShelfPage { chat: "owls", shelf: .Media, messages: [linked(9, "owls")], more: false })
+        b.d.a.state.take(.ShelfPage { serial: 1, chat: "owls", shelf: .Media, messages: [linked(9, "owls")], more: false })
         assert b.d.a.state.page.messages.is_empty() && b.d.a.state.page.due
-        b.d.a.state.take(.ShelfPage { chat: "owls", shelf: .Links, messages: [linked(1, "owls"), linked(2, "owls")], more: true })
+        b.d.a.state.take(.ShelfPage { serial: 2, chat: "owls", shelf: .Links, messages: [linked(1, "owls"), linked(2, "owls")], more: true })
         b.d.scene.invalidate()
         b.settle()
         b.d.jobs = []
         b.click(over_panel().child("list").child("more"))
         b.click(over_panel().child("list").child("more"))
-        assert asked(b) == [.AskShelf { chat: "owls", shelf: .Links, before: "l2" }]
+        assert asked(b) == [.AskShelf { serial: 3, chat: "owls", shelf: .Links, before: "l2" }]
         b.d.a.state.take(.Gone { chat: "owls", id: "l1" })
-        b.d.a.state.take(.ShelfPage { chat: "owls", shelf: .Links, messages: [linked(3, "owls")], more: false })
+        b.d.a.state.take(.ShelfPage { serial: 3, chat: "owls", shelf: .Links, messages: [linked(3, "owls")], more: false })
         b.d.scene.invalidate()
         b.settle()
         assert b.d.a.state.page.messages.len() == 2 && b.d.scene.rect_of(over_panel().child("list").child("more")) is .None
@@ -75,8 +75,8 @@ test "the star at the left shows starred messages of all chats, and one without 
     provide { std.sys.Host, ui.WindowHost } {
         let b = bench()?
         b.click(ui.key("window").child("parts").child("rail").child("stars"))
-        assert b.d.a.state.over is .Stars && asked(b) == [.AskStarred { before_chat: "", before: "" }]
-        b.d.a.state.take(.StarredPage { messages: [linked(1, "dentist"), linked(2, "owls")], more: false })
+        assert b.d.a.state.over is .Stars && asked(b) == [.AskStarred { serial: 1, before_chat: "", before: "" }]
+        b.d.a.state.take(.StarredPage { serial: 1, messages: [linked(1, "dentist"), linked(2, "owls")], more: false })
         b.d.a.state.take(.Starred { chat: "owls", id: "l2", on: false })
         b.d.scene.invalidate()
         b.settle()
@@ -92,7 +92,7 @@ test "photos on this computer stand on the page as small pictures, and leave the
         let here = wb_model.File { name: "castle.jpg", mime: "image/jpeg", path: "/castle.jpg", state: .Ready, bytes: 5 }
         let photo = wb_model.Message { id: "here", chat: "owls", from: "igor", name: "Igor", at: 5, body: .Photo { file: here.clone(), caption: "" } }
         let far = wb_model.Message { id: "far", body: .Photo { file: wb_model.File { path: "", state: .Remote, ..here }, caption: "" }, ..photo.clone() }
-        b.d.a.state.take(.ShelfPage { chat: "owls", shelf: .Media, messages: [photo, far], more: false })
+        b.d.a.state.take(.ShelfPage { serial: 1, chat: "owls", shelf: .Media, messages: [photo, far], more: false })
         assert b.d.a.state.page_photos() == ["here", "far"]
         b.d.glances = []
         b.d.viewer_photos(mut b.sh)
@@ -103,5 +103,55 @@ test "photos on this computer stand on the page as small pictures, and leave the
         b.d.a.state.update(.Back)
         b.d.viewer_photos(mut b.sh)
         assert b.d.a.strip.is_empty()
+    }
+}
+
+priv fn page_of(s: State) -> Vec<str> { [m.id.clone() for m in s.page.messages] }
+
+test "the answer to an older question is not taken for the first page, after another tab or after closing" {
+    let s = State.new(.Blood, true)
+    s.model.open("a")
+    s.page_update(.Open)
+    s.page_update(.Turn { tab: .Links })
+    s.take(.ShelfPage { serial: 2, chat: "a", shelf: .Links, messages: [linked(1, "a")], more: true })
+    s.page_update(.More)
+    s.page_update(.Turn { tab: .Files })
+    s.page_update(.Turn { tab: .Links })
+    s.take(.ShelfPage { serial: 3, chat: "a", shelf: .Links, messages: [linked(2, "a")], more: false })
+    assert s.page.due && s.page.messages.is_empty()
+    s.take(.ShelfPage { serial: 5, chat: "a", shelf: .Links, messages: [linked(1, "a")], more: true })
+    assert page_of(s) == ["l1"]
+    s.over = .None
+    s.page_update(.Stars)
+    s.page_update(.Stars)
+    s.take(.StarredPage { serial: 6, messages: [linked(8, "a")], more: false })
+    assert s.page.due && s.page.messages.is_empty()
+}
+
+test "a chat that is joined with another asks again, and an edit changes the page" {
+    let s = State.new(.Blood, true)
+    s.model.open("a")
+    s.page_update(.Open)
+    s.page_update(.Turn { tab: .Links })
+    s.take(.Joined { chat: "b", was: "a" })
+    assert s.page.chat == "b" && s.page.due && s.out[s.out.len() - 1] == .AskShelf { serial: 3, chat: "b", shelf: .Links, before: "" }
+    s.take(.ShelfPage { serial: 3, chat: "b", shelf: .Links, messages: [linked(1, "b"), linked(2, "b")], more: false })
+    s.take(.Edited { chat: "b", id: "l1", text: "now https://example.org" })
+    s.take(.Edited { chat: "b", id: "l2", text: "nothing" })
+    assert page_of(s) == ["l1"] && s.entry(s.page.messages[0]).0 == "https://example.org"
+}
+
+test "Ctrl+I opens the page, but not over something that is being written" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let press = ui.Mods { cmd: true }
+        b.d.a.state.update(.Show { over: .Poll })
+        b.d.scene.invalidate()
+        b.settle()
+        b.put(.Key { key: letter('i'), mods: press })
+        assert b.d.a.state.over is .Poll
+        b.put(.Key { key: .Escape })
+        b.put(.Key { key: letter('i'), mods: press })
+        assert b.d.a.state.over is .Info
     }
 }

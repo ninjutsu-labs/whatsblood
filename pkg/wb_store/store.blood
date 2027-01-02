@@ -480,13 +480,13 @@ pub fn Store.answer(mut s: Store, c: wb_model.Command) -> Option<wb_model.Event>
             s.set_unread(chat, 0)?
             .Some(.Unread { chat: chat.clone(), count: 0 })
         }
-        .AskShelf { chat, shelf, before } => {
+        .AskShelf { serial, chat, shelf, before } => {
             let (messages, more) = s.shelf(chat, shelf, before, SHELF_PAGE)?
-            .Some(.ShelfPage { chat: chat.clone(), shelf, messages, more })
+            .Some(.ShelfPage { serial, chat: chat.clone(), shelf, messages, more })
         }
-        .AskStarred { before_chat, before } => {
+        .AskStarred { serial, before_chat, before } => {
             let (messages, more) = s.starred(before_chat, before, SHELF_PAGE)?
-            .Some(.StarredPage { messages, more })
+            .Some(.StarredPage { serial, messages, more })
         }
         .AskInfo { .. } | .SendText { .. } | .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Edit { .. } | .Delete { .. } | .Star { .. } | .Forward { .. } | .Typing { .. } | .Fetch { .. } | .Trust { .. } | .SendPoll { .. } | .Vote { .. } | .SetVanish { .. } => .None
     }

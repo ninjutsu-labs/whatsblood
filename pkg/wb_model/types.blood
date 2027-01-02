@@ -94,7 +94,7 @@ pub struct Info {
     /// Empty for a chat with one person.
     pub members: Vec<Member> = []
     /// Whether I may change the name, what it is about, and how long messages live.
-    pub may_change: bool = true
+    pub may_change: bool = false
     /// In some groups only admins write, and nobody does after leaving.
     pub may_write: bool = true
 }
@@ -262,8 +262,8 @@ pub enum Event {
     Starred { chat: str, id: str, on: bool }
     /// Takes the place of the earlier vote of the same person. With nothing chosen the vote is taken back.
     Voted { chat: str, id: str, vote: Vote }
-    ShelfPage { chat: str, shelf: Shelf, messages: Vec<Message>, more: bool }
-    StarredPage { messages: Vec<Message>, more: bool }
+    ShelfPage { serial: u64, chat: str, shelf: Shelf, messages: Vec<Message>, more: bool }
+    StarredPage { serial: u64, messages: Vec<Message>, more: bool }
     /// Comes when it was asked for, and again when something of it changes.
     Info { info: Info }
     /// When this message goes, in seconds. 0 when somebody kept it.
@@ -279,9 +279,10 @@ pub enum Event {
 pub enum Command {
     /// What lies on a shelf of this chat, the newest first, older than message `before`, or from the newest when it is empty.
     /// The answer is `ShelfPage`.
-    AskShelf { chat: str, shelf: Shelf, before: str }
+    /// The answer carries the same `serial`, so that a late one is not taken for another.
+    AskShelf { serial: u64, chat: str, shelf: Shelf, before: str }
     /// Messages with a star, of all chats, the newest first, older than message `before` of `before_chat`. The answer is `StarredPage`.
-    AskStarred { before_chat: str, before: str }
+    AskStarred { serial: u64, before_chat: str, before: str }
     /// What the page about a chat shows. The answer is `Info`.
     AskInfo { chat: str }
     Open { chat: str }

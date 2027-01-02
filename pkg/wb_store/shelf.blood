@@ -20,8 +20,9 @@ pub fn Store.starred(mut s: Store, before_chat: str, before: str, limit: u64) ->
 
 priv fn Store.from_shelf(mut s: Store, number: i64, what: i64, chat: str, before: str, limit: u64) -> (Vec<wb_model.Message>, bool) needs { std.sys.Fs } fails { bsqlite.Error } {
     let edge = std.i64.MAX
-    // One that is gone meanwhile ends the list. From the newest on again would show everything twice.
-    if !before.is_empty() { edge = s.row_of(chat, before)? ?? return ([], false) }
+    // One that is gone meanwhile gives nothing, and there may be more: whoever asks hears that it is gone, and then asks
+    // from the one before it. From the newest on again would show everything twice.
+    if !before.is_empty() { edge = s.row_of(chat, before)? ?? return ([], true) }
     let rows = s.db.query_params("SELECT msg FROM shelf WHERE chat = ? AND what = ? AND msg < ? ORDER BY msg DESC LIMIT ?", [.Int(number), .Int(what), .Int(edge), n(limit + 1)])?
     let out: Vec<wb_model.Message> = []
     for r in 0..std.num.min<u64>(rows.len(), limit) { out.push(message_at(mut s.db, int(rows, r, 0))?) }

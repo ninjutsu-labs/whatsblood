@@ -295,6 +295,8 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
         if a.state.hanging { hanging(a, t, mut v) }
     })
     keys(mut v, a.state.over is .About, !a.state.tray.files.is_empty(), a.state.over is .Photo { .. })
+    // Not over something that is being answered or written.
+    if a.state.over is .None { v.key(letter('i'), ui.Mods { cmd: true }, .Page { it: .Open }) }
     if a.state.picked is .Some(_) && a.state.over is .None { v.key(.Delete, ui.Mods {}, .ActAll { what: .Delete }) }
 }
 
@@ -339,7 +341,6 @@ priv fn keys(mut v: ui.View<Msg>, reading: bool, files: bool, photo: bool) {
         v.key(.PageDown, ui.Mods {}, .Scroll { dy: 500.0 })
     }
     v.key(.End, cmd, .Newest)
-    v.key(letter('i'), cmd, .Page { it: .Open })
     v.key(letter('1'), cmd, .SetLook { look: .Blood })
     v.key(letter('2'), cmd, .SetLook { look: .Dark })
     v.key(letter('3'), cmd, .SetLook { look: .Light })

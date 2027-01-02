@@ -43,8 +43,10 @@ priv fn shelf_of(tab: Tab) -> Option<wb_model.Shelf> { match tab { .Media => .So
 /// Asks for the next piece of the list.
 priv fn State.ask_page(mut s: State) {
     let (chat, id) = if s.page.messages.is_empty() { ("", "") } else { let m = s.page.messages[s.page.messages.len() - 1]; (m.chat.clone(), m.id.clone()) }
-    if s.page.chat.is_empty() { s.page.due = true; s.out.push(.AskStarred { before_chat: chat, before: id }); return }
-    if shelf_of(s.page.tab) is .Some(shelf) { s.page.due = true; s.out.push(.AskShelf { chat: s.page.chat.clone(), shelf, before: id }) }
+    s.page_serial += 1
+    let serial = s.page_serial
+    if s.page.chat.is_empty() { s.page.due = true; s.out.push(.AskStarred { serial, before_chat: chat, before: id }); return }
+    if shelf_of(s.page.tab) is .Some(shelf) { s.page.due = true; s.out.push(.AskShelf { serial, chat: s.page.chat.clone(), shelf, before: id }) }
 }
 
 pub fn State.page_update(mut s: State, m: PageMsg) {
@@ -90,15 +92,29 @@ priv fn State.page_may_change(s: State) -> bool { if s.page.info is .Some(i) { i
 /// Takes in what belongs to the page. Answers to a question that nobody waits for any more are left out.
 pub fn State.page_hears(mut s: State, e: wb_model.Event) {
     match e {
-        .Info { info } => if info.chat == s.page.chat { s.page.info = .Some(info.clone()) }
-        .ShelfPage { chat, shelf, messages, more } => {
-            if s.page.due && chat == s.page.chat && shelf_of(s.page.tab) == .Some(shelf) { s.page_takes(messages, more) }
+        .Info { info } => if s.chat_now(info.chat) == s.page.chat {
+            let i = info.clone()
+            // Once, and not at each drawing: a group can have thousands.
+            i.members = in_order(info.members.clone())
+            s.page.info = .Some(move i)
         }
-        .StarredPage { messages, more } => if s.page.due && s.page.chat.is_empty() { s.page_takes(messages, more) }
+        .ShelfPage { serial, messages, more, .. } | .StarredPage { serial, messages, more } => if s.page.due && serial == s.page_serial { s.page_takes(messages, more) }
+        .Edited { chat, id, .. } => {
+            for m in mut s.page.messages { if m.id == id && m.chat == chat { let _ = m.change(e) } }
+            if s.page.tab == .Links && !s.page.chat.is_empty() { s.page.messages.retain({ m => m.shelf() == .Some(.Links) }) }
+        }
         .Gone { chat, id } | .Deleted { chat, id } => s.page.messages.retain({ m => m.id != id || m.chat != chat })
         .Starred { chat, id, on } => if !on && s.page.chat.is_empty() { s.page.messages.retain({ m => m.id != id || m.chat != chat }) }
         .Joined { chat, was } => {
-            if s.page.chat == was && !was.is_empty() { s.page.chat = chat.clone() }
+            if chat == was || chat.is_empty() || was.is_empty() { return }
+            // Two lists become one, so it is asked for again from the newest on.
+            if s.page.chat == was || s.page.chat == chat {
+                s.page.chat = chat.clone()
+                s.page.messages = []
+                s.page.more = false
+                s.ask_page()
+                return
+            }
             for m in mut s.page.messages { if m.chat == was { m.chat = chat.clone() } }
         }
         _ => {}
@@ -197,7 +213,7 @@ priv fn media_tiles(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
 
 priv fn people(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     let .Some(info) = a.state.page.info else { v.text("none", words.LOADING, ink(mut v, 14.0, t.muted, false)); return }
-    let all = in_order(info.members.clone())
+    let all = info.members
     for i in 0..std.num.min<u64>(all.len(), PEOPLE_MOST) {
         let p = all[i]
         v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(46.0), gap: 12.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| {

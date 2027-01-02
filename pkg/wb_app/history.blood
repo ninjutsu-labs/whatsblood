@@ -158,8 +158,8 @@ priv fn no_answer(command: wb_model.Command, now: i64) -> Vec<wb_model.Event> {
     match command {
         .Search { serial, .. } => [.Found { serial, hits: [] }]
         .SearchIn { serial, .. } => [.FoundIn { serial, ids: [], done: true }]
-        .AskShelf { chat, shelf, .. } => [.ShelfPage { chat: chat.clone(), shelf, messages: [], more: false }]
-        .AskStarred { .. } => [.StarredPage { messages: [], more: false }]
+        .AskShelf { serial, chat, shelf, .. } => [.ShelfPage { serial, chat: chat.clone(), shelf, messages: [], more: false }]
+        .AskStarred { serial, .. } => [.StarredPage { serial, messages: [], more: false }]
         .SendText { .. } => [.Arrived { message: written(command, now, .Failed) }]
         _ => []
     }
