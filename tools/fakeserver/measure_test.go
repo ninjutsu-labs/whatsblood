@@ -285,7 +285,8 @@ func TestMeasureState(t *testing.T) {
 // WB_MEASURE_CLEAR=20000 go test -run MeasureClear -v . tells how long it
 // takes to clear a chat with so many messages, and how long new ones wait
 // meanwhile. From 90,000 on it ends red: the count in the log then looks like
-// the number of a phone.
+// the number of a phone. With WB_MEASURE_LATE=1 too, it tells how long an older
+// message waits that comes in the middle of it.
 func TestMeasureClear(t *testing.T) {
 	count, err := strconv.Atoi(os.Getenv("WB_MEASURE_CLEAR"))
 	if err != nil {
@@ -308,6 +309,14 @@ func TestMeasureClear(t *testing.T) {
 	x.change(actions, clearEntry(where[0], time.Unix(1_900_000_000, 0), false))
 	x.p.waitLong("cleared", time.Minute)
 	hidden := time.Since(begin)
+	if os.Getenv("WB_MEASURE_LATE") != "" {
+		// An older message of the same chat comes only now. It must not be taken for a part of what is cleared.
+		begin = time.Now()
+		x.do(s.SendLate("late", 1_700_000_000))
+		x.p.waitLong("message", 5*time.Minute)
+		t.Logf("an older message waits %v for the rest of %d messages to be cleared. Highest memory %s", time.Since(begin).Round(time.Millisecond), count, memory(t, x.p.cmd.Process.Pid))
+		return
+	}
 	// New messages go on while the rest is cleared behind the scenes.
 	db, err := sql.Open("sqlite", "file:"+file+"?mode=ro")
 	x.do(err)

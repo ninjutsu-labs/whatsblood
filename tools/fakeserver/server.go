@@ -105,6 +105,7 @@ type Server struct {
 	pairing *pairing // the client that shows a QR code now
 	linked  *linkedDevice
 	online  *noiseConn
+	pile    []*contact      // who has written in PileUp
 	waiting []waBinary.Node // what the client has not confirmed, the oldest first
 	open    map[string]bool // the ids in waiting that are still to be confirmed
 	lastID  int
