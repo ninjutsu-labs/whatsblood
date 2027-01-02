@@ -186,3 +186,19 @@ test "late answers do nothing, and a refusal after the panel was closed is told"
     s.take(.Refused { serial: 2, people: [wb_model.Refusal { person: "z", why: .Private }] })
     assert s.over is .Crowd && s.crowd_names() == ["zoe"]
 }
+
+test "Enter in a panel without a field does not send what is written behind it" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = members_open()?
+        b.write("hidden")
+        let count = b.d.a.state.model.messages.len()
+        for over in [Over.Crowd, .Readers { id: b.last().id.clone() }, .Stars, .Keys] {
+            b.d.a.state.crowd = Crowd { step: .Leave, chat: "owls" }
+            b.d.a.state.over = over.clone()
+            b.d.scene.invalidate()
+            b.settle()
+            b.put(.Key { key: .Enter })
+            assert b.d.a.state.draft == "hidden" && b.d.a.state.model.messages.len() == count
+        }
+    }
+}

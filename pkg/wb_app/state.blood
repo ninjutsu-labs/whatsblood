@@ -581,8 +581,9 @@ priv fn State.send(mut s: State) {
     if s.page_open && !s.wide { return }
     // Enter is no answer to "throw all away?".
     if s.over is .Discard { s.over = .None; return }
-    if s.over is .About || s.over is .Delete { .. } || s.over is .Forward { .. } { return }
     if s.over is .Menu { .. } { s.take_lit(); return }
+    // Nor is anything sent from behind a panel. Beside these one still writes.
+    if !(s.over is .None || s.over is .Emoji || s.over is .React { .. } || s.over is .EmojiFor { .. } || s.over is .Add) { return }
     let text = s.draft.trim().clone()
     if s.model.current.is_empty() { return }
     if (s.editing is .Some(_) || !s.tray.files.is_empty() || !text.is_empty()) && !s.write_open() { return }
