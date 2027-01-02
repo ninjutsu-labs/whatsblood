@@ -38,7 +38,7 @@ cannot change it yet) · ⬜ not yet · ❌ not planned
 | Clear and delete a chat | ✅ | ✅ | ⬜ | 🧪 reads |
 | Page about a chat: media, files, links, members | ✅ | ✅ | ⬜ | 🧪 |
 | Page about a person: about, groups in common | ⬜ | ⬜ | ⬜ | ⬜ |
-| Favourites and own lists | ⬜ | ⬜ | ⬜ | ⬜ |
+| Filters for favourites and own lists, with the number of unread chats | ⬜ | ⬜ | ⬜ | ⬜ |
 | Block somebody | ⬜ | ⬜ | ⬜ | ⬜ |
 | Export a chat | ⬜ | ⬜ | ⬜ | ⬜ |
 | Locked chats | ⬜ | ⬜ | ⬜ | ⬜ |
