@@ -112,6 +112,7 @@ type Server struct {
 	troubles    []Trouble               // for the next downloads
 	refuse      int                     // the error for the next message
 	loseAnswers int
+	group       *group
 }
 
 type scan struct {
@@ -566,8 +567,11 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 				st.Delivered = append(st.Delivered, id)
 			}
 		})
-		return conn.WriteNode(ctx, waBinary.Node{Tag: "ack", Attrs: waBinary.Attrs{
-			"class": "receipt", "id": id, "from": node.Attrs["to"]}})
+		if err := conn.WriteNode(ctx, waBinary.Node{Tag: "ack", Attrs: waBinary.Attrs{
+			"class": "receipt", "id": id, "from": node.Attrs["to"]}}); err != nil || kind != "retry" {
+			return err
+		}
+		return s.writeAgain(ctx, node)
 	}
 	if node.Tag == "ack" {
 		s.confirmed(id)
@@ -801,6 +805,25 @@ func (s *Server) send(from *contact, message *waE2E.Message, more waBinary.Attrs
 	return s.sendWith(from, message, more, nil)
 }
 
+// meet starts a session of a device with the client, if there is none. It
+// needs the lock.
+func (s *Server) meet(ctx context.Context, from *contact) error {
+	if from.session {
+		return nil
+	}
+	device := s.linked
+	if len(device.once) == 0 {
+		return errors.New("the client has uploaded no prekeys")
+	}
+	one := device.once[0]
+	device.once = device.once[1:]
+	s.state.PreKeys = len(device.once)
+	return from.startSession(ctx, deviceLID.SignalAddress(), prekey.NewBundle(device.registration, uint32(deviceLID.Device),
+		optional.NewOptionalUint32(one.KeyID), device.signed.KeyID,
+		ecc.NewDjbECPublicKey(*one.Pub), ecc.NewDjbECPublicKey(*device.signed.Pub), *device.signed.Signature,
+		identity.NewKey(ecc.NewDjbECPublicKey(device.identity))))
+}
+
 // sendWith sends a message, which may announce a file.
 func (s *Server) sendWith(from *contact, message *waE2E.Message, more waBinary.Attrs, file *historyFile) error {
 	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
@@ -810,23 +833,10 @@ func (s *Server) sendWith(from *contact, message *waE2E.Message, more waBinary.A
 	if s.linked == nil {
 		return fmt.Errorf("no client is linked (phase %s)", s.state.Phase)
 	}
-	to, device := deviceLID.SignalAddress(), s.linked
-	if !from.session {
-		if len(device.once) == 0 {
-			return errors.New("the client has uploaded no prekeys")
-		}
-		one := device.once[0]
-		device.once = device.once[1:]
-		s.state.PreKeys = len(device.once)
-		bundle := prekey.NewBundle(device.registration, uint32(deviceLID.Device),
-			optional.NewOptionalUint32(one.KeyID), device.signed.KeyID,
-			ecc.NewDjbECPublicKey(*one.Pub), ecc.NewDjbECPublicKey(*device.signed.Pub), *device.signed.Signature,
-			identity.NewKey(ecc.NewDjbECPublicKey(device.identity)))
-		if err := from.startSession(ctx, to, bundle); err != nil {
-			return err
-		}
+	if err := s.meet(ctx, from); err != nil {
+		return err
 	}
-	body, kind, err := from.encrypt(ctx, to, message)
+	body, kind, err := from.encrypt(ctx, deviceLID.SignalAddress(), message)
 	if err != nil {
 		return err
 	}

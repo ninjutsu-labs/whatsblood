@@ -301,3 +301,28 @@ test "a tick counts only for my own message, and reading on the phone leaves wha
         }
     }
 }
+
+test "a group that writes for the first time gets a row of its own, and keeps the name it has" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        let mina = wb_protocol.Jid { user: "2", server: "lid" }
+        let say = wb_protocol.Said.Text { text: "x", quote: .None }
+        let none: Vec<wb_model.Event> = []
+        provide { ShelfKeep(shared) } {
+            let old = wb_protocol.PastChat { chat: wb_protocol.Jid { user: "8", server: "g.us" }, name: "Castle", unread: 0, other: .None, messages: 0, complete: true }
+            for (group, id) in [("7", "A"), ("7", "B"), ("8", "C")] {
+                if id == "C" { assert l.save(w, step([.PastChats([old.clone()])]), mut none) is .None }
+                let chat = wb_protocol.Jid { user: group.clone(), server: "g.us" }
+                let e: wb_protocol.Event = .Message { id: id.clone(), chat, from: mina.clone(), mine: false, name: "Mina", at: 1, said: say.clone() }
+                assert l.save(w, step([e]), mut none) is .None
+            }
+            let names = ""
+            for c in Keep.chats()? { names.push("${c.id} ${c.name} ${c.group}, ") }
+            assert names == "7@g.us Group true, 8@g.us Castle true, "
+        }
+    }
+}

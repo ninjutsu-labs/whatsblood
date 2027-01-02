@@ -67,6 +67,26 @@ fn wrote(who: str, chat: str, id: str, same: [SamePerson], before: [wb_model.Eve
     false
 }
 
+/// The row in the list of chats for a group that writes to us for the first time. Without it the store would take it for
+/// a chat with the one who wrote.
+fn Live.new_group(mut l: Live, e: wb_protocol.Event) -> Option<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
+    let .Message { chat, .. } = e else { return .None }
+    if chat.server != wb_protocol.GROUP_SERVER { return .None }
+    let known = match std.mem.replace(mut l.groups, .None) {
+        .Some(all) => all,
+        .None => {
+            let all: Map<str, bool> = Map.new()
+            for c in Keep.chats()? { if c.group { let _ = all.insert(c.id.clone(), true) } }
+            all
+        },
+    }
+    let id = chat.chat()
+    let new = !known.contains(id)
+    if new { let _ = known.insert(id.clone(), true) }
+    l.groups = .Some(known)
+    if new { .Some(wb_model.Chat { id, name: "Group", group: true }) } else { .None }
+}
+
 /// How many messages are still unread when these were read, with what this step brings. `.None` when nobody knows.
 fn unread_after(chat: str, ids: [str], same: [SamePerson], before: [wb_model.Event]) -> Option<u64> needs { Keep } fails { wb_protocol.VaultError } {
     let fresh: u64 = 0

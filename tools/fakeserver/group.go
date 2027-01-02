@@ -1,0 +1,170 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"go.mau.fi/libsignal/groups"
+	"go.mau.fi/libsignal/protocol"
+	waBinary "go.mau.fi/whatsmeow/binary"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/util/keys"
+)
+
+var groupJID = types.JID{User: "120363000000000001", Server: types.GroupServer}
+
+// group is a group with the linked device in it. Each other member has a phone
+// and a laptop, and each of these has a key of its own for the group.
+type group struct {
+	members []*contact        // phone and laptop of the first person, then of the next
+	told    map[*contact]bool // the client was sent the key of this device
+	written map[string]groupMessage
+}
+
+type groupMessage struct {
+	from *contact
+	text string
+}
+
+func memberLID(person int) types.JID {
+	return types.JID{User: fmt.Sprintf("200000000000%03d", person), Server: types.HiddenUserServer}
+}
+
+// StartGroup makes a group of so many people and the client's own person.
+func (s *Server) StartGroup(people int) error {
+	g := &group{told: map[*contact]bool{}, written: map[string]groupMessage{}}
+	for i := range people {
+		account := keys.NewKeyPair()
+		pn := types.JID{User: fmt.Sprintf("15550200%03d", i), Server: types.DefaultUserServer}
+		phone := newContact(memberLID(i), pn, fmt.Sprintf("Member %d", i), account)
+		laptop, err := phone.companion(laptopDevice, account)
+		if err != nil {
+			return err
+		}
+		g.members = append(g.members, phone, laptop)
+	}
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.group = g
+	s.contacts = append(s.contacts, g.members...)
+	return nil
+}
+
+// shareKey is what the others need to read what this device writes to the group.
+func (c *contact) shareKey(ctx context.Context) (*groups.GroupCipher, *waE2E.Message, error) {
+	name := protocol.NewSenderKeyName(groupJID.String(), c.lid.SignalAddress())
+	builder := groups.NewGroupSessionBuilder(c.store, signalSerializer)
+	key, err := builder.Create(ctx, name)
+	if err != nil {
+		return nil, nil, err
+	}
+	id := groupJID.String()
+	return groups.NewGroupCipher(builder, name, c.store), &waE2E.Message{SenderKeyDistributionMessage: &waE2E.SenderKeyDistributionMessage{
+		GroupID: &id, AxolotlSenderKeyDistributionMessage: key.Serialize()}}, nil
+}
+
+// direct is a message for the linked device alone, with the proof that a new
+// session needs. It needs the lock.
+func (s *Server) direct(ctx context.Context, from *contact, message *waE2E.Message) ([]waBinary.Node, error) {
+	if err := s.meet(ctx, from); err != nil {
+		return nil, err
+	}
+	body, kind, err := from.encrypt(ctx, deviceLID.SignalAddress(), message)
+	if err != nil {
+		return nil, err
+	}
+	out := []waBinary.Node{{Tag: "enc", Attrs: waBinary.Attrs{"v": "2", "type": kind}, Content: body}}
+	if from.proof != nil && kind == "pkmsg" {
+		proof, err := from.proofNode(true)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, proof)
+	}
+	return out, nil
+}
+
+// SendToGroup has one device of a member write. With lost the client is not
+// given the key of this device, though the device believes so.
+func (s *Server) SendToGroup(person int, laptop bool, text string, lost bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
+	defer cancel()
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.linked == nil || s.group == nil {
+		return errors.New("no client is linked, or there is no group")
+	}
+	at := person * 2
+	if laptop {
+		at++
+	}
+	from := s.group.members[at]
+	cipher, key, err := from.shareKey(ctx)
+	if err != nil {
+		return err
+	}
+	var parts []waBinary.Node
+	if !s.group.told[from] && !lost {
+		if parts, err = s.direct(ctx, from, key); err != nil {
+			return err
+		}
+	}
+	s.group.told[from] = true
+	plain, err := proto.Marshal(&waE2E.Message{Conversation: &text})
+	if err != nil {
+		return err
+	}
+	sealed, err := cipher.Encrypt(ctx, append(plain, bytes.Repeat([]byte{5}, 5)...))
+	if err != nil {
+		return err
+	}
+	parts = append(parts, waBinary.Node{Tag: "enc", Attrs: waBinary.Attrs{"v": "2", "type": "skmsg"}, Content: sealed.SignedSerialize()})
+	s.lastID++
+	id := fmt.Sprintf("FAKE%06d", s.lastID)
+	s.group.written[id] = groupMessage{from, text}
+	return s.toGroup(ctx, id, from, parts)
+}
+
+// toGroup hands a message on. It needs the lock.
+func (s *Server) toGroup(ctx context.Context, id string, from *contact, parts []waBinary.Node) error {
+	node := waBinary.Node{Tag: "message", Content: parts, Attrs: waBinary.Attrs{"from": groupJID, "participant": from.lid, "participant_pn": from.pn,
+		"addressing_mode": "lid", "id": id, "type": "text", "t": time.Now().Unix(), "notify": from.name}}
+	s.wait(node)
+	s.state.Sent = append(s.state.Sent, id)
+	if s.online == nil || s.state.Phase != "ready" {
+		return nil
+	}
+	return s.online.WriteNode(ctx, node)
+}
+
+// writeAgain has a member answer a client that could not read a message: the
+// message and the key for the group, for this client alone, in a new session.
+func (s *Server) writeAgain(ctx context.Context, receipt *waBinary.Node) error {
+	id, _ := receipt.Attrs["id"].(string)
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.group == nil || receipt.Attrs["to"] != groupJID {
+		return nil
+	}
+	m, ok := s.group.written[id]
+	if !ok || receipt.Attrs["participant"] != m.from.lid {
+		return fmt.Errorf("the client asks %v for %s, which is not from there", receipt.Attrs["participant"], id)
+	}
+	m.from.forget(deviceLID.SignalAddress())
+	_, message, err := m.from.shareKey(ctx)
+	if err != nil {
+		return err
+	}
+	message.Conversation = &m.text
+	parts, err := s.direct(ctx, m.from, message)
+	if err != nil {
+		return err
+	}
+	return s.toGroup(ctx, id, m.from, parts)
+}

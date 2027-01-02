@@ -197,3 +197,29 @@ func TestMeasureHistory(t *testing.T) {
 	waitFor(t, s, "the goodbye", inPhase("closed"))
 	checkPast(t, file, past)
 }
+
+// WB_MEASURE_GROUP=5000 go test -run MeasureGroup -v . tells how long it takes
+// to catch up with so many messages of a group with 200 devices.
+func TestMeasureGroup(t *testing.T) {
+	count, err := strconv.Atoi(os.Getenv("WB_MEASURE_GROUP"))
+	if err != nil {
+		t.Skip("only when asked for")
+	}
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	linkProbe(t, s, file).kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	if err = s.StartGroup(100); err != nil {
+		t.Fatal(err)
+	}
+	for i := range count {
+		if err = s.SendToGroup(i/2%100, i%2 == 1, fmt.Sprintf("message %d", i), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	begin := time.Now()
+	p := startProbe(t, s, file)
+	p.waitLong("link Link.Connected", 5*time.Minute)
+	t.Logf("%d messages in %v, highest memory %s", count, time.Since(begin).Round(time.Millisecond), memory(t, p.cmd.Process.Pid))
+	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
+}
