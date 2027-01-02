@@ -51,10 +51,17 @@ fn State.ring(mut s: State, m: wb_model.Message) {
     let .Some(c) = s.model.chat_at(m.chat) else { return }
     if s.ringing.list.find_index({ r => r.id == m.id }) is .Some(_) { return }
     let chat = s.model.chats[c]
+    // Muted, or put away. In a group somebody who means me still gets through.
+    if (chat.archived || chat.is_muted(s.now_ms / 1000)) && !(chat.group && means_me(m)) { return }
     let ring = Ring { id: m.id.clone(), chat: m.chat.clone(), name: wb_model.one_line(chat.name), line: wb_model.chat_line(m, chat.group) }
     if s.ringing.list.len() == RINGS_MOST { let _ = try s.ringing.list.remove(0); s.ringing.more += 1 }
     s.ringing.list.push(move ring)
     s.ring_soon()
+}
+
+/// It names me, or answers me.
+priv fn means_me(m: wb_model.Message) -> bool {
+    m.mentions.find_index({ x => x.person == wb_model.ME }) is .Some(_) || (if m.quote is .Some(q) { q.mine } else { false })
 }
 
 fn State.ring_soon(mut s: State) {

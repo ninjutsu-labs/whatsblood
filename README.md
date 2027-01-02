@@ -29,6 +29,7 @@ With your real WhatsApp: nothing, ha ha. But the demo mode already does a lot.
 | | Demo with made-up chats | With WhatsApp |
 |---|:---:|:---:|
 | Chats and groups | ✅ | 🚧 |
+| Pin, mute, archive, mark as unread, clear and delete a chat | ✅ | 🚧 |
 | Text and emoji | ✅ | 🚧 |
 | Reply, react, edit, forward, star and delete | ✅ | 🚧 |
 | Polls, contacts, places, disappearing messages | ✅ | 🚧 |

@@ -2,7 +2,7 @@
 namespace wb_app
 
 @derive(Copy, Eq, Show)
-pub enum Icon { Gear, Chats, Theme, Keys, Search, Plus, Smile, Send, Close, Again, Save, Folder, Reply, File, Photo, Play, Rest, Sound, Down, Up, Left, Right, Clock, Alert, Info, Tick, Ticks, Copy, Edit, Forward, Star, Select, Trash, Link, Poll, Place }
+pub enum Icon { Gear, Chats, Theme, Keys, Search, Plus, Smile, Send, Close, Again, Save, Folder, Reply, File, Photo, Play, Rest, Sound, Down, Up, Left, Right, Clock, Alert, Info, Tick, Ticks, Copy, Edit, Forward, Star, Select, Trash, Link, Poll, Place, Pin, Bell, Muted, Archive, Dots }
 
 priv fn stroke(mut c: ui.canvas.Ctx, k: f32, ink: ui.Color, width: f32, points: [(f32, f32)]) {
     let st = ui.canvas.StrokeStyle { width, ink }
@@ -96,6 +96,22 @@ priv fn paint(mut c: ui.canvas.Ctx, icon: Icon, size: f32, ink: ui.Color) {
             round(mut c, k, ink, w, 12.0, 9.3, 2.3, 0.0, TURN)
         }
         .Poll => { for (y, w2) in [(6.0f32, 12.0f32), (12.0, 19.0), (18.0, 9.0)] { stroke(mut c, k, ink, w * 1.4, [(4.0, y), (w2, y)]) } }
+        .Pin => {
+            stroke(mut c, k, ink, w, [(9.0, 4.0), (15.0, 4.0), (14.5, 10.5), (17.5, 14.0), (6.5, 14.0), (9.5, 10.5), (9.0, 4.0)])
+            stroke(mut c, k, ink, w, [(12.0, 14.0), (12.0, 20.5)])
+        }
+        .Bell | .Muted => {
+            stroke(mut c, k, ink, w, [(5.0, 17.0), (19.0, 17.0), (17.0, 14.0), (17.0, 10.0), (15.5, 6.5), (12.0, 5.0), (8.5, 6.5), (7.0, 10.0), (7.0, 14.0), (5.0, 17.0)])
+            stroke(mut c, k, ink, w, [(10.5, 20.0), (13.5, 20.0)])
+            if icon is .Muted { stroke(mut c, k, ink, w, [(4.0, 4.0), (20.0, 20.5)]) }
+        }
+        .Archive => {
+            stroke(mut c, k, ink, w, [(4.0, 5.0), (20.0, 5.0), (20.0, 9.0), (4.0, 9.0), (4.0, 5.0)])
+            stroke(mut c, k, ink, w, [(5.5, 9.0), (5.5, 19.5), (18.5, 19.5), (18.5, 9.0)])
+            stroke(mut c, k, ink, w, [(12.0, 11.5), (12.0, 16.5)])
+            stroke(mut c, k, ink, w, [(9.8, 14.5), (12.0, 16.7), (14.2, 14.5)])
+        }
+        .Dots => for y in [6.0f32, 12.0, 18.0] { round(mut c, k, ink, w * 1.6, 12.0, y, 0.7, 0.0, TURN) }
         .Trash => {
             stroke(mut c, k, ink, w, [(4.5, 7.0), (19.5, 7.0)])
             stroke(mut c, k, ink, w, [(9.0, 7.0), (9.5, 4.0), (14.5, 4.0), (15.0, 7.0)])

@@ -157,14 +157,19 @@ priv fn chat_row(a: Scenery, c: wb_model.Chat, ix: u64, t: Theme, mut v: ui.View
             })
             v.row("bottom", ui.Box { w: .Fill, h: .Fixed(20.0), gap: 5.0, align: .Center }, |mut v| {
                 if c.typing.is_empty() { tick(mut v, c.last_ticks, t.muted, t) }
-                let room: f32 = 240.0 - (if c.last_ticks is .Incoming { 0.0 } else { 20.0 }) - (if c.unread > 0 { 40.0 } else { 0.0 })
+                let room: f32 = 240.0 - (if c.last_ticks is .Incoming { 0.0 } else { 20.0 }) - (if c.unread > 0 { 40.0 } else if c.marked { 17.0 } else { 0.0 })
+                    - (if c.pinned != 0 { 20.0 } else { 0.0 }) - (if c.is_muted(s.now_ms / 1000) { 20.0 } else { 0.0 })
                 if c.typing.is_empty() { words_line(a, mut v, "last", without_signs(c.last), .Fill, room, 20.0, 14.0, t.muted, false) }
                 else { words_line(a, mut v, "last", typing_line(c), .Fill, room, 20.0, 14.0, t.accent_text, false) }
+                if c.is_muted(s.now_ms / 1000) { icon(mut v, "muted", .Muted, 15.0, t.muted) }
+                if c.pinned != 0 { icon(mut v, "pinned", .Pin, 15.0, t.muted) }
                 if c.unread > 0 { badge(mut v, c.unread, t) }
+                else if c.marked { v.rect("marked", ui.Box { style: fill(mut v, t.accent, 6.0, ui.Insets.zero()), w: .Fixed(12.0), h: .Fixed(12.0) }); v.describe_image(words.UNREAD) }
             })
         })
     })
     v.on_click(.OpenChat { id: c.id.clone() })
+    v.on_right_click(.ChatMenu { id: c.id.clone(), head: false })
     v.describe_label(c.name)
 }
 
@@ -229,6 +234,7 @@ priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         v.field("search", words.SEARCH, s.query, ui.FieldSpec { h: .Fixed(38.0), style: st_search }) { move text => .Search { text } }
         if s.query.trim().is_empty() {
             filters(s, t, mut v)
+            archive_row(s, t, mut v)
             if s.listed() == 0 { v.text("nothing", nothing_passes(s.filter), ink(mut v, 14.0, t.muted, false)) }
             let at = s.chats.shown()
             v.list("chats", ui.Box { w: .Fill, h: .Fill }, at, |mut v| {
@@ -260,7 +266,7 @@ priv fn head(a: Scenery, c: wb_model.Chat, t: Theme, mut v: ui.View<Msg>) {
         avatar(mut v, c.id, c.name, 40.0)
         v.on_click(.Page { it: .Open })
         v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
-            words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, a.chat_w() - 150.0, 20.0, 15.5, t.text, true)
+            words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, a.chat_w() - 202.0, 20.0, 15.5, t.text, true)
             if !c.typing.is_empty() { v.text("sub", shown(typing_line(c)), st_sub) }
             else if !s.seen_line().is_empty() { v.text("sub", s.seen_line(), st_sub) }
             else if s.demo { v.text("sub", words.DEMO, st_sub) }
@@ -268,6 +274,7 @@ priv fn head(a: Scenery, c: wb_model.Chat, t: Theme, mut v: ui.View<Msg>) {
         v.on_click(.Page { it: .Open })
         v.describe_label(words.ABOUT_CHAT)
         if s.tray.files.is_empty() { icon_button(mut v, "find", words.FIND, .Search, 40.0, t, t.muted, if s.finding is .Some(_) { .CloseFind } else { .OpenFind }) }
+        icon_button(mut v, "menu", words.CHAT_MENU, .Dots, 40.0, t, t.muted, .ChatMenu { id: c.id.clone(), head: true })
     })
 }
 

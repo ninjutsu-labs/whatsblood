@@ -126,7 +126,8 @@ priv fn rank(t: Ticks) -> u64 {
 }
 
 priv fn Model.sort_chats(mut m: Model) {
-    m.chats.sort_by { a, b => b.last_at.cmp(a.last_at) }
+    // The pinned ones stand on top.
+    m.chats.sort_by { a, b => if a.pinned == b.pinned { b.last_at.cmp(a.last_at) } else { b.pinned.cmp(a.pinned) } }
 }
 
 /// The preview line of `msg`, with the writer's name in front when it is a group.
@@ -594,6 +595,7 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             m.chats[i].muted = muted
             m.chats[i].archived = archived
             m.chats[i].marked = marked
+            m.sort_chats()
             .Chats
         }
         // The row of the chat comes by itself after this.

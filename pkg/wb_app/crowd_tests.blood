@@ -37,7 +37,7 @@ test "the plus opens the address book, a click on somebody opens their chat, and
         b.put(.Key { key: .Enter })
         // The server is asked once, also with two keys.
         b.put(.Key { key: .Enter })
-        assert b.d.a.state.crowd.due > 0 && b.d.a.state.crowd_serial == b.d.a.state.crowd.due
+        assert b.d.a.state.crowd.due > 0 && b.d.a.state.asked_serial == b.d.a.state.crowd.due
         b.wait(1000)
         assert b.d.a.state.over is .None && b.d.a.state.model.current == "ren"
     }

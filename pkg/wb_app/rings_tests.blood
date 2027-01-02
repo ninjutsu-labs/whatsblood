@@ -110,3 +110,16 @@ test "on a locked screen only the number of messages is left" {
     let shown = all[0].covered_up()
     assert shown.title == words.APP && shown.body == "2 new messages" && shown.chat == all[0].chat && Sign {}.covered_up() == Sign {}
 }
+
+test "a muted or archived chat is quiet, and in a group only an answer to me or my name gets through" {
+    let s = away()
+    s.take(.ChatState { chat: "p", pinned: 0, muted: wb_model.FOREVER, archived: false, marked: false })
+    s.take(.ChatState { chat: "g", pinned: 0, muted: 0, archived: true, marked: false })
+    comes(mut s, "1", "p", "Mina", "hi")
+    comes(mut s, "2", "g", "Vlad", "boo")
+    assert signs(mut s, 300).is_empty() && s.model.chats.find_index({ c => c.unread != 1 }) is .None
+    let to_me: Vec<wb_model.Mention> = [wb_model.Mention { start: 0, end: 4, person: wb_model.ME }]
+    s.take(.Arrived { message: wb_model.Message { id: "3", chat: "g", from: "v", name: "Vlad", at: 99, body: .Text { text: "@You come" }, mentions: to_me } })
+    let all = signs(mut s, 300)
+    assert all.len() == 1 && all[0].many == 1 && all[0].body.contains("come")
+}

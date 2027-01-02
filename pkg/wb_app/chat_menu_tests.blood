@@ -1,0 +1,175 @@
+/// The menu of a chat, by real clicks on its row and at the head of the open one.
+namespace wb_app
+
+priv fn side_id() -> ui.Id { ui.key("window").child("parts").child("side") }
+priv fn act_row(b: Bench, id: str, what: ChatAct) -> ui.Id {
+    let .Some(k) = b.d.a.state.chat_acts(id).find_index({ x => x == what }) else { return ui.key("not offered") }
+    over_panel().index(k)
+}
+priv fn Bench.menu_of(mut b: Bench, id: str) needs { std.sys.Fs, ui.WindowHost } {
+    let s = b.d.a.state
+    let .Some(at) = s.model.chat_at(id) else { assert false; return }
+    let .Some(row) = s.passing_chats.find_index({ i => i == at }) else { assert false; return }
+    b.right_click(side_id().child("chats").index(row))
+    assert b.d.a.state.over == .Chat { id: id.clone(), step: .Menu }
+}
+priv fn shown_chats(b: Bench) -> Vec<str> { [b.d.a.state.model.chats[i].id.clone() for i in b.d.a.state.passing_chats] }
+priv fn the(b: Bench, id: str) -> wb_model.Chat { if b.d.a.state.model.chat_at(id) is .Some(i) { b.d.a.state.model.chats[i].clone() } else { wb_model.Chat { id: "", name: "" } } }
+
+test "a right click on a chat pins it, and only three can be pinned" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let ids = shown_chats(b)
+        for id in [ids[3].clone(), ids[4].clone(), ids[5].clone()] {
+            b.menu_of(id)
+            b.click(act_row(b, id, .Pin { on: true }))
+            assert the(b, id).pinned > 0 && b.d.a.state.over is .None && b.d.a.state.doing.is_empty()
+        }
+        assert shown_chats(b)[0..3].to_vec().contains(ids[3]) && b.d.a.state.notice.is_empty()
+        let fourth = shown_chats(b)[3].clone()
+        b.menu_of(fourth)
+        b.click(act_row(b, fourth, .Pin { on: true }))
+        assert the(b, fourth).pinned == 0 && b.d.a.state.notice == words.PINS_FULL
+        b.menu_of(ids[3])
+        b.click(act_row(b, ids[3], .Pin { on: false }))
+        assert the(b, ids[3]).pinned == 0
+    }
+}
+
+test "the button at the top of the chat mutes it for a time, and then it is offered to hear it again" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.click(main_part().child("head").child("menu"))
+        b.click(act_row(b, "owls", .Ask { step: .Mute }))
+        b.click(over_panel().child("answers").child("day"))
+        assert the(b, "owls").muted == START / 1000 + 8 * 3600
+        b.click(main_part().child("head").child("menu"))
+        b.click(act_row(b, "owls", .Mute { seconds: 0 }))
+        assert the(b, "owls").muted == 0
+    }
+}
+
+test "an archived chat leaves the list, lies behind its own row, and comes back" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let all = b.d.a.state.listed()
+        assert b.d.scene.rect_of(side_id().child("archive")) is .None
+        b.menu_of("grandma")
+        b.click(act_row(b, "grandma", .Archive { on: true }))
+        assert b.d.a.state.listed() == all - 1 && !shown_chats(b).contains("grandma")
+        b.click(side_id().child("archive"))
+        b.settle()
+        assert shown_chats(b) == ["grandma"] && b.d.scene.rect_of(side_id().child("filters")) is .None
+        b.click(side_id().child("archive").child("back"))
+        assert b.d.a.state.listed() == all - 1
+        b.click(side_id().child("archive"))
+        b.menu_of("grandma")
+        b.click(act_row(b, "grandma", .Archive { on: false }))
+        // The archive is empty, so the list of all chats is back.
+        assert b.d.a.state.filter == .All && b.d.a.state.listed() == all
+    }
+}
+
+test "a chat marked as unread is among the unread ones until somebody opens it" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.menu_of("dentist")
+        b.click(act_row(b, "dentist", .Mark { on: true }))
+        assert the(b, "dentist").marked
+        b.click(side_id().child("filters").child("unread"))
+        assert shown_chats(b).contains("dentist")
+        b.d.a.state.update(.OpenChat { id: "dentist" })
+        b.settle()
+        assert !the(b, "dentist").marked
+        // The open one too, by a click on its row.
+        b.d.a.state.update(.ChatDo { id: "dentist", what: .Mark { on: true } })
+        b.settle()
+        assert the(b, "dentist").marked
+        b.d.a.state.update(.OpenChat { id: "dentist" })
+        b.settle()
+        assert !the(b, "dentist").marked && b.d.a.state.model.current == "dentist"
+    }
+}
+
+test "clearing and deleting ask first, and a group is not offered for deleting while I am in it" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        assert !b.d.a.state.chat_acts("owls").contains(.Ask { step: .Drop })
+        b.menu_of("grandma")
+        b.click(act_row(b, "grandma", .Ask { step: .Drop }))
+        assert the(b, "grandma").id == "grandma"
+        b.click(over_panel().child("answers").child("keep"))
+        assert the(b, "grandma").id == "grandma" && b.d.a.state.over is .None
+        b.menu_of("grandma")
+        b.click(act_row(b, "grandma", .Ask { step: .Drop }))
+        b.click(over_panel().child("answers").child("drop"))
+        assert the(b, "grandma").id == ""
+        b.click(main_part().child("head").child("menu"))
+        b.click(act_row(b, "owls", .Ask { step: .Clear }))
+        b.click(over_panel().child("answers").child("all"))
+        assert b.d.a.state.model.messages.is_empty() && b.d.a.state.model.current == "owls"
+    }
+}
+
+test "the button that keeps the starred messages keeps them" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let id = b.d.a.state.model.messages[0].id.clone()
+        b.d.a.state.act(id, .Star)
+        b.settle()
+        b.d.a.state.update(.ChatDo { id: "owls", what: .Ask { step: .Clear } })
+        b.d.scene.invalidate()
+        b.settle()
+        b.click(over_panel().child("answers").child("stars"))
+        let left = b.d.a.state.model.messages
+        assert left.find_index({ m => m.id == id }) is .Some(_) && left.find_index({ m => !m.starred }) is .None
+    }
+}
+
+test "opening a marked chat takes the mark away, and its messages are only read when they are seen" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let .Some(i) = b.d.a.state.model.chat_at("helsing") else { assert false; return }
+        assert b.d.a.state.model.chats[i].unread > 0
+        b.d.a.state.model.chats[i].marked = true
+        b.d.a.state.model.focused = false
+        b.d.a.state.out.clear()
+        b.d.a.state.update(.OpenChat { id: "helsing" })
+        assert b.d.a.state.out.find_index({ c => c is .Mark { .. } }) is .Some(_) && b.d.a.state.out.find_index({ c => c is .MarkRead { .. } }) is .None
+    }
+}
+
+test "pins that are still on their way count too" {
+    let s = State.new(.Blood, true)
+    s.take(.Chats { chats: [wb_model.Chat { id: "c${k}", name: "C" } for k in 0..4] })
+    for k in 0..4 { s.chat_do("c${k}", .Pin { on: true }) }
+    assert s.out.filter({ c => c is .Pin { .. } }).len() == 3 && s.notice == words.PINS_FULL
+}
+
+test "in the list of a search the menu stands beside the chat that was clicked" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.update(.Search { text: "grand" })
+        b.d.scene.invalidate()
+        b.settle()
+        let .Some(at) = b.d.a.state.model.chat_at("grandma") else { assert false; return }
+        let row = side_id().child("found").index(at)
+        b.right_click(row)
+        assert b.d.a.state.over == .Chat { id: "grandma", step: .Menu } && b.d.a.spot == b.d.scene.rect_of(row) && b.d.a.spot is .Some(_)
+    }
+}
+
+test "arrows and Enter work in the menu, and a no of the client is told" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.click(main_part().child("head").child("menu"))
+        b.put(.Key { key: .Down })
+        b.put(.Key { key: .Enter })
+        assert the(b, "owls").pinned > 0 && b.d.a.state.over is .None
+        b.d.a.state.doing = [(99, false)]
+        b.d.a.state.take(.Done { serial: 98, why: .Offline })
+        assert b.d.a.state.notice.is_empty()
+        b.d.a.state.take(.Done { serial: 99, why: .Offline })
+        assert b.d.a.state.notice == words.why_not(.Offline) && b.d.a.state.doing.is_empty()
+    }
+}
