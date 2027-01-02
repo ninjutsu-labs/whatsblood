@@ -126,7 +126,7 @@ priv fn face_of(object: u64, name: Vec<u8>) -> u64 needs { Win } {
 priv fn let_go(object: u64) needs { Win } { if object != 0 { let _ = Win.plain(slot(object, 2), object) } }
 
 /// Gets ready to show notifications as `app`, the name that stands on them. Windows wants to know that name first: it goes into the
-/// person's own part of the registry, where it changes nothing but this. `picture` is a PNG file that stands beside it, or empty.
+/// person's own part of the registry, where it changes nothing but this. `picture` is a PNG file that stands beside it, or empty. Windows wants its path with \ only.
 pub fn Toasts.new(app: str, picture: str) -> Toasts needs { Win } fails { Trouble } {
     if !(std.os.target() is .Windows) { fail Trouble { text: "Only Windows has these notifications." } }
     toasts(app, picture)?
@@ -137,7 +137,7 @@ priv fn toasts(app: str, picture: str) -> Toasts needs { Win } fails { Trouble }
     let key = wide("Software\\Classes\\AppUserModelId\\${app}")
     let put = named("advapi32.dll", "RegSetKeyValueW")
     if put == 0 { fail failed("name", 0) }
-    for (what, text) in [("DisplayName", app.clone()), ("IconUri", picture.clone())] {
+    for (what, text) in [("DisplayName", app.clone()), ("IconUri", picture.replace("/", "\\"))] {
         if text.is_empty() { continue }
         let bytes: Vec<u8> = []
         for c in wide(text) { bytes.append_move(bytes_of(c.to_u64(), 2)) }
