@@ -513,6 +513,11 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
             let .Some(i) = d.at(chat) else { return }
             out.push(.Info { info: d.info_at(i) })
         }
+        // No community is made up yet.
+        .AskOpenGroups { serial, community } => out.push(.OpenGroups { serial, community: community.clone(), groups: [], why: .NotThere })
+        .AskOpenGroup { serial, group, .. } => out.push(.OpenGroupInfo { serial, group: group.clone(), name: "", about: "", people: 0, asks: false, why: .NotThere })
+        .JoinOpen { serial, .. } => out.push(.Opened { serial, chat: "", why: .NotThere })
+        .TakeBackJoin { serial, .. } | .LeaveCommunity { serial, .. } => out.push(.Done { serial, why: .NotThere })
         .AskCommon { serial, person } => out.push(.Common { serial, chats: d.common(person) })
         .AskReceipts { chat, id } => { d.watched_chat = chat.clone(); d.watched = id.clone(); d.receipts(mut out) }
         .AskInvite { .. } | .JoinInvite { .. } | .AskPeople { .. } | .NewChat { .. } | .NewGroup { .. } | .AddMembers { .. } | .RemoveMember { .. } | .SetAdmin { .. } | .Rename { .. } | .SetAbout { .. } | .Leave { .. } => d.crowd(c, now_ms, mut out)

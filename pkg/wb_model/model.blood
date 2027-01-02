@@ -54,6 +54,7 @@ pub struct Model {
     pub lists: Vec<List> = []
     /// The ids of their chats.
     pub blocked: Vec<str> = []
+    pub communities: Vec<Community> = []
     pub hits: Vec<Hit> = []
     pub hits_for: u64 = 0
     /// The ids behind `messages`, to drop doubles without a search.
@@ -519,6 +520,7 @@ priv fn Model.joined(mut m: Model, chat: str, was: str) -> Changed {
     }
     for l in mut m.lists { same_in(mut l.chats, chat, was) }
     same_in(mut m.blocked, chat, was)
+    for c in mut m.communities { same_in(mut c.groups, chat, was); if c.news == was { c.news = chat.clone() } }
     let .Some(old) = m.chat_at(was) else { return .Nothing }
     let both = false
     if m.chat_at(chat) is .Some(i) {
@@ -598,9 +600,10 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             .Results
         }
         // The window keeps these itself.
-        .FoundIn { .. } | .ShelfPage { .. } | .StarredPage { .. } | .Info { .. } | .Receipts { .. } | .Seen { .. } | .People { .. } | .Opened { .. } | .Done { .. } | .Sorry { .. } | .Refused { .. } | .Halted { .. } | .ExportPage { .. } | .Common { .. } | .Invite { .. } => .Nothing
+        .FoundIn { .. } | .ShelfPage { .. } | .StarredPage { .. } | .Info { .. } | .Receipts { .. } | .Seen { .. } | .People { .. } | .Opened { .. } | .Done { .. } | .Sorry { .. } | .Refused { .. } | .Halted { .. } | .ExportPage { .. } | .Common { .. } | .Invite { .. } | .OpenGroups { .. } | .OpenGroupInfo { .. } => .Nothing
         .Able { can } => { m.can = can; .Chats }
         .Blocked { people } => { m.blocked = move people; .Chats }
+        .Communities { all } => { m.communities = move all; .Chats }
         .Lists { lists } => { m.lists = move lists; .Chats }
         .Renamed { chat, name } => {
             let .Some(i) = m.chat_at(chat) else { return .Nothing }

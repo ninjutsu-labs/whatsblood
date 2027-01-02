@@ -123,6 +123,9 @@ test "a window that only reads sends the client nothing that others could notice
         .SendText { chat: chat.clone(), id: id.clone(), text: "bat", reply: .None, mentions: [] }, .NewChat { serial: 1, phone: "1" }, .Pin { serial: 1, chat: chat.clone(), on: true }
         .Leave { serial: 1, chat: chat.clone() }, .Vote { chat: chat.clone(), id: id.clone(), chosen: [] }, .SetVanish { chat: chat.clone(), seconds: 1 }
     ] { assert way_of(c, true) == .Nobody && way_of(c, false) == .Client }
+    // Questions that change nothing are allowed, joining and leaving are not.
+    for c in [wb_model.Command.AskCommon { serial: 1, person: chat.clone() }, .AskOpenGroups { serial: 1, community: "c" }, .AskOpenGroup { serial: 1, community: "c", group: "g" }] { assert way_of(c, true) == .Client }
+    for c in [wb_model.Command.JoinOpen { serial: 1, community: "c", group: "g" }, .TakeBackJoin { serial: 1, group: "g" }, .LeaveCommunity { serial: 1, community: "c" }] { assert way_of(c, true) == .Nobody && way_of(c, false) == .Client }
     assert way_of(.Open { chat: chat.clone() }, true) == .Store && way_of(.Trust { person: chat.clone() }, true) == .Client
 }
 

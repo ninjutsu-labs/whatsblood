@@ -404,3 +404,14 @@ test "a mute ends by itself, and one without an end does not" {
     assert !Chat { id: "a", name: "" }.is_muted(50) && Chat { id: "a", name: "", muted: 51 }.is_muted(50)
     assert !Chat { id: "a", name: "", muted: 50 }.is_muted(50) && Chat { id: "a", name: "", muted: FOREVER }.is_muted(4_000_000_000)
 }
+
+test "the communities are always the whole list, and follow a chat that gets another id" {
+    let m = Model.new()
+    assert m.can == Can {} && m.communities.is_empty()
+    let _ = m.apply(.Communities { all: [Community { id: "c", name: "Castle", news: "n", groups: ["a", "b"] }, Community { id: "d", name: "Dungeon" }] })
+    let _ = m.apply(.Joined { chat: "x", was: "b" })
+    let _ = m.apply(.Joined { chat: "y", was: "n" })
+    assert m.communities[0].groups == ["a", "x"] && m.communities[0].news == "y"
+    let _ = m.apply(.Communities { all: [Community { id: "d", name: "Dungeon" }] })
+    assert m.communities.len() == 1
+}

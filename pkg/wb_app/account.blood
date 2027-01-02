@@ -106,7 +106,7 @@ enum Way {
 fn way_of(c: wb_model.Command, reads: bool) -> Way {
     match c {
         .Open { .. } | .LoadOlder { .. } | .LoadNewer { .. } | .OpenAt { .. } | .Search { .. } | .SearchIn { .. } | .AskShelf { .. } | .AskStarred { .. } | .AskExport { .. } => .Store
-        .Visible { .. } | .Fetch { .. } | .Trust { .. } | .AskInfo { .. } | .AskPeople { .. } | .AskReceipts { .. } => .Client
+        .Visible { .. } | .Fetch { .. } | .Trust { .. } | .AskInfo { .. } | .AskCommon { .. } | .AskOpenGroups { .. } | .AskOpenGroup { .. } | .AskPeople { .. } | .AskReceipts { .. } => .Client
         _ => if reads { .Nobody } else { .Client }
     }
 }

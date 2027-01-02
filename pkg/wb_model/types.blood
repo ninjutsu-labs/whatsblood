@@ -308,6 +308,29 @@ pub const FAVOURITES: str = "favourites"
 pub const LISTS_MOST: u64 = 20
 pub const LIST_NAME_MOST: u64 = 50
 
+/// Groups that belong together. It is no chat itself and has no row in the list of chats.
+@derive(Eq, Show)
+pub struct Community {
+    pub id: str
+    pub name: str
+    pub about: str = ""
+    /// The chat with the announcements, in which only admins write. Empty when I am not in it, or it is not known.
+    pub news: str = ""
+    /// The chats of the other groups that I am in, in no order.
+    pub groups: Vec<str> = []
+    /// I am an admin of the community.
+    pub admin: bool = false
+}
+
+/// A group of a community that I am not in.
+@derive(Eq, Show)
+pub struct OpenGroup {
+    pub id: str
+    pub name: str
+    /// 0 when the server does not say.
+    pub people: u64 = 0
+}
+
 /// What the client is able to do with a whole chat. All no, until it says yes. What a role allows in a group is in `Info`.
 @derive(Copy, Eq, Show)
 pub struct Can {
@@ -323,9 +346,13 @@ pub struct Can {
     pub vanish: bool = false
     /// Joining a group by its link.
     pub join: bool = false
+    /// Joining a group of a community without a link, or asking to.
+    pub join_open: bool = false
+    /// Leaving a community with all its groups.
+    pub leave_community: bool = false
 }
 
-pub const CAN_ALL: Can = Can { pin: true, mute: true, archive: true, mark: true, clear: true, drop: true, block: true, lists: true, vanish: true, join: true }
+pub const CAN_ALL: Can = Can { pin: true, mute: true, archive: true, mark: true, clear: true, drop: true, block: true, lists: true, vanish: true, join: true, join_open: true, leave_community: true }
 
 /// More chats than this cannot be pinned, as on the phone.
 pub const PINS_MOST: u64 = 3
@@ -475,6 +502,12 @@ pub enum Event {
     /// What lies behind an invitation. `chat` is the group when I am in it already, and `asks` says that an admin has to agree.
     /// `why` is `Nothing` when there is such a group.
     Invite { serial: u64, name: str, about: str, people: u64, chat: str, asks: bool, why: Why }
+    /// All communities that I am in, each time all of them. Comes after each start, and when something changes.
+    Communities { all: Vec<Community> }
+    /// The groups of a community that I am not in. `why` is `Nothing` when the server has answered.
+    OpenGroups { serial: u64, community: str, groups: Vec<OpenGroup>, why: Why }
+    /// More about one of them. `asks` says that an admin has to agree, and `people` is 0 when the server does not say.
+    OpenGroupInfo { serial: u64, group: str, name: str, about: str, people: u64, asks: bool, why: Why }
     /// `next` is for the next `AskExport`, and 0 when this was the end. Without `whole` the file could not be read.
     ExportPage { serial: u64, messages: Vec<Message>, next: i64, whole: bool }
     /// When this message goes, in seconds. 0 when somebody kept it.
@@ -567,13 +600,23 @@ pub enum Command {
     /// The chats in it stay.
     DropList { serial: u64, list: str }
     PutInList { serial: u64, list: str, chat: str, on: bool }
-    /// A piece of a chat to write it into a file, the oldest first. `after` is 0 for the beginning, and then what the answer said.
     /// The answer is `Common`. Asked only when somebody opens the list.
     AskCommon { serial: u64, person: str }
     /// `code` is the last part of an invitation link. This asks the server, so only after a click. The answer is `Invite`.
     AskInvite { serial: u64, code: str }
     /// The answer is `Opened`, with `Waiting` and no chat when an admin has to agree first.
     JoinInvite { serial: u64, code: str }
+    /// The answer is `OpenGroups`. Asks the server, and changes nothing.
+    AskOpenGroups { serial: u64, community: str }
+    /// The answer is `OpenGroupInfo`. Asked when somebody clicks on a group that they are not in.
+    AskOpenGroup { serial: u64, community: str, group: str }
+    /// Joins, or asks to. The answer is `Opened`, with `Waiting` and no chat when an admin has to agree first.
+    JoinOpen { serial: u64, community: str, group: str }
+    /// I do not want to join any more. The answer to this and the next one is `Done`.
+    TakeBackJoin { serial: u64, group: str }
+    /// With all its groups.
+    LeaveCommunity { serial: u64, community: str }
+    /// A piece of a chat to write it into a file, the oldest first. `after` is 0 for the beginning, and then what the answer said.
     /// The answer is `ExportPage`.
     AskExport { serial: u64, chat: str, after: i64 }
     Typing { chat: str, on: bool }
