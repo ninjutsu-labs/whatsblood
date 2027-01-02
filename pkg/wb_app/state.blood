@@ -519,6 +519,8 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
         let left = if files { "" } else { s.draft_of(from) }
         let _ = s.drafts.insert(from.clone(), "")
         if here { s.add_words(left) } else { let _ = s.drafts.insert(chat.clone(), below(s.draft_of(chat), left)) }
+        // Somebody else may have the number that this person had before.
+        for old in s.joined.keys() { if old != was && s.chat_now(old) == chat { let _ = s.joined.remove(old) } }
         for old in s.joined.keys() { if s.chat_now(old) == was { let _ = s.joined.insert(old.clone(), chat.clone()) } }
         let _ = s.joined.insert(was.clone(), chat.clone())
         let _ = s.joined.remove(chat)
