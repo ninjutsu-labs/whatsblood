@@ -127,7 +127,7 @@ priv const GIF_ROUNDS: u64 = 3
 /// A press on a GIF or a sound in the chat: play, rest, or go on.
 pub fn State.play_inside(mut s: State, id: str, sound: bool) {
     if s.film is .Some(f) && f.id == id && f.inside {
-        s.turn_film()
+        if f.broken { s.update(.OpenOutside { id: id.clone() }) } else { s.turn_film() }
         return
     }
     s.due = ""
@@ -190,8 +190,9 @@ pub fn State.film_news(mut s: State, serial: u64, news: FilmNews) {
         .Broken => {
             now.broken = true
             now.going = false
-            // The person asked to play it, and what cannot be played here, another program may play.
-            if now.inside {
+            // The person has just asked to play it, and what cannot be played here, another program may play. What breaks off
+            // later waits for another press.
+            if now.inside && !now.ready {
                 let id = now.id.clone()
                 s.film = .None
                 s.asks.push(.Film { ask: .Stop })

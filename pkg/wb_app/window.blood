@@ -272,7 +272,7 @@ pub fn Desk.talk(mut d: Desk) needs { std.sys.Fs } {
         for c in out {
             if c is .Fetch { chat, id } { events.push(d.fetch(chat, id)) }
             else if c is .Visible { chat, ids } {
-                // As the real one: photos and voice notes come by themselves.
+                // Photos and voice notes come by themselves. The real client also asks whether I know the person.
                 for id in ids { if d.a.state.model.message_at(id) is .Some(i) && comes_alone(d.a.state.model.messages[i].body) { events.push(d.fetch(chat, id)) } }
             }
             else if d.stored || c is .Search { .. } || c is .SearchIn { .. } || c is .AskShelf { .. } || c is .AskStarred { .. } {
