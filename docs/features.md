@@ -3,6 +3,15 @@
 Everything Whatsblood can do and cannot do yet. We tick it off as we go. The short version is in the
 [readme](../README.md#what-works-today), and what comes when is in the [roadmap](roadmap.md).
 
+<!-- percent -->
+| | | |
+|---|---|---:|
+| **Windows** | 🩸🩸🩸🩸🩸▫️▫️▫️▫️▫️ | **55 %** |
+| **Linux** | 🩸🩸🩸🩸▫️▫️▫️▫️▫️▫️ | **49 %** |
+| **macOS** | ▫️▫️▫️▫️▫️▫️▫️▫️▫️▫️ | **0 %** |
+| **Real WhatsApp** | 🩸🩸🩸▫️▫️▫️▫️▫️▫️▫️ | **38 %** with our test server, **0 %** switched on |
+<!-- /percent -->
+
 - ✅ works in the demo
 - 🟡 works, but opens in your own player
 - 🧪 works with our own test server, but is not switched on yet. **Reads** means: shows it, cannot change it yet

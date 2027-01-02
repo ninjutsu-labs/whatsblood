@@ -27,6 +27,15 @@
 With your real WhatsApp: nothing yet, ha ha. But the demo, with made-up chats that write back, already does almost everything
 you do in a day.
 
+<!-- percent -->
+| | | |
+|---|---|---:|
+| **Windows** | 🩸🩸🩸🩸🩸▫️▫️▫️▫️▫️ | **55 %** |
+| **Linux** | 🩸🩸🩸🩸▫️▫️▫️▫️▫️▫️ | **49 %** |
+| **macOS** | ▫️▫️▫️▫️▫️▫️▫️▫️▫️▫️ | **0 %** |
+| **Real WhatsApp** | 🩸🩸🩸▫️▫️▫️▫️▫️▫️▫️ | **38 %** with our test server, **0 %** switched on |
+<!-- /percent -->
+
 | | Windows | Linux | macOS | Real WhatsApp | Still missing |
 |---|:---:|:---:|:---:|:---:|---|
 | **Chats** | ✅ | ✅ | ⬜ | 🧪 | Favourites, own lists, block, export |
