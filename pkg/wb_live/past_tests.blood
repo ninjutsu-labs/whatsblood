@@ -89,6 +89,10 @@ test "a stopgap is the title of a chat until somebody says a name, in an old mes
                 assert l.save(w, wb_protocol.Step { changes: [], events: [.Person { lid: at("$u@lid"), number }], nodes: [] }, mut none) is .None
             }
             assert told(w) == "6@lid +15550100006, "
+            // The store has made one chat out of two, and that one has no name yet.
+            assert l.save(w, wb_protocol.Step { changes: [], events: [.Person { lid: at("7@lid"), number: at("15550100007@s.whatsapp.net") }], nodes: [] }, mut none) is .None
+            let _ = Keep.commit([entry_of("number/7", "15550100007")], [], [.Chats { chats: [wb_model.Chat { id: "7@lid", name: "+15550100007" }] }], [])?
+            assert l.save(w, wb_protocol.Step { changes: [], events: [hello("7@lid", "7@lid", "Gus")], nodes: [] }, mut none) is .None && told(w) == "7@lid ~Gus, "
         }
     }
 }
@@ -109,6 +113,12 @@ test "the title of a chat is no name when it is only a stopgap" {
             for c in l.named([(at("2@lid"), "Cleo"), (at("4@lid"), "Dora"), (at("10@lid"), "Me")])? { out.push(row(c)) }
             assert out == "2@lid ~Cleo 0, "
             assert l.first_name(at("4@lid"), "4@lid", "Dora")? is .None
+            let _ = Keep.commit([entry_of("name/8@lid", "Hal")], [], [], [])?
+            let me = at("1@s.whatsapp.net")
+            for (who, name) in [(at("8@lid"), "~Hal"), (at("9@lid"), "Somebody"), (me, "You")] {
+                let c = l.row_for(who, [], Map.new(), true, false)? ?? wb_model.Chat { id: "", name: "none" }
+                assert c.name == name
+            }
         }
     }
 }

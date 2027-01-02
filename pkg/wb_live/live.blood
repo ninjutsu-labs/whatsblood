@@ -1064,6 +1064,8 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
     if changes.len() > 0 || same.len() > 0 || events.len() > 0 || reached.len() > 0 {
         events = try { Keep.commit(changes, same, events, reached)? } catch { why => { l.chats = .None; return .Some(.Disk(why)) } }
         l.client.saved()
+        // Two chats may be one now, and a title may be another one.
+        if !same.is_empty() || titles.len() > 0 { l.chats = .None }
         l.orders_done(events)
     }
     for s in same { let _ = w.news.try_send(.Same(s.clone())) }

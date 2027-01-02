@@ -288,7 +288,7 @@ fn Live.row_for(mut l: Live, chat: wb_protocol.Jid, same: [SamePerson], titles: 
         if provide { KeepVault } { l.client.group(chat)? } is .Some(g) { out.vanish = lifetime(g.expires) }
         return .Some(out)
     }
-    if l.contact(chat)? is .Some(name) { out.name = name } else if wanted { out.name = neat(l.called(chat)?) } else if out.pinned == 0 && out.muted == 0 && !out.archived && !out.marked { return .None }
+    if l.contact(chat)? is .Some(name) { out.name = name } else if wanted { out.name = if l.client.is_me(chat) { "You" } else { neat(l.called(chat)?) } } else if out.pinned == 0 && out.muted == 0 && !out.archived && !out.marked { return .None }
     .Some(out)
 }
 
