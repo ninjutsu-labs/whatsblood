@@ -1,0 +1,206 @@
+/// The decoder for Opus that Windows has, fed piece by piece. Windows itself opens no Ogg file, so `read_voice` takes the file apart.
+namespace wb_windows
+
+/// So many values come in a second for each ear, whatever the file says it was made from.
+pub const VOICE_RATE: u64 = 48_000
+/// The decoder needs a little sound before the place where somebody jumps to (RFC 7845 says 80 ms).
+priv const BEFORE: u64 = 3840
+/// Handed on in pieces of about 100 ms.
+priv const AT_ONCE: u64 = 4800
+
+pub struct Opus {
+    priv voice: Voice = Voice {}
+    priv decoder: u64 = 0
+    /// One sample and its buffer, used again for everything that comes out.
+    priv sample: u64 = 0
+    priv buffer: u64 = 0
+    /// The next piece, and how many values for each ear came before it.
+    priv next: u64 = 0
+    priv at: u64 = 0
+    /// Every value is taken so many times.
+    priv louder: f32 = 1.0
+    /// Nothing before this is heard.
+    priv from: u64 = 0
+}
+
+pub fn Opus.ways(o: Opus) -> u64 { o.voice.ways }
+pub fn Opus.length_ms(o: Opus) -> i64 { o.voice.length_ms }
+
+/// Decibels, in 256ths, as a factor.
+pub fn louder(gain: i64) -> f32 { std.f64.pow(10.0, gain.to_f64() / 5120.0).to_f32() }
+
+/// What the decoder gives (numbers from -1 to 1 in four bytes) as what a speaker takes (two bytes). Too short ends in silence.
+pub fn sixteen(raw: [u8], count: u64, louder: f32) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(count * 2)
+    for i in 0..count {
+        let x: f32 = if raw.len >= i * 4 + 4 { std.f32.from_bits(number(raw, i * 4, 4).to_u32()) * louder } else { 0.0 }
+        // No number at all is not greater than anything either.
+        let y: i64 = if x >= 1.0 { 32_767 } else if x <= -1.0 { -32_767 } else if x > -1.0 { (x * 32_767.0).to_i64() } else { 0 }
+        let bits = if y < 0 { (y + 65_536).to_u64() } else { y.to_u64() }
+        out.push((bits & 0xff).to_u8())
+        out.push((bits >> 8).to_u8())
+    }
+    out
+}
+
+/// Which piece to begin with so that the sound is right at `to`, and how many values come before that piece.
+pub fn Voice.start(v: Voice, to: u64) -> (u64, u64) {
+    let wanted = to.saturating_sub(BEFORE)
+    let at: u64 = 0
+    for i in 0..v.ends.len() {
+        let len = piece_length(v.piece(i).view_of())
+        if at + len > wanted { return (i, at) }
+        at += len
+    }
+    (v.ends.len(), at)
+}
+
+/// Needs Media Foundation to be started already.
+pub fn open_opus(move v: Voice) -> Opus needs { Win } fails { Trouble } {
+    let o = Opus { from: v.skip, louder: louder(v.gain), voice: move v }
+    let ready = try o.open()
+    if ready is .Err(e) { o.close(); fail e.clone() }
+    o
+}
+
+priv fn step(what: str, code: i32) fails { Trouble } { if code < 0 { fail Trouble { text: "${what}: ${code}" } } }
+
+priv fn Opus.open(mut o: Opus) needs { Win } fails { Trouble } {
+    let list = named("mfplat.dll", "MFTEnumEx")
+    if list == 0 { fail Trouble { text: "no decoders" } }
+    let sound = media(0x73647561)
+    let wanted = sound.clone()
+    for x in media(0x704f) { wanted.push(x) }
+    let (place, count) = (0u64, 0u32)
+    // Only those that answer at once and are there for every program, the best first.
+    step("decoders", Win.decoders(list, id(0x9ea73fb4, 0xef7a, 0x4559, [0x8d, 0x5d, 0x71, 0x9d, 0x8f, 0x04, 0x26, 0xc7]).view_of(), 0x41, wanted.view_of(), 0, mut place, mut count))?
+    for i in 0..count.to_u64() {
+        let one = word(place + i * 8)
+        if o.decoder == 0 { let _ = Win.wake(slot(one, 33), one, id(0xbf94c121, 0x5b05, 0x4e6f, [0x80, 0x00, 0xba, 0x59, 0x89, 0x61, 0x41, 0x4d]).view_of(), mut o.decoder) }
+        give_back(mut one)
+    }
+    if place != 0 { Win.free(place) }
+    if o.decoder == 0 { fail Trouble { text: "no decoder for Opus" } }
+    let t = o.decoder
+    let rate_key = id(0x5faeeae7, 0x0290, 0x4c31, [0x9e, 0x8a, 0xc5, 0x34, 0xf6, 0x8d, 0x9d, 0xba])
+    let ways_key = id(0x37e48bf5, 0x645e, 0x4c5b, [0x89, 0xde, 0xad, 0xa9, 0xe2, 0x9b, 0x69, 0x6a])
+    let bits_key = id(0xf2deb57f, 0x40fa, 0x4764, [0xaa, 0x33, 0xed, 0x4f, 0x2d, 0x1f, 0xf6, 0x69])
+    let major = id(0x48eba18e, 0xf8c9, 0x4687, [0xbf, 0x11, 0x0a, 0x74, 0xc9, 0xf9, 0x6a, 0x8f])
+    let minor = id(0xf7e34c9a, 0x42e8, 0x4714, [0xb7, 0x4b, 0xcb, 0x29, 0xd7, 0x2c, 0x35, 0xe5])
+    let kind: u64 = 0
+    step("kind", Win.kind(named("mfplat.dll", "MFCreateMediaType"), mut kind))?
+    let _ = Win.set_id(slot(kind, 24), kind, major.view_of(), sound.view_of())
+    let _ = Win.set_id(slot(kind, 24), kind, minor.view_of(), media(0x704f).view_of())
+    let _ = Win.set_number(slot(kind, 21), kind, rate_key.view_of(), VOICE_RATE.to_u32())
+    let _ = Win.set_number(slot(kind, 21), kind, ways_key.view_of(), o.voice.ways.to_u32())
+    let set = Win.set_type(slot(t, 15), t, 0, kind, 0)
+    give_back(mut kind)
+    step("what goes in", set)?
+    let gives: u64 = 0
+    step("what comes out", Win.type_at(slot(t, 14), t, 0, 0, mut gives))?
+    defer give_back(mut gives)
+    // 32 bits can also be whole numbers. Only the others are asked for.
+    let form: Vec<u8> = [0 for _ in 0..16]
+    let (rate, ways, bits) = (number_of(gives, rate_key), number_of(gives, ways_key), number_of(gives, bits_key))
+    if rate.to_u64() != VOICE_RATE || ways.to_u64() != o.voice.ways || bits != 32 || Win.get_id(slot(gives, 10), gives, minor.view_of(), mut form[..]) < 0 || form != media(3) { fail Trouble { text: "another form: ${rate}, ${ways}, ${bits}" } }
+    step("set what comes out", Win.set_type(slot(t, 16), t, 0, gives, 0))?
+    let info: Vec<u8> = [0 for _ in 0..12]
+    step("about what comes out", Win.stream_info(slot(t, 7), t, 0, mut info[..]))?
+    if number(info.view_of(), 0, 4) & 0x100 != 0 { fail Trouble { text: "it brings its own memory" } }
+    // At least the longest piece there is, 120 ms, and never more than a few megabytes.
+    let room = std.num.min<u64>(std.num.max<u64>(number(info.view_of(), 4, 4), 5760 * 2 * 4), 4_000_000)
+    let (s, b) = filled([], room)?
+    o.sample = s
+    o.buffer = b
+    step("begin", Win.tell(slot(t, 23), t, 0x1000_0000, 0))?
+    step("begin", Win.tell(slot(t, 23), t, 0x1000_0003, 0))?
+}
+
+/// A sample with these bytes in it and with room for `room`, and its buffer.
+priv fn filled(bytes: [u8], room: u64) -> (u64, u64) needs { Win } fails { Trouble } {
+    let (s, b) = (0u64, 0u64)
+    let made = Win.kind(named("mfplat.dll", "MFCreateSample"), mut s)
+    if made >= 0 { made = Win.new_buffer(named("mfplat.dll", "MFCreateMemoryBuffer"), std.num.max<u64>(room, 1).to_u32(), mut b) }
+    if made >= 0 { made = Win.add(slot(s, 42), s, b) }
+    if made >= 0 && bytes.len > 0 {
+        let (at, len) = (0u64, 0u32)
+        made = Win.lock(slot(b, 3), b, mut at, 0, mut len)
+        if made >= 0 {
+            let _ = Win.write(at, bytes, bytes.len)
+            let _ = Win.plain(slot(b, 4), b)
+            made = Win.set_length(slot(b, 6), b, bytes.len.to_u32())
+        }
+    }
+    if made < 0 { give_back(mut b); give_back(mut s); fail Trouble { text: "sample: ${made}" } }
+    (s, b)
+}
+
+/// One piece through the decoder: as many values as the piece has to give, whatever the decoder says about it. A broken one is silent.
+priv fn Opus.turn(mut o: Opus, piece: Vec<u8>, count: u64) -> Vec<u8> needs { Win } fails { Trouble } {
+    let t = o.decoder
+    let (s, b) = filled(piece.view_of(), piece.len())?
+    give_back(mut b)
+    let _ = Win.set_time(slot(s, 36), s, (o.at * 10_000 / 48).to_i64())
+    let put = Win.put_in(slot(t, 24), t, 0, s, 0)
+    give_back(mut s)
+    let raw: Vec<u8> = []
+    if put >= 0 {
+        // One goes in, so a few can come out and never many.
+        for _ in 0..8 {
+            let _ = Win.set_length(slot(o.buffer, 6), o.buffer, 0)
+            let d = bytes_of(0, 8)
+            d.append_move(bytes_of(o.sample, 8))
+            d.append_move([0 for _ in 0..16])
+            let state: u32 = 0
+            let took = Win.take_out(slot(t, 25), t, 0, 1, mut d[..], mut state)
+            let events = number(d.view_of(), 24, 8)
+            give_back(mut events)
+            // The usual end is that it wants more.
+            if took < 0 { break }
+            let (at, len) = (0u64, 0u32)
+            if Win.lock(slot(o.buffer, 3), o.buffer, mut at, 0, mut len) < 0 { break }
+            let got: Vec<u8> = [0 for _ in 0..len.to_u64()]
+            if len > 0 { let _ = Win.read(mut got[..], at, len.to_u64()) }
+            let _ = Win.plain(slot(o.buffer, 4), o.buffer)
+            raw.append_move(move got)
+        }
+    }
+    sixteen(raw.view_of(), count * o.voice.ways, o.louder)
+}
+
+/// About the next 100 ms: when they begin, and their values in two bytes each. `.None` at the end.
+pub fn Opus.read(mut o: Opus) -> Option<(i64, Vec<u8>)> needs { Win } fails { Trouble } {
+    let out: Vec<u8> = []
+    let begin: u64 = o.at
+    let end = o.voice.skip + (o.voice.length_ms * 48).to_u64()
+    let step_of = o.voice.ways * 2
+    // Behind the end that the file names there is nothing to hear, however much lies there.
+    while o.next < o.voice.ends.len() && o.at < end && out.len() < AT_ONCE * step_of {
+        let piece = o.voice.piece(o.next)
+        let count = piece_length(piece.view_of())
+        let now = o.turn(piece, count)?
+        o.next += 1
+        // What the decoder needs to warm up, what was jumped over, and what the file says is too much.
+        let first = std.num.min<u64>(o.from.saturating_sub(o.at), count)
+        let last = std.num.max<u64>(std.num.min<u64>(end.saturating_sub(o.at), count), first)
+        if out.is_empty() { begin = o.at + first }
+        for x in now[first * step_of..last * step_of] { out.push(x) }
+        o.at += count
+    }
+    if out.is_empty() { return .None }
+    .Some((((begin.saturating_sub(o.voice.skip)) / 48).to_i64(), out))
+}
+
+pub fn Opus.jump(mut o: Opus, to_ms: i64) needs { Win } {
+    let _ = Win.tell(slot(o.decoder, 23), o.decoder, 0, 0)
+    o.from = o.voice.skip + (std.num.max<i64>(to_ms, 0) * 48).to_u64()
+    let (next, at) = o.voice.start(o.from)
+    o.next = next
+    o.at = at
+}
+
+pub fn Opus.close(mut o: Opus) needs { Win } {
+    give_back(mut o.buffer)
+    give_back(mut o.sample)
+    give_back(mut o.decoder)
+}

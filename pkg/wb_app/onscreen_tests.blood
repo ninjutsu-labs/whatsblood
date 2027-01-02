@@ -1,0 +1,31 @@
+namespace wb_app
+
+test "the backend hears what is on the screen at once in a new chat, and else when scrolling stopped" {
+    let o = OnScreen {}
+    assert !o.look("a", [], 0) && o.due() is .None
+    assert o.look("b", ["1", "2"], 1000) && o.due() is .None
+    assert !o.look("b", ["1", "2"], 5000)
+    // Scrolling: always others, so nothing is said.
+    for i in 0..10 { assert !o.look("b", ["${i}", "x"], 5000 + i.to_i64() * 50) }
+    assert o.due() == .Some(5450 + STANDS_STILL) && !o.look("b", ["9", "x"], 5450 + STANDS_STILL - 1)
+    assert o.look("b", ["9", "x"], 5450 + STANDS_STILL) && !o.look("b", ["9", "x"], 9000)
+    // All of it is off the screen.
+    assert !o.look("b", [], 9000) && o.look("b", [], 9000 + STANDS_STILL) && !o.look("b", [], 20_000)
+    // The clock was set back.
+    assert !o.look("b", ["7"], 20_000) && o.look("b", ["7"], 100)
+}
+
+test "a photo on the screen is not asked for by hand, so that the backend can leave it where it is" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.take(.Arrived { message: wb_model.Message { id: "far", chat: "owls", from: "stranger", name: "Somebody", at: START / 1000, body: .Photo { file: wb_model.File { name: "nobody-knows.jpg", mime: "image/jpeg", width: 100, height: 100 }, caption: "" } } })
+        b.d.scene.invalidate()
+        for _ in 0..3 { let _ = b.d.step(mut b.sh) }
+        b.d.a.state.out.clear()
+        b.d.photos(mut b.sh)
+        b.d.a.state.now_ms += STANDS_STILL
+        b.d.photos(mut b.sh)
+        assert b.d.a.state.out.find_index({ c => c is .Fetch { .. } }) is .None
+        assert b.d.a.state.out.find_index({ c => c is .Visible { chat, ids } && chat == "owls" && ids.find_index({ id => id == "far" }) is .Some(_) }) is .Some(_)
+    }
+}

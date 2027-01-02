@@ -197,6 +197,7 @@ priv fn Desk.rest(d: Desk) -> u64 {
     let now = d.a.state.now_ms
     let wake = now - now % 60_000 + 60_000
     if !d.a.state.notice.is_empty() && d.a.state.notice_until < wake { wake = d.a.state.notice_until }
+    if d.on_screen.due() is .Some(at) && at < wake { wake = at }
     if !d.stored && d.demo.next_due() is .Some(at) && at < wake { wake = at }
     if d.a.state.ringing.due != 0 && d.a.state.ringing.due < wake { wake = d.a.state.ringing.due }
     if d.painter is .Some(_) && d.painted_at + PAINTER_STAYS < wake { wake = d.painted_at + PAINTER_STAYS }
