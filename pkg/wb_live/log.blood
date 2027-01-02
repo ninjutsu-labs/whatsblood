@@ -133,6 +133,7 @@ fn Fact.event(e: wb_protocol.Event) -> Option<Fact> {
         .Names(all) => "history, ${all.len()} names",
         .Groups(all) => "${all.len()} groups",
         .GroupNews { .. } => "a notice of a group",
+        .Ordered { why, refused, .. } => "an order is ${if why is .Some(h) { "refused, $h" } else { "through" }}, ${refused.len()} people refused",
         .PartSaved { progress } => "history part saved, $progress percent",
         .PartBroken { lost } => "history part broken, ${if lost { "given up" } else { "asked again" }}",
         .Refused(why) => "refused, ${short_number(why)}",

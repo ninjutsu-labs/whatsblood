@@ -27,6 +27,8 @@ pub struct GroupInfo {
     pub jid: Jid
     pub name: str = ""
     pub about: str = ""
+    /// Who changes the description has to name the one before.
+    pub about_id: str = ""
     pub members: Vec<GroupMember> = []
     pub only_admins_write: bool = false
     /// Only admins may change the name, the picture and the description.
@@ -54,7 +56,7 @@ pub enum GroupNews {
     Promoted(Vec<GroupMember>)
     Demoted(Vec<GroupMember>)
     Named(str)
-    About(str)
+    About { text: str, id: str }
     OnlyAdminsWrite(bool)
     OnlyAdminsChange(bool)
     OnlyAdminsAdd(bool)
@@ -96,7 +98,7 @@ pub fn Client.group(c: Client, group: Jid) -> Option<GroupInfo> needs { Vault } 
     GroupInfo.read(try { Node.decode(data)? } catch { _ => fail VaultError.Damaged })
 }
 
-priv fn Client.keep_crowd(mut c: Client, g: GroupInfo) { c.put(crowd_key(g.jid), .Some(g.node().encode())) }
+fn Client.keep_crowd(mut c: Client, g: GroupInfo) { c.put(crowd_key(g.jid), .Some(g.node().encode())) }
 
 /// After each login, until the server has answered once.
 fn Client.ask_groups(mut c: Client) needs { Vault } fails { VaultError } {
@@ -172,7 +174,7 @@ fn Client.on_group_notice(mut c: Client, n: Node) needs { Vault } fails { VaultE
                 news.push(.Made)
             } else if what_happened(child, by, g.members) is .Some(it) {
                 g.change(it, by)
-                if c.asking.waits_for(chat) { c.asking.late.push((chat.clone(), it.clone(), by.clone())) }
+                c.noted(chat, it, by)
                 news.push(it)
             }
         }
@@ -183,6 +185,9 @@ fn Client.on_group_notice(mut c: Client, n: Node) needs { Vault } fails { VaultE
         c.events.push(.GroupNews { id: "$id/$i", chat: chat.clone(), by: by.clone(), name: n.text("notify") ?? "", at: std.text.parse_i64(n.text("t") ?? "") ?? 0, what: news[i].clone() })
     }
 }
+
+/// An answer that is still on its way may be older than this change.
+fn Client.noted(mut c: Client, chat: Jid, what: GroupNews, by: Option<Jid>) { if c.asking.waits_for(chat) { c.asking.late.push((chat.clone(), what.clone(), by.clone())) } }
 
 /// A group has another picture. Those of people are no news.
 fn Client.on_picture_notice(mut c: Client, n: Node) needs { Vault } fails { VaultError } {
@@ -212,7 +217,7 @@ priv fn what_happened(n: Node, by: Option<Jid>, known: [GroupMember]) -> Option<
             })
         },
         "subject" => .Some(.Named(n.text("subject") ?? return .None)),
-        "description" => if n.child("delete") is .Some(_) { .Some(.About("")) } else { .Some(.About(about_in(n) ?? return .None)) },
+        "description" => if n.child("delete") is .Some(_) { .Some(.About { text: "", id: "" }) } else { .Some(.About { text: about_in(n) ?? return .None, id: n.text("id") ?? "" }) },
         "announcement" => .Some(.OnlyAdminsWrite(true)),
         "not_announcement" => .Some(.OnlyAdminsWrite(false)),
         "locked" => .Some(.OnlyAdminsChange(true)),
@@ -225,7 +230,7 @@ priv fn what_happened(n: Node, by: Option<Jid>, known: [GroupMember]) -> Option<
     }
 }
 
-priv fn GroupInfo.change(mut g: GroupInfo, what: GroupNews, by: Option<Jid>) {
+fn GroupInfo.change(mut g: GroupInfo, what: GroupNews, by: Option<Jid>) {
     match what {
         .Joined => if by is .Some(j) { g.add(GroupMember { jid: j.clone() }) },
         .Left => if by is .Some(j) { g.drop(j) },
@@ -235,7 +240,7 @@ priv fn GroupInfo.change(mut g: GroupInfo, what: GroupNews, by: Option<Jid>) {
         .Demoted(all) => for m in all { g.set_role(m.jid, .Member) },
         .Ended => g.members = [],
         .Named(t) => g.name = t.clone(),
-        .About(t) => g.about = t.clone(),
+        .About { text, id } => { g.about = text.clone(); g.about_id = id.clone() },
         .OnlyAdminsWrite(on) => g.only_admins_write = on,
         .OnlyAdminsChange(on) => g.only_admins_change = on,
         .OnlyAdminsAdd(on) => g.members_add = !on,
@@ -260,11 +265,12 @@ priv fn about_in(n: Node) -> Option<str> {
     .Some((std.bytes.to_str(body.bytes()) ?? return .None).clone())
 }
 
-priv fn members_in(n: Node) -> Vec<GroupMember> {
+fn members_in(n: Node) -> Vec<GroupMember> {
     let out: Vec<GroupMember> = []
     if n.content is .Nodes(all) {
         for p in all {
-            if p.tag != "participant" { continue }
+            // Whoever could not be added is named too.
+            if p.tag != "participant" || hindered(p) is .Some(_) { continue }
             let one = without_device(person(p.address("jid") ?? continue))
             let other: Option<Jid> = match p.address(if one.server == LID_SERVER { "phone_number" } else { "lid" }) { .Some(j) => .Some(without_device(person(j))), .None => .None }
             let role: Role = match p.text("type") ?? "" { "superadmin" => .Owner, "admin" => .Admin, _ => .Member }
@@ -277,7 +283,7 @@ priv fn members_in(n: Node) -> Vec<GroupMember> {
 }
 
 /// A group as the server describes it, and as it lies on our disk.
-priv fn GroupInfo.read(n: Node) -> Option<GroupInfo> {
+fn GroupInfo.read(n: Node) -> Option<GroupInfo> {
     let id = n.text("id") ?? return .None
     if id.is_empty() { return .None }
     // Some answers name it with the server.
@@ -286,7 +292,7 @@ priv fn GroupInfo.read(n: Node) -> Option<GroupInfo> {
     if n.content is .Nodes(all) {
         for child in all {
             match child.tag {
-                "description" => g.about = about_in(child) ?? "",
+                "description" => { g.about = about_in(child) ?? ""; g.about_id = child.text("id") ?? "" },
                 "announcement" => g.only_admins_write = true,
                 "locked" => g.only_admins_change = true,
                 "member_add_mode" => g.members_add = all_may_add(child),
@@ -308,7 +314,7 @@ priv fn GroupInfo.node(g: GroupInfo) -> Node {
         if m.role != .Member { attrs.push(attr("type", if m.role == .Owner { "superadmin" } else { "admin" })) }
         all.push(Node { tag: "participant", attrs })
     }
-    if !g.about.is_empty() { all.push(Node { tag: "description", content: .Nodes([Node { tag: "body", content: .Bytes(std.bytes.of_str(g.about).clone()) }]) }) }
+    if !g.about.is_empty() { all.push(Node { tag: "description", attrs: [attr("id", g.about_id)], content: .Nodes([Node { tag: "body", content: .Bytes(std.bytes.of_str(g.about).clone()) }]) }) }
     if g.only_admins_write { all.push(Node { tag: "announcement" }) }
     if g.only_admins_change { all.push(Node { tag: "locked" }) }
     if g.members_add { all.push(Node { tag: "member_add_mode", content: .Bytes(std.bytes.of_str("all_member_add").clone()) }) }

@@ -120,6 +120,11 @@ fn Live.new_chat(mut l: Live, e: wb_protocol.Event, same: [SamePerson], titles: 
         .GroupNews { chat, .. } => chat.clone(),
         _ => return .None,
     }
+    l.row_for(chat, same, titles, false)?
+}
+
+/// The same for a chat. With `wanted` a person has asked for it, so it gets its row in any case.
+fn Live.row_for(mut l: Live, chat: wb_protocol.Jid, same: [SamePerson], titles: Map<str, str>, wanted: bool) -> Option<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
     let group = chat.server == wb_protocol.GROUP_SERVER
     if !group && chat.server != wb_protocol.USER_SERVER && chat.server != wb_protocol.LID_SERVER { return .None }
     let known = match std.mem.replace(mut l.chats, .None) {
@@ -141,7 +146,7 @@ fn Live.new_chat(mut l: Live, e: wb_protocol.Event, same: [SamePerson], titles: 
         out.name = if (try titles.get(out.id)) is .Ok(now) { now.clone() } else { l.title_of_group(chat)? }
         return .Some(out)
     }
-    if l.contact(chat)? is .Some(name) { out.name = name } else if out.pinned == 0 && out.muted == 0 && !out.archived && !out.marked { return .None }
+    if l.contact(chat)? is .Some(name) { out.name = name } else if wanted { out.name = l.member(wb_protocol.GroupMember { jid: chat.clone(), number: l.number(chat)? })? } else if out.pinned == 0 && out.muted == 0 && !out.archived && !out.marked { return .None }
     .Some(out)
 }
 
@@ -298,6 +303,8 @@ fn Live.order(mut l: Live, c: wb_model.Command) -> Result<(wb_protocol.Step, Vec
         },
         .AskReceipts { chat, id } => try { .Ok((nothing, [.Receipts { reach: l.reach(chat, id)? }])) } catch { e => .Err(e) },
         .AskPeople { serial } => try { .Ok((nothing, [.People { serial, people: l.people_known()? }])) } catch { e => .Err(e) },
+        .NewChat { serial, .. } | .NewGroup { serial, .. } | .AddMembers { serial, .. } | .RemoveMember { serial, .. } | .SetAdmin { serial, .. }
+        | .Rename { serial, .. } | .SetAbout { serial, .. } | .Leave { serial, .. } => try { .Ok(l.give_order(c, serial)?) } catch { e => .Err(e) },
         // These are still to come.
         _ => .Ok((nothing, if no_to(c, .Other, NOT_YET) is .Some(no) { [no] } else { [] })),
     }
@@ -389,7 +396,7 @@ fn Live.sentence(mut l: Live, by: Option<wb_protocol.Jid>, name: str, what: wb_p
         .Promoted(all) => "$who made ${l.people(all)?} admin",
         .Demoted(all) => "$who took the admin role from ${l.people(all)?}",
         .Named(title) => "$who named the group “${neat(title).replace("“", "\"").replace("”", "\"")}”",
-        .About(text) => if text.is_empty() { "$who removed the description" } else { "$who changed the description" },
+        .About { text, .. } => if text.is_empty() { "$who removed the description" } else { "$who changed the description" },
         .OnlyAdminsWrite(on) => if on { "Only admins can write now" } else { "Everybody can write now" },
         .OnlyAdminsChange(on) => if on { "Only admins can change the group now" } else { "Everybody can change the group now" },
         .OnlyAdminsAdd(on) => if on { "Only admins can add people now" } else { "Everybody can add people now" },

@@ -107,6 +107,9 @@ pub enum Event {
     Groups(Vec<GroupInfo>)
     /// Something has happened in a group. `name` is what the one who did it calls themselves.
     GroupNews { id: str, chat: Jid, by: Option<Jid>, name: str, at: i64, what: GroupNews }
+    /// What became of an `order`. `chat` is the new chat or group. `why` says that nothing has happened, `refused` who of
+    /// several people is not in the group. What has changed comes before it, as `Groups`.
+    Ordered { serial: u64, chat: Option<Jid>, why: Option<Hindrance>, refused: Vec<(Jid, Hindrance)> }
     /// The person has read these on the phone or another device, and with them everything before.
     ReadHere { chat: Jid, ids: Vec<str> }
     /// The server or the phone does not want us, or we do not trust its answer.
@@ -152,6 +155,7 @@ pub struct Client {
     priv wanting: bool = true
     priv desk: Desk
     asking: Asking
+    orders: Orders
     stating: Stating
     priv events: Vec<Event>
     priv out: Vec<Node>
@@ -171,6 +175,7 @@ pub fn Client.new(move device: Device) -> Client {
         spare: .None,
         desk: Desk.new(),
         asking: Asking.new(),
+        orders: Orders.new(),
         stating: Stating.new(),
         events: [],
         out: [],
@@ -343,6 +348,7 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
         c.ready = false
         c.low = false
         c.asking = Asking.new()
+        c.orders = Orders.new()
         c.stating = Stating.new()
         if n.address("lid") is .Some(lid) {
             c.device.lid = .Some(lid)
@@ -431,6 +437,8 @@ priv fn Client.on_iq(mut c: Client, n: Node) needs { Vault, std.sys.Random } fai
         c.events.push(.MediaHosts(media_hosts(n)))
     } else if (n.text("id") ?? "").starts_with(STATE_QUESTION) {
         c.on_state_answer(n)?
+    } else if is_order(n.text("id") ?? "") {
+        c.on_order_answer(n)?
     } else if (n.text("id") ?? "").starts_with(GROUP_QUESTION) {
         c.on_group_answer(n)?
     } else if (kind == "result" || kind == "error") && c.on_answer(n)? {

@@ -63,7 +63,7 @@ test "the page comes again when something in it changes, and only then" {
         defer Wire.release(move w)
         let l = me_here(true)?
         let none: Vec<wb_model.Event> = []
-        let news: fn(str) -> wb_protocol.Event = { chat => .GroupNews { id: "B/0", chat: wb_protocol.Jid { user: chat.clone(), server: "g.us" }, by: .None, name: "", at: 6, what: .About("x") } }
+        let news: fn(str) -> wb_protocol.Event = { chat => .GroupNews { id: "B/0", chat: wb_protocol.Jid { user: chat.clone(), server: "g.us" }, by: .None, name: "", at: 6, what: .About { text: "x", id: "" } } }
         provide { ShelfKeep(shared) } {
             assert l.save(w, step([news("7")]), mut none) is .None && !heard(w).contains("page")
             let (_, told) = l.order(.AskInfo { chat: "7@g.us" })?
@@ -115,7 +115,8 @@ test "what this client cannot do or may not do gets a no at once" {
             provide { ShelfKeep(shared) } {
                 for (c, want) in all {
                     w.keep_for_later(c, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only })
-                    assert heard(w) == want
+                    // What only the server can do is not kept for later.
+                    assert heard(w) == (if !read_only && serial_of(c) is .Some(_) { want.replace("Other", "Offline") } else { want.clone() })
                 }
             }
             assert std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.secrets.len() }) == 0
