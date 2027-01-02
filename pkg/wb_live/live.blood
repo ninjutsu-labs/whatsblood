@@ -12,6 +12,13 @@ pub service Keep {
     fn unread_after(chat: str, ids: [str]) -> Option<u64> fails { wb_protocol.VaultError };
     /// All chats, in any order.
     fn chats() -> Vec<wb_model.Chat> fails { wb_protocol.VaultError };
+    /// Messages that are gone and had a file, some at a time. `.None` when there is nothing to tidy up. With `again` also those
+    /// whose files could not be deleted before.
+    fn gone(again: bool) -> Option<Vec<wb_store.Gone>> fails { wb_protocol.VaultError };
+    /// Whether a message shows the file at this path.
+    fn shows(path: str) -> bool fails { wb_protocol.VaultError };
+    /// The files of these messages and the keys for them are deleted, and those of `stuck` could not be.
+    fn tidied(done: [wb_store.Gone], stuck: [wb_store.Gone]) fails { wb_protocol.VaultError };
     /// Saves all of it in one transaction, and returns when it is safe on the disk. First the chats of
     /// `same` are joined, then come the events. Gives back what the window has to hear: a message that was
     /// there before is not new again.
@@ -150,6 +157,8 @@ struct Live {
     later_at: u64 = 0
     /// Perhaps the phone has announced a part of the history that nobody has looked at.
     more_past: bool = true
+    /// There is more to tidy up, see `tidy`.
+    untidy: bool = false
     /// Where files are fetched from.
     hosts: Vec<str> = []
     asked_hosts: bool = false
@@ -309,7 +318,10 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
                 let l = Live { client, local: t.is_local(), dir: dir.clone() }
                 // A question without an answer comes again after each start. If the disk fails, `talk` says so.
                 if p.tries == 0 { l.tell_new_keys(w) ?? () }
-                end = provide { Wakeful(w.bell.ring) } { l.talk(w, t, mut d, loads, mut f, gets) }
+                // Also when there is no network for a long time.
+                let lost: Option<End> = .None
+                for _ in 0..TIDY_MOST { if lost is .None { lost = l.tidy(mut f, w); if !l.untidy { break } } }
+                end = if lost is .Some(why) { why } else { provide { Wakeful(w.bell.ring) } { l.talk(w, t, mut d, loads, mut f, gets) } }
                 coded = l.coded && !l.linked
                 let held = if l.ready { std.sys.Clock.now() - l.since } else { 0 }
                 // Also when the server breaks the line because of the message.
@@ -496,7 +508,8 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
         }
         if l.get_files(mut f, mut line, w, gets) is .Some(end) { return end }
         if l.digest(mut d, mut line, w, loads) is .Some(end) { return end }
-        let wake = std.num.min(d.wakes(), f.wakes(l))
+        if l.tidy(mut f, w) is .Some(end) { return end }
+        let wake = if l.untidy { std.sys.Clock.now() + TIDY_PAUSE } else { std.num.min(d.wakes(), f.wakes(l)) }
         if l.leaving > 0 { wake = l.leaving } else {
             match l.change_key(w, d) {
                 .Ok(next) => wake = std.num.min(wake, next),

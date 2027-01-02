@@ -1,0 +1,57 @@
+/// Clearing a chat. One with very many messages goes in steps, so that nobody waits for it. What is still to go is not
+/// shown from the first moment on.
+namespace wb_store
+
+/// So many messages go in one step.
+const CLEAR_MOST: u64 = 200
+
+/// For a question about messages, which are called `m` in it: leaves out what is being cleared. Empty nearly always.
+fn not_cleared(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let out = ""
+    let rows = db.query_params("SELECT chat, stars, edge FROM clearing", [])?
+    for r in 0..rows.len() {
+        // The name of a chat comes from outside, so it goes in as plain numbers.
+        out.push(" AND NOT (m.chat = CAST(x'${std.enc.hex_str(std.bytes.of_str(word(rows, r, 0)))}' AS TEXT) AND m.n < ${int(rows, r, 2)}${if int(rows, r, 1) != 0 { " AND m.starred = 0" } else { "" }})")
+    }
+    out
+}
+
+/// Takes all messages up to this time out, with `stars` all but those with a star. It may leave some for `clear_some`.
+fn clear(mut db: bsqlite.Database, chat: str, until: i64, stars: bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+    // Nonsense times from outside must not overflow.
+    let edge = (std.num.max(std.num.min(until, 1_000_000_000_000), 0) + 1) * PER_SECOND
+    let keep = n(if stars { 1 } else { 0 })
+    if db.query_params("SELECT 1 FROM msg WHERE chat = ? AND n < ? AND (starred = 0 OR ? = 0) LIMIT 1", [t(chat), .Int(edge), keep.clone()])?.is_empty() { return }
+    let _ = db.exec_params("INSERT OR IGNORE INTO clearing VALUES (?, ?, ?)", [t(chat), keep.clone(), .Int(edge)])?
+    let _ = db.exec_params("UPDATE clearing SET edge = ? WHERE chat = ? AND stars = ? AND edge < ?", [.Int(edge), t(chat), keep, .Int(edge)])?
+    let unread = count(db.query_params("SELECT unread FROM chat WHERE id = ?", [t(chat)])?, 0, 0)
+    if unread > 0 {
+        let others = count(db.query_params("SELECT count(*) FROM msg WHERE chat = ? AND n >= ? AND sender <> ?", [t(chat), .Int(edge), t(wb_model.ME)])?, 0, 0)
+        let _ = db.exec_params("UPDATE chat SET unread = ? WHERE id = ?", [n(std.num.min<u64>(unread, others)), t(chat)])?
+    }
+    last_line(mut db, chat, edge)?
+    let _ = clear_some(mut db, chat)?
+}
+
+/// Finishes what is being cleared in this chat, if it goes up to `row` or beyond. For what comes after the clearing and would
+/// be taken for a part of it. That happens hardly ever, so it may take a moment.
+fn finish_clearing(mut db: bsqlite.Database, chat: str, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if db.query_params("SELECT 1 FROM clearing WHERE chat = ? AND edge > ? LIMIT 1", [t(chat), .Int(row)])?.is_empty() { return }
+    while clear_some(mut db, chat)? {}
+}
+
+/// The next step in this chat, or in any when it is empty. False when there is nothing more to clear.
+fn clear_some(mut db: bsqlite.Database, only: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let next = db.query_params("SELECT chat, stars, edge FROM clearing WHERE chat = ?1 OR ?1 = '' LIMIT 1", [t(only)])?
+    if next.is_empty() { return false }
+    let (chat, stars, edge) = (word(next, 0, 0), int(next, 0, 1), int(next, 0, 2))
+    let rows = db.query_params("SELECT n, id FROM msg WHERE chat = ? AND n < ? AND (starred = 0 OR ? = 0) LIMIT ?", [t(chat), .Int(edge), .Int(stars), n(CLEAR_MOST)])?
+    // Nobody is left who could show what an answer was about.
+    let left = stars != 0 || !db.query_params("SELECT 1 FROM msg WHERE chat = ? AND n >= ? LIMIT 1", [t(chat), .Int(edge)])?.is_empty()
+    for r in 0..rows.len() { if left { unquote(mut db, chat, word(rows, r, 1))? } }
+    let all: Vec<i64> = [int(rows, r, 0) for r in 0..rows.len()]
+    wipe(mut db, all)?
+    erase(mut db, all)?
+    if rows.len() < CLEAR_MOST { let _ = db.exec_params("DELETE FROM clearing WHERE chat = ? AND stars = ?", [t(chat), .Int(stars)])? }
+    true
+}

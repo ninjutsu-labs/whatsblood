@@ -32,6 +32,9 @@ It is open source, and contributions are welcome once the first version works.
 - Three themes: **Blood** (deep red, the default), Dark and Light. Warnings are amber, because red is the normal colour here.
 - Start a chat with a contact the phone has synced.
 - Edits, "delete for everyone" and disappearing messages are honoured, also in the local file.
+  What is deleted here goes from the app and from its files as far as we can: the message, its file, its preview, and the key to
+  fetch the file again. Traces can stay for a while: words in the search index, copies in gaps of the database, and old
+  blocks of the disk. A file that somebody sent from another folder is never touched.
 - Anything version 1 cannot show (polls, for example) appears as "Open this on your phone".
 
 ### Speed comes first (the owner's most important point)
