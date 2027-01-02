@@ -51,11 +51,13 @@ test "only whole files that came here count and can be swept away, and none that
         let _ = try std.sys.Fs.write("${folder}.db", [1u8 for _ in 0..200])
         let _ = try std.sys.Fs.write("${folder}.db-wal", [1u8 for _ in 0..30])
         let full = weigh("${folder}.db", folder)
-        assert full.chats == 230 && full.files == 1500 && full.count == 2 && full.one.starts_with(folder)
-        assert sweep_files(folder, ["${folder}/b.ogg"])
-        assert weigh("", folder) == Room { chats: 0, files: 500, count: 1, one: "${folder}/b.ogg" }
-        for left in ["b.ogg", "c.jpg.part", "d.new", "x.state", "pasted-1.png", "inside/deep.jpg"] { assert (try std.sys.Fs.exists("${folder}/${left}")).ok() == .Some(true) }
-        assert weigh("", "") == Room {} && weigh("nowhere.db", "build/tests/no such folder") == Room {} && sweep_files("", [])
+        assert full.chats == 230 && full.files == 1590 && full.count == 3 && full.one.starts_with(folder)
+        // Pasted this moment: the window does not know of it yet.
+        let _ = try std.sys.Fs.write("${folder}/pasted-90000.png", [1u8 for _ in 0..40])
+        assert sweep_files(folder, ["${folder}/b.ogg"], 100_000)
+        assert weigh("", folder) == Room { chats: 0, files: 540, count: 2, one: weigh("", folder).one }
+        for left in ["b.ogg", "c.jpg.part", "d.new", "x.state", "pasted-90000.png", "inside/deep.jpg"] { assert (try std.sys.Fs.exists("${folder}/${left}")).ok() == .Some(true) }
+        assert weigh("", "") == Room {} && weigh("nowhere.db", "build/tests/no such folder") == Room {} && sweep_files("", [], 0)
         let _ = try std.sys.Fs.remove_tree(folder)
         for more in ["", "-wal"] { let _ = try std.sys.Fs.remove("${folder}.db${more}") }
     }
@@ -99,7 +101,7 @@ test "a photo whose file vanished is far away again, and comes again" {
         let .Some(i) = b.d.a.state.model.message_at("v") else { assert false; return }
         b.d.missing_files([i])
         assert wb_model.file_of(b.d.a.state.model.messages[i].body) is .Some(f) && f.state is .Ready
-        assert sweep_files(folder, [])
+        assert sweep_files(folder, [], 100_000)
         // Looked at once already, so only the sweep makes it look again.
         b.d.weighed(Room {}, true, false)
         assert b.d.a.state.notice == words.SWEEP_PART
@@ -161,7 +163,7 @@ test "the errand that removes files knows what waits to be sent, however its pat
         b.d.a.state.update(.Prefs { it: .Sweep })
         b.d.serve()
         let .Some(k) = b.d.errands.find_index({ e => e is .Sweep { .. } }) else { assert false; return }
-        assert b.d.errands[k] is .Sweep { files, keep, .. } && files == folder && sweep_files(files, keep.view_of())
+        assert b.d.errands[k] is .Sweep { files, keep, now_ms, .. } && files == folder && sweep_files(files, keep.view_of(), now_ms)
         for left in ["a.jpg", "b.ogg"] { assert (try std.sys.Fs.exists("${folder}/${left}")).ok() == .Some(true) }
         let _ = try std.sys.Fs.remove_tree(folder)
     }
@@ -178,6 +180,88 @@ test "each store has its own shelf of stickers, which stays when files are remov
         std.sys.Fs.make_dir_all(folder)?
         std.sys.Fs.write(shelf, [1u8])?
         std.sys.Fs.write(std.path.join(folder, "photo.jpg"), [1u8])?
-        assert sweep_files(folder, []) && std.sys.Fs.exists(shelf)? && !std.sys.Fs.exists(std.path.join(folder, "photo.jpg"))?
+        assert sweep_files(folder, [], 100_000) && std.sys.Fs.exists(shelf)? && !std.sys.Fs.exists(std.path.join(folder, "photo.jpg"))?
+    }
+}
+
+/// A message of mine with a file in this folder.
+priv fn with_file(id: str, chat: str, ticks: wb_model.Ticks, folder: str, name: str) -> wb_model.Message {
+    wb_model.Message { id: id.clone(), chat: chat.clone(), from: wb_model.ME, name: "", at: START / 1000, ticks, body: .Audio { file: wb_model.File { name: name.clone(), mime: "audio/ogg", bytes: 1, state: .Ready, path: std.path.join(folder, name) } } }
+}
+
+test "a voice note that waits in another chat stays when files are removed, and a sent one is counted and goes" {
+    provide { std.sys.Host, ui.WindowHost, std.Unsafe, wb_windows.Win, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let store = home.join("one.db")?
+        let folder = files_folder(store, "")
+        std.sys.Fs.make_dir_all(folder)?
+        let names = ["recorded-1000-1.ogg", "recorded-2000-2.ogg", "pasted-3000.png", "pasted-4000.png", "recorded-5000-5.ogg"]
+        for name in names { std.sys.Fs.write(std.path.join(folder, name), [1u8, 2])? }
+        let s = wb_store.Store.open(store)?
+        let saved = try s.save([with_file("sent", "owls", .Read, folder, names[0]), with_file("waits", "vlad", .Waiting, folder, names[1]), with_file("failed", "vlad", .Failed, folder, names[2]), with_file("pasted", "vlad", .Sent, folder, names[3])])
+        s.close()
+        assert saved is .Ok(_)
+        let l = Line.new()
+        defer Line.release(move l)
+        let b = bench()?
+        b.d.stored = true
+        b.d.store = store.clone()
+        b.d.files = folder.clone()
+        scope {
+            let t = fork { keep_history(store, l, START / 1000) }
+            let _ = try l.answers.recv()
+            b.d.a.state.update(.Prefs { it: .Open })
+            b.settle()
+            b.click(over_panel().child("tabs").child("c3"))
+            // Somebody speaks meanwhile, into a file that no message knows yet.
+            b.d.tape = std.path.join(folder, names[4])
+            let _ = b.d.a.state.recordings.insert("nosfe", Recording {})
+            b.d.a.state.storage.room = .Some(weigh(store, folder))
+            assert b.d.a.state.storage.room is .Some(r) && r.count == 5 && r.files == 10
+            b.d.scene.invalidate()
+            b.settle()
+            let button = over_panel().child("list").child("storage").child("choices").child("sweep")
+            b.click(button)
+            assert b.d.a.state.storage.asked
+            b.d.errands = []
+            b.click(button)
+            assert b.d.errands.is_empty() && b.d.jobs.len() == 1 && b.d.jobs[0] is .Needed
+            // Waits for the answer, and then lets the window find it.
+            let jobs = std.mem.replace(mut b.d.jobs, [])
+            for job in move jobs { let _ = l.asks.try_send(move job) }
+            if (try l.answers.recv()) is .Ok(got) { let _ = l.answers.try_send(move got) }
+            b.d.exchange(l)
+            l.hang_up()
+            let _ = std.tasks.Task.join(move t)
+        }
+        for e in std.mem.replace(mut b.d.errands, []) {
+            let .Weighed { room, swept, whole } = one_errand(e, wb_desktop.Session.here())? else { assert false; return }
+            assert swept && whole && room.count == 3
+        }
+        for (k, there) in [(0u64, false), (1, true), (2, true), (3, false), (4, true)] { assert std.sys.Fs.exists(std.path.join(folder, names[k]))? == there }
+    }
+}
+
+test "nothing is removed when the store cannot say what still waits" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.storage.busy = true
+        b.d.sweep(.Unknown)
+        assert b.d.a.state.notice == words.SWEEP_NOT
+        // It looks again, and with that the button comes back.
+        assert b.d.errands.len() == 1 && b.d.errands[0] is .Weigh { .. }
+    }
+}
+
+test "two stickers of the same moment are two files" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let photo = home.join("p.png")?
+        std.sys.Fs.write(photo, image.png_encode(image.Image { w: 2, h: 2, pixels: [200u8 for _ in 0..16] })?)?
+        let .Sticker { it: one } = make_sticker(photo, home.path(), 7) else { assert false; return }
+        let .Sticker { it: two } = make_sticker(photo, home.path(), 7) else { assert false; return }
+        assert one.path != two.path && std.sys.Fs.exists(one.path)? && std.sys.Fs.exists(two.path)?
     }
 }
