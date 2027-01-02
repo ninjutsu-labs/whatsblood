@@ -5,7 +5,7 @@ pub struct Desk {
     pub a: Scenery
     pub scene: ui.Scene<Msg>
     pub demo: wb_demo.Demo
-    /// Where files of the demo are written when somebody opens them.
+    /// Where the app puts files it fetched, made or got from the clipboard.
     pub files: str
     /// All chats come from the database, none from the demo.
     pub stored: bool = false
@@ -300,6 +300,10 @@ pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost 
     }
 }
 
+/// Whether the app itself put this file on the disk. What I sent from my phone may be from a stranger too, so
+/// everything that was downloaded counts as foreign.
+priv fn Desk.came_in(d: Desk, path: str) -> bool { !d.files.is_empty() && std.path.is_under_in(std.path.host_flavor(), path, d.files) }
+
 /// Carries out the wishes only the computer can fulfil.
 pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
     for ask in std.mem.replace(mut d.a.state.asks, []) {
@@ -309,9 +313,9 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .PickFiles => d.errands.push(.Pick)
             .PasteFiles => d.errands.push(.Paste { into: d.files.clone(), stamp: d.a.state.now_ms })
             .Look { id, path } => d.glances.push(.Check { id, path: path.clone() })
-            .SaveFile { path, name, foreign } => d.errands.push(.Save { path: path.clone(), name: name.clone(), foreign })
-            .ShowFile { path } => d.errands.push(.Show { path: path.clone() })
-            .OpenFile { path, foreign } => d.errands.push(.Open { path: path.clone(), foreign })
+            .SaveFile { path, name, foreign } => d.errands.push(.Save { path: path.clone(), name: name.clone(), foreign: foreign || d.came_in(path) })
+            .ShowFile { path, foreign } => d.errands.push(.Show { path: path.clone(), foreign: foreign || d.came_in(path) })
+            .OpenFile { path, foreign } => d.errands.push(.Open { path: path.clone(), foreign: foreign || d.came_in(path) })
             .SaveLook { look } => {
                 if !d.look_file.is_empty() {
                     std.sys.Fs.write(d.look_file, std.bytes.of_str(look.word())) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_LOOK) }

@@ -506,6 +506,27 @@ test "the small pictures come back after a look into a chat with files of its ow
     }
 }
 
+test "a small picture that comes while another chat is open is asked for again" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = bench()?
+        std.sys.Fs.write("/castle.jpg", wb_demo.build_file("castle.jpg") catch { _ => fail NotFound {} })?
+        std.sys.Fs.write("/cat.jpg", wb_demo.build_file("cat.jpg") catch { _ => fail NotFound {} })?
+        b.d.a.state.update(.Chosen { paths: ["/castle.jpg"] })
+        let first = b.d.a.state.tray.files[0].id
+        b.d.a.state.looked(first, check_file("/castle.jpg"))
+        b.d.tray_pictures(mut b.sh)
+        // The thread is still busy with these when the other chat is opened.
+        let late = [glance(g) for g in std.mem.replace(mut b.d.glances, [])]
+        b.d.a.state.update(.OpenChat { id: "helsing" })
+        b.d.a.state.update(.Chosen { paths: ["/cat.jpg"] })
+        for s in move late { b.d.saw(move s, mut b.sh) }
+        b.settle()
+        b.d.a.state.update(.OpenChat { id: "owls" })
+        b.settle()
+        assert b.d.a.thumbs.contains(first) && b.d.a.big is .Some((id, _)) && id == first
+    }
+}
+
 priv fn Bench.file_state(b: Bench, id: str) -> str {
     if b.d.a.state.model.message_at(id) is .Some(i) && wb_model.file_of(b.d.a.state.model.messages[i].body) is .Some(f) { "${f.state}" } else { "none" }
 }
@@ -622,6 +643,19 @@ test "saving and showing a file are asked for with real clicks" {
         b.click(bar.child("folder"))
         b.click(bar.child("save"))
         assert b.d.errands.len() == 3 && b.d.errands[1] is .Show { path } && path == "/castle.jpg" && b.d.errands[2] is .Save { .. }
+    }
+}
+
+test "a file that came from outside is marked, whoever sent it and however it is reached" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = bench()?
+        b.d.files = "/app/files"
+        b.d.a.state.asks = [.ShowFile { path: "/home/x.pdf", foreign: true }, .ShowFile { path: "/home/x.pdf", foreign: false }
+            .ShowFile { path: "/app/files/x.pdf", foreign: false }, .OpenFile { path: "/app/files/x.pdf", foreign: false }
+            .SaveFile { path: "/app/files/x.pdf", name: "x.pdf", foreign: false }, .OpenFile { path: "/app/files of mine/x.pdf", foreign: false }]
+        b.d.serve()
+        let marks = [match e { .Show { foreign, .. } => foreign, .Open { foreign, .. } => foreign, .Save { foreign, .. } => foreign, _ => false } for e in b.d.errands]
+        assert marks == [true, false, true, true, true, false]
     }
 }
 

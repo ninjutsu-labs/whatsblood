@@ -28,7 +28,7 @@ pub enum Ask {
     /// Open a file with the program the system uses for it.
     /// Asks where, and puts a copy there.
     SaveFile { path: str, name: str, foreign: bool }
-    ShowFile { path: str }
+    ShowFile { path: str, foreign: bool }
     OpenFile { path: str, foreign: bool }
     SaveLook { look: Look }
     /// Our own page, in the browser.
@@ -433,7 +433,7 @@ priv fn State.file_ask(mut s: State, id: str, save: bool) {
     let m = s.model.messages[i]
     if !has_file(m) { return }
     let .Some(f) = wb_model.file_of(m.body) else { return }
-    let ask = if save { Ask.SaveFile { path: f.path.clone(), name: wb_model.safe_name(f.name), foreign: m.from != wb_model.ME } } else { Ask.ShowFile { path: f.path.clone() } }
+    let ask = if save { Ask.SaveFile { path: f.path.clone(), name: wb_model.safe_name(f.name), foreign: m.from != wb_model.ME } } else { Ask.ShowFile { path: f.path.clone(), foreign: m.from != wb_model.ME } }
     s.asks.push(move ask)
 }
 

@@ -161,11 +161,16 @@ pub fn State.gather(mut s: State, from: str, to: str) {
     if more.files.is_empty() { return }
     if to != s.model.current {
         let t = s.tray_of(to)
-        if t.files.is_empty() { t = move more } else { for f in more.files { t.files.push(f.clone()) } }
+        if t.files.is_empty() { t = move more } else { for f in more.files { t.files.push(f.clone()) }; t.go = false }
         let _ = s.trays.insert(to.clone(), t)
         return
     }
-    if !s.tray.files.is_empty() { for f in more.files { s.tray.files.push(f.clone()) }; return }
+    if !s.tray.files.is_empty() {
+        for f in more.files { s.tray.files.push(f.clone()) }
+        // Nobody pressed Send for the files that just came.
+        s.tray.go = false
+        return
+    }
     let words = more.files[more.at].caption.clone()
     s.tray = move more
     s.add_words(words)

@@ -360,12 +360,14 @@ priv fn Model.gone(mut m: Model, i: u64) -> Changed {
         if m.chat_at(m.current) is .Some(c) { m.chats[c].last_at = m.messages[i - 1].at }
         m.refresh_last(i - 1)
     }
+    if m.messages.is_empty() && m.chat_at(m.current) is .Some(c) { m.chats[c].last = ""; m.chats[c].last_ticks = .Incoming }
     .Removed { index: i }
 }
 
-/// My file that is not through yet: on its way, or it failed.
+/// My file that is not through yet: on its way, or it failed. What I sent from my phone is through, and only
+/// has to be fetched.
 pub fn Message.unsent(m: Message) -> bool {
-    if m.from != ME { return false }
+    if m.from != ME || !(m.ticks is .Waiting || m.ticks is .Failed) { return false }
     match file_of(m.body) { .Some(f) => f.state is .Loading || f.state is .Failed, .None => false }
 }
 
