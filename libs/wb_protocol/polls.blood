@@ -70,26 +70,16 @@ fn VoteSecret.find(m: schema.Message, depth: u64) -> Option<VoteSecret> {
     .None
 }
 
-fn poll_key(chat: Jid, id: str) -> str { "poll/${chat.chat()} $id" }
 
-/// Remembers how the votes of this poll are read. A second one with the same name changes nothing.
+/// Remembers how the votes of this poll are read. A second one of the same person with the same name changes nothing.
 fn Client.remember_poll(mut c: Client, chat: Jid, id: str, from: Option<Jid>, q: Question) needs { Vault } fails { VaultError } {
     let secret = q.secret ?? return
-    let key = poll_key(chat, id)
+    let key = kept_as("poll", chat, id, from)
     if c.entry(key)? is .Some(_) { return }
     c.put(key, .Some((schema.SavedPoll {
         secret: secret.key.to_vec(), mine: from is .None, from: match from { .Some(j) => j.chat(), .None => "" }
         options: [wb_signal.sha256(std.bytes.of_str(o)).to_vec() for o in q.options]
     }).encode()))
-}
-
-/// The poll may have come when we knew only the phone number.
-fn Client.poll_entry(c: Client, chat: Jid, id: str) -> Option<(str, schema.SavedPoll)> needs { Vault } fails { VaultError } {
-    for place in c.both_names(chat)? {
-        let key = poll_key(place, id)
-        if c.entry(key)? is .Some(data) { return .Some((key, try { schema.SavedPoll.decode(data, proto.Options {})? } catch { _ => fail VaultError.Damaged })) }
-    }
-    .None
 }
 
 /// Both addresses of somebody, as far as they are known. The one that we use first.
@@ -108,11 +98,19 @@ priv fn Client.my_names(c: Client) -> Vec<Jid> {
 }
 
 /// Opens a vote. `.None` when we do not know the poll, or when nobody with its secret has sealed this for this person. Each of the
-/// two may have used the LID or the number of the other, so all of them are tried.
+/// two may have used the LID or the number of the other, so all of them are tried. So are the polls of all who have asked with this
+/// id: the secret tells which one it is.
 fn Client.vote(c: Client, chat: Jid, s: Source, u: schema.PollUpdateMessage, at: i64) -> Option<Said> needs { Vault } fails { VaultError } {
     let id = (u.pollCreationMessageKey ?? return .None).ID ?? return .None
     let sealed = u.vote ?? return .None
-    let (_, poll) = c.poll_entry(chat, id)? ?? return .None
+    for key in c.kept_for("poll", chat, id)? {
+        let poll = try { schema.SavedPoll.decode(c.entry(key)? ?? continue, proto.Options {})? } catch { _ => fail VaultError.Damaged }
+        if c.vote_in(poll, id, s, u, sealed, at)? is .Some(it) { return .Some(it) }
+    }
+    .None
+}
+
+priv fn Client.vote_in(c: Client, poll: schema.SavedPoll, id: str, s: Source, u: schema.PollUpdateMessage, sealed: schema.PollEncValue, at: i64) -> Option<Said> needs { Vault } fails { VaultError } {
     let secret = wb_signal.key32(poll.secret) ?? fail VaultError.Damaged
     let authors = if poll.mine { c.my_names() } else { c.both_names(Jid.from_chat(poll.from) ?? fail VaultError.Damaged)? }
     // Perhaps the voter knows an address of theirs that we do not know. A wrong one opens nothing.
@@ -122,7 +120,8 @@ fn Client.vote(c: Client, chat: Jid, s: Source, u: schema.PollUpdateMessage, at:
         for v in voters {
             let plain = opened_vote(secret, id, a.chat(), v.chat(), sealed) ?? continue
             let .Ok(vote) = try schema.PollVoteMessage.decode(plain, proto.Options {}) else { return .None }
-            return .Some(.Vote { of: id.clone(), chosen: places(vote.selectedOptions, poll.options), at: u.senderTimestampMS ?? at * 1000 })
+            let by: Option<Jid> = if poll.mine { .None } else { .Some(c.canonical(Jid.from_chat(poll.from) ?? fail VaultError.Damaged)?) }
+            return .Some(.Vote { of: id.clone(), by, chosen: places(vote.selectedOptions, poll.options), at: u.senderTimestampMS ?? at * 1000 })
         }
     }
     .None

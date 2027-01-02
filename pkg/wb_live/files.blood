@@ -162,7 +162,10 @@ fn Live.sort_wishes(mut l: Live, mut f: Files, w: Wire) needs { Keep, std.sys.Cl
 
 fn Live.place_of(l: Live, chat: str, id: str) -> Option<wb_protocol.Place> needs { Keep } fails { wb_protocol.VaultError } {
     let at = wb_protocol.Jid.from_chat(chat) ?? return .None
-    provide { KeepVault } { l.client.file_of(at, id)? }
+    // Others may have written with the same id, and their file is not to be seen under this name.
+    let who = Keep.author(chat, id)? ?? return .None
+    let from: Option<wb_protocol.Jid> = if who == wb_model.ME { .None } else { .Some(wb_protocol.Jid.from_chat(who) ?? return .None) }
+    provide { KeepVault } { l.client.file_of(at, id, from)? }
 }
 
 /// Pictures and voice notes, from us or from somebody in the address book. A stranger sends nothing to this disk by itself.
@@ -270,7 +273,7 @@ priv fn Live.brought(mut l: Live, mut f: Files, mut line: Line, w: Wire, x: Fetc
             f.pleas += 1
             f.wishes[i].had_phone = true
             f.wishes[i].asked_phone = std.sys.Clock.now()
-            let step = try { provide { KeepVault } { l.client.ask_for_file(chat, x.id)? } } catch { e => return .Some(.Disk(e)) }
+            let step = try { provide { KeepVault } { l.client.ask_for_file(chat, x.id, f.wishes[i].place.from)? } } catch { e => return .Some(.Disk(e)) }
             let none: Vec<wb_model.Event> = []
             l.perform(mut line, w, step, mut none)
         },

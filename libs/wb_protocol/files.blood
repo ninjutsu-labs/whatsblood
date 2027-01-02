@@ -265,13 +265,38 @@ pub fn FileOpener.finish(move o: FileOpener) -> Option<Vec<u8>> {
 
 // ---- In the vault
 
-priv fn file_key(chat: Jid, id: str) -> str { "file/${chat.chat()} $id" }
+/// What is kept for a message: a file, or how the votes of a poll are read. Everybody in a group knows the ids of the others and
+/// can write with the same one, so the writer belongs to the name. `by` is `.None` when it is ours.
+fn kept_as(what: str, chat: Jid, id: str, by: Option<Jid>) -> str { "$what/${chat.chat()} $id ${match by { .Some(j) => j.chat(), .None => "me" }}" }
 
-/// Remembers where the file of a message is. Who sends another one with the same name later changes nothing.
+/// All of them for this id, whoever wrote it. It may have come when we knew only the phone number.
+fn Client.kept_for(c: Client, what: str, chat: Jid, id: str) -> Vec<str> needs { Vault } fails { VaultError } {
+    let out: Vec<str> = []
+    for place in c.both_names(chat)? {
+        let start = "$what/${place.chat()} $id "
+        // An address has no space in it, so this is another id.
+        for key in c.names(start)? { if !key[start.len()..key.len()].contains(" ") { out.push(key.clone()) } }
+    }
+    out
+}
+
+/// The one of this writer.
+fn Client.kept_by(c: Client, what: str, chat: Jid, id: str, by: Option<Jid>) -> Option<str> needs { Vault } fails { VaultError } {
+    let names: Vec<Option<Jid>> = match by { .Some(j) => [.Some(n.clone()) for n in c.both_names(j)?], .None => [.None] }
+    for place in c.both_names(chat)? {
+        for n in names {
+            let key = kept_as(what, place, id, n)
+            if c.entry(key)? is .Some(_) { return .Some(key) }
+        }
+    }
+    .None
+}
+
+/// Remembers where the file of a message is. Another one of the same person with the same name changes nothing.
 /// `from` is `.None` when the message is ours.
 fn Client.remember_file(mut c: Client, chat: Jid, id: str, from: Option<Jid>, m: Media) needs { Vault } fails { VaultError } {
     let p = m.place ?? return
-    let key = file_key(chat, id)
+    let key = kept_as("file", chat, id, from)
     let mime = if m.mime.len() > 100 { "" } else { m.mime.clone() }
     if c.entry(key)? is .Some(_) { return }
     c.put(key, .Some((schema.SavedFile {
@@ -292,41 +317,33 @@ priv fn Place.load(data: [u8]) -> Place fails { VaultError } {
     }
 }
 
-/// The message may have come when we knew only the phone number.
-priv fn Client.file_entry(c: Client, chat: Jid, id: str) -> Option<(str, Place)> needs { Vault } fails { VaultError } {
-    let key = file_key(chat, id)
-    if c.entry(key)? is .Some(data) { return .Some((key, Place.load(data)?)) }
-    let old = file_key(c.number_of(chat)? ?? return .None, id)
-    let data = c.entry(old)? ?? return .None
-    .Some((old, Place.load(data)?))
-}
-
-/// Where the file of this message is, if we know it.
-pub fn Client.file_of(c: Client, chat: Jid, id: str) -> Option<Place> needs { Vault } fails { VaultError } {
-    let (_, p) = c.file_entry(c.canonical(chat)?, id)? ?? return .None
+priv fn Client.place_at(c: Client, key: str) -> Option<Place> needs { Vault } fails { VaultError } {
+    let p = Place.load(c.entry(key)? ?? return .None)?
     if p.from is .Some(j) { p.from = .Some(c.canonical(j)?) }
     .Some(p)
 }
 
+/// Where the file of this message is, if we know it. `from` is who wrote it, and `.None` when it is ours.
+pub fn Client.file_of(c: Client, chat: Jid, id: str, from: Option<Jid>) -> Option<Place> needs { Vault } fails { VaultError } {
+    c.place_at(c.kept_by("file", chat, id, from)? ?? return .None)?
+}
+
+/// The files of all who have written with this id.
+pub fn Client.files_of(c: Client, chat: Jid, id: str) -> Vec<Place> needs { Vault } fails { VaultError } {
+    let out: Vec<Place> = []
+    for key in c.kept_for("file", chat, id)? { if c.place_at(key)? is .Some(p) { out.push(p) } }
+    out
+}
+
 /// The message is deleted for everybody, so nobody needs its file any more, or what its votes are sealed with. Only who wrote it can do that.
 fn Client.forget_file(mut c: Client, chat: Jid, id: str, by: Option<Jid>) needs { Vault } fails { VaultError } {
-    if c.file_entry(chat, id)? is .Some((key, p)) {
-        let writer: Option<Jid> = match p.from { .Some(j) => .Some(c.canonical(j)?), .None => .None }
-        if writer == by { c.put(key, .None) }
-    }
-    if c.poll_entry(chat, id)? is .Some((key, p)) {
-        let writer: Option<Jid> = if p.mine { .None } else { .Some(c.canonical(Jid.from_chat(p.from) ?? fail VaultError.Damaged)?) }
-        if writer == by { c.put(key, .None) }
-    }
+    for what in ["file", "poll"] { if c.kept_by(what, chat, id, by)? is .Some(key) { c.put(key, .None) } }
 }
 
 /// These messages are gone, so their files must not be fetched again, and nobody reads votes for them.
 pub fn Client.drop_files(mut c: Client, all: [(Jid, str)]) -> Step needs { Vault } fails { VaultError } {
     for (chat, id) in all {
-        let now = c.canonical(chat)?
-        let places: Vec<Jid> = [now.clone()]
-        if c.number_of(now)? is .Some(old) { places.push(old) }
-        for place in places { for key in [file_key(place, id), poll_key(place, id)] { c.put(key, .None) } }
+        for what in ["file", "poll"] { for key in c.kept_for(what, chat, id)? { c.put(key, .None) } }
     }
     c.finish()
 }
@@ -345,10 +362,10 @@ fn plea(id: str, key: [u8; 32]) -> Option<Node> needs { std.sys.Random } {
 
 priv fn again_key(key: [u8; 32]) -> Vec<u8> { wb_signal.hkdf_sha256(key, [], std.bytes.of_str("WhatsApp Media Retry Notification"), 32) }
 
-/// Asks our own phone to upload the file once more. Nobody else sees it. `FileAgain` follows, if the phone answers.
-pub fn Client.ask_for_file(mut c: Client, chat: Jid, id: str) -> Step needs { Vault, std.sys.Random } fails { VaultError } {
+/// Asks our own phone to upload the file of this writer once more. Nobody else sees it. `FileAgain` follows, if the phone answers.
+pub fn Client.ask_for_file(mut c: Client, chat: Jid, id: str, from: Option<Jid>) -> Step needs { Vault, std.sys.Random } fails { VaultError } {
     let now = c.canonical(chat)?
-    if c.file_entry(now, id)? is .Some((_, p)) {
+    if c.file_of(now, id, from)? is .Some(p) {
         if plea(id, p.key) is .Some(seal) {
             let about: Vec<Attr> = [address("jid", now), attr("from_me", if p.from is .None { "true" } else { "false" })]
             let writer: Option<Jid> = match p.from { .Some(j) => .Some(j.clone()), .None => c.device.lid.clone() }
@@ -364,15 +381,20 @@ pub fn Client.ask_for_file(mut c: Client, chat: Jid, id: str) -> Step needs { Va
 fn Client.on_file_again(mut c: Client, n: Node) needs { Vault } fails { VaultError } {
     let id = n.text("id") ?? return
     let chat = c.canonical((n.child("rmr") ?? return).address("jid") ?? return)?
-    let (key, p) = c.file_entry(chat, id)? ?? return
-    let found = new_path(n, id, p.key)
-    if found is .Some(path) {
-        let data = c.entry(key)? ?? return
+    let keys = c.kept_for("file", chat, id)?
+    if keys.is_empty() { return }
+    let any = false
+    for key in keys {
+        let p = c.place_at(key)? ?? continue
+        // It is the one whose key the phone knows.
+        let path = new_path(n, id, p.key) ?? continue
+        let data = c.entry(key)? ?? continue
         let s = try { schema.SavedFile.decode(data, proto.Options {})? } catch { _ => fail VaultError.Damaged }
         s.path = path.clone()
         c.put(key, .Some(s.encode()))
+        any = true
     }
-    c.events.push(.FileAgain { chat, id: id.clone(), found: found is .Some(_) })
+    c.events.push(.FileAgain { chat, id: id.clone(), found: any })
 }
 
 priv fn new_path(n: Node, id: str, key: [u8; 32]) -> Option<str> {

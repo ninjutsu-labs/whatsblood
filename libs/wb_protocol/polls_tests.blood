@@ -87,9 +87,9 @@ test "a vote counts for its poll, and for nobody who has not the secret" {
         let _ = a.on(message("P", mina(), p.record.seal(4711, padded(other))?))?
         assert votes_told(a.on(message("10", mina(), p.record.seal(4711, padded(ballot("P", hers, hers, ["now"], 9)))?))?) == "100000000000002: vote P [0] 9, "
         // Who asked takes the secret away with the poll.
-        assert a.disk.contains("poll/$hers P")
+        assert a.disk.contains("poll/$hers P $hers")
         let _ = a.on(message("D1", mina(), p.record.seal(4711, padded(ordered(schema.ProtocolMessage { key: key_of("P", true) })))?))?
-        assert !a.disk.contains("poll/$hers P")
+        assert !a.disk.contains("poll/$hers P $hers")
         assert votes_told(a.on(message("9", mina(), p.record.seal(4711, padded(ballot("P", hers, hers, ["now"], 10)))?))?) == "lost 9, "
     }
 }
@@ -108,11 +108,11 @@ test "the secret of my own poll stands outside, and only I delete it" {
             assert votes_told(a.on(message("V$me", mina(), p.record.seal(4711, padded(ballot("P", me, mina().chat(), ["now"], 5)))?))?) == "100000000000002: vote P [0] 5, "
         }
         let _ = a.on(message("D1", mina(), p.record.seal(4711, padded(ordered(schema.ProtocolMessage { key: key_of("P", true) })))?))?
-        assert a.disk.contains("poll/${mina().chat()} P")
+        assert a.disk.contains("poll/${mina().chat()} P me")
         // The message is gone from this computer.
         let step = provide { Disk(a.disk) } { a.c.drop_files([(mina(), "P")])? }
         a.keep(step)
-        assert !a.disk.contains("poll/${mina().chat()} P")
+        assert !a.disk.contains("poll/${mina().chat()} P me")
     }
 }
 

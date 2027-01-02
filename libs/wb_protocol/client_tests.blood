@@ -412,7 +412,7 @@ fn said_line(s: Said) -> str {
         .Contacts { cards, quote } => "cards ${std.text.join(["${c.name}: ${std.text.join(c.phones, ", ")}" for c in cards], "; ")}${if quote is .Some(q) { " to ${q.id}" } else { "" }}",
         .Place { name, address, lat, lon, live, quote } => "${if live { "live " } else { "" }}place $name/$address $lat $lon${if quote is .Some(q) { " to ${q.id}" } else { "" }}",
         .Poll(q) => "poll ${q.text} ${std.text.join(q.options, "/")} ${q.most}${if q.secret is .None { " without a secret" } else { "" }}${if q.quote is .Some(x) { " to ${x.id}" } else { "" }}",
-        .Vote { of, chosen, at } => "vote $of $chosen $at",
+        .Vote { of, chosen, at, .. } => "vote $of $chosen $at",
         .Timer { seconds } => "timer $seconds",
         .Keep { of } => "keep $of",
         .Unsupported { kind } => "<$kind>",
@@ -1143,5 +1143,15 @@ test "receipts say how far a message has come, and what was read on the phone" {
         assert told(a.on(receipt(group, "read-self", [address("participant", me)], ["X"]))?) == "here 120363000000000001 [X]"
         assert told(a.on(receipt(me, "", [address("recipient", mina())], ["X"]))?) == ""
         assert told(a.on(receipt(jid("status", "broadcast", 0), "read", [address("participant", mina())], ["X"]))?) == ""
+    }
+}
+
+test "while the link of another account is taken back, nothing else goes out" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        a.c.foreign = true
+        for n in [Node { tag: "message" }, Node { tag: "iq", content: .Nodes([Node { tag: "remove-companion-device" }]) }, Node { tag: "receipt" }, Node { tag: "iq", content: .Nodes([Node { tag: "ping" }]) }] { a.c.out.push(n.clone()) }
+        let nodes = a.c.finish().nodes
+        assert nodes.len() == 1 && nodes[0].child("remove-companion-device") is .Some(_)
     }
 }

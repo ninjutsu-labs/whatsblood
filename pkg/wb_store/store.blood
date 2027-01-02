@@ -274,7 +274,10 @@ priv fn put_all(mut db: bsqlite.Database, messages: [wb_model.Message]) -> Was n
     for i in 0..messages.len() {
         if find(mut db, messages[i].chat, messages[i].id)? is .Some(row) {
             let m = message_at(mut db, row)?
-            was = if m.again(messages[i]) { .Changed } else { .Known }
+            // It may name its writer by the address from before.
+            let other = messages[i].clone()
+            other.from = person(mut db, other.from)?
+            was = if m.again(other) { .Changed } else { .Known }
             if was is .Changed { rewrite(mut db, m, row)? }
             continue
         }

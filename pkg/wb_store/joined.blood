@@ -10,7 +10,7 @@ pub fn Store.author(mut s: Store, chat: str, id: str) -> Option<str> needs { std
 }
 
 /// The address somebody has now.
-priv fn person(mut db: bsqlite.Database, who: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+fn person(mut db: bsqlite.Database, who: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
     if who.is_empty() || who == wb_model.ME { return who.clone() }
     let rows = db.query_params("SELECT chat FROM also WHERE was = ?", [t(who)])?
     if rows.is_empty() { who.clone() } else { word(rows, 0, 0) }

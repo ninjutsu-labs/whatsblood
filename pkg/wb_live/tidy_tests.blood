@@ -18,7 +18,7 @@ test "a file that another message shows stays, however our folder was spelled wh
                 let _ = Keep.commit([], [], [.Arrived { message: picture("A", "$was$name") }, .Arrived { message: picture("B", "$was$name") }], [])?
                 for (id, stays) in [("A", true), ("B", false)] {
                     let _ = Keep.commit([], [], [.Gone { chat: "1@lid", id: id.clone() }], [])?
-                    for g in Keep.gone(true)? ?? [] { assert f.let_go(g, .Some(place.clone()))? }
+                    for g in Keep.gone(true)? ?? [] { assert f.let_go(g, [place.clone()])? }
                     assert std.sys.Fs.exists("/h/files/$name")? == stays
                 }
             }
@@ -35,7 +35,7 @@ test "a file goes also when nobody knows its key any more, and never one of anot
             provide { StoreKeep(one) } {
                 let f = Files { dir: "/h/files" }
                 let _ = Keep.commit([], [], [.Arrived { message: picture("A", "${was}a.jpg") }, .Gone { chat: "1@lid", id: "A" }], [])?
-                for g in Keep.gone(true)? ?? [] { assert f.let_go(g, .None)? }
+                for g in Keep.gone(true)? ?? [] { assert f.let_go(g, [])? }
             }
             assert std.sys.Fs.exists("/h/files/a.jpg")? == !goes && std.sys.Fs.exists("/old/files/a.jpg")?
         }

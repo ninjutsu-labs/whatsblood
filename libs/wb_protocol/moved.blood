@@ -22,6 +22,16 @@ fn Client.pair_up(mut c: Client, number: str, lid: str) needs { Vault } fails { 
 
 /// The name of an entry once the person in it is called by the LID. `.None` when it is about somebody else.
 priv fn renamed_entry(key: str, old: Jid, who: Jid) -> Option<str> {
+    if !key.starts_with("file/") && !key.starts_with("poll/") { return renamed_place(key, old, who) }
+    // The chat stands first and who wrote it last, see `kept_as`.
+    let at = key.rfind(" ") ?? return .None
+    let (place, by) = (key[0..at].clone(), key[at + 1..].clone())
+    let now = renamed_place(place, old, who)
+    if now is .None && by != old.chat() { return .None }
+    .Some("${now ?? place} ${if by == old.chat() { who.chat() } else { by.clone() }}")
+}
+
+priv fn renamed_place(key: str, old: Jid, who: Jid) -> Option<str> {
     // Before the name stands the kind, and for the key of a group also the group.
     let parts = key.split("/")
     let at: u64 = if parts[0] == "group" { 2 } else { 1 }

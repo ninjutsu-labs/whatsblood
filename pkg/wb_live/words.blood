@@ -37,7 +37,11 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
                 },
                 // For a group the server says it, and it knows who may do that.
                 .Timer { seconds } => if chat.server != wb_protocol.GROUP_SERVER { return .Some(.Vanishing { chat: place, seconds }) },
-                .Vote { of, chosen, at: then } => return .Some(.Voted { chat: place, id: of.clone(), vote: wb_model.Vote { from: who, name: m.name, chosen: chosen.clone(), at: then } }),
+                .Vote { of, by, chosen, at: then } => {
+                    // Somebody else may have asked with the same id, and that question is not in the window.
+                    if !wrote(match by { .Some(j) => name_now(j, same), .None => wb_model.ME.clone() }, place, of, same, before)? { return .None }
+                    return .Some(.Voted { chat: place, id: of.clone(), vote: wb_model.Vote { from: who, name: m.name, chosen: chosen.clone(), at: then } })
+                },
                 .Keep { of } => return .Some(.Until { chat: place, id: of.clone(), until: 0 }),
                 _ => (),
             }
@@ -157,13 +161,21 @@ priv fn file_name(name: str) -> str {
 }
 
 fn wrote(who: str, chat: str, id: str, same: [SamePerson], before: [wb_model.Event]) -> bool needs { Keep } fails { wb_protocol.VaultError } {
-    for e in before { if e is .Arrived { message } { if message.chat == chat && message.id == id { return message.from == who } } }
-    if Keep.author(chat, id)? is .Some(author) { return author == who }
-    for s in same {
-        if s.lid != chat { continue }
-        if Keep.author(s.number, id)? is .Some(author) { return author == (if who == s.lid { s.number.clone() } else { who.clone() }) }
-    }
-    false
+    writer_of(chat, id, same, before)? == .Some(who.clone())
+}
+
+/// Whether this message has the id of one that somebody else has written. Then it changes nothing.
+fn is_taken(m: wb_model.Message, same: [SamePerson], before: [wb_model.Event]) -> bool needs { Keep } fails { wb_protocol.VaultError } {
+    match writer_of(m.chat, m.id, same, before)? { .Some(who) => who != m.from, .None => false }
+}
+
+/// Who has written this message, under the name they have after this step.
+priv fn writer_of(chat: str, id: str, same: [SamePerson], before: [wb_model.Event]) -> Option<str> needs { Keep } fails { wb_protocol.VaultError } {
+    for e in before { if e is .Arrived { message } { if message.chat == chat && message.id == id { return .Some(message.from.clone()) } } }
+    let who = Keep.author(chat, id)?
+    for s in same { if who is .None && s.lid == chat { who = Keep.author(s.number, id)? } }
+    for s in same { if who == .Some(s.number.clone()) { who = .Some(s.lid.clone()) } }
+    who
 }
 
 /// The chats in our list that have another name now.

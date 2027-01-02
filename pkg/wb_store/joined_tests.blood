@@ -142,6 +142,66 @@ test "what only the copy in the old chat had is not lost" {
     }
 }
 
+priv fn in_group(id: str, who: str, body: wb_model.Body) -> wb_model.Message { wb_model.Message { body: body.clone(), ..from_whom("group", id, who, 10, "") } }
+
+/// What a second message with the same id can try, each against a message that it could change.
+priv fn tries(from: str) -> Vec<(wb_model.Message, wb_model.Message)> {
+    let text: wb_model.Body = .Text { text: "mine" }
+    let asked = wb_model.Poll { question: "When?", options: ["now", "later"] }
+    let voted = wb_model.Poll { votes: [wb_model.Vote { from: "bert", name: "Bert", chosen: [1], at: 5 }], ..asked.clone() }
+    let all: Vec<(wb_model.Message, wb_model.Message)> = [
+        (in_group("unreadable", "was", .Unsupported), in_group("unreadable", from, text))
+        (in_group("place", "was", .Place { place: wb_model.Place { lat: 1, lon: 1, live: true } }), in_group("place", from, .Place { place: wb_model.Place { lat: 2, lon: 2, live: true } }))
+        (in_group("deleted", "was", text), in_group("deleted", from, .Deleted))
+        (in_group("edited", "was", .Text { text: "before" }), wb_model.Message { edited: true, ..in_group("edited", from, text) })
+        (in_group("votes", "was", .Poll { poll: asked }), in_group("votes", from, .Poll { poll: voted }))
+    ]
+    all
+}
+
+test "somebody else with the same id changes nothing, whatever they send" {
+    provide { std.sys.MemFs } {
+        for old in [false, true] {
+            let s = Store.memory()?
+            defer s.close()
+            for (first, second) in tries("eve") {
+                s.commit([], [.Arrived { message: first.clone() }])?
+                let told = s.commit([], [if old { .History { chat: "group", messages: [second.clone()], more: true } } else { .Arrived { message: second.clone() } }])?
+                assert old || told.is_empty()
+                let all = all_of(mut s, "group")?
+                let i = all.find_index({ m => m.id == first.id }) ?? { assert false; return }
+                assert all[i].body == first.body && !all[i].edited && all[i].from == "was"
+            }
+        }
+    }
+}
+
+test "the same person brings more to a message under either address" {
+    provide { std.sys.MemFs } {
+        for (joined, from) in [(false, "was"), (true, "was"), (true, "now")] {
+            let s = Store.memory()?
+            defer s.close()
+            for (first, second) in tries(from) {
+                s.commit([], [.Arrived { message: first.clone() }])?
+                if joined { s.commit([], [.Joined { chat: "now", was: "was" }])? }
+                let told = s.commit([], [.Arrived { message: second.clone() }])?
+                assert told.len() == 1 && told[0] is .Changed { message } && message.body == second.body && message.from == (if joined { "now" } else { "was" })
+            }
+        }
+        // And when two chats become one, with the readable copy in either of them.
+        for first_dark in [true, false] {
+            let s = Store.memory()?
+            defer s.close()
+            let (dark, clear) = (wb_model.Message { body: .Unsupported, ..from_whom("x", "1", "x", 10, "") }, from_whom("x", "1", "x", 10, "hi"))
+            let (one, two) = if first_dark { (dark, clear) } else { (clear, dark) }
+            s.save([wb_model.Message { chat: "was", from: "was", ..one }, wb_model.Message { chat: "now", from: "now", ..two }])?
+            s.commit([], [.Joined { chat: "now", was: "was" }])?
+            let all = all_of(mut s, "now")?
+            assert all.len() == 1 && all[0].body == .Text { text: "hi" }
+        }
+    }
+}
+
 test "a person who reacted under both addresses has one reaction" {
     provide { std.sys.MemFs } {
         let s = Store.memory()?

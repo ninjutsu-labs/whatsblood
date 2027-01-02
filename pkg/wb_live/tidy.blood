@@ -18,9 +18,10 @@ fn Live.tidy(mut l: Live, mut f: Files, w: Wire) -> Option<End> needs { Keep, st
         let (done, stuck): (Vec<wb_store.Gone>, Vec<wb_store.Gone>) = ([], [])
         let keys: Vec<(wb_protocol.Jid, str)> = []
         for g in all {
-            let place = l.place_of(g.chat, g.id)?
+            // The message is not here any more, so nobody can say who wrote it.
+            let places: Vec<wb_protocol.Place> = match wb_protocol.Jid.from_chat(g.chat) { .Some(chat) => provide { KeepVault } { l.client.files_of(chat, g.id)? }, .None => [] }
             f.wishes.retain({ x => x.running || x.chat != g.chat || x.id != g.id })
-            if !f.let_go(g, place)? { stuck.push(g.clone()); continue }
+            if !f.let_go(g, places)? { stuck.push(g.clone()); continue }
             if wb_protocol.Jid.from_chat(g.chat) is .Some(chat) { keys.push((chat, g.id.clone())) }
             done.push(g.clone())
         }
@@ -36,10 +37,10 @@ fn Live.tidy(mut l: Live, mut f: Files, w: Wire) -> Option<End> needs { Keep, st
 }
 
 /// Deletes the file of this message, whole or half, unless another one shows it. False when that has to wait.
-fn Files.let_go(f: Files, g: wb_store.Gone, place: Option<wb_protocol.Place>) -> bool needs { Keep, std.sys.Fs } fails { wb_protocol.VaultError } {
+fn Files.let_go(f: Files, g: wb_store.Gone, places: [wb_protocol.Place]) -> bool needs { Keep, std.sys.Fs } fails { wb_protocol.VaultError } {
     let paths: Vec<str> = []
     if !g.path.is_empty() && plain_folder(std.path.parent(g.path) ?? "") == f.dir { paths.push(g.path.clone()) }
-    if place is .Some(p) {
+    for p in places {
         // A helper works on it. When it is through, this comes again.
         if f.wishes.find_index({ x => x.running && x.place.plain == p.plain }) is .Some(_) { return false }
         let name = std.path.join(f.dir, std.enc.hex_str(p.plain))

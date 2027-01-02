@@ -72,6 +72,22 @@ test "a vote in a group counts only when it is sealed for the group" {
     }
 }
 
+test "a poll with the name of somebody else's takes no votes from it" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let (m, ben) = (member(a, mina())?, member(a, jid("100000000000003", "lid", 0))?)
+        let who = mina().chat()
+        let false_one = schema.Message { messageContextInfo: .Some(schema.MessageContextInfo { messageSecret: .Some([9u8; 32].to_vec()) }), ..asked() }
+        let _ = a.on(ben.sends(CREW, "P", false_one, true)?)?
+        let _ = a.on(m.sends(CREW, "P", asked(), true)?)?
+        assert a.count("poll/") == 2
+        let s = a.on(m.sends(CREW, "1", ballot("P", who, who, ["now"], 5), false)?)?
+        assert votes_told(s) == "$CREW: vote P [0] 5, "
+        // The window hears whose poll it is.
+        assert s.events.any({ e => e is .Message { said: .Vote { by: .Some(j), .. }, .. } && j == mina() })
+    }
+}
+
 test "messages in a group are read, and the sender hears that they have arrived" {
     provide { std.sys.Host } {
         let a = linked_app()?

@@ -892,6 +892,9 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
             _ => {
                 if try { l.new_chat(e, same, titles)? } catch { why => return .Some(.Disk(why)) } is .Some(chat) { events.push(.Chats { chats: [chat] }) }
                 let shown = try { l.event_of(e, same, events)? } catch { why => return .Some(.Disk(why)) }
+                if shown is .Some(.Arrived { message }) {
+                    if try { is_taken(message, same, events)? } catch { why => return .Some(.Disk(why)) } { w.note(Fact.taken()); continue }
+                }
                 if shown is .Some(it) { events.push(it) }
                 if e is .GroupNews { chat, what: .Expires(seconds), .. } { events.push(.Vanishing { chat: chat.chat(), seconds: lifetime(seconds) }) }
                 if e is .Stopped { .. } { end = .Some(.Stopped) }

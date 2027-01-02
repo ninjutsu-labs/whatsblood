@@ -69,6 +69,7 @@ fn Fact.file(l: Loaded) -> Fact {
 }
 fn Fact.file_checked(good: bool) -> Fact { Fact { text: if good { "file is right" } else { "file is damaged" } } }
 
+fn Fact.taken() -> Fact { Fact { text: "a message with the id of somebody else's, left out" } }
 fn Fact.jumped() -> Fact { Fact { text: "the time of the server has jumped, so no message goes by time until the next start" } }
 fn Fact.clock(off: i64) -> Fact { Fact { text: "the clock here is ${if off > 0 { "ahead" } else { "behind" }}, by ${if off.abs() < 48 * 3600 { "${off.abs() / 60} minutes" } else { "${std.num.min(off.abs() / 86400, 99999)} days" }}" } }
 fn Fact.parted(n: u64) -> Fact { Fact { text: "$n messages are gone, their time was over" } }
