@@ -181,10 +181,16 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str,
     if l.beside && !shared && m.senderKeyDistributionMessage is .Some(_) && what is .Said(.Unsupported { .. }) { return }
     // Only our own devices have a history for us.
     if what is .History(h) { if s.mine && !shared { c.announced(l.id, h) } }
+    // And only our own phone has keys for us.
+    if what is .StateKeys(k) { if s.mine && !shared && s.from.device == 0 { c.on_state_keys(k)? } }
     if what is .Said(it) {
         // Only the server says that this was written in a group, and it could be a private message.
         let moved = (chat.server == GROUP_SERVER || chat.server == BROADCAST_SERVER) && !s.mine && !here
-        c.events.push(.Message { id: l.id.clone(), chat, from, mine: s.mine, name: l.name.clone(), at: l.at, said: if moved { .Unsupported { kind: "group" } } else { it.clone() } })
+        if it is .Delete { of } { if !moved { c.forget_file(chat, of, if s.mine { .None } else { .Some(from.clone()) })? } }
+        if it is .File(f) { if !moved && chat.server != BROADCAST_SERVER { c.remember_file(chat, l.id, if s.mine { .None } else { .Some(from.clone()) }, f)? } }
+        let fresh = !s.mine && (it is .Text { .. } || it is .File(_) || it is .Unsupported { .. })
+        c.events.push(.Message { id: l.id.clone(), chat: chat.clone(), from, mine: s.mine, name: l.name.clone(), at: l.at, said: if moved { .Unsupported { kind: "group" } } else { it.clone() } })
+        if fresh { c.wake_chat(chat)? }
     }
 }
 

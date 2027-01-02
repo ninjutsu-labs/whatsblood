@@ -79,6 +79,18 @@ pub enum Event {
     History
     /// Where files are fetched from. Any of them will do. None when the server has refused.
     MediaHosts(Vec<str>)
+    /// Our phone has answered `ask_for_file`. `found`: the file is on the server again.
+    FileAgain { chat: Jid, id: str, found: bool }
+    /// What was changed on the phone or another device, in this order.
+    State(Vec<StateChange>)
+    /// A change of the state is genuine, and the sum over everything is not what it should be. It counts all the same.
+    StateSumWrong
+    /// We have read a collection anew, and its version is lower than the one we had. It counts all the same.
+    StateBehind { had: u64, got: u64 }
+    /// A part of the state is signed with a key that we do not have. `asked`: the phone is asked for it.
+    StateKeyMissing { asked: bool }
+    /// A part of it does not add up, twice. It stays as it was until the server has something new.
+    StateWrong
     /// Chats as the phone knows them. Nothing in them is new.
     PastChats(Vec<PastChat>)
     /// What people call themselves. It names those who have no name yet.
@@ -121,6 +133,9 @@ pub struct Client {
     pub read_only: bool = false
     /// What this step changes. It is not on the disk yet.
     priv changes: Map<str, Option<Vec<u8>>>
+    /// What the last step has changed. Questions between its end and its saving see it too. Who cannot save a step
+    /// has to throw the client away, and `open` it again.
+    priv saving: Map<str, Option<Vec<u8>>> = Map.new()
     priv retries: Map<str, u64>
     priv waiting: Waiting
     priv question: u64
@@ -137,6 +152,7 @@ pub struct Client {
     priv wanting: bool = true
     priv desk: Desk
     asking: Asking
+    stating: Stating
     priv events: Vec<Event>
     priv out: Vec<Node>
 }
@@ -155,6 +171,7 @@ pub fn Client.new(move device: Device) -> Client {
         spare: .None,
         desk: Desk.new(),
         asking: Asking.new(),
+        stating: Stating.new(),
         events: [],
         out: [],
     }
@@ -174,7 +191,9 @@ pub fn Client.open() -> Option<Client> needs { Vault } fails { VaultError } {
 
 /// An entry as this step sees it: changed just now, or as it was saved.
 fn Client.entry(c: Client, key: str) -> Option<Vec<u8>> needs { Vault } fails { VaultError } {
-    try { c.changes.get(key)?.clone() } catch { std.NotFound {} => Vault.read(key)? }
+    if (try c.changes.get(key)) is .Ok(now) { return now.clone() }
+    if (try c.saving.get(key)) is .Ok(last) { return last.clone() }
+    Vault.read(key)?
 }
 
 fn Client.put(mut c: Client, key: str, value: Option<Vec<u8>>) { c.changes.insert(key.clone(), value.clone()) }
@@ -189,7 +208,8 @@ fn Client.record(c: Client, name: str) -> wb_signal.Record needs { Vault } fails
 /// The names of all entries that begin with `prefix`, as this step sees them.
 fn Client.names(c: Client, prefix: str) -> Vec<str> needs { Vault } fails { VaultError } {
     let out: Vec<str> = []
-    for key in Vault.keys(prefix)? { if !c.changes.contains(key) { out.push(key.clone()) } }
+    for key in Vault.keys(prefix)? { if !c.changes.contains(key) && !c.saving.contains(key) { out.push(key.clone()) } }
+    for (key, value) in c.saving.entries() { if key.starts_with(prefix) && value is .Some(_) && !c.changes.contains(key) { out.push(key.clone()) } }
     for (key, value) in c.changes.entries() { if key.starts_with(prefix) && value is .Some(_) { out.push(key.clone()) } }
     out.sort()
     out
@@ -206,15 +226,22 @@ fn Client.undo(mut c: Client) {
 pub fn Client.finish(mut c: Client) -> Step {
     let changes: Vec<Change> = []
     for (key, value) in c.changes.entries() { changes.push(Change { key: key.clone(), value: value.clone() }) }
-    c.changes = Map.new()
-    let nodes = may_go(c.read_only, std.mem.replace(mut c.out, []))
+    c.saving = std.mem.replace(mut c.changes, Map.new())
+    let me = c.device.jid ?? server_jid()
+    let nodes = may_go(c.read_only, without_device(me), std.mem.replace(mut c.out, []))
     Step { changes, events: std.mem.replace(mut c.events, []), nodes }
 }
 
 /// Whatever the rest of this library does, now or later: a client that only reads sends nothing else.
-fn may_go(read_only: bool, move all: Vec<Node>) -> Vec<Node> {
-    if read_only { all.retain({ n => is_harmless(n) }) }
+fn may_go(read_only: bool, me: Jid, move all: Vec<Node>) -> Vec<Node> {
+    if read_only { all.retain({ n => is_harmless(n) || is_for_phone(n, me) }) }
     all
+}
+
+/// A question to our own phone alone, `me`. The server gives it to nobody else, and no chat shows it. Only
+/// `write_to_phone` makes one, and it looks at what is inside before it is encrypted: see `phone_may_hear`.
+fn is_for_phone(n: Node, me: Jid) -> bool {
+    n.tag == "message" && n.text("category") == .Some(PEER) && n.address("to") == .Some(me.clone()) && n.child("participants") is .None
 }
 
 /// What a client that only reads may send. A list of what is allowed, so that something new is not.
@@ -231,6 +258,8 @@ fn is_harmless(n: Node) -> bool {
         "encrypt" | "passive" | "w:m" | "w:p" => true,
         // Who is in our groups. Everything else there would change one.
         "w:g2" => kind == "get",
+        // What is pinned, muted and the like. With a patch in it, it would change that.
+        "w:sync:app:state" => only_asks_for_state(n),
         // The person has asked to end the link.
         "md" => n.child("remove-companion-device") is .Some(_),
         _ => false,
@@ -311,6 +340,7 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
         c.ready = false
         c.low = false
         c.asking = Asking.new()
+        c.stating = Stating.new()
         if n.address("lid") is .Some(lid) {
             c.device.lid = .Some(lid)
             c.put(DEVICE_KEY, .Some(c.device.save()))
@@ -354,6 +384,12 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
     } else if n.tag == "notification" && n.text("type") == .Some("w:gp2") {
         c.acknowledge(n)
         c.on_group_notice(n)?
+    } else if n.tag == "notification" && n.text("type") == .Some("mediaretry") {
+        c.acknowledge(n)
+        c.on_file_again(n)?
+    } else if n.tag == "notification" && n.text("type") == .Some("server_sync") {
+        c.acknowledge(n)
+        c.on_state_notice(n)?
     } else if n.tag == "notification" && n.text("type") == .Some("picture") {
         c.acknowledge(n)
         c.on_picture_notice(n)?
@@ -390,6 +426,8 @@ priv fn Client.on_iq(mut c: Client, n: Node) needs { Vault, std.sys.Random } fai
         c.on_linked(n, success)
     } else if (n.text("id") ?? "").starts_with(MEDIA_QUESTION) {
         c.events.push(.MediaHosts(media_hosts(n)))
+    } else if (n.text("id") ?? "").starts_with(STATE_QUESTION) {
+        c.on_state_answer(n)?
     } else if (n.text("id") ?? "").starts_with(GROUP_QUESTION) {
         c.on_group_answer(n)?
     } else if (kind == "result" || kind == "error") && c.on_answer(n)? {
@@ -451,6 +489,7 @@ priv fn Client.on_result(mut c: Client, n: Node) needs { Vault, std.sys.Random }
             if c.low { c.upload_prekeys() }
             c.ask_wanted()?
             c.ask_groups()?
+            c.pump_state()?
             c.pump()?
         },
         .Leaving => c.forget()?,

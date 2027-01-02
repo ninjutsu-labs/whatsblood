@@ -19,7 +19,7 @@ priv const PER_SECOND: i64 = 1024
 /// How a file goes from one version to the next: step 1 makes version 1, and so on. A step that was ever
 /// released is never changed; something new gets a new step at the end. The number is the file's
 /// `user_version`. Files from before there were numbers have 0 and already hold what step 1 makes.
-priv const STEPS: [str; 4] = [STEP_1, STEP_2, STEP_3, STEP_4]
+priv const STEPS: [str; 7] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6, STEP_7]
 
 /// What the page about a chat collects: 1 media, 2 files, 3 links, each under the number of its chat, and 4 stars of all
 /// chats under the number 0. So nothing has to be looked through for it.
@@ -68,6 +68,23 @@ priv const STEP_1: str = "
     CREATE TABLE IF NOT EXISTS note (what TEXT PRIMARY KEY, value INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS also (was TEXT PRIMARY KEY, chat TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS secret (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
+"
+
+/// What a message with a file shows before the file is here. Only files that have anything of it are in it.
+priv const STEP_5: str = "CREATE TABLE look (msg INTEGER PRIMARY KEY, form INTEGER NOT NULL, small BLOB NOT NULL, wave BLOB NOT NULL)"
+
+/// What the phone says about a chat.
+priv const STEP_6: str = "
+    ALTER TABLE chat ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE chat ADD COLUMN muted INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE chat ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE chat ADD COLUMN marked INTEGER NOT NULL DEFAULT 0
+"
+
+/// Who is named in the text of a message: from byte `first` to before `after`.
+priv const STEP_7: str = "
+    CREATE TABLE named (msg INTEGER NOT NULL, first INTEGER NOT NULL, after INTEGER NOT NULL, who TEXT NOT NULL);
+    CREATE INDEX named_msg ON named (msg)
 "
 
 /// Brings a file up to the newest version, each step wholly or not at all. `settings` is set every time.
@@ -202,6 +219,8 @@ priv fn tick_code(x: wb_model.Ticks) -> u64 { match x { .Incoming => 0, .Waiting
 priv fn tick_from(x: i64) -> wb_model.Ticks { match x { 1 => .Waiting, 2 => .Sent, 3 => .Delivered, 4 => .Read, 5 => .Failed, _ => .Incoming } }
 // A download that was running when the program ended has to start again.
 priv fn state_code(x: wb_model.FileState) -> u64 { match x { .Remote | .Loading => 0, .Ready => 1, .Failed => 2 } }
+priv fn form_code(x: wb_model.Form) -> u64 { match x { .Plain => 0, .Gif => 1, .Voice => 2, .Sticker => 3 } }
+priv fn form_from(x: i64) -> wb_model.Form { match x { 1 => .Gif, 2 => .Voice, 3 => .Sticker, _ => .Plain } }
 priv fn state_from(x: i64) -> wb_model.FileState { match x { 1 => .Ready, 2 => .Failed, _ => .Remote } }
 
 /// Saves messages, all or none. One that is already there only gets what is new in this one.
@@ -261,11 +280,18 @@ priv fn follow(mut db: bsqlite.Database, m: wb_model.Message) needs { std.sys.Fs
 
 /// All chats, the newest first.
 pub fn Store.chats(mut s: Store) -> Vec<wb_model.Chat> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rows = s.db.query_params("SELECT id, name, many, last, last_at, last_ticks, unread, vanish FROM chat ORDER BY last_at DESC", [])?
-    [wb_model.Chat {
+    let rows = s.db.query_params("SELECT $CHAT FROM chat ORDER BY last_at DESC", [])?
+    [chat_from(rows, r) for r in 0..rows.len()]
+}
+
+const CHAT: str = "id, name, many, last, last_at, last_ticks, unread, pinned, muted, archived, marked, vanish"
+
+fn chat_from(rows: bsqlite.RowSet, r: u64) -> wb_model.Chat {
+    wb_model.Chat {
         id: word(rows, r, 0), name: word(rows, r, 1), group: int(rows, r, 2) != 0, last: word(rows, r, 3)
-        last_at: int(rows, r, 4), last_ticks: tick_from(int(rows, r, 5)), unread: count(rows, r, 6), vanish: small(rows, r, 7)
-    } for r in 0..rows.len()]
+        last_at: int(rows, r, 4), last_ticks: tick_from(int(rows, r, 5)), unread: count(rows, r, 6)
+        pinned: int(rows, r, 7), muted: int(rows, r, 8), archived: int(rows, r, 9) != 0, marked: int(rows, r, 10) != 0, vanish: small(rows, r, 11)
+    }
 }
 
 pub fn Store.set_unread(mut s: Store, chat: str, count: u64) needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -301,8 +327,14 @@ priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64, old: Optio
     let _ = db.exec_params("INSERT INTO msg VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values.view_of())?
     let _ = db.exec_params("INSERT INTO words(rowid, text) VALUES (?, ?)", [.Int(row), t(marked(sought(m.body), month_of(row), chat))])?
     let _ = db.exec_params("INSERT OR IGNORE INTO month VALUES (?)", [.Int(month_of(row))])?
+    if wb_model.file_of(m.body) is .Some(f) {
+        if f.form != .Plain || !f.small.is_empty() || !f.wave.is_empty() {
+            let _ = db.exec_params("INSERT INTO look VALUES (?, ?, ?, ?)", [.Int(row), n(form_code(f.form)), bsqlite.OwnedVal.blob(f.small.view_of()), bsqlite.OwnedVal.blob(f.wave.view_of())])?
+        }
+    }
     if m.shelf() is .Some(s) { let _ = db.exec_params("INSERT OR IGNORE INTO shelf VALUES (?, ?, ?)", [.Int(chat), .Int(shelf_code(s)), .Int(row)])? }
     if m.starred { let _ = db.exec_params("INSERT OR IGNORE INTO shelf VALUES (0, 4, ?)", [.Int(row)])? }
+    for x in m.mentions { let _ = db.exec_params("INSERT INTO named VALUES (?, ?, ?, ?)", [.Int(row), n(x.start), n(x.end), t(x.person)])? }
     for r in m.reactions {
         let _ = db.exec_params("INSERT INTO reaction VALUES (?, ?, ?)", [.Int(row), t(r.from), t(r.emoji)])?
     }
@@ -314,6 +346,8 @@ priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64, old: Optio
 priv fn erase(mut db: bsqlite.Database, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
     let _ = db.exec_params("DELETE FROM words WHERE rowid = ?", [.Int(row)])?
     let _ = db.exec_params("DELETE FROM reaction WHERE msg = ?", [.Int(row)])?
+    let _ = db.exec_params("DELETE FROM look WHERE msg = ?", [.Int(row)])?
+    let _ = db.exec_params("DELETE FROM named WHERE msg = ?", [.Int(row)])?
     let _ = db.exec_params("DELETE FROM vote WHERE msg = ?", [.Int(row)])?
     let _ = db.exec_params("DELETE FROM shelf WHERE msg = ?", [.Int(row)])?
     let _ = db.exec_params("DELETE FROM msg WHERE n = ?", [.Int(row)])?
@@ -336,11 +370,19 @@ priv fn word(rows: bsqlite.RowSet, r: u64, c: u64) -> str { if rows.cell(r, c) i
 priv fn count(rows: bsqlite.RowSet, r: u64, c: u64) -> u64 { let k = int(rows, r, c); if k < 0 { 0 } else { k.to_u64() } }
 priv fn small(rows: bsqlite.RowSet, r: u64, c: u64) -> u32 { std.num.min<u64>(count(rows, r, c), 4_000_000_000).to_u32() }
 
-priv fn body_from(rows: bsqlite.RowSet, r: u64) -> wb_model.Body {
+priv fn blob(rows: bsqlite.RowSet, r: u64, c: u64) -> Vec<u8> {
+    if rows.cell(r, c) is .Some(v) && v.as_blob() is .Some(b) { b.to_vec() } else { [] }
+}
+
+priv fn body_from(mut db: bsqlite.Database, rows: bsqlite.RowSet, r: u64) -> wb_model.Body needs { std.sys.Fs } fails { bsqlite.Error } {
     let text = word(rows, r, 7)
     let file = wb_model.File {
         name: word(rows, r, 10), mime: word(rows, r, 11), bytes: count(rows, r, 12), path: word(rows, r, 13)
         width: small(rows, r, 14), height: small(rows, r, 15), seconds: small(rows, r, 16), state: state_from(int(rows, r, 17))
+    }
+    if int(rows, r, 6) >= 1 && int(rows, r, 6) <= 4 {
+        let look = db.query_params("SELECT form, small, wave FROM look WHERE msg = ?", [.Int(int(rows, r, 0))])?
+        if !look.is_empty() { file.form = form_from(int(look, 0, 0)); file.small = blob(look, 0, 1); file.wave = blob(look, 0, 2) }
     }
     match int(rows, r, 6) {
         0 => .Text { text }
@@ -422,7 +464,7 @@ priv fn Store.messages(mut s: Store, rows: bsqlite.RowSet, limit: u64) -> Vec<wb
 
 priv fn message_from(mut db: bsqlite.Database, rows: bsqlite.RowSet, r: u64) -> wb_model.Message needs { std.sys.Fs } fails { bsqlite.Error } {
     let marks = db.query_params("SELECT who, emoji FROM reaction WHERE msg = ? ORDER BY rowid", [.Int(int(rows, r, 0))])?
-    let body = body_from(rows, r)
+    let body = body_from(mut db, rows, r)?
     if body is .Poll { poll } {
         let p = poll.clone()
         let votes = db.query_params("SELECT who, name, at, chosen FROM vote WHERE msg = ? ORDER BY rowid", [.Int(int(rows, r, 0))])?
@@ -432,13 +474,19 @@ priv fn message_from(mut db: bsqlite.Database, rows: bsqlite.RowSet, r: u64) -> 
         p.tidy()
         body = .Poll { poll: move p }
     }
+    let named: Vec<wb_model.Mention> = []
+    // Most texts have no "@", and need no question.
+    if word(rows, r, 7).contains("@") {
+        let found = db.query_params("SELECT first, after, who FROM named WHERE msg = ? ORDER BY rowid", [.Int(int(rows, r, 0))])?
+        for k in 0..found.len() { named.push(wb_model.Mention { start: count(found, k, 0), end: count(found, k, 1), person: person(mut db, word(found, k, 2))? }) }
+    }
     wb_model.Message {
         chat: word(rows, r, 1), id: word(rows, r, 2), from: person(mut db, word(rows, r, 3))?, name: word(rows, r, 4), at: int(rows, r, 5)
         body, until: int(rows, r, 24), ticks: tick_from(int(rows, r, 8)), edited: int(rows, r, 9) != 0, starred: int(rows, r, 22) != 0, forwarded: small(rows, r, 23)
         quote: if rows.cell(r, 18) is .Some(q) && !q.is_null() {
             .Some(wb_model.Quote { id: word(rows, r, 18), name: word(rows, r, 19), text: word(rows, r, 20), mine: int(rows, r, 21) != 0 })
         } else { .None }
-        reactions: wb_model.one_each([wb_model.Reaction { from: person(mut db, word(marks, k, 0))?, emoji: word(marks, k, 1) } for k in 0..marks.len()])
+        reactions: wb_model.one_each([wb_model.Reaction { from: person(mut db, word(marks, k, 0))?, emoji: word(marks, k, 1) } for k in 0..marks.len()]), mentions: move named
     }
 }
 
@@ -489,7 +537,7 @@ pub fn Store.answer(mut s: Store, c: wb_model.Command) -> Option<wb_model.Event>
             .Some(.StarredPage { serial, messages, more })
         }
         .AskPeople { .. } | .NewChat { .. } | .NewGroup { .. } | .AddMembers { .. } | .RemoveMember { .. } | .SetAdmin { .. } | .Rename { .. } | .SetAbout { .. } | .Leave { .. } => .None
-        .Here { .. } | .AskInfo { .. } | .AskReceipts { .. } | .SendText { .. } | .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Edit { .. } | .Delete { .. } | .Star { .. } | .Forward { .. } | .Typing { .. } | .Fetch { .. } | .Trust { .. } | .SendPoll { .. } | .Vote { .. } | .SetVanish { .. } => .None
+        .Here { .. } | .AskInfo { .. } | .AskReceipts { .. } | .SendText { .. } | .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Edit { .. } | .Delete { .. } | .Star { .. } | .Forward { .. } | .Typing { .. } | .Visible { .. } | .Fetch { .. } | .Trust { .. } | .SendPoll { .. } | .Vote { .. } | .SetVanish { .. } => .None
     }
 }
 

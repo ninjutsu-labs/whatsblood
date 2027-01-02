@@ -1,0 +1,370 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// The keys, the addresses and the question for a new upload follow whatsmeow, download.go and mediaretry.go at
+// commit 64f7de68a738.
+
+/// Files: where they are, whether they are genuine, and what is inside.
+///
+/// The app fetches the encrypted file from `Place.address`, gives all of it to `Place.check`, and then all of it to
+/// `Place.opener`. Only when both say that it is good it is the file that the sender has meant.
+namespace wb_protocol
+
+@derive(std.Eq, std.Show, Copy)
+pub enum FileKind {
+    Photo, Video, Gif, Audio, Voice, Sticker, Document
+    /// No file of a message: see `Client.state_files`.
+    State
+}
+
+/// What a message says about its file. All of it is the sender's word.
+@derive(std.Eq, std.Show)
+pub struct Media {
+    pub kind: FileKind
+    pub mime: str = ""
+    /// Only documents have one.
+    pub name: str = ""
+    pub bytes: u64 = 0
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub seconds: u32 = 0
+    pub caption: str = ""
+    pub quote: Option<Quoted> = .None
+    /// A small JPEG, or nothing.
+    pub small: Vec<u8> = []
+    /// How loud a voice note is over its time, up to 64 heights from 0 to 100.
+    pub wave: Vec<u8> = []
+    /// `.None` when the message does not say where the file is, or not how to check it.
+    pub place: Option<Place> = .None
+}
+
+/// Where a file is, and how to open it.
+@derive(std.Eq)
+pub struct Place {
+    pub kind: FileKind
+    priv path: str
+    priv key: [u8; 32]
+    /// The hash of the encrypted file, and of the file itself.
+    priv hash: [u8; 32]
+    pub plain: [u8; 32]
+    /// As the sender says.
+    pub size: u64 = 0
+    /// Who wrote the message. `.None` when it was us.
+    pub from: Option<Jid> = .None
+    /// What the sender calls its kind: "image/jpeg".
+    pub mime: str = ""
+}
+
+/// Without the key: what can be shown is written into logs one day.
+impl std.Show for Place {
+    fn show(x: Self, mut s: str) { s.push("<place>") }
+}
+
+/// Larger small pictures are left out.
+priv const MAX_SMALL: u64 = 65_536
+/// The file ends with so much of its MAC.
+const MAC: u64 = 10
+
+// ---- What a message says
+
+/// The file in a message, if it has one that we can show.
+fn media_of(m: schema.Message) -> Option<Media> {
+    if m.imageMessage is .Some(box) {
+        let i = box.view()
+        return .Some(Media {
+            kind: .Photo, mime: (i.mimetype ?? "").clone(), bytes: i.fileLength ?? 0, width: i.width ?? 0, height: i.height ?? 0
+            caption: (i.caption ?? "").clone(), quote: quoted(i.contextInfo), small: small(i.JPEGThumbnail)
+            place: Place.new(.Photo, i.directPath, i.mediaKey, i.fileEncSHA256, i.fileSHA256, i.fileLength)
+        })
+    }
+    if m.videoMessage is .Some(box) {
+        let v = box.view()
+        let kind: FileKind = if v.gifPlayback ?? false { .Gif } else { .Video }
+        return .Some(Media {
+            kind, mime: (v.mimetype ?? "").clone(), bytes: v.fileLength ?? 0, width: v.width ?? 0, height: v.height ?? 0
+            seconds: v.seconds ?? 0, caption: (v.caption ?? "").clone(), quote: quoted(v.contextInfo), small: small(v.JPEGThumbnail)
+            place: Place.new(kind, v.directPath, v.mediaKey, v.fileEncSHA256, v.fileSHA256, v.fileLength)
+        })
+    }
+    if m.audioMessage is .Some(box) {
+        let a = box.view()
+        let kind: FileKind = if a.PTT ?? false { .Voice } else { .Audio }
+        return .Some(Media {
+            kind, mime: (a.mimetype ?? "").clone(), bytes: a.fileLength ?? 0, seconds: a.seconds ?? 0, quote: quoted(a.contextInfo), wave: wave(a.waveform)
+            place: Place.new(kind, a.directPath, a.mediaKey, a.fileEncSHA256, a.fileSHA256, a.fileLength)
+        })
+    }
+    if m.documentMessage is .Some(box) {
+        let d = box.view()
+        let name = d.fileName ?? d.title ?? ""
+        return .Some(Media {
+            kind: .Document, mime: (d.mimetype ?? "").clone(), name: name.clone(), bytes: d.fileLength ?? 0, caption: (d.caption ?? "").clone()
+            quote: quoted(d.contextInfo), small: small(d.JPEGThumbnail)
+            place: Place.new(.Document, d.directPath, d.mediaKey, d.fileEncSHA256, d.fileSHA256, d.fileLength)
+        })
+    }
+    if m.stickerMessage is .Some(box) {
+        let s = box.view()
+        return .Some(Media {
+            kind: .Sticker, mime: (s.mimetype ?? "").clone(), bytes: s.fileLength ?? 0, width: s.width ?? 0, height: s.height ?? 0
+            quote: quoted(s.contextInfo), place: Place.new(.Sticker, s.directPath, s.mediaKey, s.fileEncSHA256, s.fileSHA256, s.fileLength)
+        })
+    }
+    .None
+}
+
+/// Shown once, and then never again. We do not show it at all.
+fn is_view_once(m: schema.Message) -> bool {
+    if m.imageMessage is .Some(i) { return i.view().viewOnce ?? false }
+    if m.videoMessage is .Some(v) { return v.view().viewOnce ?? false }
+    if m.audioMessage is .Some(a) { return a.view().viewOnce ?? false }
+    false
+}
+
+priv fn small(data: Option<Vec<u8>>) -> Vec<u8> {
+    let d = data ?? return []
+    if d.len() > MAX_SMALL { [] } else { d.clone() }
+}
+
+priv fn wave(data: Option<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if data is .Some(d) { for i in 0..std.num.min(d.len(), 64) { out.push(std.num.min(d[i], 100)) } }
+    out
+}
+
+fn Place.new(kind: FileKind, path: Option<str>, key: Option<Vec<u8>>, hash: Option<Vec<u8>>, plain: Option<Vec<u8>>, size: Option<u64>) -> Option<Place> {
+    let path = path ?? return .None
+    // It becomes a part of an address, and nobody else may choose the server.
+    if !is_path(path) { return .None }
+    .Some(Place {
+        kind, path: path.clone(), key: wb_signal.key32(key ?? return .None) ?? return .None, hash: wb_signal.key32(hash ?? return .None) ?? return .None
+        plain: wb_signal.key32(plain ?? return .None) ?? return .None, size: size ?? 0
+    })
+}
+
+/// For tests. Another size is another file.
+pub fn Place.made_up(kind: FileKind, mime: str, size: u64) -> Place {
+    let plain: [u8; 32] = [0; 32]
+    plain[0] = (size % 256).to_u8()
+    Place { kind, path: "/v/a", key: [0; 32], hash: [0; 32], plain, size, mime: mime.clone() }
+}
+
+/// Begins with one slash and has only what an address may have.
+fn is_path(path: str) -> bool {
+    if !path.starts_with("/") || path.starts_with("//") || path.len() > 4096 { return false }
+    for b in std.bytes.of_str(path) { if b <= ' ' || b > '~' || b == '#' || b == '\\' { return false } }
+    true
+}
+
+// ---- Fetching
+
+priv fn FileKind.purpose(k: FileKind) -> str {
+    match k {
+        .Photo | .Sticker => "WhatsApp Image Keys",
+        .Video | .Gif => "WhatsApp Video Keys",
+        .Audio | .Voice => "WhatsApp Audio Keys",
+        .Document => "WhatsApp Document Keys",
+        .State => "WhatsApp App State Keys",
+    }
+}
+
+priv fn FileKind.word(k: FileKind) -> str {
+    match k { .Photo | .Sticker => "image", .Video | .Gif => "video", .Audio | .Voice => "audio", .Document => "document", .State => "md-app-state" }
+}
+
+/// Where the encrypted file lies on each of the media servers.
+pub fn Place.address(p: Place) -> str { file_address(p.path, p.hash, p.kind.word()) }
+
+fn file_address(path: str, hash: [u8; 32], word: str) -> str {
+    "$path${if path.contains("?") { "&" } else { "?" }}hash=${std.enc.base64_str(hash, .Url)}&mms-type=$word&__wa-mms="
+}
+
+struct FileKeys { iv: [u8; 16], cipher: [u8; 32], mac: [u8; 32] }
+
+fn FileKeys.from_key(key: [u8; 32], purpose: str) -> FileKeys {
+    let all = wb_signal.hkdf_sha256(key, [], std.bytes.of_str(purpose), 112)
+    let out = FileKeys { iv: [0; 16], cipher: [0; 32], mac: [0; 32] }
+    for i in 0..16 { out.iv[i] = all[i] }
+    for i in 0..32 { out.cipher[i] = all[16 + i]; out.mac[i] = all[48 + i] }
+    std.mem.volatile_zero(mut all)
+    out
+}
+
+/// Is it the file that the sender has uploaded?
+pub struct FileCheck {
+    priv sum: std.crypto.Sha256
+    priv mac: std.crypto.HmacSha256
+    /// The last bytes so far. They may be the MAC.
+    priv tail: Vec<u8> = []
+    priv hash: [u8; 32]
+}
+
+pub fn Place.check(p: Place) -> FileCheck { FileCheck.new(FileKeys.from_key(p.key, p.kind.purpose()), p.hash) }
+
+fn FileCheck.new(k: FileKeys, hash: [u8; 32]) -> FileCheck {
+    let mac = std.crypto.HmacSha256.new(k.mac)
+    mac.update(k.iv)
+    FileCheck { sum: std.crypto.Sha256.new(), mac: move mac, hash }
+}
+
+pub fn FileCheck.add(mut c: FileCheck, piece: [u8]) {
+    c.sum.update(piece)
+    c.tail.push_bytes(piece)
+    if c.tail.len() <= MAC { return }
+    let ready = c.tail.len() - MAC
+    c.mac.update(c.tail[0..ready])
+    c.tail = c.tail[ready..c.tail.len()].to_vec()
+}
+
+pub fn FileCheck.good(move c: FileCheck) -> bool {
+    let FileCheck { sum, mac, tail, hash } = move c
+    let mac = mac.finish()
+    std.crypto.ct_eq(sum.finish(), hash) && std.crypto.ct_eq(tail, mac[0..MAC])
+}
+
+/// Decrypts a file piece by piece. Only for one that `check` found good.
+pub struct FileOpener {
+    priv cipher: wb_signal.CbcReader
+    /// An unfinished block, and what may be the last block and the MAC.
+    priv sealed: Vec<u8> = []
+    priv sum: std.crypto.Sha256
+    priv plain: [u8; 32]
+}
+
+pub fn Place.opener(p: Place) -> FileOpener {
+    let k = FileKeys.from_key(p.key, p.kind.purpose())
+    FileOpener { cipher: wb_signal.CbcReader.new(k.cipher, k.iv), sum: std.crypto.Sha256.new(), plain: p.plain }
+}
+
+/// What can be read after this piece.
+pub fn FileOpener.add(mut o: FileOpener, piece: [u8]) -> Vec<u8> {
+    o.sealed.push_bytes(piece)
+    let out: Vec<u8> = []
+    if o.sealed.len() <= 16 + MAC { return out }
+    let ready = (o.sealed.len() - MAC - 1) / 16 * 16
+    o.cipher.read(o.sealed[0..ready], mut out)
+    o.sealed = o.sealed[ready..o.sealed.len()].to_vec()
+    o.sum.update(out)
+    out
+}
+
+/// The end of the file. `.None` when it is not what the message has promised.
+pub fn FileOpener.finish(move o: FileOpener) -> Option<Vec<u8>> {
+    let FileOpener { cipher, sealed, sum, plain } = move o
+    if sealed.len() != 16 + MAC { return .None }
+    let last: Vec<u8> = []
+    cipher.read(sealed[0..16], mut last)
+    let pad = last[15].to_u64()
+    if pad == 0 || pad > 16 { return .None }
+    for i in 16 - pad..16 { if last[i].to_u64() != pad { return .None } }
+    last.truncate(16 - pad)
+    sum.update(last)
+    if std.crypto.ct_eq(sum.finish(), plain) { .Some(last) } else { .None }
+}
+
+// ---- In the vault
+
+priv fn file_key(chat: Jid, id: str) -> str { "file/${chat.chat()} $id" }
+
+/// Remembers where the file of a message is. Who sends another one with the same name later changes nothing.
+/// `from` is `.None` when the message is ours.
+fn Client.remember_file(mut c: Client, chat: Jid, id: str, from: Option<Jid>, m: Media) needs { Vault } fails { VaultError } {
+    let p = m.place ?? return
+    let key = file_key(chat, id)
+    let mime = if m.mime.len() > 100 { "" } else { m.mime.clone() }
+    if c.entry(key)? is .Some(_) { return }
+    c.put(key, .Some((schema.SavedFile {
+        kind: kind_code(p.kind), path: p.path.clone(), key: p.key.to_vec(), hash: p.hash.to_vec(), plain: p.plain.to_vec(), size: p.size
+        mine: from is .None, from: match from { .Some(j) => j.chat(), .None => "" }, mime
+    }).encode()))
+}
+
+priv fn kind_code(k: FileKind) -> u32 { match k { .Photo => 1, .Video => 2, .Gif => 3, .Audio => 4, .Voice => 5, .Sticker => 6, .Document => 7, .State => 8 } }
+
+priv fn Place.load(data: [u8]) -> Place fails { VaultError } {
+    let s = try { schema.SavedFile.decode(data, proto.Options {})? } catch { _ => fail VaultError.Damaged }
+    let kind: FileKind = match s.kind { 1 => .Photo, 2 => .Video, 3 => .Gif, 4 => .Audio, 5 => .Voice, 6 => .Sticker, 7 => .Document, _ => fail VaultError.Damaged }
+    Place {
+        kind, path: s.path.clone(), key: wb_signal.key32(s.key) ?? fail VaultError.Damaged, hash: wb_signal.key32(s.hash) ?? fail VaultError.Damaged
+        plain: wb_signal.key32(s.plain) ?? fail VaultError.Damaged, size: s.size
+        from: if s.mine { .None } else { .Some(Jid.from_chat(s.from) ?? fail VaultError.Damaged) }, mime: s.mime.clone()
+    }
+}
+
+/// The message may have come when we knew only the phone number.
+priv fn Client.file_entry(c: Client, chat: Jid, id: str) -> Option<(str, Place)> needs { Vault } fails { VaultError } {
+    let key = file_key(chat, id)
+    if c.entry(key)? is .Some(data) { return .Some((key, Place.load(data)?)) }
+    let old = file_key(c.number_of(chat)? ?? return .None, id)
+    let data = c.entry(old)? ?? return .None
+    .Some((old, Place.load(data)?))
+}
+
+/// Where the file of this message is, if we know it.
+pub fn Client.file_of(c: Client, chat: Jid, id: str) -> Option<Place> needs { Vault } fails { VaultError } {
+    let (_, p) = c.file_entry(c.canonical(chat)?, id)? ?? return .None
+    if p.from is .Some(j) { p.from = .Some(c.canonical(j)?) }
+    .Some(p)
+}
+
+/// The message is deleted for everybody, so nobody needs its file any more. Only who wrote it can do that.
+fn Client.forget_file(mut c: Client, chat: Jid, id: str, by: Option<Jid>) needs { Vault } fails { VaultError } {
+    let (key, p) = c.file_entry(chat, id)? ?? return
+    let writer: Option<Jid> = match p.from { .Some(j) => .Some(c.canonical(j)?), .None => .None }
+    if writer == by { c.put(key, .None) }
+}
+
+// ---- Gone from the server
+
+/// What our phone needs to see that we know the key and want the file again.
+fn plea(id: str, key: [u8; 32]) -> Option<Node> needs { std.sys.Random } {
+    let iv: Option<Vec<u8>> = try wb_signal.random_bytes(12)
+    let nonce = iv ?? return .None
+    let out = std.bytes.Bytes.new()
+    let text = (schema.ServerErrorReceipt { stanzaID: .Some(id.clone()) }).encode()
+    try { std.crypto.aes_gcm_seal(again_key(key), nonce, std.bytes.of_str(id), text, mut out)? } catch { std.crypto.AeadError.InvalidKeyLength | std.crypto.AeadError.InvalidNonceLength | std.crypto.AeadError.InputTooLong | std.crypto.AeadError.BadTag => return .None }
+    .Some(Node { tag: "encrypt", content: .Nodes([Node { tag: "enc_p", content: .Bytes(out.view_of().to_vec()) }, Node { tag: "enc_iv", content: .Bytes(nonce) }]) })
+}
+
+priv fn again_key(key: [u8; 32]) -> Vec<u8> { wb_signal.hkdf_sha256(key, [], std.bytes.of_str("WhatsApp Media Retry Notification"), 32) }
+
+/// Asks our own phone to upload the file once more. Nobody else sees it. `FileAgain` follows, if the phone answers.
+pub fn Client.ask_for_file(mut c: Client, chat: Jid, id: str) -> Step needs { Vault, std.sys.Random } fails { VaultError } {
+    let now = c.canonical(chat)?
+    if c.file_entry(now, id)? is .Some((_, p)) {
+        if plea(id, p.key) is .Some(seal) {
+            let about: Vec<Attr> = [address("jid", now), attr("from_me", if p.from is .None { "true" } else { "false" })]
+            let writer: Option<Jid> = match p.from { .Some(j) => .Some(j.clone()), .None => c.device.lid.clone() }
+            if now.server == GROUP_SERVER { if writer is .Some(j) { about.push(address("participant", without_device(j))) } }
+            c.tell_phone(id, "server-error", [], .Nodes([seal, Node { tag: "rmr", attrs: about }]))
+        }
+    }
+    c.finish()
+}
+
+/// The answer of our phone. What it says counts only when it knows the key, and it changes only the place: the
+/// file there must still be the same.
+fn Client.on_file_again(mut c: Client, n: Node) needs { Vault } fails { VaultError } {
+    let id = n.text("id") ?? return
+    let chat = c.canonical((n.child("rmr") ?? return).address("jid") ?? return)?
+    let (key, p) = c.file_entry(chat, id)? ?? return
+    let found = new_path(n, id, p.key)
+    if found is .Some(path) {
+        let data = c.entry(key)? ?? return
+        let s = try { schema.SavedFile.decode(data, proto.Options {})? } catch { _ => fail VaultError.Damaged }
+        s.path = path.clone()
+        c.put(key, .Some(s.encode()))
+    }
+    c.events.push(.FileAgain { chat, id: id.clone(), found: found is .Some(_) })
+}
+
+priv fn new_path(n: Node, id: str, key: [u8; 32]) -> Option<str> {
+    let seal = n.child("encrypt") ?? return .None
+    let (text, nonce) = ((seal.child("enc_p") ?? return .None).bytes(), (seal.child("enc_iv") ?? return .None).bytes())
+    let out = std.bytes.Bytes.new()
+    try { std.crypto.aes_gcm_open(again_key(key), nonce, std.bytes.of_str(id), text, mut out)? } catch { std.crypto.AeadError.InvalidKeyLength | std.crypto.AeadError.InvalidNonceLength | std.crypto.AeadError.InputTooLong | std.crypto.AeadError.BadTag => return .None }
+    let .Ok(a) = try schema.MediaRetryNotification.decode(out.view_of(), proto.Options {}) else { return .None }
+    let path = a.directPath ?? return .None
+    if (a.result ?? 0) == 1 && is_path(path) { .Some(path.clone()) } else { .None }
+}

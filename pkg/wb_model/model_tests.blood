@@ -362,13 +362,28 @@ test "a notice in a group is never unread and has no writer, and a new name chan
     assert m.apply(.Renamed { chat: "x", name: "New" }) is .Nothing
 }
 
+test "the state of a chat changes nothing else, and a cleared or deleted chat loses what is open" {
+    let m = opened()
+    let before = m.chats[0].clone()
+    assert m.apply(.ChatState { chat: "owls", pinned: 5, muted: FOREVER, archived: true, marked: true }) is .Chats
+    assert m.chats[0] == Chat { pinned: 5, muted: FOREVER, archived: true, marked: true, ..before }
+    assert m.apply(.ChatState { chat: "nobody", pinned: 5, muted: 0, archived: true, marked: true }) is .Nothing
+    assert m.apply(.Cleared { chat: "bank", until: 900, stars: false }) is .Nothing && m.apply(.Cleared { chat: "owls", until: 189, stars: false }) is .Nothing
+    let _ = m.apply(.Starred { chat: "owls", id: "a", on: true })
+    assert m.apply(.Cleared { chat: "owls", until: 190, stars: true }) is .Nothing && m.messages.len() == 2
+    assert m.apply(.Cleared { chat: "owls", until: 190, stars: false }) is .All
+    assert m.messages.len() == 1 && m.message_at("a") is .None && m.message_at("b") == .Some(0)
+    assert m.apply(.ChatGone { chat: "bank" }) is .Chats && m.apply(.ChatGone { chat: "owls" }) is .All
+    assert m.chats.is_empty() && m.current == "" && m.messages.is_empty()
+}
+
 test "the question about a new key comes once for each person, and goes with the answer" {
     let m = Model.new()
-    let _ = m.apply(.NewKey { person: "ada", name: "Ada", waiting: 1 })
-    let _ = m.apply(.NewKey { person: "ben", name: "Ben", waiting: 2 })
-    let _ = m.apply(.NewKey { person: "ada", name: "Ada", waiting: 3 })
+    let _ = m.apply(.NewKey { person: "ada", name: "Ada", waiting: 1, digits: "" })
+    let _ = m.apply(.NewKey { person: "ben", name: "Ben", waiting: 2, digits: "" })
+    let _ = m.apply(.NewKey { person: "ada", name: "Ada", waiting: 3, digits: "" })
     assert m.new_keys == [KeyQuestion { person: "ada", name: "Ada", waiting: 3 }, KeyQuestion { person: "ben", name: "Ben", waiting: 2 }]
-    let _ = m.apply(.NewKey { person: "ada", name: "Ada", waiting: 0 })
-    let _ = m.apply(.NewKey { person: "nobody", name: "", waiting: 0 })
+    let _ = m.apply(.NewKey { person: "ada", name: "Ada", waiting: 0, digits: "" })
+    let _ = m.apply(.NewKey { person: "nobody", name: "", waiting: 0, digits: "" })
     assert m.new_keys == [KeyQuestion { person: "ben", name: "Ben", waiting: 2 }]
 }

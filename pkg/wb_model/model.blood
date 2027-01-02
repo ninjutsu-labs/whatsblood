@@ -27,7 +27,7 @@ pub enum Changed {
 
 /// A person with a new security key, and how many messages wait until somebody says yes to it.
 @derive(Eq, Show)
-pub struct KeyQuestion { pub person: str, pub name: str, pub waiting: u64 }
+pub struct KeyQuestion { pub person: str, pub name: str, pub waiting: u64, pub digits: str = "" }
 
 pub struct Model {
     pub chats: Vec<Chat> = []
@@ -294,6 +294,7 @@ pub fn Message.change(mut m: Message, e: Event) -> bool {
         .Deleted { .. } => {
             if m.body is .Deleted { return false }
             m.body = .Deleted
+            m.mentions = []
             m.reactions = []
             m.quote = .None
             m.starred = false
@@ -497,6 +498,7 @@ priv fn Model.joined(mut m: Model, chat: str, was: str) -> Changed {
     for x in mut m.messages {
         if x.chat == was { x.chat = chat.clone() }
         if x.from == was { x.from = chat.clone() }
+        for n in mut x.mentions { if n.person == was { n.person = chat.clone() } }
         for r in mut x.reactions { if r.from == was { r.from = chat.clone() } }
         x.reactions = one_each(x.reactions.clone())
         x.body = with_voter(std.mem.replace(mut x.body, .Deleted), was, chat)
@@ -586,11 +588,35 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             m.chats[i].name = move name
             .Chats
         }
-        .NewKey { person, name, waiting } => {
+        .ChatState { chat, pinned, muted, archived, marked } => {
+            let .Some(i) = m.chat_at(chat) else { return .Nothing }
+            m.chats[i].pinned = pinned
+            m.chats[i].muted = muted
+            m.chats[i].archived = archived
+            m.chats[i].marked = marked
+            .Chats
+        }
+        // The row of the chat comes by itself after this.
+        .Cleared { chat, until, stars } => {
+            if chat != m.current { return .Nothing }
+            let before = m.messages.len()
+            m.messages.retain({ x => x.at > until || (stars && x.starred) })
+            if m.messages.len() == before { return .Nothing }
+            m.known = Set.new<str>()
+            for x in m.messages { let _ = m.known.insert(x.id.clone()) }
+            .All
+        }
+        .ChatGone { chat } => {
+            m.chats.retain({ c => c.id != chat })
+            if chat != m.current { return .Chats }
+            m.open("")
+            .All
+        }
+        .NewKey { person, name, waiting, digits } => {
             let at = m.new_keys.find_index({ k => k.person == person })
             if waiting == 0 { if at is .Some(_) { m.new_keys.retain({ k => k.person != person }) } }
-            else if at is .Some(i) { m.new_keys[i] = KeyQuestion { person: move person, name: move name, waiting } }
-            else { m.new_keys.push(KeyQuestion { person: move person, name: move name, waiting }) }
+            else if at is .Some(i) { m.new_keys[i] = KeyQuestion { person: move person, name: move name, waiting, digits: move digits } }
+            else { m.new_keys.push(KeyQuestion { person: move person, name: move name, waiting, digits: move digits }) }
             .Chats
         }
         .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } | .Progress { .. } | .Gone { .. } | .Starred { .. } | .Until { .. } | .Voted { .. } => .Nothing

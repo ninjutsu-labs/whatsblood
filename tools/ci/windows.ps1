@@ -80,9 +80,9 @@ function Save-Screen([string]$png) {
 }
 
 # A message comes while another window has the keys and covers ours. Windows is set to "do not disturb" on this computer, so it shows
-# no banner: the notification lies in the list that opens with the Windows key and N. It is found there by its words and clicked.
+# no banner: the notification lies in the list that opens with the Windows key and N. It is clicked there.
 function Show-Notification([string]$exe) {
-  Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
   Add-Type -Namespace Try -Name User -MemberDefinition @"
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
@@ -106,16 +106,9 @@ function Show-Notification([string]$exe) {
     Start-Sleep -Seconds 3
     Save-Screen "$out\pictures\whatsblood-windows-screen-list.png"
     "with the list open: the program has the keys: $([Try.User]::GetForegroundWindow() -eq $p.MainWindowHandle)"
-    $found = $null
-    foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll("Children", [Windows.Automation.Condition]::TrueCondition)) {
-      if ($w.Current.ProcessId -in $p.Id, $other.Id) { continue }
-      foreach ($e in $w.FindAll("Descendants", [Windows.Automation.Condition]::TrueCondition)) {
-        if ($e.Current.Name -like "*Night Owls*" -and -not $e.Current.BoundingRectangle.IsEmpty) { $found = $e; "found: $($e.Current.ControlType.ProgrammaticName) '$($e.Current.Name)' at $($e.Current.BoundingRectangle)" }
-      }
-    }
-    if (-not $found) { "NOT SEEN: no notification with these words"; return }
-    $r = $found.Current.BoundingRectangle
-    $null = [Try.User]::SetCursorPos($r.X + $r.Width / 2, $r.Y + $r.Height / 2)
+    # The list does not tell other programs what is in it. The newest notification is always at the same place, the top right, and
+    # the other window covers ours, so only the notification can bring it back.
+    $null = [Try.User]::SetCursorPos([Windows.Forms.Screen]::PrimaryScreen.Bounds.Right - 180, 262)
     [Try.User]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
     [Try.User]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Seconds 2
@@ -205,8 +198,11 @@ function Invoke-Try {
   $files = (Get-ChildItem $app -Recurse -File | Sort-Object Name).Name -join " "
   if ($files -ne "unins000.dat unins000.exe whatsblood.exe") { throw "other files were installed: $files" }
   Test-Picture "$app\whatsblood.exe" "$temp\installed.png"
+  $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+  Set-ItemProperty $run -Name Whatsblood -Value "`"$app\whatsblood.exe`""
   Start-Process "$app\unins000.exe" -ArgumentList $quiet
   Wait-Until "the program is gone" { -not (Test-Path $app) -and -not (Test-Path $link) }
+  if ((Get-Item $run).GetValue("Whatsblood")) { throw "removing the program left it starting with the computer" }
   if (Test-Path "HKCU:\Software\Classes\AppUserModelId\Whatsblood") { throw "removing the program left its name in the registry" }
   if (-not (Test-Path $chats)) { throw "removing the program took the chats with it" }
 }

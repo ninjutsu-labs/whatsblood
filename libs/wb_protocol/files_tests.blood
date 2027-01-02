@@ -1,0 +1,207 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+namespace wb_protocol
+
+priv const FILE_KEY: [u8; 32] = [9; 32]
+
+/// A file as WhatsApp keeps it, for this purpose.
+priv fn locked(plain: [u8], purpose: str) -> Vec<u8> {
+    let all = wb_signal.hkdf_sha256(FILE_KEY, [], std.bytes.of_str(purpose), 112)
+    let iv: [u8; 16] = [0; 16]
+    for i in 0..16 { iv[i] = all[i] }
+    let file = wb_signal.aes_cbc_encrypt(wb_signal.key32(all[16..48]) ?? [0; 32], iv, plain)
+    let signed = iv.to_vec()
+    signed.push_bytes(file)
+    file.push_bytes(wb_signal.hmac_sha256(all[48..80], signed)[0..10])
+    file
+}
+
+priv fn hash_of(data: [u8]) -> Option<Vec<u8>> { .Some(wb_signal.sha256(data).to_vec()) }
+
+priv fn picture(path: str, plain: [u8]) -> schema.ImageMessage {
+    schema.ImageMessage {
+        mimetype: .Some("image/jpeg"), caption: .Some("my cellar"), fileSHA256: hash_of(plain), fileLength: .Some(plain.len()), height: .Some(3), width: .Some(4)
+        mediaKey: .Some(FILE_KEY.to_vec()), fileEncSHA256: hash_of(locked(plain, "WhatsApp Image Keys")), directPath: .Some(path.clone()), JPEGThumbnail: .Some([1, 2, 3])
+    }
+}
+
+priv fn with_picture(i: schema.ImageMessage) -> schema.Message { schema.Message { imageMessage: .Some(std.Box.new(i.clone())) } }
+
+priv fn place_in(m: schema.Message) -> Option<Place> { (media_of(m) ?? return .None).place.clone() }
+
+priv fn file_line(m: schema.Message) -> str {
+    match meaning(m, "media") {
+        .Said(.File(f)) => "${f.kind} ${f.mime} '${f.name}' ${f.bytes} ${f.width}x${f.height} ${f.seconds}s '${f.caption}' ${f.small.len()} ${f.wave} ${match f.place { .Some(p) => p.address(), .None => "nowhere" }}",
+        .Said(s) => said_line(s),
+        _ => "-",
+    }
+}
+
+test "every kind of file says what it is and where it lies" {
+    let plain: [u8; 3] = [1, 2, 3]
+    let (key, hash): (Option<Vec<u8>>, Option<Vec<u8>>) = (.Some(FILE_KEY.to_vec()), .Some([0u8 for _ in 0..32]))
+    let end = "?hash=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=&mms-type="
+    let i = picture("/v/a", plain)
+    i.fileEncSHA256 = hash.clone()
+    assert file_line(with_picture(i)) == "FileKind.Photo image/jpeg '' 3 4x3 0s 'my cellar' 3 [] /v/a${end}image&__wa-mms="
+    let v = schema.VideoMessage { mimetype: .Some("video/mp4"), fileLength: .Some(9), seconds: .Some(7), caption: .Some("run"), height: .Some(1), width: .Some(2), mediaKey: key.clone(), fileEncSHA256: hash.clone(), fileSHA256: hash.clone(), directPath: .Some("/v/b") }
+    assert file_line(schema.Message { videoMessage: .Some(std.Box.new(v.clone())) }) == "FileKind.Video video/mp4 '' 9 2x1 7s 'run' 0 [] /v/b${end}video&__wa-mms="
+    v.gifPlayback = .Some(true)
+    assert file_line(schema.Message { videoMessage: .Some(std.Box.new(v)) }).starts_with("FileKind.Gif ")
+    let a = schema.AudioMessage { mimetype: .Some("audio/ogg; codecs=opus"), seconds: .Some(5), PTT: .Some(true), waveform: .Some([0, 50, 200]), mediaKey: key.clone(), fileEncSHA256: hash.clone(), fileSHA256: hash.clone(), directPath: .Some("/v/c?ccb=1") }
+    assert file_line(schema.Message { audioMessage: .Some(std.Box.new(a.clone())) }) == "FileKind.Voice audio/ogg; codecs=opus '' 0 0x0 5s '' 0 [0, 50, 100] /v/c?ccb=1&${end[1..end.len()]}audio&__wa-mms="
+    a.PTT = .None
+    assert file_line(schema.Message { audioMessage: .Some(std.Box.new(a)) }).starts_with("FileKind.Audio ")
+    let d = schema.DocumentMessage { mimetype: .Some("application/pdf"), title: .Some("Will"), caption: .Some("read it"), mediaKey: key.clone(), fileEncSHA256: hash.clone(), fileSHA256: hash.clone(), directPath: .Some("/v/d") }
+    assert file_line(schema.Message { documentMessage: .Some(std.Box.new(d.clone())) }) == "FileKind.Document application/pdf 'Will' 0 0x0 0s 'read it' 0 [] /v/d${end}document&__wa-mms="
+    d.fileName = .Some("will.pdf")
+    let m = schema.Message { documentMessage: .Some(std.Box.new(d)) }
+    assert file_line(schema.Message { documentWithCaptionMessage: wrapped(m) }).contains("'will.pdf'")
+    let s = schema.StickerMessage { mimetype: .Some("image/webp"), mediaKey: key.clone(), fileEncSHA256: hash.clone(), fileSHA256: hash.clone(), directPath: .Some("/v/e") }
+    assert file_line(schema.Message { stickerMessage: .Some(std.Box.new(s)) }) == "FileKind.Sticker image/webp '' 0 0x0 0s '' 0 [] /v/e${end}image&__wa-mms="
+}
+
+test "what is to be seen once is not shown, and what is too large is left out" {
+    let i = picture("/v/a", [1])
+    i.JPEGThumbnail = .Some([0u8 for _ in 0..65_537])
+    assert (media_of(with_picture(i)) ?? Media { kind: .Video }).small.is_empty()
+    i.viewOnce = .Some(true)
+    assert file_line(with_picture(i)) == "<view once>"
+}
+
+test "a place that could lead to another server, or cannot be checked, is none" {
+    for path in ["", "v/a", "//evil.example/a", "/v/a b", "/v/a\n", "/v/a#b", "/v\\a", "/v/ä", "/${"a".repeat(4096)}"] { assert place_in(with_picture(picture(path, [1]))) is .None }
+    assert place_in(with_picture(picture("/v/a?b=c&d=%20", [1]))) is .Some(_)
+    for missing in 0..4 {
+        let i = picture("/v/a", [1])
+        match missing { 0 => i.mediaKey = .Some([1, 2]), 1 => i.fileEncSHA256 = .None, 2 => i.fileSHA256 = .Some([]), _ => i.directPath = .None }
+        assert place_in(with_picture(i)) is .None
+    }
+}
+
+/// What is in the file, in pieces of any size, or why not.
+priv fn opened(p: Place, file: [u8], mut dice: std.rand.Rng) -> str {
+    let (check, open) = (p.check(), p.opener())
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    while at < file.len() {
+        let n = std.num.min(file.len() - at, dice.below(70) + 1)
+        check.add(file[at..at + n])
+        out.push_bytes(open.add(file[at..at + n]))
+        at += n
+    }
+    let good = (move check).good()
+    let last = (move open).finish() ?? return "$good, and nothing comes out"
+    out.push_bytes(last)
+    "$good ${wb_signal.sha256(out) == p.plain}"
+}
+
+test "a file comes out as it went in, and a changed one does not" {
+    let dice = std.rand.seeded(11)
+    for size in [0u64, 1, 15, 16, 17, 31, 32, 1000, 5000] {
+        let plain: Vec<u8> = [(i * 7 % 251).to_u8() for i in 0..size]
+        let file = locked(plain, "WhatsApp Image Keys")
+        let p = place_in(with_picture(picture("/v/a", plain))) ?? { assert false; return }
+        assert opened(p, file, mut dice) == "true true"
+        for _ in 0..5 {
+            let bad = file.clone()
+            let i = dice.below(bad.len())
+            bad[i] = bad[i] ^ 1
+            assert opened(p, bad, mut dice).starts_with("false")
+        }
+        assert opened(p, file[0..file.len() - 1], mut dice).starts_with("false")
+    }
+    // The sender has signed it, and it is not what the message promises all the same.
+    let i = picture("/v/a", [1, 2, 3])
+    i.fileSHA256 = hash_of([1, 2, 4])
+    assert opened(place_in(with_picture(i)) ?? { assert false; return }, locked([1, 2, 3], "WhatsApp Image Keys"), mut dice) == "true, and nothing comes out"
+}
+
+priv fn where_is(a: App, chat: Jid, id: str) -> str fails { VaultError } {
+    let p = provide { Disk(a.disk) } { a.c.file_of(chat, id)? }
+    match p { .Some(x) => "${x.path} of ${match x.from { .Some(j) => j.user.clone(), .None => "me" }}", .None => "-" }
+}
+
+test "only the first file under a name counts, and only its writer can take it back" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let crew = jid(CREW, "g.us", 0)
+        let (m, ben) = (member(a, mina())?, member(a, jid("100000000000003", "lid", 0))?)
+        assert outcome(mut a, m.sends(CREW, "1", with_picture(picture("/v/a", [1])), true)?)? == "100000000000002: FileKind.Photo  my cellar | receipt:inactive"
+        assert where_is(a, crew, "1")? == "/v/a of 100000000000002"
+        let _ = a.on(ben.sends(CREW, "1", with_picture(picture("/v/b", [2])), true)?)?
+        assert where_is(a, crew, "1")? == "/v/a of 100000000000002"
+        let _ = a.on(ben.sends(CREW, "2", ordered(schema.ProtocolMessage { key: key_of("1", true), r#type: .Some(0) }), false)?)?
+        assert where_is(a, crew, "1")? == "/v/a of 100000000000002"
+        let _ = a.on(m.sends(CREW, "3", ordered(schema.ProtocolMessage { key: key_of("1", true), r#type: .Some(0) }), false)?)?
+        assert where_is(a, crew, "1")? == "-" && a.count("file/") == 0
+    }
+}
+
+test "the words below a picture can be changed and quoted" {
+    let new = picture("/v/a", [1])
+    new.caption = .Some("my castle")
+    let edit = ordered(schema.ProtocolMessage { key: key_of("A", true), r#type: .Some(14), editedMessage: .Some(std.Box.new(with_picture(new))) })
+    assert file_line(edit) == "edit A my castle"
+    let answer = schema.ExtendedTextMessage { text: .Some("nice"), contextInfo: .Some(std.Box.new(schema.ContextInfo { stanzaID: .Some("A"), quotedMessage: .Some(std.Box.new(with_picture(new))) })) }
+    assert meaning(schema.Message { extendedTextMessage: .Some(std.Box.new(answer)) }, "") is .Said(.Text { quote: .Some(q), .. }) && q.text == "my castle"
+}
+
+/// The answer of our phone.
+priv fn uploaded(chat: Jid, id: str, path: str, key: [u8; 32], result: i32) -> Node needs { std.sys.Random } {
+    let out = std.bytes.Bytes.new()
+    let nonce = [7u8 for _ in 0..12]
+    let text = (schema.MediaRetryNotification { stanzaID: .Some(id.clone()), directPath: .Some(path.clone()), result: .Some(result) }).encode()
+    std.crypto.aes_gcm_seal(wb_signal.hkdf_sha256(key, [], std.bytes.of_str("WhatsApp Media Retry Notification"), 32), nonce, std.bytes.of_str(id), text, mut out) ?? ()
+    Node { tag: "notification", attrs: [attr("type", "mediaretry"), attr("id", id), attr("t", "1")], content: .Nodes([
+        Node { tag: "encrypt", content: .Nodes([Node { tag: "enc_p", content: .Bytes(out.view_of().to_vec()) }, Node { tag: "enc_iv", content: .Bytes(nonce) }]) }
+        Node { tag: "rmr", attrs: [address("jid", chat)] }
+    ]) }
+}
+
+test "our phone is asked for a file that is gone, and nobody else can move it" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let crew = jid(CREW, "g.us", 0)
+        let m = member(a, mina())?
+        let _ = a.on(m.sends(CREW, "1", with_picture(picture("/v/a", [1])), true)?)?
+        let s = provide { Disk(a.disk) } { a.c.ask_for_file(crew, "1")? }
+        assert s.nodes.len() == 1 && is_harmless(s.nodes[0]) && s.nodes[0].text("type") == .Some("server-error")
+        assert s.nodes[0].address("to") == .Some(without_device(a.c.device.jid ?? server_jid()))
+        let about = s.nodes[0].child("rmr") ?? Node { tag: "" }
+        assert about.address("jid") == .Some(crew.clone()) && about.address("participant") == .Some(mina()) && about.text("from_me") == .Some("false")
+        for (path, key, result) in [("/v/b", MEDIA_KEY_OF_OTHERS, 1i32), ("/v/b", FILE_KEY, 2), ("//evil/b", FILE_KEY, 1)] {
+            let s = a.on(uploaded(crew, "1", path, key, result))?
+            assert s.events == [Event.FileAgain { chat: crew.clone(), id: "1", found: false }] && where_is(a, crew, "1")? == "/v/a of 100000000000002"
+        }
+        let s = a.on(uploaded(crew, "1", "/v/b", FILE_KEY, 1))?
+        assert s.events == [Event.FileAgain { chat: crew.clone(), id: "1", found: true }] && where_is(a, crew, "1")? == "/v/b of 100000000000002"
+        // Of a message that we do not know.
+        assert a.on(uploaded(crew, "9", "/v/b", FILE_KEY, 1))?.events.is_empty()
+        assert (provide { Disk(a.disk) } { a.c.ask_for_file(crew, "9")? }).nodes.is_empty()
+    }
+}
+
+priv const MEDIA_KEY_OF_OTHERS: [u8; 32] = [8; 32]
+
+test "a file from before we knew the LID is found under it, and one from the history too" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let f = media_of(with_picture(picture("/v/a", [1]))) ?? { assert false; return }
+        let step = provide { Disk(a.disk) } {
+            a.c.remember_file(mina_number(), "1", .Some(mina_number()), f)?
+            a.c.finish()
+        }
+        a.keep(step)
+        let _ = a.disk.insert("lid/15550100002", std.bytes.of_str("100000000000002").clone())
+        let _ = a.disk.insert("number/100000000000002", std.bytes.of_str("15550100002").clone())
+        for chat in [mina(), mina_number()] { assert where_is(a, chat, "1")? == "/v/a of 100000000000002" }
+        let old = PastMessage { id: "2", chat: 0, from: .None, mine: true, name: "", at: 1, said: .File(f), edited: false, progress: .Sent, reactions: [] }
+        let o = Outline { chats: [PastChat { chat: mina_number(), name: "", unread: 0, other: .None, messages: 1, complete: true }], people: [], names: [], messages: 1 }
+        let p = HistoryPart.from("P", schema.HistorySyncNotification { initialHistBootstrapInlinePayload: .Some([1]) }) ?? { assert false; return }
+        let step = provide { Disk(a.disk) } { a.c.keep_past(mut p, o, [old], 1)? }
+        a.keep(step)
+        assert where_is(a, mina(), "2")? == "/v/a of me"
+    }
+}

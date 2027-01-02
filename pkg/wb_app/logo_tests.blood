@@ -11,3 +11,16 @@ test "the icon of the Windows program is the one of the project" {
     // Blood takes an icon only from inside the package, so it is a copy.
     provide { std.sys.Host } { assert std.sys.Fs.read("assets/icon.ico")? == std.sys.Fs.read("pkg/wb_app/icon.ico")? }
 }
+
+test "the picture on a notification is the one of the icon" {
+    provide { std.sys.Host } {
+        let icon = std.sys.Fs.read("assets/icon.ico")?
+        let png = badge_png()
+        // The fifth picture: the place of its length and of its first byte.
+        let at = 6 + 4 * 16
+        let (long, first) = (long_at(icon, at + 8), long_at(icon, at + 12))
+        assert icon[at] == 64 && png.len() == long && icon[first..first + long].to_vec() == png
+    }
+}
+
+priv fn long_at(b: Vec<u8>, at: u64) -> u64 { b[at].to_u64() | (b[at + 1].to_u64() << 8) | (b[at + 2].to_u64() << 16) | (b[at + 3].to_u64() << 24) }
