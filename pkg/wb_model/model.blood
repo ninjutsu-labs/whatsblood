@@ -498,6 +498,7 @@ priv fn Model.joined(mut m: Model, chat: str, was: str) -> Changed {
     for x in mut m.messages {
         if x.chat == was { x.chat = chat.clone() }
         if x.from == was { x.from = chat.clone() }
+        for n in mut x.mentions { if n.person == was { n.person = chat.clone() } }
         for r in mut x.reactions { if r.from == was { r.from = chat.clone() } }
         x.reactions = one_each(x.reactions.clone())
         x.body = with_voter(std.mem.replace(mut x.body, .Deleted), was, chat)

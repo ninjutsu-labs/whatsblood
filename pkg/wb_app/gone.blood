@@ -5,7 +5,8 @@ namespace wb_app
 fn State.chat_goes(mut s: State, e: wb_model.Event) {
     match e {
         .Cleared { chat, until, stars } => {
-            if s.chat_now(chat) != s.model.current { return }
+            // By the same id as the messages themselves, or more would go here than there.
+            if chat != s.model.current { return }
             let ids = Set.new<str>()
             for m in s.model.messages { if m.at <= until && !(stars && m.starred) { let _ = ids.insert(m.id.clone()) } }
             if ids.is_empty() { return }
@@ -21,6 +22,8 @@ fn State.chat_goes(mut s: State, e: wb_model.Event) {
             let _ = s.polls.remove(chat)
             if s.poll_chat == chat { s.poll_chat = ""; s.new_poll = NewPoll {} }
             if s.page_open && s.page.chat == chat { s.page_open = false }
+            let about_it = s.crowd.chat == chat && !(s.crowd.step is .Chat || s.crowd.step is .Group || s.crowd.step is .Name)
+            if s.over is .Crowd && about_it { s.over = .None }
             if chat != s.model.current { return }
             s.editing = .None
             s.picked = .None
@@ -40,4 +43,21 @@ fn State.chat_goes(mut s: State, e: wb_model.Event) {
         }
         _ => {}
     }
+}
+
+/// Two ids are one person or chat now: who was chosen for a message follows.
+fn State.named_join(mut s: State, chat: str, was: str) {
+    for n in mut s.named {
+        if n.person == was { n.person = chat.clone() }
+        if n.chat == was { n.chat = chat.clone() }
+    }
+    if s.editing is .Some(now) {
+        let e = now.clone()
+        for n in mut e.named {
+            if n.person == was { n.person = chat.clone() }
+            if n.chat == was { n.chat = chat.clone() }
+        }
+        s.editing = .Some(move e)
+    }
+    if s.room_names.remove(was) is .Some(name) { let _ = s.room_names.insert(chat.clone(), name) }
 }
