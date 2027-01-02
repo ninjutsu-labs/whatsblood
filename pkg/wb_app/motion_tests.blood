@@ -366,3 +366,26 @@ test "the system is asked about motion once a minute at most" {
         }
     }
 }
+
+test "a movement in a window that nobody sees does not keep the computer busy, and goes on afterwards" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        for i in 0..40u64 { b.d.a.state.take(said_by("vlad", "long-$i")) }
+        b.pass(60)
+        b.d.a.state.asks = []
+        // At rest nothing is counted, however long it is.
+        for _ in 0..HALTED_MOST * 2 { let _ = b.d.step(mut b.sh) }
+        assert b.d.halted == 0
+        b.d.a.state.update(.Scroll { dy: -400.0 })
+        b.d.a.state.glide_to(.End)
+        let _ = b.pass(2)
+        assert b.d.a.state.glide is .Some(_) && b.d.rest() == 8
+        // The system stops the clock, as it does for a window that is put away.
+        for _ in 0..HALTED_MOST + 1 { let _ = b.d.step(mut b.sh) }
+        assert b.d.rest() == 250
+        let _ = b.pass(1)
+        assert b.d.halted == 0
+        let _ = b.pass(200)
+        assert b.d.a.state.glide is .None
+    }
+}

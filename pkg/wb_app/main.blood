@@ -211,8 +211,8 @@ pub fn Desk.ask_calm(mut d: Desk) {
 }
 
 /// How long the window may sleep: until the demo's next event, or the next minute for the clock.
-priv fn Desk.rest(d: Desk) -> u64 {
-    if d.scene.wants_frame_now() || d.a.state.glide is .Some(_) { return 8 }
+pub fn Desk.rest(d: Desk) -> u64 {
+    if d.scene.wants_frame_now() || d.a.state.glide is .Some(_) { return if d.halted < HALTED_MOST { 8 } else { 250 } }
     // A wish that came up while others were carried out.
     if !d.a.state.asks.is_empty() || !d.errands.is_empty() || !d.glances.is_empty() || !d.a.state.out.is_empty() { return 1 }
     // An answer of the database is a matter of milliseconds.
