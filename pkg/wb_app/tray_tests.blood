@@ -171,6 +171,19 @@ test "files that wait in two chats that become one all stay, with their words" {
     }
 }
 
+test "Send counts only for the files that were there when it was pressed" {
+    let s = with_files(["/a.jpg"])
+    s.update(.OpenChat { id: "b" })
+    s.update(.Chosen { paths: ["/c.jpg"] })
+    s.update(.Send)
+    assert s.tray.go
+    s.take(.Joined { chat: "b", was: "a" })
+    for f in s.tray.files.clone() { s.looked(f.id, good(f.kind)) }
+    assert sent(s).is_empty() && s.tray.files.len() == 2
+    s.update(.Send)
+    assert sent(s).len() == 2
+}
+
 test "files and words find each other when two chats become one" {
     // Files in the other chat, words in the open one.
     let s = with_files(["/a.jpg", "/b.jpg"])

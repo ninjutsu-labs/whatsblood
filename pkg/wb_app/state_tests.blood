@@ -145,7 +145,8 @@ test "a file is fetched first and opened when it is here" {
     assert s.out == [wb_model.Command.Fetch { chat: "a", id: "f" }]
     s.take(.FileChanged { chat: "a", id: "f", path: "/x/a.pdf", state: .Ready })
     s.update(.Press { id: "f" })
-    assert s.asks == [Ask.OpenFile { path: "/x/a.pdf", foreign: true }]
+    s.update(.ShowFile { id: "f" })
+    assert s.asks == [Ask.OpenFile { path: "/x/a.pdf", foreign: true }, Ask.ShowFile { path: "/x/a.pdf", foreign: true }]
 }
 
 test "a late message that belongs above does not move the view" {

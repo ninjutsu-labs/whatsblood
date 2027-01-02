@@ -295,3 +295,19 @@ test "progress goes forward only, ends with the file, and a cancelled message le
     assert m.messages.len() == 2 && m.message_at("f") is .None && m.chats[0].last_at == 200 && !m.chats[0].last.contains("a.pdf")
     assert m.apply(.Gone { chat: "owls", id: "f" }) is .Nothing
 }
+
+test "a chat whose only message was cancelled shows no last line" {
+    let m = opened()
+    for x in m.messages.clone() { assert m.apply(.Gone { chat: "owls", id: x.id.clone() }) is .Removed { .. } }
+    assert m.messages.is_empty() && m.chats[0].last == "" && m.chats[0].last_ticks is .Incoming
+}
+
+test "a file that I sent from my phone is not one that waits to be sent here" {
+    for state in [FileState.Loading, FileState.Failed] {
+        let file = File { name: "a.pdf", mime: "application/pdf", state }
+        let m = Message { body: .Document { file, caption: "" }, ticks: .Read, ..text_message("owls", "f", ME, 300, "") }
+        assert !m.unsent()
+        m.ticks = .Waiting
+        assert m.unsent()
+    }
+}

@@ -126,7 +126,11 @@ pub fn Desk.saw(mut d: Desk, move s: Sight, mut sh: ui.Window) needs { ui.Window
     match move s {
         .Facts { id, facts } => d.a.state.looked(id, facts)
         .Picture { id, big, w, h, pixels } => {
-            if d.a.state.tray.place_of(id) is .None { return }
+            if d.a.state.tray.place_of(id) is .None {
+                // Its chat is not open now. It is asked for again there.
+                if big { if d.asked_big == id { d.asked_big = 0 } } else { let _ = d.asked.remove(id) }
+                return
+            }
             let p = if w == 0 { Picture { image: ui.ImageId.none(), w: 0.0, h: 0.0 } }
                 else { Picture { image: sh.upload_image(pixels.view_of(), w.to_u64(), h.to_u64()), w: w.to_f32() / 2.0, h: h.to_f32() / 2.0 } }
             if big { d.drop_big(mut sh); d.a.big = .Some((id, p)) }
