@@ -1,0 +1,77 @@
+namespace wb_app
+
+/// The start of a JPEG whose EXIF part says `way`.
+priv fn exif(way: u8, small_first: bool) -> Vec<u8> {
+    let head: Vec<u8> = [0xff, 0xd8, 0xff, 0xe1, 0, 34, 69, 120, 105, 102, 0, 0]
+    let body: Vec<u8> = if small_first {
+        [73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, way, 0, 0, 0, 0, 0, 0, 0]
+    } else {
+        [77, 77, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, way, 0, 0, 0, 0, 0, 0]
+    }
+    for b in body { head.push(b) }
+    head
+}
+
+test "the way a camera was held is read in both orders of bytes" {
+    for way in 1u8..9u8 {
+        assert turn_of(exif(way, true).view_of()) == way && turn_of(exif(way, false).view_of()) == way
+    }
+    assert turn_of(exif(0, true).view_of()) == 1 && turn_of(exif(9, false).view_of()) == 1
+}
+
+test "no damaged or hostile head of a photo can stop the app" {
+    let whole = exif(6, true)
+    // Cut off anywhere.
+    for n in 0..whole.len() { assert turn_of(whole.view_of()[0..n]) == 1 }
+    // Any byte replaced by the worst ones.
+    for i in 0..whole.len() {
+        for bad in [0u8, 1u8, 0x7fu8, 0x80u8, 0xffu8] {
+            let broken = whole.clone()
+            broken[i] = bad
+            let way = turn_of(broken.view_of())
+            assert way >= 1 && way <= 8
+        }
+    }
+    assert turn_of([]) == 1
+}
+
+/// A photo of 3 by 2 with the numbers 1 to 6 as its red.
+priv fn numbered() -> image.Image {
+    let pixels: Vec<u8> = []
+    for n in 1u8..7u8 { pixels.push(n); pixels.push(0); pixels.push(0); pixels.push(255) }
+    image.Image { w: 3, h: 2, pixels }
+}
+
+priv fn reds(i: image.Image) -> str {
+    let out = ""
+    for y in 0..i.h.to_u64() {
+        for x in 0..i.w.to_u64() { out.push("${i.pixels[(y * i.w.to_u64() + x) * 4]}") }
+        out.push(" ")
+    }
+    out
+}
+
+test "a photo is turned the right way" {
+    let want = ["123 456 ", "321 654 ", "654 321 ", "456 123 ", "14 25 36 ", "41 52 63 ", "63 52 41 ", "36 25 14 "]
+    for way in 1u8..9u8 { assert reds(turned(numbered(), way)) == want[way.to_u64() - 1] }
+}
+
+test "a photo from a phone stands upright everywhere: its size, the small picture and the tile" {
+    provide { std.sys.MemFs } {
+        // 40 wide and 20 high as stored, red on the left; held upright it is red at the top.
+        let pixels: Vec<u8> = []
+        for _ in 0..20 { for x in 0..40 { pixels.push(if x < 20 { 250 } else { 0 }); pixels.push(0); pixels.push(if x < 20 { 0 } else { 250 }); pixels.push(255) } }
+        let .Ok(plain) = (try image.jpeg_encode(image.Image { w: 40, h: 20, pixels }, 95)) else { assert false; return }
+        let bytes = exif(6, true)
+        for b in plain.view_of()[2..plain.len()] { bytes.push(b) }
+        std.sys.Fs.write("/phone.jpg", bytes)?
+        let facts = check_file("/phone.jpg")
+        assert facts.width == 20 && facts.height == 40
+        let .Some(p) = small_photo("/phone.jpg", 100.0, 100.0) else { assert false; return }
+        assert p.w == 20 && p.h == 40 && p.pixels[0] > 200 && p.pixels[(39 * 20) * 4] < 60
+        let .Some(s) = small_photo("/phone.jpg", 10.0, 10.0) else { assert false; return }
+        assert s.w == 5 && s.h == 10 && s.pixels[0] > 200
+        let .Some(c) = cut_photo("/phone.jpg", 10, 10) else { assert false; return }
+        assert c.w == 10 && c.h == 10 && c.pixels[0] > 200 && c.pixels[(9 * 10) * 4] < 60
+    }
+}

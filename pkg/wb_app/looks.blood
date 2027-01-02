@@ -75,7 +75,8 @@ priv fn facts_of(fd: std.os.Fd, path: str) -> Facts needs { std.sys.Fs } {
     if !(kind is .Photo) { return Facts { check: .Good, kind, bytes: s.len } }
     // What only has the name of a photo goes as a file.
     let .Some(p) = image.probe(head.view_of(), CAPS) else { return Facts { check: .Good, kind: .Document, bytes: s.len } }
-    Facts { check: .Good, kind: .Photo, bytes: s.len, width: p.w, height: p.h }
+    let (w, h) = if lies(turn_of(head.view_of())) { (p.h, p.w) } else { (p.w, p.h) }
+    Facts { check: .Good, kind: .Photo, bytes: s.len, width: w, height: h }
 }
 
 pub const CAPS: image.Caps = image.Caps { max_pixels: 60_000_000 }
@@ -84,29 +85,34 @@ pub const CAPS: image.Caps = image.Caps { max_pixels: 60_000_000 }
 pub fn small_photo(path: str, w: f32, h: f32) -> Option<image.Image> needs { std.sys.Fs } {
     let bytes = std.sys.Fs.read_regular_bounded(path, 64 * 1024 * 1024) catch { std.sys.IoError { .. } => return .None }
     let head = image.probe(bytes.view_of(), CAPS)?
-    let size = fit(head.w.to_f32(), head.h.to_f32(), w, h)
+    let way = turn_of(bytes.view_of())
+    let (seen_w, seen_h) = if lies(way) { (head.h, head.w) } else { (head.w, head.h) }
+    let size = fit(seen_w.to_f32(), seen_h.to_f32(), w, h)
     let (pw, ph) = (size.w.to_u32(), size.h.to_u32())
-    let photo = decode_near(bytes.view_of(), head, pw, ph)?
+    let photo = decode_near(bytes.view_of(), head, way, pw, ph)?
     if pw == photo.w && ph == photo.h { return .Some(photo) }
     (try image.resize(photo, pw, ph)).ok()
 }
 
-/// Decodes a photo no smaller than `w` by `h`, if it has that many pixels. A JPEG can be decoded at a half, a
-/// quarter or an eighth of its size, which takes a fraction of the time and memory of the whole.
-priv fn decode_near(bytes: [u8], head: image.Header, w: u32, h: u32) -> Option<image.Image> {
+/// Decodes a photo no smaller than `w` by `h`, if it has that many pixels, and turns it as `way` says. A JPEG can
+/// be decoded at a half, a quarter or an eighth of its size, which takes a fraction of the time and memory.
+priv fn decode_near(bytes: [u8], head: image.Header, way: u8, w: u32, h: u32) -> Option<image.Image> {
+    let (w, h) = if lies(way) { (h, w) } else { (w, h) }
     if bytes.len > 2 && bytes[0] == 0xffu8 && bytes[1] == 0xd8u8 {
         for scale in [1u32, 2u32, 4u32] {
             if head.w * scale / 8 < w || head.h * scale / 8 < h { continue }
-            return (try image.jpeg_decode_with(bytes, CAPS, image.JpegOptions { scale })).ok()
+            let .Ok(p) = (try image.jpeg_decode_with(bytes, CAPS, image.JpegOptions { scale })) else { return .None }
+            return .Some(turned(move p, way))
         }
     }
-    (try image.decode(bytes, CAPS)).ok()
+    let .Ok(p) = (try image.decode(bytes, CAPS)) else { return .None }
+    .Some(turned(move p, way))
 }
 
 /// The middle part of a photo that fills `w` by `h` pixels.
 pub fn cut_photo(path: str, w: u32, h: u32) -> Option<image.Image> needs { std.sys.Fs } {
     let bytes = std.sys.Fs.read_regular_bounded(path, 64 * 1024 * 1024) catch { std.sys.IoError { .. } => return .None }
-    let whole = decode_near(bytes.view_of(), image.probe(bytes.view_of(), CAPS)?, w, h)?
+    let whole = decode_near(bytes.view_of(), image.probe(bytes.view_of(), CAPS)?, turn_of(bytes.view_of()), w, h)?
     let (x, y, cw, ch) = middle(whole.w.to_u64(), whole.h.to_u64(), w.to_u64(), h.to_u64())
     let .Ok(part) = (try image.crop(whole, image.Rect { x: x.to_u32(), y: y.to_u32(), w: cw.to_u32(), h: ch.to_u32() })) else { return .None }
     (try image.resize(part, w, h)).ok()
