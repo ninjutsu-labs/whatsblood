@@ -1,0 +1,8 @@
+namespace wb_windows
+
+test "a computer that somebody works with is not locked, and Windows says so itself" {
+    provide { std.Unsafe, Win } {
+        let flags = if std.os.target() is .Windows { session_flags() } else { 1 }
+        assert flags == 1 && !is_locked()
+    }
+}

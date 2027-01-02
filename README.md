@@ -33,6 +33,8 @@ With your real WhatsApp: nothing, ha ha. But the demo mode already does a lot.
 | Reply, react, edit, forward, star and delete | ✅ | 🚧 |
 | Polls, contacts, places, disappearing messages | ✅ | 🚧 |
 | New chats and groups, members, who has read it | ✅ | 🚧 |
+| Name people in a group with @ | ✅ | 🚧 |
+| Settings: theme, size, Enter key | ✅ | 🚧 |
 | Page about a chat: media, files, links, members | ✅ | 🚧 |
 | Starred messages, filters for the chat list | ✅ | 🚧 |
 | Look at photos, videos and files | ✅ | 🚧 |

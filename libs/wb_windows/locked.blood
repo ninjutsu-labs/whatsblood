@@ -1,0 +1,20 @@
+/// Whether somebody who is not logged in may be looking at the screen.
+namespace wb_windows
+
+/// True while this computer is locked, and also when Windows does not say: then it is better to show less.
+pub fn is_locked() -> bool needs { Win } { std.os.target() is .Windows && session_flags() != 1 }
+
+/// What Windows says about this session: 0 locked, 1 not locked, anything else unknown.
+fn session_flags() -> u32 needs { Win } {
+    let (ask, free) = (named("wtsapi32.dll", "WTSQuerySessionInformationW"), named("wtsapi32.dll", "WTSFreeMemory"))
+    if ask == 0 || free == 0 { return 0xffff_ffff }
+    let (place, len) = (0u64, 0u32)
+    // This computer, the session of this program, and "everything about it" (WTSSessionInfoEx).
+    if Win.session_about(ask, 0, 0xffff_ffff, 25, mut place, mut len) == 0 || place == 0 { return 0xffff_ffff }
+    let b: Vec<u8> = [0 for _ in 0..20]
+    if len >= 20 { let _ = Win.read(mut b[..], place, 20) }
+    let _ = Win.session_free(free, place)
+    // The form of the answer, 1. After it the number of the session, its state, and then the flags.
+    if b[0] != 1 { return 0xffff_ffff }
+    b[16].to_u32() | (b[17].to_u32() << 8) | (b[18].to_u32() << 16) | (b[19].to_u32() << 24)
+}
