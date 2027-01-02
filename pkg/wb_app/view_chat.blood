@@ -366,7 +366,10 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             v.stack("write", ui.Box { w: .Fill, h: .Hug, min_h: 36.0, max_h: 160.0 }, |mut v| {
                 v.editor("text", s.field_says(), a.doc, a.pane, ui.EditorSpec { style: st_text }) { move change => .Edit { change } }
                 let by_key = s.draft.is_empty() && s.over is .None && s.tray.files.is_empty() && s.editing is .None
-                v.on_key(.Enter, ui.Mods {}, if by_key && !s.chosen.is_empty() { .OpenMenu } else { .Send })
+                let wants = by_key && !s.chosen.is_empty()
+                // Where it begins a new line, it still takes what is offered.
+                if s.prefs.enter_sends || wants || s.calling is .Some(_) || s.over is .Menu { .. } { v.on_key(.Enter, ui.Mods {}, if wants { .OpenMenu } else { .Send }) }
+                v.on_key(.Enter, ui.Mods { cmd: true }, .Send)
                 // With words in it, this key goes to the end of the text as everywhere.
                 if s.draft.is_empty() { v.on_key(.End, ui.Mods { cmd: true }, .Newest) }
                 if s.calling is .Some(_) {
@@ -406,7 +409,7 @@ priv fn panel(mut v: ui.View<Msg>, t: Theme, w: f32, low: bool, inside: |mut ui.
     })
 }
 
-priv const SHORTCUTS: [(str, str); 17] = [("Ctrl+N", "New chat"),
+priv const SHORTCUTS: [(str, str); 19] = [("Ctrl+,", "Settings"), ("Ctrl+Plus / Minus / 0", "Larger, smaller, usual size"), ("Ctrl+N", "New chat"),
     ("Ctrl+K", "Search"), ("Ctrl+F", "Search in this chat"), ("Ctrl+Up / Down", "Previous or next chat"), ("Ctrl+1 / 2 / 3", "Blood, Dark or Light")
     ("Ctrl+E", "Emoji"), ("Ctrl+O", "Attach files"), ("Ctrl+V", "Paste text, files or a picture"), ("Enter", "Send"), ("Shift+Enter", "New line")
     ("Up / Down", "Choose a message, in an empty message field"), ("Enter / Ctrl+C / Del", "Its menu, copy it, delete it")
@@ -454,6 +457,7 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         .Votes { id } => votes_panel(a, id, t, mut v)
         .Readers { .. } => readers_panel(a, t, mut v)
         .Crowd => crowd_panel(a, t, mut v)
+        .Prefs => prefs_panel(a, t, mut v)
         .Link { address } => link_question(address, t, mut v)
         .Keys => {
             let st_key = ink(mut v, 14.0, t.accent_text, true)

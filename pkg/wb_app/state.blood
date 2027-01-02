@@ -27,6 +27,7 @@ pub enum Over {
     Readers { id: str }
     /// New chats and groups, see `State.crowd`.
     Crowd
+    Prefs
     /// All messages with a star.
     Stars
     /// This address looks as if it led somewhere else. Really open it?
@@ -67,6 +68,7 @@ pub enum Ask {
     FocusPass
     /// The emoji last used and the colour of the skin.
     SaveHabit { text: str }
+    SavePrefs { text: str }
     /// The next letters go into the message field.
     FocusText
     /// Replace the whole text of the composer.
@@ -115,6 +117,7 @@ pub enum Msg {
     Board { it: BoardMsg }
     Poll { it: PollMsg }
     Crowd { it: CrowdMsg }
+    Prefs { it: PrefsMsg }
     /// The choice above the message field after an "@", see `State.calling`. Without a row the lit one is taken.
     CallBy { by: i64 }
     CallTake { row: Option<u64> }
@@ -220,6 +223,15 @@ pub struct State {
     pub editing: Option<Editing> = .None
     pub passing: Passing = Passing {}
     pub habit: EmojiHabit = EmojiHabit {}
+    pub prefs: Prefs = Prefs {}
+    /// The client can tell others that I am here. One that only reads cannot.
+    pub can_be_seen: bool = true
+    /// The window has the keys.
+    pub focused: bool = false
+    /// What the client was told last.
+    pub told_here: bool = false
+    /// Whether the other person of this chat is there, and when they were last.
+    pub seen: Option<(str, bool, i64)> = .None
     pub page: Page = Page {}
     /// The page about the open chat is there: beside it, or over it when the window is not `wide`.
     pub page_open: bool = false
@@ -391,6 +403,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     if s.page_open || s.over is .Stars { s.page_hears(e) }
     if e is .Receipts { reach } { s.hear_reach(reach) }
     s.crowd_hears(e)
+    if e is .Seen { chat, online, at } && s.prefs.online { s.seen = .Some((s.chat_now(chat), online, at)) }
     if e is .Info { info } && s.chat_now(info.chat) == s.model.current { s.room = .Some(info.clone()) }
     if e is .Arrived { message } && message.body is .Poll { .. } && message.from == wb_model.ME { s.poll_arrived(message) }
     if e is .Gone { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
@@ -768,6 +781,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Board { it } => s.board_update(it)
         .Poll { it } => s.poll_update(it)
         .Crowd { it } => s.crowd_update(it)
+        .Prefs { it } => s.prefs_update(it)
         .CallBy { by } => s.call_by(by)
         .CallTake { row } => s.call_take(row)
         .Page { it } => s.page_update(it)

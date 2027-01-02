@@ -26,6 +26,9 @@ pub struct Demo {
     /// The message that somebody wants to know the readers of, and its chat.
     priv watched: str = ""
     priv watched_chat: str = ""
+    /// I let others see that I am here, so they let me see it too.
+    priv here: bool = false
+    priv looked_at: str = ""
 }
 
 fn person(people: [str], ix: u64) -> (str, str) {
@@ -231,6 +234,15 @@ priv fn Demo.say(mut d: Demo, chat: str, at: i64, write_ms: i64) {
     d.later(at + write_ms, .Arrived { message })
 }
 
+/// Van Helsing is always there. The others were when they last wrote.
+priv fn Demo.tell_seen(d: Demo, mut out: Vec<wb_model.Event>) {
+    let .Some(i) = d.at(d.looked_at) else { return }
+    if !d.here || d.chatters[i].room.group { return }
+    let at: i64 = 0
+    for m in d.chatters[i].messages { if m.from != wb_model.ME { at = m.at } }
+    out.push(.Seen { chat: d.looked_at.clone(), online: d.looked_at == "helsing", at })
+}
+
 /// When `tick` has something to do next. `.None` means never, until a command comes.
 pub fn Demo.next_due(d: Demo) -> Option<i64> { if d.due.is_empty() { .None } else { .Some(d.due[d.due.len() - 1].at) } }
 
@@ -377,7 +389,10 @@ priv fn Demo.receipts(mut d: Demo, mut out: Vec<wb_model.Event>) {
 /// Answers a command, at once or later through `tick`.
 pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<wb_model.Event>) {
     match c {
+        .Here { on } => { d.here = on; d.tell_seen(mut out) }
         .Open { chat } => {
+            d.looked_at = chat.clone()
+            d.tell_seen(mut out)
             let .Some(i) = d.at(chat) else { return }
             d.page(i, d.chatters[i].messages.len(), mut out)
         }

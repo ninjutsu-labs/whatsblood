@@ -1,0 +1,115 @@
+/// The settings. Every change works at once and is kept in a small file of words, which a person can read.
+namespace wb_app
+
+@derive(Copy, Eq, Show)
+pub struct Prefs {
+    /// The size of everything in the window, in percent.
+    pub size: u64 = 100
+    /// Otherwise Enter begins a new line, and Ctrl+Enter sends.
+    pub enter_sends: bool = true
+    /// Others see when this computer is used, and I see when they are there. Off until the person wants it.
+    pub online: bool = false
+}
+
+pub const SIZES: [u64; 5] = [85, 100, 115, 130, 150]
+priv const PREFS_W: f32 = 480.0
+
+/// What the file says. What is missing or makes no sense stays as it is at first.
+pub fn Prefs.read(text: str) -> Prefs {
+    let p = Prefs {}
+    for line in text.split("\n") {
+        match line.trim() {
+            "enter line" => p.enter_sends = false
+            "online on" => p.online = true
+            other => for size in SIZES { if other == "size ${size}" { p.size = size } }
+        }
+    }
+    p
+}
+
+pub fn Prefs.text(p: Prefs) -> str { "size ${p.size}\nenter ${if p.enter_sends { "send" } else { "line" }}\nonline ${if p.online { "on" } else { "off" }}\n" }
+
+@derive(Eq, Show)
+pub enum PrefsMsg {
+    Open
+    Size { percent: u64 }
+    /// One size up (1) or down (-1), or the usual one (0).
+    SizeBy { by: i64 }
+    Enter { sends: bool }
+    Online { on: bool }
+    /// The window got the keys, or lost them.
+    Focus { on: bool }
+}
+
+pub fn State.prefs_update(mut s: State, m: PrefsMsg) {
+    let old = s.prefs
+    match m {
+        .Open => { if s.over is .None { s.over = .Prefs } else if s.over is .Prefs { s.over = .None } }
+        .Size { percent } => { for size in SIZES { if size == percent { s.prefs.size = size } } }
+        .SizeBy { by } => {
+            let at = 1i64
+            for k in 0..SIZES.len { if SIZES[k] == s.prefs.size { at = k.to_i64() } }
+            s.prefs.size = if by == 0 { 100 } else { SIZES[std.num.clamp<i64>(at + by, 0, SIZES.len.to_i64() - 1).to_u64()] }
+        }
+        .Enter { sends } => s.prefs.enter_sends = sends
+        .Online { on } => { if s.can_be_seen { s.prefs.online = on } }
+        .Focus { on } => s.focused = on
+    }
+    if s.prefs != old { s.asks.push(.SavePrefs { text: s.prefs.text() }) }
+    s.tell_here()
+}
+
+/// Tells the client when I come and go, and only if the person wants others to see it.
+pub fn State.tell_here(mut s: State) {
+    let here = s.prefs.online && s.can_be_seen && s.focused
+    if !s.prefs.online { s.seen = .None }
+    if here == s.told_here { return }
+    s.told_here = here
+    s.out.push(.Here { on: here })
+}
+
+/// The line below the name of the open chat.
+pub fn State.seen_line(s: State) -> str {
+    let .Some((chat, online, at)) = s.seen else { return "" }
+    if chat != s.model.current { return "" }
+    if online { return words.IS_ONLINE }
+    if at <= 0 { return "" }
+    let now = s.now_ms / 1000
+    words.last_seen(wb_model.day_label(at, now, s.zone), wb_model.clock(at, s.zone))
+}
+
+priv fn setting(mut v: ui.View<Msg>, key: str, label: str, about: str, t: Theme, inside: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }, |mut v| {
+        v.text("label", label, ink(mut v, 14.5, t.text, true))
+        v.row("choices", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, inside)
+        if !about.is_empty() { v.text("about", about, ink(mut v, 13.0, t.muted, false)) }
+    })
+}
+
+pub fn prefs_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    middle_panel(mut v, t, PREFS_W) { mut v =>
+        v.text("title", words.SETTINGS, ink(mut v, 17.0, t.text, true))
+        setting(mut v, "look", words.THEME_IS, "", t) { mut v =>
+            for (k, look, label) in [(0u64, Look.Blood, "Blood"), (1, .Dark, "Dark"), (2, .Light, "Light")] { choice(mut v, "c${k}", label, s.look == look, true, t, .SetLook { look }) }
+        }
+        setting(mut v, "size", words.SIZE, "", t) { mut v =>
+            for k in 0..SIZES.len { choice(mut v, "c${k}", "${SIZES[k]} %", s.prefs.size == SIZES[k], true, t, .Prefs { it: .Size { percent: SIZES[k] } }) }
+        }
+        setting(mut v, "enter", words.ENTER_KEY, if s.prefs.enter_sends { words.ENTER_SENDS_MORE } else { words.ENTER_LINE_MORE }, t) { mut v =>
+            choice(mut v, "c0", words.ENTER_SENDS, s.prefs.enter_sends, true, t, .Prefs { it: .Enter { sends: true } })
+            choice(mut v, "c1", words.ENTER_LINE, !s.prefs.enter_sends, true, t, .Prefs { it: .Enter { sends: false } })
+        }
+        // A client that only reads never offers it.
+        if s.can_be_seen {
+            setting(mut v, "online", words.ONLINE, words.ONLINE_MORE, t) { mut v =>
+                choice(mut v, "c0", words.ONLINE_OFF, !s.prefs.online, true, t, .Prefs { it: .Online { on: false } })
+                choice(mut v, "c1", words.ONLINE_ON, s.prefs.online, true, t, .Prefs { it: .Online { on: true } })
+            }
+        }
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }, |mut v| {
+            word_button(mut v, "about", words.ABOUT, false, t, .ReadPage { page: 0 })
+            word_button(mut v, "close", words.CLOSE, false, t, .Back)
+        })
+    }
+}
