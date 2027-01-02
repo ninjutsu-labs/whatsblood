@@ -142,6 +142,7 @@ test "a message of mine in a group has its ticks when everybody has it, and no s
                 // 99 has left the group, and 10 is another device of mine.
                 ("20", wb_protocol.Reached.Delivered, ""), ("99", wb_protocol.Reached.Read, ""), ("10", wb_protocol.Reached.Read, ""), ("30", wb_protocol.Reached.Read, "Delivered"), ("20", wb_protocol.Reached.Read, "Read")
             ] {
+                l.watch.rest = 0
                 assert l.save(w, step([.Receipt { chat: group.clone(), who: who_is(who), ids: ["A"], how, at: 9 }]), mut none) is .None
                 let now = heard(w)
                 assert now.contains("Ticks.") == (ticks != "") && (ticks == "" || now.contains("A Ticks.$ticks, "))
@@ -149,9 +150,47 @@ test "a message of mine in a group has its ticks when everybody has it, and no s
             }
             let (_, told) = l.order(.AskReceipts { chat: "7@g.us", id: "A" })?
             assert told[0] is .Receipts { reach } && reach.unknown.is_empty() && reach.read.len() == 3 && reach.got.is_empty()
+            // While it rests it says nothing, and then all of it once.
+            l.watch.rest = std.sys.Clock.now() + 3_600_000_000_000
+            for who in ["97", "98"] { assert l.save(w, step([.Receipt { chat: group.clone(), who: who_is(who), ids: ["A"], how: .Read, at: 9 }]), mut none) is .None }
+            l.tell_watched(w)?
+            assert heard(w) == "" && l.watch.waits()
+            l.watch.rest = 0
+            l.tell_watched(w)?
+            l.tell_watched(w)?
+            assert heard(w) == "reach of A, " && !l.watch.waits() && l.watch.rest > 0
             // Nobody hears who has read what others wrote, or what is not there.
             let (_, told) = l.order(.AskReceipts { chat: "7@g.us", id: "B" })?
             assert told[0] is .Receipts { reach } && reach.unknown.is_empty() && reach.read.is_empty()
+        }
+    }
+}
+
+test "somebody with a number and a LID is one reader, and counts once for the ticks" {
+    provide { std.sys.Host } {
+        let number = wb_protocol.Jid { user: "15550100020", server: "s.whatsapp.net" }
+        let both = in_it("20", "")
+        both.attrs.push(wb_protocol.Attr { key: "phone_number", value: .Address(number.clone()) })
+        let secrets: Map<str, Vec<u8>> = Map.new()
+        let _ = secrets.insert("crowd/7", wb_protocol.Node { tag: "group", attrs: [with("id", "7"), with("subject", "The Crew")], content: .Nodes([both, in_it("30", ""), in_it("10", "")]) }.encode())
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf { secrets })
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = me_here(true)?
+        let group = wb_protocol.Jid { user: "7", server: "g.us" }
+        provide { ShelfKeep(shared) } {
+            let none: Vec<wb_model.Event> = []
+            let _ = Keep.commit([], [], [.Arrived { message: wb_model.Message { id: "A", chat: "7@g.us", from: wb_model.ME, name: "You", at: 5, body: .Text { text: "x" }, ticks: .Sent } }], [])?
+            // Two receipts of one person are not two people.
+            for (who, how, ticks) in [(who_is("20"), wb_protocol.Reached.Delivered, ""), (number, wb_protocol.Reached.Read, ""), (who_is("30"), wb_protocol.Reached.Read, "A Ticks.Read, ")] {
+                assert l.save(w, step([.Receipt { chat: group.clone(), who: who.clone(), ids: ["A"], how, at: 9 }]), mut none) is .None
+                assert heard(w) == ticks
+            }
+            let reach = l.reach("7@g.us", "A")?
+            assert reach.read.len() == 2 && reach.got.is_empty() && reach.unknown.is_empty()
+            // It shows that already, so nobody is told again.
+            assert l.save(w, step([.Receipt { chat: group.clone(), who: who_is("30"), ids: ["A"], how: .Read, at: 10 }]), mut none) is .None && heard(w) == ""
         }
     }
 }

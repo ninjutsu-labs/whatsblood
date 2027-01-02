@@ -207,7 +207,8 @@ func TestOurClientReadsTheState(t *testing.T) {
 	gone := contactEntry(minaPN, minaLID, "")
 	gone.Remove = true
 	x.change(people, gone)
-	x.says("renamed " + minaLID.String() + " +" + minaPN.User)
+	// Out of the address book she is called as she calls herself.
+	x.says("renamed " + minaLID.String() + " ~Mina")
 
 	// Nothing is asked without news.
 	asked := s.State().StateAsked

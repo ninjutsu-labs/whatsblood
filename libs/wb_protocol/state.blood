@@ -510,7 +510,7 @@ fn Client.tell_state(mut c: Client, all: [Entry]) needs { Vault } fails { VaultE
                 if chat.server == USER_SERVER && Jid.from_chat(a.lidJID ?? "") is .Some(lid) && lid.server == LID_SERVER {
                     c.keep_contact(without_device(lid), name, mut out)?
                     if !name.is_empty() { c.put(twin_key(chat), .Some(std.bytes.of_str(lid.user).clone())) }
-                }
+                } else if c.entry(twin_key(chat))? is .Some(_) { c.put(twin_key(chat), .None) }
             },
             "pin_v1" => {
                 let now = c.chat_state(chat)?

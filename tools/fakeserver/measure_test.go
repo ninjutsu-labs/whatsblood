@@ -351,3 +351,67 @@ func TestMeasureStuck(t *testing.T) {
 	p.waitLong("file "+id+" FileState.Ready", 3*time.Minute)
 	t.Logf("here after %v", time.Since(begin).Round(time.Second))
 }
+
+// WB_MEASURE_RECEIPTS=1000 go test -run MeasureReceipts -v . tells how long it
+// takes until everybody in a group of so many has a message, and has read it:
+// all at once, and one after the other, which costs more for each.
+func TestMeasureReceipts(t *testing.T) {
+	count, err := strconv.Atoi(os.Getenv("WB_MEASURE_RECEIPTS"))
+	if err != nil {
+		t.Skip("only when asked for")
+	}
+	for _, how := range []struct{ watched, slowly bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		s := startServer(t, NoFault)
+		s.AddCrowds(1, count)
+		file := filepath.Join(t.TempDir(), "keep.db")
+		x := stateOf{t, s, linkProbe(t, s, file, "--read-only")}
+		waitFor(t, s, "the question about groups", func(st State) bool { return st.GroupsTold == 1 })
+		x.do(s.SendText("mine"))
+		id := strings.Fields(x.p.wait("message"))[3]
+		x.crash()
+		db, err := sql.Open("sqlite", "file:"+file)
+		x.do(err)
+		_, err = db.Exec("INSERT INTO chat(id, name, many) VALUES (?, 'Crowd', 1)", crowdJID(0).String())
+		x.do(err)
+		_, err = db.Exec("UPDATE msg SET sender = 'me', ticks = 2, chat = ? WHERE id = ?", crowdJID(0).String(), id)
+		x.do(err)
+		x.do(db.Close())
+		x.p = startProbe(t, s, file, "--read-only")
+		x.p.wait("link Link.Connected")
+		if how.watched {
+			x.p.say("receipts " + crowdJID(0).String() + " " + id)
+			x.p.wait("receipts " + id)
+		}
+		for _, kind := range []string{"", "read"} {
+			begin, busy := time.Now(), cpu(t, x.p.cmd.Process.Pid)
+			for i := range count {
+				x.do(s.SendCrowdReceipt(i, kind, id))
+				if how.slowly {
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+			want := "ticked " + id + " Ticks.Delivered"
+			if kind == "read" {
+				want = "ticked " + id + " Ticks.Read"
+			}
+			x.p.waitLong(want, 5*time.Minute)
+			t.Logf("%d people, watched %v, one by one %v, kind %q: all through after %v, %v of work. Highest memory %s", count, how.watched, how.slowly, kind,
+				time.Since(begin).Round(time.Millisecond), cpu(t, x.p.cmd.Process.Pid)-busy, memory(t, x.p.cmd.Process.Pid))
+		}
+		x.p.kill()
+	}
+}
+
+// cpu tells how long a process has worked so far.
+func cpu(t *testing.T, pid int) time.Duration {
+	t.Helper()
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// After the name, which may have spaces in it.
+	fields := strings.Fields(string(data[strings.LastIndexByte(string(data), ')')+1:]))
+	user, _ := strconv.Atoi(fields[11])
+	system, _ := strconv.Atoi(fields[12])
+	return time.Duration(user+system) * 10 * time.Millisecond
+}

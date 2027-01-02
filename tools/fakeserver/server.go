@@ -941,6 +941,11 @@ func (s *Server) SendGroupReceipt(person int, kind string, ids ...string) error 
 	return s.receipt(waBinary.Attrs{"from": groupJID, "participant": memberLID(person)}, kind, ids)
 }
 
+// SendCrowdReceipt has a member of the first group of AddCrowds tell the same.
+func (s *Server) SendCrowdReceipt(person int, kind string, ids ...string) error {
+	return s.receipt(waBinary.Attrs{"from": crowdJID(0), "participant": crowdMember(person)}, kind, ids)
+}
+
 func (s *Server) receipt(attrs waBinary.Attrs, kind string, ids []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
 	defer cancel()

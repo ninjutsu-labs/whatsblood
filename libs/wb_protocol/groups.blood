@@ -73,6 +73,9 @@ priv const MAX_GROUPS_TRIES: u8 = 3
 
 priv fn crowd_key(group: Jid) -> str { "crowd/${group.user}" }
 
+/// So many changes are kept for an answer that is still to come.
+priv const MAX_LATE: u64 = 1000
+
 /// What was asked on this connection.
 struct Asking {
     /// The id of each question, and its group. An empty user means all groups.
@@ -172,7 +175,11 @@ fn Client.on_group_notice(mut c: Client, n: Node) needs { Vault } fails { VaultE
                 news.push(.Made)
             } else if what_happened(child, by, g.members) is .Some(it) {
                 g.change(it, by)
-                if c.asking.waits_for(chat) { c.asking.late.push((chat.clone(), it.clone(), by.clone())) }
+                if c.asking.waits_for(chat) {
+                    c.asking.late.push((chat.clone(), it.clone(), by.clone()))
+                    // So much happens, and no answer comes. One that comes now would be too old: the next login asks again.
+                    if c.asking.late.len() > MAX_LATE { c.asking.open = Map.new(); c.asking.late = [] }
+                }
                 news.push(it)
             }
         }

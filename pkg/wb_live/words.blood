@@ -193,8 +193,8 @@ fn state_events(all: [wb_protocol.StateChange], same: [SamePerson]) -> Vec<wb_mo
 
 /// What we call this person now: as in the address book, or as they call themselves.
 fn Live.calls(mut l: Live, who: wb_protocol.Jid, own: str) -> str needs { Keep } fails { wb_protocol.VaultError } {
-    // They may have changed it, so it is looked up again when somebody asks.
-    let _ = l.names.remove(who.chat())
+    // They have changed it, so it is looked up again when somebody asks.
+    if (try l.names.get(who.chat())) is .Ok(old) && old != self_named(own) { let _ = l.names.remove(who.chat()) }
     if l.contact(who)? is .Some(name) { name } else { self_named(own) }
 }
 
@@ -302,7 +302,6 @@ fn Live.order(mut l: Live, c: wb_model.Command) -> Result<(wb_protocol.Step, Vec
         _ => .Ok((nothing, if no_to(c, .Other) is .Some(no) { [no] } else { [] })),
     }
 }
-
 
 /// May a client that only reads do this? It stays on this computer, so nobody can see it.
 fn is_quiet(c: wb_model.Command) -> bool { c is .Trust { .. } || c is .AskInfo { .. } || c is .AskPeople { .. } || c is .AskReceipts { .. } }

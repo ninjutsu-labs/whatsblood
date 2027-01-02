@@ -126,13 +126,18 @@ test "somebody whom the phone saves under a number and a LID is in the list once
         let a = new_app()?
         let both = called(NUMBER, "Anna")
         if both.action.contactAction is .Some(x) { let now = x.clone(); now.lidJID = .Some(PERSON); both.action.contactAction = .Some(now) }
-        let _ = a.told([both, called("100000000000008@lid", "Ben")])?
+        let _ = a.told([both.clone(), called("100000000000008@lid", "Ben")])?
         let listed = provide { Disk(a.disk) } { a.c.contacts()? }
         assert listed.len() == 2
         let .Some(i) = listed.find_index({ x => x.who.chat() == PERSON }) else { fail VaultError.Damaged }
         assert listed[i].name == "Anna" && listed[i].number is .Some(n) && n.chat() == NUMBER
         // It is no proof, so nothing else goes by it.
         provide { Disk(a.disk) } { assert a.c.canonical(Jid.from_chat(NUMBER) ?? fail VaultError.Damaged)?.chat() == NUMBER }
+        // The phone takes the LID away again, and the name stays.
+        let _ = a.told([called(NUMBER, "Anna")])?
+        assert a.count("twin/") == 0
+        let _ = a.told([both])?
+        assert a.count("twin/") == 1
         let _ = a.told([Entry { on: false, ..called(NUMBER, "") }])?
         let _ = a.told([Entry { on: false, ..called(PERSON, "") }])?
         assert a.count("twin/") == 0 && a.count("contact/") == 1

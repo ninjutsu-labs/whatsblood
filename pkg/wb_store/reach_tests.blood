@@ -17,6 +17,7 @@ test "who has a message and who has read it is kept, also when the message chang
             assert s.readers("1")? == "ben got 10, ada got 20" && s.readers("2")? == "" && s.readers("9")? == ""
             let _ = s.commit_all([], [], [by("1", "ada", 15, true), by("1", "ada", 40, true), by("1", "ada", 41, false), by("1", "cleo", 0, true)])?
             assert s.readers("1")? == "cleo read 0, ben got 10, ada read 15"
+            assert s.counted("g", "1")? == ReachCount { all: 3, read: 2, ticks: .Sent } && s.counted("g", "9")? == ReachCount {} && s.counted("g", "2")?.all == 0
             // A tick, a star and an edit write the message anew.
             let _ = s.commit([], [.Ticked { chat: "g", id: "1", ticks: .Read }, .Starred { chat: "g", id: "1", on: true }, .Edited { chat: "g", id: "1", text: "other", mentions: [] }])?
             assert s.readers("1")? == "cleo read 0, ben got 10, ada read 15"
