@@ -226,7 +226,7 @@ priv fn people(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
 }
 
 /// A row of words of which one is chosen.
-priv fn choice(mut v: ui.View<Msg>, key: str, label: str, on: bool, open: bool, t: Theme, move msg: Msg) {
+pub fn choice(mut v: ui.View<Msg>, key: str, label: str, on: bool, open: bool, t: Theme, move msg: Msg) {
     let st = v.style(ui.Style { bg: if on { Option<ui.Color>.Some(t.hover) } else { .None }, hover_bg: if open { Option<ui.Color>.Some(t.hover) } else { .None }, radius: 15.0, pad: ui.Insets.xy(13.0, 0.0) })
     v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed(30.0), align: .Center }, |mut v| { v.text("t", label, ink(mut v, 13.5, if on { t.accent_text } else if open { t.text } else { t.muted }, on)) })
     if open { v.on_click(move msg) }

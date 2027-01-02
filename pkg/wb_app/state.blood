@@ -79,6 +79,7 @@ pub enum Msg {
     Step { by: i64 }
     Scroll { dy: f32 }
     ScrollChats { dy: f32 }
+    Filter { to: Filter }
     Newest
     Search { text: str }
     /// Opens the search inside this chat.
@@ -185,6 +186,11 @@ pub struct State {
     /// The newest message is in view, so new ones pull the list along.
     pub stick: bool = true
     pub query: str = ""
+    pub filter: Filter = .All
+    /// The chat that was opened while only the unread ones are listed.
+    pub kept: str = ""
+    /// With a filter: the places of the chats that the list shows.
+    pub passing_chats: Vec<u64> = []
     pub serial: u64 = 0
     /// The search inside the open chat, while its bar is there.
     pub finding: Option<Finding> = .None
@@ -299,8 +305,9 @@ priv fn State.rebuild_rows(mut s: State) {
     }
 }
 
-priv fn State.rebuild_chats(mut s: State) {
-    let want = s.model.chats.len()
+pub fn State.rebuild_chats(mut s: State) {
+    s.sift()
+    let want = s.listed()
     if s.chats.len() == want { return }
     let (view, offset) = (s.chats.view, s.chats.offset())
     let heights: Vec<i64> = [ui.engine.units(CHAT_ROW) for _ in 0..want]
@@ -470,8 +477,10 @@ fn State.open(mut s: State, id: str) {
     let _ = s.trays.remove(id)
     s.draft = s.draft_of(id)
     s.asks.push(.SetText { text: s.draft.clone() })
+    s.keep(id)
     s.model.open(id)
     s.rebuild_rows()
+    s.rebuild_chats()
     s.stick = true
     s.goal = ""
     s.pages_due = 0
@@ -599,11 +608,10 @@ pub fn State.update(mut s: State, move msg: Msg) {
     match move msg {
         .OpenChat { id } => s.open(id)
         .Step { by } => {
-            let n = s.model.chats.len().to_i64()
-            if n == 0 { return }
-            let at = match s.model.chat_at(s.model.current) { .Some(i) => i.to_i64() + by, .None => 0 }
-            if at < 0 || at >= n { return }
-            s.open(s.model.chats[at.to_u64()].id.clone())
+            let at = match s.open_row() { .Some(i) => i.to_i64() + by, .None => 0 }
+            if at < 0 { return }
+            let .Some(i) = s.chat_of_row(at.to_u64()) else { return }
+            s.open(s.model.chats[i].id.clone())
         }
         .Scroll { dy } => {
             let _ = s.rows.scroll_by(dy)
@@ -612,6 +620,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.seen()
         }
         .ScrollChats { dy } => { let _ = s.chats.scroll_by(dy) }
+        .Filter { to } => s.set_filter(to)
         .Newest => { s.newest(); s.seen() }
         .Search { text } => {
             s.query = move text

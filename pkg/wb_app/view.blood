@@ -223,9 +223,11 @@ priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         if s.model.new_keys.find_index({ k => k.person != s.model.current }) is .Some(i) { key_question(a, s.model.new_keys[i], t, mut v) }
         v.field("search", words.SEARCH, s.query, ui.FieldSpec { h: .Fixed(38.0), style: st_search }) { move text => .Search { text } }
         if s.query.trim().is_empty() {
+            filters(s, t, mut v)
+            if s.listed() == 0 { v.text("nothing", nothing_passes(s.filter), ink(mut v, 14.0, t.muted, false)) }
             let at = s.chats.shown()
             v.list("chats", ui.Box { w: .Fill, h: .Fill }, at, |mut v| {
-                for i in at.first..at.end { if i < s.model.chats.len() { chat_row(a, s.model.chats[i], i, t, mut v) } }
+                for i in at.first..at.end { if s.chat_of_row(i) is .Some(k) { chat_row(a, s.model.chats[k], i, t, mut v) } }
             })
             wheel(mut v, true)
         } else { found(a, t, mut v) }

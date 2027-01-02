@@ -299,10 +299,12 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
     let s = a.state
     let chats = s.chats.shown()
     let wanted = s.query.trim().lower()
+    let seen: Vec<u64> = []
+    if wanted.is_empty() { for row in chats.first..chats.end { if s.chat_of_row(row) is .Some(i) { seen.push(i) } } }
     for i in 0..s.model.chats.len() {
         let c = s.model.chats[i]
         if c.id == s.model.current { g.need(c.name, 15.5, mut out) }
-        if wanted.is_empty() { if i < chats.first || i >= chats.end { continue } }
+        if wanted.is_empty() { if !seen.contains(i) { continue } }
         else if !c.name.lower().contains(wanted) { continue }
         g.need(c.name, 15.0, mut out)
         g.need(c.last, 14.0, mut out)
