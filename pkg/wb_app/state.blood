@@ -554,6 +554,11 @@ pub fn State.may_write(s: State) -> Option<bool> {
     if s.room is .Some(i) { .Some(i.may_write) } else { .None }
 }
 
+/// What stands in the empty message field.
+pub fn State.field_says(s: State) -> str {
+    if s.may_write() is .None { words.GROUP_LOADS } else if s.tray.files.is_empty() { words.TYPE_HERE } else { words.WORDS_HERE }
+}
+
 /// Every way of sending asks here first. What was written stays.
 pub fn State.write_open(mut s: State) -> bool {
     match s.may_write() {

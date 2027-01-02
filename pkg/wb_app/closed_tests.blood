@@ -16,7 +16,7 @@ priv fn sends(s: State) -> u64 {
 
 test "in a group nothing is sent before the client allows it, and the words stay" {
     let s = in_room()
-    assert s.out.contains(.AskInfo { chat: "g" }) && s.may_write() is .None
+    assert s.out.contains(.AskInfo { chat: "g" }) && s.may_write() is .None && s.field_says() == words.GROUP_LOADS
     s.update(.Send)
     assert sends(s) == 0 && s.draft == "hello" && s.notice == words.NOT_KNOWN_YET
     // About another chat it says nothing.
@@ -25,7 +25,7 @@ test "in a group nothing is sent before the client allows it, and the words stay
     assert sends(s) == 0
     s.take(.Info { info: wb_model.Info { chat: "g", may_write: true } })
     s.update(.Send)
-    assert sends(s) == 1 && s.draft.is_empty()
+    assert sends(s) == 1 && s.draft.is_empty() && s.field_says() == words.TYPE_HERE
 }
 
 test "a client that leaves it out closes the group, and a yes does not go along to the next one" {

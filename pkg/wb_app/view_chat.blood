@@ -346,7 +346,7 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             icon_button(mut v, "attach", words.ADD, .Plus, 36.0, t, t.muted, .Show { over: .Add })
             icon_button(mut v, "emoji", words.EMOJI, .Smile, 36.0, t, t.muted, .Show { over: .Emoji })
             v.stack("write", ui.Box { w: .Fill, h: .Hug, min_h: 36.0, max_h: 160.0 }, |mut v| {
-                v.editor("text", if s.tray.files.is_empty() { words.TYPE_HERE } else { words.WORDS_HERE }, a.doc, a.pane, ui.EditorSpec { style: st_text }) { move change => .Edit { change } }
+                v.editor("text", s.field_says(), a.doc, a.pane, ui.EditorSpec { style: st_text }) { move change => .Edit { change } }
                 let by_key = s.draft.is_empty() && s.over is .None && s.tray.files.is_empty() && s.editing is .None
                 v.on_key(.Enter, ui.Mods {}, if by_key && !s.chosen.is_empty() { .OpenMenu } else { .Send })
                 // With words in it, this key goes to the end of the text as everywhere.
