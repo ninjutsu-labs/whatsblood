@@ -193,7 +193,7 @@ func TestMeasureHistory(t *testing.T) {
 	}
 	t.Logf("%d messages in %d parts, %d MB of files: %v, the first after %v, highest memory %s, %d MB of database", count, parts, size>>20,
 		time.Since(begin).Round(time.Millisecond), first.Round(time.Millisecond), memory(t, p.cmd.Process.Pid), info.Size()>>20)
-	p.say("quit")
+	p.quit()
 	waitFor(t, s, "the goodbye", inPhase("closed"))
 	checkPast(t, file, past)
 }
