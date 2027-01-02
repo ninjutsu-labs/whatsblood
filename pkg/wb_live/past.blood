@@ -377,7 +377,6 @@ fn Live.chats_of(mut l: Live, all: [wb_protocol.PastChat]) -> Vec<wb_model.Chat>
         // Else the store would take the name of the first who wrote.
         if c.name.is_empty() {
             c.name = if group { l.title_of_group(p.chat)? } else { stopgap(l.client, p.chat)? }
-            if !group { let _ = l.unnamed.insert(id.clone(), true) }
         }
         out.push(c)
     }
@@ -385,32 +384,21 @@ fn Live.chats_of(mut l: Live, all: [wb_protocol.PastChat]) -> Vec<wb_model.Chat>
 }
 
 /// Gives a name to the chats of these people that have none, or only a stopgap.
-fn Live.named(l: Live, names: [(wb_protocol.Jid, str)]) -> Vec<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
+fn Live.named(mut l: Live, names: [(wb_protocol.Jid, str)]) -> Vec<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
     let known: Map<str, str> = Map.new()
     for (who, name) in names { if !name.is_empty() { let _ = known.insert(who.chat(), self_named(name)) } }
     let out: Vec<wb_model.Chat> = []
     for c in Keep.chats()? {
         if (try known.get(c.id)) is .Ok(name) {
             let who = wb_protocol.Jid.from_chat(c.id) ?? continue
-            // The number may have become known after the title.
-            if c.name != c.id && !c.name.is_empty() && c.name != SOMEBODY && c.name != stopgap(l.client, who)? { continue }
+            // The phone also names me, and the address book counts more.
+            if !is_stopgap(l.client, c)? || l.client.is_me(who) || l.contact(who)? is .Some(_) { continue }
             let now = c.clone()
             now.name = name.clone()
             out.push(now)
         }
     }
     out
-}
-
-/// The chat with its name, when one of these messages is the first that says it.
-fn Live.first_name(mut l: Live, chat: wb_protocol.Jid, messages: [wb_protocol.PastMessage]) -> Vec<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
-    if !l.unnamed.contains(chat.chat()) { return [] }
-    for m in messages {
-        if m.mine || m.name.is_empty() { continue }
-        let _ = l.unnamed.remove(chat.chat())
-        return l.named([(chat.clone(), m.name.clone())])?
-    }
-    []
 }
 
 fn Live.past_of(mut l: Live, chat: wb_protocol.Jid, m: wb_protocol.PastMessage) -> wb_model.Message needs { Keep } fails { wb_protocol.VaultError } {
@@ -448,6 +436,14 @@ fn Live.called(mut l: Live, who: wb_protocol.Jid) -> str needs { Keep } fails { 
 }
 
 priv const SOMEBODY: str = "Somebody"
+
+/// Whether nobody has given this chat its title. The number may have become known after "Somebody".
+fn is_stopgap(c: wb_protocol.Client, chat: wb_model.Chat) -> bool needs { Keep } fails { wb_protocol.VaultError } {
+    if chat.name == chat.id || chat.name.is_empty() || chat.name == SOMEBODY { return !chat.group }
+    if chat.group || !chat.name.starts_with("+") { return false }
+    let who = wb_protocol.Jid.from_chat(chat.id) ?? return false
+    chat.name == stopgap(c, who)?
+}
 
 /// For somebody who has no name. The number behind a hidden address is not their phone number and helps nobody, so it is never shown.
 fn stopgap(c: wb_protocol.Client, who: wb_protocol.Jid) -> str needs { Keep } fails { wb_protocol.VaultError } {

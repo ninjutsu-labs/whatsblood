@@ -99,7 +99,7 @@ func checkPast(t *testing.T, file string, p Past) {
 	}
 	// Who has no name is "Somebody". The number behind an address helps nobody.
 	var digits int
-	if err = db.QueryRow("SELECT (SELECT count(*) FROM msg WHERE name GLOB '[0-9]*') + (SELECT count(*) FROM chat WHERE name GLOB '[0-9]*')").Scan(&digits); err != nil || digits != 0 {
+	if err = db.QueryRow("SELECT (SELECT count(*) FROM msg WHERE name GLOB '[0-9]*' OR q_name GLOB '[0-9]*') + (SELECT count(*) FROM chat WHERE name GLOB '[0-9]*')").Scan(&digits); err != nil || digits != 0 {
 		t.Errorf("%d names are numbers, %v", digits, err)
 	}
 	for n, want := range map[int]string{0: "~Person 0", 4: "Group 4"} {
