@@ -60,7 +60,10 @@ priv fn read(text: str, form: Form, mut out: Vec<Run>) {
         let c = text.byte(i)
         if c == '`' && text[i..n].starts_with("```") {
             if i >= none_to[4] {
-                if find(text, "```", i + 3) is .Some(end) && !text[i + 3..end].trim().is_empty() {
+                let end = find(text, "```", i + 3)
+                // Nothing is between them: both stay signs, and the next ones may still begin a block.
+                if end is .Some(at) && text[i + 3..at].trim().is_empty() { i = at + 3; continue }
+                if end is .Some(end) {
                     add(mut out, text[start..i].clone(), form)
                     // Spaces that hold, so that the lines of a program stay as they are.
                     let inside = text[i + 3..end].clone()

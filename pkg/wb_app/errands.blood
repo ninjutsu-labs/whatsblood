@@ -11,7 +11,6 @@ pub enum Errand {
     Open { path: str, foreign: bool }
     Save { path: str, name: str, foreign: bool }
     Show { path: str, foreign: bool }
-    /// Our own page, in the browser.
     /// Shows a page in the browser.
     Web { address: str }
 }

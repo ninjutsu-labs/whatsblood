@@ -181,7 +181,8 @@ priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job
             for m in move messages { k.saves.push(move m) }
         }
         // Only the demo does this, whose store lies in memory: what fails there is not worth a word.
-        .Tell { event } => { let _ = try s.commit([], [move event]); l.say([], true) }
+        // A message that still waits to be saved goes first, or it would come back after it was deleted.
+        .Tell { event } => { while !k.saves.is_empty() && (try k.save(mut s, l)) is .Ok(_) {}; let _ = try s.commit([], [move event]); l.say([], true) }
         .Health { health, now } => match health {
             .Fine => { let _ = try s.checked(now) }
             .Damaged { why } => {
