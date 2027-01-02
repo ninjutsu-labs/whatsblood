@@ -387,7 +387,10 @@ func TestOurClientWaitsForAYes(t *testing.T) {
 	unasked("a new computer")
 	p := startProbe(t, s, file, "--read-only")
 	p.wait("codes https")
+	waitFor(t, s, "the QR phase", inPhase("qr"))
 	p.kill()
+	// Until the server has noticed that, it takes the codes of the next client for wrong ones.
+	waitFor(t, s, "the client to be gone", inPhase("waiting"))
 	if s.State().Dials == 0 {
 		t.Error("the server does not count")
 	}
