@@ -23,6 +23,7 @@ check:           ## The gate: blood check, lint and all tests, Go's too
 
 lint:            ## Only the linter
 	blood lint
+	python3 -I tools/features.py --check
 
 test:            ## Only the tests
 	blood test --all-reaching

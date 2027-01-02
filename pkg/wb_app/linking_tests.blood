@@ -422,3 +422,96 @@ test "a client that goes on after it has halted takes the card away, but not the
     s.take(.Linked { link: .Connecting })
     assert s.linking.halt is .Some(.WrongClock { .. })
 }
+
+test "codes with a new secret take the place of the old ones, and no minute begins anew" {
+    let s = State.new(.Blood, false)
+    s.now_ms = 1_000_000
+    s.linking.agreed = true
+    s.linking.page = .Waiting
+    s.take(.Codes { codes: [wb_model.Code { text: "one" }, wb_model.Code { text: "two" }, wb_model.Code { text: "three" }] })
+    let began = s.linking.since
+    s.now_ms += FIRST_MS + 1000
+    assert s.code_now() is .Some(c) && c.text == "two"
+    s.take(.Codes { codes: [wb_model.Code { text: "new one" }, wb_model.Code { text: "new two" }, wb_model.Code { text: "new three" }] })
+    assert s.linking.since == began && s.linking.page is .Code
+    assert s.code_now() is .Some(c) && c.text == "new two"
+    // When all are over and the person asks again, the time does begin.
+    s.now_ms += 10 * LATER_MS
+    let _ = s.link_turn()
+    assert s.linking.page is .Old
+    // Nobody has asked for these.
+    s.take(.Codes { codes: [wb_model.Code { text: "late" }] })
+    assert s.linking.page is .Old && s.model.codes.is_empty() && s.code_now() is .None
+    s.update(.Link { it: .Again })
+    s.take(.Codes { codes: [wb_model.Code { text: "later" }] })
+    assert s.linking.since == s.now_ms && s.code_now() is .Some(c) && c.text == "later"
+}
+
+priv fn ask_for_passkey(mut b: Bench) needs { std.sys.Fs, ui.WindowHost } {
+    b.d.a.state.linking.agreed = true
+    b.d.a.state.linking.page = .Code
+    b.d.a.state.take(.Codes { codes: [] })
+    b.d.a.state.take(.Halted { why: .NeedsPasskey })
+    b.d.a.state.hear(.Stopped)
+    b.d.scene.invalidate()
+    b.settle()
+}
+
+test "a passkey stops the linking, and real clicks lead back to the chats or to a new yes" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.demo = false
+        let halt = ui.key("window").child("parts").child("side").child("halt")
+        ask_for_passkey(mut b)
+        // The log would tell nobody more.
+        assert b.d.a.state.linking.page is .None && b.d.scene.rect_of(halt.child("log")) is .None
+        b.click(halt.child("close"))
+        assert b.d.a.state.linking.halt is .Some(.LoggedOut) && b.d.a.state.linking.page is .None
+        ask_for_passkey(mut b)
+        b.click(halt.child("again"))
+        // Nothing is linked, so there are no codes without another yes.
+        assert b.d.a.state.linking.page is .Before && b.d.wishes.is_empty()
+        b.d.a.state.update(.Link { it: .Agree })
+        b.settle()
+        assert b.d.wishes.len() == 1 && b.d.wishes[0] is .Start { agreed: true }
+        // Without chats there is nothing to go back to.
+        b.d.a.state.model.chats = []
+        ask_for_passkey(mut b)
+        assert b.d.scene.rect_of(halt.child("close")) is .None && b.d.scene.rect_of(halt.child("again")) is .Some(_)
+    }
+}
+
+test "what was wrong with one phone is forgotten when another one has linked, and not before" {
+    let s = State.new(.Blood, false)
+    s.linking.agreed = true
+    s.take(.Codes { codes: [wb_model.Code { text: "one" }] })
+    s.take(.Trouble { text: "This phone cannot link devices." })
+    // The codes go on, for another phone.
+    assert s.linking.page is .Code && !s.model.trouble.is_empty()
+    // They end like this too when nobody has linked.
+    s.take(.Codes { codes: [] })
+    assert !s.model.trouble.is_empty()
+    s.take(.Linked { link: .Connected })
+    assert s.model.trouble.is_empty()
+    // What goes wrong later stays when the connection comes back.
+    s.take(.Trouble { text: "The disk is full." })
+    s.take(.Linked { link: .Connecting })
+    s.take(.Linked { link: .Connected })
+    assert s.model.trouble == "The disk is full."
+}
+
+test "whoever does not go on with linking is told the same as before" {
+    for (before, why) in [(wb_model.Halt.KeyLost, wb_model.Halt.NeedsPasskey), (.LoggedOut, .NeedsPasskey), (.KeyLost, .OtherAccount { phone_knows: true })] {
+        let s = with_chats()
+        s.take(.Halted { why: before })
+        s.hear(.Stopped)
+        s.update(.Link { it: .Again })
+        s.update(.Link { it: .Agree })
+        s.take(.Codes { codes: [wb_model.Code { text: "one" }] })
+        s.take(.Codes { codes: [] })
+        s.take(.Halted { why })
+        s.hear(.Stopped)
+        s.update(.Link { it: .KeepThis })
+        assert s.linking.halt == .Some(before) && s.linking.page is .None && !s.linking.agreed
+    }
+}

@@ -26,9 +26,11 @@ Before anything reaches `main`, all of this passes on the exact state that is me
 ```sh
 blood check
 blood lint
+python3 -I tools/features.py --check
 blood test --all-reaching
 (cd tools/fakeserver && go vet ./... && go test -race ./...)
 ```
 
 A change of documents, pictures or the web page alone (`README.md`, `docs/`, `assets/`, this file) needs a look at the result
-instead. Exception: `assets/icon.svg`, which a test compares with the app.
+instead. Exceptions: `assets/icon.svg`, which a test compares with the app, and the numbers in `README.md` and `docs/features.md`, which
+`tools/features.py --check` counts.
