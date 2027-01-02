@@ -381,6 +381,7 @@ fn Live.sentence(mut l: Live, by: Option<wb_protocol.Jid>, name: str, what: wb_p
         .About(text) => if text.is_empty() { "$who removed the description" } else { "$who changed the description" },
         .OnlyAdminsWrite(on) => if on { "Only admins can write now" } else { "Everybody can write now" },
         .OnlyAdminsChange(on) => if on { "Only admins can change the group now" } else { "Everybody can change the group now" },
+        .OnlyAdminsAdd(on) => if on { "Only admins can add people now" } else { "Everybody can add people now" },
         .Expires(seconds) => if seconds == 0 { "New messages stay" } else { "New messages disappear after ${span_of(seconds)}" },
         .Picture(on) => if on { "$who changed the picture" } else { "$who removed the picture" },
     }

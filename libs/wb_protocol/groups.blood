@@ -31,6 +31,8 @@ pub struct GroupInfo {
     pub only_admins_write: bool = false
     /// Only admins may change the name, the picture and the description.
     pub only_admins_change: bool = false
+    /// Everybody may add people, not only admins.
+    pub members_add: bool = false
     /// After so many seconds messages go. 0 means never.
     pub expires: u64 = 0
     /// The community that this group belongs to.
@@ -55,6 +57,7 @@ pub enum GroupNews {
     About(str)
     OnlyAdminsWrite(bool)
     OnlyAdminsChange(bool)
+    OnlyAdminsAdd(bool)
     Expires(u64)
     /// A new picture, or with false none any more.
     Picture(bool)
@@ -75,9 +78,17 @@ struct Asking {
     /// The id of each question, and its group. An empty user means all groups.
     priv open: Map<str, Jid>
     priv asked: Map<str, bool>
+    /// What has happened since in the groups that an open question is about, and who did it. An answer may be older than
+    /// that, so it happens once more on top of it. Doing it twice changes nothing.
+    priv late: Vec<(Jid, GroupNews, Option<Jid>)>
 }
 
-fn Asking.new() -> Asking { Asking { open: Map.new(), asked: Map.new() } }
+fn Asking.new() -> Asking { Asking { open: Map.new(), asked: Map.new(), late: [] } }
+
+priv fn Asking.waits_for(a: Asking, group: Jid) -> bool {
+    for (_, j) in a.open.entries() { if j.user.is_empty() || j == group { return true } }
+    false
+}
 
 /// What we know about a group.
 pub fn Client.group(c: Client, group: Jid) -> Option<GroupInfo> needs { Vault } fails { VaultError } {
@@ -120,6 +131,8 @@ priv fn Client.ask_group(mut c: Client, to: Jid, what: Node) {
 /// The answer to one of the two questions above. A refusal is no news: the next login asks again.
 fn Client.on_group_answer(mut c: Client, n: Node) needs { Vault } fails { VaultError } {
     let group = c.asking.open.remove(n.text("id") ?? "") ?? return
+    let late = std.mem.replace(mut c.asking.late, [])
+    for x in late { if c.asking.waits_for(x.0) { c.asking.late.push(x.clone()) } }
     if group.user.is_empty() { c.put(GROUPS_TRIES, .None) }
     if n.text("type") != .Some("result") { return }
     let all: Vec<GroupInfo> = []
@@ -132,7 +145,10 @@ fn Client.on_group_answer(mut c: Client, n: Node) needs { Vault } fails { VaultE
         if it.jid != group { return }
         all.push(it)
     }
-    for g in all { c.keep_crowd(g) }
+    for g in mut all {
+        for (chat, what, by) in late { if chat == g.jid { g.change(what, by) } }
+        c.keep_crowd(g)
+    }
     c.events.push(.Groups(all))
 }
 
@@ -156,6 +172,7 @@ fn Client.on_group_notice(mut c: Client, n: Node) needs { Vault } fails { VaultE
                 news.push(.Made)
             } else if what_happened(child, by, g.members) is .Some(it) {
                 g.change(it, by)
+                if c.asking.waits_for(chat) { c.asking.late.push((chat.clone(), it.clone(), by.clone())) }
                 news.push(it)
             }
         }
@@ -200,6 +217,7 @@ priv fn what_happened(n: Node, by: Option<Jid>, known: [GroupMember]) -> Option<
         "not_announcement" => .Some(.OnlyAdminsWrite(false)),
         "locked" => .Some(.OnlyAdminsChange(true)),
         "unlocked" => .Some(.OnlyAdminsChange(false)),
+        "member_add_mode" => .Some(.OnlyAdminsAdd(!all_may_add(n))),
         "ephemeral" => .Some(.Expires(std.text.parse_u64(n.text("expiration") ?? "") ?? return .None)),
         "not_ephemeral" => .Some(.Expires(0)),
         "delete" => .Some(.Ended),
@@ -220,6 +238,7 @@ priv fn GroupInfo.change(mut g: GroupInfo, what: GroupNews, by: Option<Jid>) {
         .About(t) => g.about = t.clone(),
         .OnlyAdminsWrite(on) => g.only_admins_write = on,
         .OnlyAdminsChange(on) => g.only_admins_change = on,
+        .OnlyAdminsAdd(on) => g.members_add = !on,
         .Expires(seconds) => g.expires = seconds,
         .Made | .Picture(_) => (),
     }
@@ -233,6 +252,8 @@ priv fn GroupInfo.add(mut g: GroupInfo, m: GroupMember) {
 }
 
 priv fn GroupInfo.set_role(mut g: GroupInfo, who: Jid, role: Role) { for m in mut g.members { if m.jid == who || m.number == .Some(who.clone()) { m.role = role } } }
+
+priv fn all_may_add(n: Node) -> bool { (std.bytes.to_str(n.bytes()) ?? "") == "all_member_add" }
 
 priv fn about_in(n: Node) -> Option<str> {
     let body = n.child("body") ?? return .None
@@ -268,6 +289,7 @@ priv fn GroupInfo.read(n: Node) -> Option<GroupInfo> {
                 "description" => g.about = about_in(child) ?? "",
                 "announcement" => g.only_admins_write = true,
                 "locked" => g.only_admins_change = true,
+                "member_add_mode" => g.members_add = all_may_add(child),
                 "ephemeral" => g.expires = std.text.parse_u64(child.text("expiration") ?? "") ?? 0,
                 "linked_parent" => g.community = child.address("jid"),
                 "parent" => g.is_community = true,
@@ -289,6 +311,7 @@ priv fn GroupInfo.node(g: GroupInfo) -> Node {
     if !g.about.is_empty() { all.push(Node { tag: "description", content: .Nodes([Node { tag: "body", content: .Bytes(std.bytes.of_str(g.about).clone()) }]) }) }
     if g.only_admins_write { all.push(Node { tag: "announcement" }) }
     if g.only_admins_change { all.push(Node { tag: "locked" }) }
+    if g.members_add { all.push(Node { tag: "member_add_mode", content: .Bytes(std.bytes.of_str("all_member_add").clone()) }) }
     if g.expires > 0 { all.push(Node { tag: "ephemeral", attrs: [attr("expiration", "${g.expires}")] }) }
     if g.community is .Some(j) { all.push(Node { tag: "linked_parent", attrs: [address("jid", j)] }) }
     if g.is_community { all.push(Node { tag: "parent" }) }

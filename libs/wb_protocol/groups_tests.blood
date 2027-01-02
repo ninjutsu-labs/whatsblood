@@ -145,6 +145,42 @@ test "a notice changes the group, and is told once" {
     }
 }
 
+test "a change that comes while we wait for an answer is not lost, whatever the answer says" {
+    provide { std.sys.Host } {
+        // All groups. The answer is older than the changes.
+        let a = linked_app()?
+        let question = about_groups(a.logs_in(50)?.1)[0].clone()
+        let _ = a.on(group_notice("1", CREW, mina(), [leaf("subject", [attr("subject", "First")]), leaf("not_announcement", [])]))?
+        let _ = a.on(group_notice("2", CREW, mina(), [leaf("subject", [attr("subject", "New name")]), Node { tag: "remove", content: .Nodes([in_lid_group("100000000000009", "", "")]) }]))?
+        let s = a.on(all_groups(question, [crew_node(CREW), crew_node(CLUB)]))?
+        assert s.events[0] is .Groups(all) && all.len() == 2 && all[0].name == "New name" && all[1].name == "The team"
+        a.restart()?
+        let g = a.crew(CREW)? ?? fail VaultError.Damaged
+        assert g.name == "New name" && !g.only_admins_write && members_line(g) == "001:${Role.Member} 002:${Role.Owner} "
+        // One group. The answer knows the change already, and a later answer is believed again.
+        let _ = a.logs_in(50)?
+        let other = "120363000000000077"
+        let m = member(a, mina())?
+        let asked = about_groups(a.on(m.writes(other, "3", "welcome", true)?)?)
+        assert asked.len() == 1
+        let _ = a.on(group_notice("4", other, mina(), [Node { tag: "add", content: .Nodes([in_lid_group("100000000000009", "", "")]) }]))?
+        let _ = a.on(answer_from(asked[0], [crew_node(other)]))?
+        assert members_line(a.crew(other)? ?? fail VaultError.Damaged) == "001:${Role.Member} 002:${Role.Owner} 009:${Role.Member} "
+    }
+}
+
+test "who may add people is known, and changes" {
+    provide { std.sys.Host } {
+        let a = app_with_crew()?
+        assert !(a.crew(CREW)? ?? fail VaultError.Damaged).members_add
+        for (word, want) in [("all_member_add", true), ("admin_add", false), ("all_member_add", true), ("something new", false)] {
+            let _ = a.on(group_notice("1", CREW, mina(), [Node { tag: "member_add_mode", content: .Bytes(std.bytes.of_str(word).clone()) }]))?
+            a.restart()?
+            assert (a.crew(CREW)? ?? fail VaultError.Damaged).members_add == want
+        }
+    }
+}
+
 test "somebody goes, comes by a link, or makes a group with us" {
     provide { std.sys.Host } {
         let a = app_with_crew()?
@@ -202,7 +238,7 @@ priv fn news_of(s: Step) -> str {
             .Made => "made", .Ended => "ended", .Joined => "joined", .Left => "left"
             .Added(all) => "added${people_line(all)}", .Removed(all) => "removed${people_line(all)}"
             .Promoted(all) => "made admin${people_line(all)}", .Demoted(all) => "no admin${people_line(all)}"
-            .Named(t) => "name $t", .About(t) => "about $t", .OnlyAdminsWrite(on) => "write $on", .OnlyAdminsChange(on) => "change $on"
+            .Named(t) => "name $t", .About(t) => "about $t", .OnlyAdminsWrite(on) => "write $on", .OnlyAdminsChange(on) => "change $on", .OnlyAdminsAdd(on) => "add $on"
             .Expires(seconds) => "expires $seconds", .Picture(on) => "picture $on"
         }} ")
     } }
