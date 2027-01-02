@@ -12,7 +12,7 @@ test "the program writes where programs write on that system" {
     provide { std.sys.Host } {
         provide { FewNames([("APPDATA", "C:\\Users\\v\\AppData\\Roaming"), ("LOCALAPPDATA", "D:\\Local")]) } {
             let f = folders(true)
-            assert f.settings == "C:\\Users\\v\\AppData\\Roaming\\Whatsblood" && f.cache == "D:\\Local\\Whatsblood\\cache"
+            assert f.settings == "D:\\Local\\Whatsblood" && f.cache == "D:\\Local\\Whatsblood\\cache"
         }
         provide { FewNames([("USERPROFILE", "C:\\Users\\v")]) } { assert folders(true).cache == "C:\\Users\\v\\AppData\\Local\\Whatsblood\\cache" }
         provide { FewNames([("HOME", "/h"), ("XDG_CACHE_HOME", "/c")]) } {

@@ -3,67 +3,91 @@
 /// the numbers below are the places in those tables, from the headers d2d1.h, dwrite.h and wincodec.h.
 namespace wb_windows
 
-/// Draws emoji of one size. It keeps its parts of Windows until the program ends. Use it on one thread.
-@derive(Copy)
+/// Draws emoji. It holds a drawing engine of Windows, which takes much memory: `close` gives it back. Use it on
+/// one thread.
 pub struct Painter {
-    /// Width and height of each picture in pixels.
-    pub size: u32
-    priv bitmap: u64
-    priv target: u64
-    priv format: u64
-    priv brush: u64
+    priv images: u64 = 0
+    priv drawing: u64 = 0
+    priv writing: u64 = 0
+    /// What belongs to the size of the last one, in pixels.
+    priv size: u32 = 0
+    priv bitmap: u64 = 0
+    priv target: u64 = 0
+    priv format: u64 = 0
+    priv brush: u64 = 0
 }
 
-/// A painter for pictures of `size` by `size` pixels. `.None` when the system cannot do it, which is
-/// always so outside of Windows.
-pub fn Painter.new(size: u32) -> Option<Painter> needs { Win } {
-    if !(std.os.target() is .Windows) || size == 0 || size > 1024 { return .None }
-    painter(size)
-}
-
-priv fn painter(size: u32) -> Option<Painter> needs { Win } {
+/// `.None` when the system cannot do it, which is always so outside of Windows.
+pub fn Painter.new() -> Option<Painter> needs { Win } {
+    if !(std.os.target() is .Windows) { return .None }
     // The window may have done this already, which is fine.
     let _ = Win.start(0, 2)
-    let images: u64 = 0
+    let p = Painter {}
+    if p.begin() { return .Some(move p) }
+    p.close()
+    .None
+}
+
+priv fn Painter.begin(mut p: Painter) -> bool needs { Win } {
     let class = id(0xcacaf262, 0x9370, 0x4615, [0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a])
     let face = id(0xec5ec8a9, 0xc395, 0x4314, [0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70])
-    if Win.create(class.view_of(), 0, 1, face.view_of(), mut images) < 0 || images == 0 { return .None }
+    if Win.create(class.view_of(), 0, 1, face.view_of(), mut p.images) < 0 || p.images == 0 { return false }
+    let face2d = id(0x06152247, 0x6f50, 0x465a, [0x92, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07])
+    if Win.d2d(0, face2d.view_of(), 0, mut p.drawing) < 0 || p.drawing == 0 { return false }
+    let face_w = id(0xb859ee5a, 0xd838, 0x4b5b, [0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48])
+    Win.dwrite(0, face_w.view_of(), mut p.writing) >= 0 && p.writing != 0
+}
 
-    let bitmap: u64 = 0
+/// Gets ready for pictures of another size.
+priv fn Painter.resize(mut p: Painter, size: u32) -> bool needs { Win } {
+    if p.size == size { return true }
+    p.drop_size()
     // 32 bits for each pixel: blue, green, red, and how much it covers, already multiplied in.
     let pixel = id(0x6fddc324, 0x4e03, 0x4bfe, [0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x10])
-    if Win.bitmap(slot(images, 17), images, size, size, pixel.view_of(), 1, mut bitmap) < 0 || bitmap == 0 { return .None }
-
-    let drawing: u64 = 0
-    let face2d = id(0x06152247, 0x6f50, 0x465a, [0x92, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07])
-    if Win.d2d(0, face2d.view_of(), 0, mut drawing) < 0 || drawing == 0 { return .None }
-    let target: u64 = 0
+    if Win.bitmap(slot(p.images, 17), p.images, size, size, pixel.view_of(), 1, mut p.bitmap) < 0 || p.bitmap == 0 { return false }
     // Any device, 87 is the order of colours from above, 1 is "multiplied in", the rest as usual.
-    if Win.target(slot(drawing, 13), drawing, bitmap, [0u32, 87, 1, 0, 0, 0, 0], mut target) < 0 || target == 0 { return .None }
-
-    let writing: u64 = 0
-    let face_w = id(0xb859ee5a, 0xd838, 0x4b5b, [0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48])
-    if Win.dwrite(0, face_w.view_of(), mut writing) < 0 || writing == 0 { return .None }
-    let format: u64 = 0
+    if Win.target(slot(p.drawing, 13), p.drawing, p.bitmap, [0u32, 87, 1, 0, 0, 0, 0], mut p.target) < 0 || p.target == 0 { return false }
     let font = wide("Segoe UI Emoji")
     let language = wide("en-us")
     // An emoji of this font is about a third wider than its size says.
-    if Win.format(slot(writing, 15), writing, font.view_of(), 0, 400, 0, 5, size.to_f32() * 0.72, language.view_of(), mut format) < 0 || format == 0 { return .None }
+    if Win.format(slot(p.writing, 15), p.writing, font.view_of(), 0, 400, 0, 5, size.to_f32() * 0.72, language.view_of(), mut p.format) < 0 || p.format == 0 { return false }
     // In the middle both ways, and never on two lines.
-    let _ = Win.set(slot(format, 3), format, 2)
-    let _ = Win.set(slot(format, 4), format, 2)
-    let _ = Win.set(slot(format, 5), format, 1)
-
-    let brush: u64 = 0
-    if Win.brush(slot(target, 8), target, [1.0f32, 1.0, 1.0, 1.0], 0, mut brush) < 0 || brush == 0 { return .None }
-    .Some(Painter { size, bitmap, target, format, brush })
+    let _ = Win.set(slot(p.format, 3), p.format, 2)
+    let _ = Win.set(slot(p.format, 4), p.format, 2)
+    let _ = Win.set(slot(p.format, 5), p.format, 1)
+    if Win.brush(slot(p.target, 8), p.target, [1.0f32, 1.0, 1.0, 1.0], 0, mut p.brush) < 0 || p.brush == 0 { return false }
+    p.size = size
+    true
 }
 
-/// One emoji as red, green, blue and alpha for each pixel. `.None` when Windows cannot draw it, or only
-/// in one colour: as text it has the colour of the letters beside it.
-pub fn Painter.draw(p: Painter, emoji: str) -> Option<Vec<u8>> needs { Win } {
-    if !(std.os.target() is .Windows) || emoji.is_empty() { return .None }
-    let pixels: Vec<u8> = [0 for _ in 0..p.size.to_u64() * p.size.to_u64() * 4]
+/// Gives an object of Windows back.
+fn give_back(mut object: u64) needs { Win } {
+    if object != 0 { let _ = Win.plain(slot(object, 2), object) }
+    object = 0
+}
+
+priv fn Painter.drop_size(mut p: Painter) needs { Win } {
+    p.size = 0
+    give_back(mut p.brush)
+    give_back(mut p.format)
+    give_back(mut p.target)
+    give_back(mut p.bitmap)
+}
+
+pub fn Painter.close(mut p: Painter) needs { Win } {
+    if !(std.os.target() is .Windows) { return }
+    p.drop_size()
+    give_back(mut p.writing)
+    give_back(mut p.drawing)
+    give_back(mut p.images)
+}
+
+/// One emoji, `size` by `size` pixels, as red, green, blue and alpha for each pixel. `.None` when Windows cannot
+/// draw it, or only in one colour: as text it has the colour of the letters beside it.
+pub fn Painter.draw(mut p: Painter, emoji: str, size: u32) -> Option<Vec<u8>> needs { Win } {
+    if !(std.os.target() is .Windows) || emoji.is_empty() || size == 0 || size > 1024 { return .None }
+    if p.images == 0 || !p.resize(size) { return .None }
+    let pixels: Vec<u8> = [0 for _ in 0..size.to_u64() * size.to_u64() * 4]
     if !paint(p, emoji, mut pixels) { return .None }
     straighten(mut pixels)
     if is_plain(pixels.view_of()) { .None } else { .Some(move pixels) }

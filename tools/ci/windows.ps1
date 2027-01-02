@@ -117,7 +117,7 @@ function Invoke-Try {
   "install, start, remove"
   $app = "$env:LOCALAPPDATA\Programs\Whatsblood"
   $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Whatsblood.lnk"
-  $chats = "$env:APPDATA\Whatsblood\kept.txt"
+  $chats = "$env:LOCALAPPDATA\Whatsblood\kept.txt"
   $quiet = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
   New-Item -ItemType File -Force $chats | Out-Null
   $p = Start-Process "$out\whatsblood-windows-x64-setup.exe" -ArgumentList ($quiet + "/LOG=`"$temp\setup.txt`"") -PassThru

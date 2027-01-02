@@ -254,7 +254,8 @@ pub fn about(e: Event) -> Option<(str, str)> {
 pub fn Message.change(mut m: Message, e: Event) -> bool {
     match e {
         .Ticked { ticks, .. } => {
-            if rank(ticks) <= rank(m.ticks) { return false }
+            // Ticks say what became of a message of mine. One of others has none.
+            if m.ticks is .Incoming || rank(ticks) <= rank(m.ticks) { return false }
             m.ticks = ticks
             true
         }

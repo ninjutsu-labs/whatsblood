@@ -30,9 +30,11 @@ pub struct Desk {
     pub decoding: Set<(str, u8)> = Set.new<(str, u8)>()
     /// Takes the files that somebody drags onto the window. Only on Windows.
     pub target: Option<wb_windows.Target> = .None
-    /// What paints the emoji, one for each size in pixels.
-    pub painters: Map<u32, wb_windows.Painter> = Map.new<u32, wb_windows.Painter>()
+    /// What paints the emoji, while there are new ones.
+    pub painter: Option<wb_windows.Painter> = .None
     priv no_painter: bool = false
+    /// When the last emoji was painted, in milliseconds. The painter takes much memory, so it does not stay.
+    pub painted_at: i64 = 0
     /// The message field gets the focus after the next picture.
     priv to_text: bool = true
     /// The bar of the search in a chat is there only after the next picture, and then it gets the focus.
@@ -358,6 +360,7 @@ pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind
     d.photos(mut sh)
     d.talk()
     d.exchange(l)
+    d.rest_painter()
     let _ = d.paint_emoji(mut sh)
     let kind = d.step(mut sh)
     // The heights of new rows can bring others into view.

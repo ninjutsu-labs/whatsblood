@@ -211,6 +211,15 @@ priv fn Glyphs.need(g: Glyphs, text: str, size: f32, mut out: Vec<Glyph>) {
     }
 }
 
+/// How long the painter waits for more emoji, in milliseconds.
+pub const PAINTER_STAYS: i64 = 5000
+
+/// Gives the painter's memory back when no new emoji came for a while.
+pub fn Desk.rest_painter(mut d: Desk) needs { wb_windows.Win } {
+    if d.a.state.now_ms < d.painted_at + PAINTER_STAYS && d.a.state.now_ms >= d.painted_at { return }
+    if std.mem.replace(mut d.painter, .None) is .Some(p) { let p = move p; p.close() }
+}
+
 /// Every emoji that is on screen now and has no picture yet. The sizes are those of the views.
 pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
     let out: Vec<Glyph> = []
@@ -278,13 +287,20 @@ pub fn Desk.paint_emoji(mut d: Desk, mut sh: ui.Window) -> bool needs { ui.Windo
     let missing = d.a.emoji_missing()
     if missing.is_empty() { return false }
     let painted: Vec<Option<Vec<u8>>> = []
-    for g in missing {
-        if !d.painters.contains(g.side) && !d.no_painter {
-            // What does not work once is not tried for every emoji again.
-            if wb_windows.Painter.new(g.side) is .Some(p) { let _ = d.painters.insert(g.side, p) } else { d.no_painter = true }
+    let have = std.mem.replace(mut d.painter, .None)
+    if have is .None && !d.no_painter {
+        have = wb_windows.Painter.new()
+        // What does not work once is not tried again.
+        d.no_painter = have is .None
+    }
+    match move have {
+        .Some(p) => {
+            let p = move p
+            for g in missing { painted.push(p.draw(g.text, g.side)) }
+            d.painter = .Some(move p)
+            d.painted_at = d.a.state.now_ms
         }
-        let got: Option<wb_windows.Painter> = try d.painters.get(g.side)
-        painted.push(if got is .Some(p) { p.draw(g.text) } else { .None })
+        .None => { for _ in missing { painted.push(.None) } }
     }
     d.keep_emoji(mut sh, move missing, painted)
     true

@@ -81,8 +81,6 @@ priv fn size_key() -> Vec<u8> { id(0x1652c33d, 0xd6b2, 0x4012, [0xb8, 0x34, 0x72
 priv fn major_key() -> Vec<u8> { id(0x48eba18e, 0xf8c9, 0x4687, [0xbf, 0x11, 0x0a, 0x74, 0xc9, 0xf9, 0x6a, 0x8f]) }
 priv fn minor_key() -> Vec<u8> { id(0xf7e34c9a, 0x42e8, 0x4714, [0xb7, 0x4b, 0xcb, 0x29, 0xd7, 0x2c, 0x35, 0xe5]) }
 
-priv fn let_go_of(object: u64) needs { Win } { if object != 0 { let _ = Win.plain(slot(object, 2), object) } }
-
 priv fn number_of(kind: u64, key: Vec<u8>) -> u32 needs { Win } {
     let out: u32 = 0
     if Win.get_number(slot(kind, 7), kind, key.view_of(), mut out) < 0 { 0 } else { out }
@@ -104,7 +102,7 @@ pub fn open_film(path: str, most_w: u64, most_h: u64) -> Film needs { Win } fail
     check("start", Win.startup(startup, 0x20070, 0))?
     let how: u64 = 0
     check("attributes", Win.attributes(named("mfplat.dll", "MFCreateAttributes"), mut how, 1))?
-    defer let_go_of(how)
+    defer give_back(mut how)
     // Windows turns the colours into those of the screen and makes the pictures smaller.
     check("colours", Win.set_number(slot(how, 21), how, id(0x0f81da2c, 0xb537, 0x4672, [0xa8, 0xb2, 0xa6, 0x81, 0xb1, 0x73, 0x07, 0xa3]).view_of(), 1))?
     let full: Vec<u16> = [0 for _ in 0..2000]
@@ -124,7 +122,7 @@ priv fn Film.prepare(mut f: Film, most_w: u64, most_h: u64) needs { Win } fails 
     check("kind in the file", Win.native(slot(r, 5), r, PICTURES, 0, mut native))?
     let (w, h) = size_of(native)
     f.turn = number_of(native, id(0xc380465d, 0x2271, 0x428c, [0x9b, 0x83, 0xec, 0xea, 0x3b, 0x4a, 0x85, 0xc1])) % 360
-    let_go_of(native)
+    give_back(mut native)
     if w == 0 || h == 0 || w > SIDE_MOST || h > SIDE_MOST { fail bad("size: ${w} x ${h}") }
     let (a, b) = if f.turn % 180 == 90 { film_size(w, h, most_h, most_w) } else { film_size(w, h, most_w, most_h) }
     // Where Windows cannot make it smaller, it comes as it is.
@@ -146,7 +144,7 @@ priv fn Film.choose(f: Film, stream: u32, major: u32, minor: u32, size: u64) -> 
     let kind: u64 = 0
     let made = Win.kind(named("mfplat.dll", "MFCreateMediaType"), mut kind)
     if made < 0 { return made }
-    defer let_go_of(kind)
+    defer give_back(mut kind)
     let _ = Win.set_id(slot(kind, 24), kind, major_key().view_of(), media(major).view_of())
     let _ = Win.set_id(slot(kind, 24), kind, minor_key().view_of(), media(minor).view_of())
     if size != 0 { let _ = Win.set_long(slot(kind, 22), kind, size_key().view_of(), size) }
@@ -159,7 +157,7 @@ priv fn Film.look(mut f: Film) needs { Win } fails { Trouble } {
     check("current", Win.at(slot(f.reader, 6), f.reader, PICTURES, mut now))?
     let (w, h) = size_of(now)
     let stride = number_of(now, id(0x644b4e48, 0x1e02, 0x4516, [0xb0, 0xeb, 0xc0, 0x1c, 0xa9, 0xd4, 0x9a, 0xc6])).to_i64()
-    let_go_of(now)
+    give_back(mut now)
     if w == 0 || h == 0 || w > SIDE_MOST || h > SIDE_MOST { fail bad("size: ${w} x ${h}") }
     f.w = w.to_u32()
     f.h = h.to_u32()
@@ -172,7 +170,7 @@ priv fn Film.open_speaker(mut f: Film) needs { Win } {
     let rate = number_of(now, id(0x5faeeae7, 0x0290, 0x4c31, [0x9e, 0x8a, 0xc5, 0x34, 0xf6, 0x8d, 0x9d, 0xba])).to_u64()
     let ways = number_of(now, id(0x37e48bf5, 0x645e, 0x4c5b, [0x89, 0xde, 0xad, 0xa9, 0xe2, 0x9b, 0x69, 0x6a])).to_u64()
     let bits = number_of(now, id(0xf2deb57f, 0x40fa, 0x4764, [0xaa, 0x33, 0xed, 0x4f, 0x2d, 0x1f, 0xf6, 0x69])).to_u64()
-    let_go_of(now)
+    give_back(mut now)
     if rate == 0 || rate > 200_000 || ways == 0 || ways > 8 || (bits != 8 && bits != 16) { return }
     let step = ways * bits / 8
     let form = bytes_of(1, 2)
@@ -194,13 +192,13 @@ priv fn Film.read(mut f: Film, stream: u32) -> Option<(i64, Vec<u8>)> needs { Wi
         let time: i64 = 0
         let sample: u64 = 0
         check("read", Win.sample(slot(f.reader, 9), f.reader, stream, 0, mut which, mut flags, mut time, mut sample))?
-        defer let_go_of(sample)
+        defer give_back(mut sample)
         if flags & 1 != 0 { fail bad("read") }
         if flags & 0x20 != 0 && stream == PICTURES { f.look()? }
         if sample != 0 {
             let buffer: u64 = 0
             check("buffer", Win.next(slot(sample, 41), sample, mut buffer))?
-            defer let_go_of(buffer)
+            defer give_back(mut buffer)
             let place: u64 = 0
             let len: u32 = 0
             check("lock", Win.lock(slot(buffer, 3), buffer, mut place, 0, mut len))?
@@ -319,8 +317,7 @@ pub fn Film.close(mut f: Film) needs { Win } {
     f.hush()
     if f.speaker != 0 { let _ = Win.speaker_close(f.speaker) }
     f.speaker = 0
-    let_go_of(f.reader)
-    f.reader = 0
+    give_back(mut f.reader)
     f.silent = true
     f.ended = true
 }
