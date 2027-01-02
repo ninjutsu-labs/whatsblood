@@ -32,6 +32,8 @@ pub enum Over {
     Prefs
     /// All messages with a star.
     Stars
+    /// Really take this computer off the phone, and delete everything here?
+    Unlink
     /// This address looks as if it led somewhere else. Really open it?
     Link { address: str }
     Keys
@@ -73,8 +75,14 @@ pub enum Ask {
     SavePrefs { text: str }
     /// Shows something outside the window.
     Notify { sign: Sign }
+    /// New codes to link with.
+    LinkAgain
+    /// Takes this computer off the phone and deletes everything. `State.unlinked` follows.
+    Unlink
     /// Starts with the computer, or no longer. Without a wish it only looks.
     AtLogin { wish: Option<bool> }
+    /// Looks how much room everything takes, and with `sweep` removes the files before.
+    Weigh { sweep: bool }
     /// The next letters go into the message field.
     FocusText
     /// Replace the whole text of the composer.
@@ -128,6 +136,7 @@ pub enum Msg {
     Poll { it: PollMsg }
     Crowd { it: CrowdMsg }
     Prefs { it: PrefsMsg }
+    Link { it: LinkMsg }
     /// The choice above the message field after an "@", see `State.calling`. Without a row the lit one is taken.
     CallBy { by: i64 }
     CallTake { row: Option<u64> }
@@ -198,6 +207,11 @@ pub struct State {
     pub model: wb_model.Model
     pub look: Look = .Blood
     pub demo: bool = false
+    pub linking: Linking = Linking {}
+    /// There is a client that can end the link. Before that nothing offers it.
+    pub can_unlink: bool = false
+    pub storage: Storage = Storage {}
+    pub prefs_tab: PrefsTab = .General
     /// The time in milliseconds since 1970, and the local zone in seconds. The loop sets both.
     pub now_ms: i64 = 0
     pub zone: i64 = 0
@@ -242,6 +256,10 @@ pub struct State {
     pub prefs: Prefs = Prefs {}
     /// The client can tell others that I am here. One that only reads cannot.
     pub can_be_seen: bool = true
+    /// Whether the client can leave out that I have read something.
+    pub can_receipt: bool = true
+    /// What the client knows about it. It begins with yes.
+    priv told_receipts: bool = true
     /// The window has the keys.
     pub focused: bool = false
     /// What the client was told last.
@@ -474,6 +492,8 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
         // The search may have begun before the two became one.
         e = .Found { serial, hits: [wb_model.Hit { chat: s.chat_now(h.chat), ..h.clone() } for h in hits] }
     }
+    let codes = e is .Codes { .. }
+    defer s.link_hears(codes)
     match s.model.apply(move e) {
         .Nothing | .Chats | .Results => {}
         .All => {
@@ -541,7 +561,7 @@ pub fn State.seen(mut s: State) {
     let .Some(i) = s.model.chat_at(s.model.current) else { return }
     if s.model.chats[i].unread == 0 { return }
     s.model.chats[i].unread = 0
-    s.out.push(.MarkRead { chat: s.model.current.clone() })
+    s.say_read(s.model.current.clone())
 }
 
 fn State.stop_typing(mut s: State) {
@@ -853,6 +873,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Poll { it } => s.poll_update(it)
         .Crowd { it } => s.crowd_update(it)
         .Prefs { it } => s.prefs_update(it)
+        .Link { it } => s.link_update(it)
         .CallBy { by } => s.call_by(by)
         .CallTake { row } => s.call_take(row)
         .Page { it } => s.page_update(it)

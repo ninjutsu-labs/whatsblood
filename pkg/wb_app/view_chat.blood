@@ -469,6 +469,7 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         .Crowd => crowd_panel(a, t, mut v)
         .Chat { id, step } => chat_panel(a, id, step, t, mut v)
         .Prefs => prefs_panel(a, t, mut v)
+        .Unlink => unlink_question(a.state, t, mut v)
         .Link { address } => link_question(address, t, mut v)
         .Keys => {
             let st_key = ink(mut v, 14.0, t.accent_text, true)

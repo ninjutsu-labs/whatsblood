@@ -15,6 +15,10 @@ pub enum Errand {
     Web { address: str }
     /// Starts with the computer, or no longer. Without a wish it only looks. `settings` is the folder of all programs.
     AtLogin { settings: str, wish: Option<bool> }
+    /// How much room this database and the files of this folder take.
+    Weigh { store: str, files: str }
+    /// Removes the files of this folder but those in `keep`, and looks again.
+    Sweep { store: str, files: str, keep: Vec<str> }
 }
 
 pub enum Brought {
@@ -25,6 +29,8 @@ pub enum Brought {
     Saved
     /// Whether it starts with the computer now.
     AtLogin { on: bool }
+    /// `whole` is false when some files could not be removed.
+    Weighed { room: Room, swept: bool, whole: bool }
     /// Something did not work; for a person.
     Sorry { text: str }
 }
@@ -58,6 +64,7 @@ priv fn sorry(t: wb_windows.Trouble) -> Brought { .Sorry { text: t.text.clone() 
 /// The same through Windows' own functions.
 priv fn on_windows(e: Errand) -> Brought needs { std.sys.Fs, wb_windows.Win } {
     match e {
+        .Weigh { .. } | .Sweep { .. } => .Nothing
         .Pick => match (try wb_windows.pick_files(wb_windows.window_called(words.APP), words.PICK)) { .Ok(paths) => .Files { paths }, .Err(t) => sorry(t) }
         .Open { path, foreign } => {
             // What is or could be a program is never started, only shown. The same goes for a file of
@@ -93,8 +100,15 @@ priv fn on_windows(e: Errand) -> Brought needs { std.sys.Fs, wb_windows.Win } {
 }
 
 priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, wb_windows.Win } fails { wb_desktop.Trouble } {
+    // These are the same everywhere.
+    if e is .Weigh { store, files } { return .Weighed { room: weigh(store, files), swept: false, whole: true } }
+    if e is .Sweep { store, files, keep } {
+        let whole = sweep_files(files, keep.view_of())
+        return .Weighed { room: weigh(store, files), swept: true, whole }
+    }
     if std.os.target() is .Windows { return on_windows(e) }
     match e {
+        .Weigh { .. } | .Sweep { .. } => .Nothing
         .Pick => {
             let b = wb_desktop.Bus.of(s)?
             defer b.close()

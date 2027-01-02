@@ -511,7 +511,7 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
         .Pin { .. } | .Mute { .. } | .Archive { .. } | .Mark { .. } | .ClearChat { .. } | .DropChat { .. } => d.chat_state(c, now_ms, mut out)
         // The host answers these: it has the disk and the search index.
         .Fetch { .. } | .Search { .. } | .SearchIn { .. } | .AskShelf { .. } | .AskStarred { .. } => {}
-        .Typing { .. } | .Visible { .. } => {}
+        .Typing { .. } | .Receipts { .. } | .Visible { .. } => {}
         // What waited comes after the yes.
         .Trust { person } => {
             if person != NEW_PHONE { return }
