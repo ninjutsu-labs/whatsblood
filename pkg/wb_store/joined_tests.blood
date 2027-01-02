@@ -194,7 +194,11 @@ test "when two chats become one, a message of mine takes nothing from one of the
             let .Photo { file, caption } = all[0].body else { assert false; return }
             // The one that lies under the address of now stays as it was.
             if mine_first { assert caption == "theirs" && file.path == "/theirs.jpg" && all[0].reactions.len() == 1 && s.reached("now", "1")?.is_empty() }
-            else { assert caption == "mine" && file.path == "" && all[0].reactions.is_empty() && s.reached("now", "1")?.len() == 1 }
+            else {
+                // Nobody sees their file any more.
+                assert ["${g.chat} ${g.path}" for g in s.gone(true)? ?? []] == ["now /theirs.jpg"]
+                assert caption == "mine" && file.path == "" && all[0].reactions.is_empty() && s.reached("now", "1")?.len() == 1
+            }
         }
     }
 }
@@ -208,6 +212,10 @@ test "what is to be tidied up follows the chat to its other address" {
         s.commit([], [.Gone { chat: "was", id: "1" }])?
         s.commit([], [.Joined { chat: "now", was: "was" }])?
         assert ["${g.chat} ${g.id} ${g.path}" for g in s.gone(true)? ?? []] == ["now 1 /a.jpg"]
+        // One under each name: both files go.
+        for (chat, path) in [("one", "/1.jpg"), ("two", "/2.jpg")] { s.commit([], [.FileChanged { chat: chat.clone(), id: "9", path: path.clone(), state: .Ready }])? }
+        s.commit([], [.Joined { chat: "two", was: "one" }])?
+        assert ["${g.path}" for g in s.gone(true)? ?? []].len() == 3
     }
 }
 

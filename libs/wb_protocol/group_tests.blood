@@ -194,6 +194,12 @@ test "somebody who may be the same person under the number is not kept out" {
         let (by_number, by_lid) = (member(a, jid("15550100007", "s.whatsapp.net", 0))?, member(a, jid("100000000000007", "lid", 0))?)
         let _ = a.on(by_number.writes(CREW, "1", "hello", false)?)?
         assert shown_in(a.on(by_lid.writes(CREW, "1", "hello", true)?)?) == "$CREW/100000000000007: hello, "
+        // Once their number is known, it is somebody else.
+        let _ = a.on(by_number.writes(CREW, "2", "hello", false)?)?
+        provide { Disk(a.disk) } { a.c.pair_up("15550100008", "100000000000007")? }
+        a.keep(a.c.finish())
+        let _ = a.on(by_number.writes(CREW, "3", "hello", false)?)?
+        assert shown_in(a.on(by_lid.writes(CREW, "3", "no", true)?)?) == ""
     }
 }
 

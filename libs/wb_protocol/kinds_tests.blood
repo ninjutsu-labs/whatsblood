@@ -37,6 +37,8 @@ test "a place is on the earth, or it is none" {
     assert at(.Some(45.5149), .Some(25.3672)) == "place Castle/Hill 1 45514900 25367200 |  0 0"
     assert at(.Some(-33.8567844), .Some(-180.0)) == "place Castle/Hill 1 -33856784 -180000000 |  0 0"
     assert at(.Some(0.0), .Some(0.0)) == "place Castle/Hill 1 0 0 |  0 0"
+    // The nearest millionth, on both sides of 0.
+    assert at(.Some(1.0000006), .Some(-1.0000006)) == "place Castle/Hill 1 1000001 -1000001 |  0 0"
     let zero: f64 = 0.0
     for bad in [90.1f64, -90.1, 1.0e300, zero / zero, 1.0 / zero, -1.0 / zero] { assert at(.Some(bad), .Some(1.0)).starts_with("<unknown>") }
     assert at(.Some(1.0), .Some(180.5)).starts_with("<unknown>") && at(.None, .Some(1.0)).starts_with("<unknown>") && at(.Some(1.0), .None).starts_with("<unknown>")

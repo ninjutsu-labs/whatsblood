@@ -113,20 +113,24 @@ priv fn Client.await(mut c: Client, s: Source, id: str, at: i64) needs { Vault }
         for i in 0..MAX_AWAITED / 2 { c.put(old[i].1, .None) }
     }
     c.put(kept_as("awaited", s.chat, id, writer(s)), .Some(std.bytes.of_str("$at").clone()))
+    c.awaiting = true
 }
 
 /// It is here, or nobody sends it any more.
 fn Client.awaits_no_more(mut c: Client, s: Source, id: str) needs { Vault } fails { VaultError } {
+    if !c.awaiting { return }
+    if c.names("awaited/")?.is_empty() { c.awaiting = false; return }
     if c.kept_by("awaited", s.chat, id, writer(s))? is .Some(key) { c.put(key, .None) }
 }
 
 /// Whether we wait for a message of somebody else with this id. `by` is `.None` when this one is ours.
 priv fn Client.is_awaited(c: Client, chat: Jid, id: str, by: Option<Jid>) -> bool needs { Vault } fails { VaultError } {
+    if !c.awaiting { return false }
     let keys = c.kept_for("awaited", chat, id)?
     if keys.is_empty() || c.kept_by("awaited", chat, id, by)? is .Some(_) { return false }
     let mine = by ?? return true
-    // A number and a LID may be one person, and nobody has told us yet.
-    !keys[0].ends_with("@${if mine.server == LID_SERVER { USER_SERVER } else { LID_SERVER }}")
+    let other = Jid.from_chat(keys[0][(keys[0].rfind(" ") ?? return true) + 1..]) ?? return true
+    !c.may_be_one(mine, other)?
 }
 
 priv enum Opened {

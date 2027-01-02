@@ -616,6 +616,11 @@ test "how long messages live in a group is what the server says" {
                 let got = [c.vanish for c in Keep.chats()?]
                 assert got == [want]
             }
+            // A group that is known, and in which somebody writes for the first time.
+            let crew = wb_protocol.Node { tag: "group", attrs: [wb_protocol.Attr { key: "id", value: .Text("9") }], content: .Nodes([wb_protocol.Node { tag: "ephemeral", attrs: [wb_protocol.Attr { key: "expiration", value: .Text("90") }] }]) }
+            let _ = Keep.commit([wb_protocol.Change { key: "crowd/9", value: .Some(crew.encode()) }], [], [], [])?
+            assert l.save(w, step([.Message { id: "A", chat: wb_protocol.Jid { user: "9", server: "g.us" }, from: who_is("20"), mine: false, name: "", at: 1, said: .Text { text: "x", quote: .None } }]), mut none) is .None
+            assert [c.vanish for c in Keep.chats()? if c.id == "9@g.us"] == [90]
         }
     } }
 }

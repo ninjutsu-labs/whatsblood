@@ -137,6 +137,13 @@ test "everybody has files of their own under a name, and only their writer can t
         let (m, ben) = (member(a, mina())?, member(a, jid("100000000000003", "lid", 0))?)
         assert outcome(mut a, m.sends(CREW, "1", with_picture(picture("/v/a", [1])), true)?)? == "100000000000002: FileKind.Photo  my cellar | receipt:inactive"
         assert where_is(a, crew, "1")? == "/v/a of 100000000000002"
+        // An id may have a space in it, and begin like another one.
+        for id in ["5", "5 6"] { let _ = a.on(m.sends(CREW, id, with_picture(picture("/v/d", [4])), false)?)? }
+        for (id, left) in [("5", 2u64), ("5 6", 1)] {
+            let step = provide { Disk(a.disk) } { a.c.drop_files([(crew.clone(), id.clone())])? }
+            a.keep(step)
+            assert a.count("file/") == left
+        }
         // The first one of a person counts.
         let _ = a.on(m.sends(CREW, "1", with_picture(picture("/v/c", [3])), false)?)?
         assert where_is(a, crew, "1")? == "/v/a of 100000000000002"

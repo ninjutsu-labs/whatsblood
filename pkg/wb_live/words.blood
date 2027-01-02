@@ -179,8 +179,12 @@ fn Live.means(l: Live, by: wb_protocol.Writer, who: str, chat: str, id: str, sam
     }
     let writer = writer_of(chat, id, same, before)? ?? return true
     if named == writer { return true }
-    // A number and a LID may be one person, and nobody has told us yet.
-    named != wb_model.ME && writer != wb_model.ME && named.ends_with("@lid") != writer.ends_with("@lid")
+    // Somebody is not me, whatever they are called.
+    if named == wb_model.ME || writer == wb_model.ME { return false }
+    let (a, b) = (wb_protocol.Jid.from_chat(named) ?? return false, wb_protocol.Jid.from_chat(writer) ?? return false)
+    // What this step has told us is not saved yet.
+    for s in same { if s.lid == named || s.lid == writer { return false } }
+    provide { KeepVault } { l.client.may_be_one(a, b)? }
 }
 
 /// Whether this message has the id of one that somebody else has written. Then it changes nothing.

@@ -49,6 +49,12 @@ pub fn Client.is_me(c: Client, j: Jid) -> bool {
 /// Our own address, without the device. The LID, when we have one.
 pub fn Client.address(c: Client) -> Option<Jid> { .Some(without_device(c.device.lid ?? c.device.jid ?? return .None)) }
 
+/// Whether a number and a LID may be one person, and nobody has told us yet. Once we know the number of the LID, it is another one.
+pub fn Client.may_be_one(c: Client, a: Jid, b: Jid) -> bool needs { Vault } fails { VaultError } {
+    if (a.server == LID_SERVER) == (b.server == LID_SERVER) { return false }
+    c.number_of(if a.server == LID_SERVER { a } else { b })? is .None
+}
+
 /// What a chat or a person is called by now: the LID, as soon as it is known.
 pub fn Client.called_now(c: Client, j: Jid) -> Jid needs { Vault } fails { VaultError } { c.canonical(j)? }
 

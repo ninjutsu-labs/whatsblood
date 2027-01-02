@@ -43,7 +43,8 @@ priv fn join(mut db: bsqlite.Database, chat: str, was: str) needs { std.sys.Fs }
     let _ = db.exec_params("DELETE FROM also WHERE was = ?", [t(chat)])?
     let _ = db.exec_params("INSERT OR REPLACE INTO also VALUES (?, ?)", [t(was), t(chat)])?
     // What is still to be tidied up is found under the name of now.
-    let _ = db.exec_params("UPDATE OR REPLACE gone SET chat = ? WHERE chat = ?", [t(chat), t(was)])?
+    // When there is one under both names, each is done under its own.
+    let _ = db.exec_params("UPDATE OR IGNORE gone SET chat = ? WHERE chat = ?", [t(chat), t(was)])?
     let ask = "SELECT rowid, name, last, last_at, last_ticks, unread FROM chat WHERE id = ?"
     let old = db.query_params(ask, [t(was)])?
     if old.is_empty() { return }
@@ -64,6 +65,9 @@ priv fn join(mut db: bsqlite.Database, chat: str, was: str) needs { std.sys.Fs }
         if find(mut db, chat, m.id)? is .Some(there) {
             let kept = message_at(mut db, there)?
             kept.absorb(m)
+            // A file that nobody shows now has to go. No message has this id, so the note says only where the file is.
+            let path = match wb_model.file_of(m.body) { .Some(f) => f.path, .None => "" }
+            if path != "" && !(wb_model.file_of(kept.body) is .Some(f) && f.path == path) { note_file(mut db, chat, "${m.id} ${m.from}", path)? }
             put(mut db, kept, int(new, 0, 0), .Some(there))?
             if m.from == kept.from { let _ = db.exec_params("UPDATE OR IGNORE reach SET msg = ? WHERE msg = ?", [.Int(there), .Int(row)])? }
             erase(mut db, [row])?

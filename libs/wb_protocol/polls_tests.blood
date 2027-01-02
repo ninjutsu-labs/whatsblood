@@ -129,6 +129,8 @@ test "an old poll brings its votes, and new ones are read" {
             schema.PollUpdate {}
         ]
         let .Message(old) = past_message((schema.HistorySyncMsg { message: .Some(m) }).encode(), 0) else { assert false; return }
+        // Who is named in it.
+        old.beside.named = [Named { written: "15550100002", who: mina_number() }]
         assert ["${if v.from is .Some(j) { j.chat() } else { "me" }} ${v.chosen} ${v.at}" for v in old.votes] == ["15550100002@s.whatsapp.net [1] 5", "me [] 6"]
         let a = linked_app()?
         let p = peer(a, true)?
@@ -138,6 +140,9 @@ test "an old poll brings its votes, and new ones are read" {
         let part = HistoryPart.from("P", schema.HistorySyncNotification { initialHistBootstrapInlinePayload: .Some([1]) }) ?? { assert false; return }
         let step = provide { Disk(a.disk) } { a.c.keep_past(mut part, o, [old], 1)? }
         let voters: Vec<str> = []
+        let named: Vec<str> = []
+        for e in step.events { if e is .Past { messages, .. } { for n in messages[0].beside.named { named.push("${n.written}=${n.who.chat()}") } } }
+        assert named == ["15550100002=100000000000002@lid"]
         for e in step.events { if e is .Past { messages, .. } { for v in messages[0].votes { voters.push(if v.from is .Some(j) { j.chat() } else { "me" }) } } }
         assert voters == ["100000000000002@lid", "me"]
         a.keep(step)
