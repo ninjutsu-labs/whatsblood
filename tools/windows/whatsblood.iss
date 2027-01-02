@@ -31,7 +31,7 @@ WizardStyle=modern
 
 [Messages]
 ConfirmUninstall=Remove %1 from this computer?%n%nYour chats and settings stay.
-UninstalledAll=%1 was removed.%n%nYour chats and settings are still there. To delete them too, delete the folder Whatsblood in AppData\Local.
+UninstalledAll=%1 was removed.%n%nYour chats and settings are still there. To delete them too, delete the folder Whatsblood in AppData\Local, and the one in AppData\Roaming if version 0.1.0 left it there.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked

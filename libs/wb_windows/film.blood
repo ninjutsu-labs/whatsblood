@@ -7,6 +7,9 @@ priv const SOUND: u32 = 0xffff_fffd
 priv const PICTURES: u32 = 0xffff_fffc
 /// Larger than any real video. What says that it is larger is broken or made to do harm.
 priv const SIDE_MOST: u64 = 8192
+/// The most points of one picture as it comes to us. The largest real video has no more in the file.
+priv const POINTS_MOST: u64 = 2560 * 2560
+priv const POINTS_IN_FILE: u64 = 8192 * 4352
 /// So much sound is handed over ahead, in milliseconds.
 priv const AHEAD: i64 = 500
 
@@ -35,6 +38,8 @@ pub struct Film {
     pub silent: bool = true
     priv beat: Beat = Beat {}
     priv reader: u64 = 0
+    /// Media Foundation counts who uses it, and gives its memory back after the last one.
+    priv started: bool = false
     priv stride: i64 = 0
     priv ended: bool = false
     /// Pictures before this time are only needed to decode the later ones.
@@ -46,15 +51,22 @@ pub struct Film {
     priv sound_at: i64 = -1
     priv sound_ended: bool = false
     priv given: i64 = 0
+    /// The time of the newest picture that was read.
+    priv seen: i64 = 0
     /// The pieces of sound that Windows still holds.
     priv pieces: Vec<u64> = []
 }
 
-/// Largest size with this shape in `most_w` by `most_h`, in even numbers as decoders want it. Never larger than it is.
+/// Largest size with this shape in `most_w` by `most_h`, in even numbers as decoders want it, so at least 2. Otherwise never larger than it is.
 pub fn film_size(w: u64, h: u64, most_w: u64, most_h: u64) -> (u64, u64) {
     if w == 0 || h == 0 { return (0, 0) }
     let (a, b) = if w <= most_w && h <= most_h { (w, h) } else if w * most_h >= h * most_w { (most_w, h * most_w / w) } else { (w * most_h / h, most_h) }
     (std.num.max<u64>(a / 2 * 2, 2), std.num.max<u64>(b / 2 * 2, 2))
+}
+
+/// Whether a picture may have this size, in the file or as it comes to us. Each point takes memory, several times.
+pub fn film_fits(w: u64, h: u64, in_file: bool) -> bool {
+    w > 0 && h > 0 && w <= SIDE_MOST && h <= SIDE_MOST && w * h <= (if in_file { POINTS_IN_FILE } else { POINTS_MOST })
 }
 
 /// Windows' points (blue, green, red, nothing) as ours. A negative `stride` means that the lowest row comes first.
@@ -95,11 +107,19 @@ priv fn size_of(kind: u64) -> (u64, u64) needs { Win } {
 /// Opens a video and shows nothing yet. The pictures come no larger than `most_w` by `most_h`.
 pub fn open_film(path: str, most_w: u64, most_h: u64) -> Film needs { Win } fails { Trouble } {
     if !(std.os.target() is .Windows) { fail bad("This works on Windows only.") }
+    let f = Film {}
+    let ready = try f.open(path, most_w, most_h)
+    if ready is .Err(e) { f.close(); fail e.clone() }
+    f
+}
+
+priv fn Film.open(mut f: Film, path: str, most_w: u64, most_h: u64) needs { Win } fails { Trouble } {
     let _ = Win.start(0, 0)
     let startup = named("mfplat.dll", "MFStartup")
     let open = named("mfreadwrite.dll", "MFCreateSourceReaderFromURL")
     if startup == 0 || open == 0 { fail bad("no Media Foundation") }
     check("start", Win.startup(startup, 0x20070, 0))?
+    f.started = true
     let how: u64 = 0
     check("attributes", Win.attributes(named("mfplat.dll", "MFCreateAttributes"), mut how, 1))?
     defer give_back(mut how)
@@ -107,11 +127,8 @@ pub fn open_film(path: str, most_w: u64, most_h: u64) -> Film needs { Win } fail
     check("colours", Win.set_number(slot(how, 21), how, id(0x0f81da2c, 0xb537, 0x4672, [0xa8, 0xb2, 0xa6, 0x81, 0xb1, 0x73, 0x07, 0xa3]).view_of(), 1))?
     let full: Vec<u16> = [0 for _ in 0..2000]
     let _ = Win.full(wide(path).view_of(), 2000, mut full[..], 0)
-    let f = Film {}
     check("open", Win.open(open, full.view_of(), how, mut f.reader))?
-    let ready = try f.prepare(most_w, most_h)
-    if ready is .Err(e) { f.close(); fail e.clone() }
-    f
+    f.prepare(most_w, most_h)?
 }
 
 priv fn Film.prepare(mut f: Film, most_w: u64, most_h: u64) needs { Win } fails { Trouble } {
@@ -123,7 +140,7 @@ priv fn Film.prepare(mut f: Film, most_w: u64, most_h: u64) needs { Win } fails 
     let (w, h) = size_of(native)
     f.turn = number_of(native, id(0xc380465d, 0x2271, 0x428c, [0x9b, 0x83, 0xec, 0xea, 0x3b, 0x4a, 0x85, 0xc1])) % 360
     give_back(mut native)
-    if w == 0 || h == 0 || w > SIDE_MOST || h > SIDE_MOST { fail bad("size: ${w} x ${h}") }
+    if !film_fits(w, h, true) { fail bad("size: ${w} x ${h}") }
     let (a, b) = if f.turn % 180 == 90 { film_size(w, h, most_h, most_w) } else { film_size(w, h, most_w, most_h) }
     // Where Windows cannot make it smaller, it comes as it is.
     if f.choose(PICTURES, 0x73646976, 22, (a << 32) | b) < 0 { check("decoder", f.choose(PICTURES, 0x73646976, 22, 0))? }
@@ -158,7 +175,7 @@ priv fn Film.look(mut f: Film) needs { Win } fails { Trouble } {
     let (w, h) = size_of(now)
     let stride = number_of(now, id(0x644b4e48, 0x1e02, 0x4516, [0xb0, 0xeb, 0xc0, 0x1c, 0xa9, 0xd4, 0x9a, 0xc6])).to_i64()
     give_back(mut now)
-    if w == 0 || h == 0 || w > SIDE_MOST || h > SIDE_MOST { fail bad("size: ${w} x ${h}") }
+    if !film_fits(w, h, false) { fail bad("size: ${w} x ${h}") }
     f.w = w.to_u32()
     f.h = h.to_u32()
     f.stride = if stride == 0 { w.to_i64() * 4 } else if stride > 0x7fff_ffff { stride - 0x1_0000_0000 } else { stride }
@@ -216,6 +233,7 @@ priv fn Film.read(mut f: Film, stream: u32) -> Option<(i64, Vec<u8>)> needs { Wi
 pub fn Film.shot(mut f: Film) -> Option<Shot> needs { Win } fails { Trouble } {
     while !f.ended {
         let .Some((at_ms, raw)) = f.read(PICTURES)? else { f.ended = true; return .None }
+        f.seen = at_ms
         if at_ms < f.from { continue }
         let .Some(pixels) = film_pixels(raw.view_of(), f.w.to_u64(), f.h.to_u64(), f.stride) else { fail bad("picture") }
         return .Some(Shot { at_ms, w: f.w, h: f.h, pixels })
@@ -223,11 +241,12 @@ pub fn Film.shot(mut f: Film) -> Option<Shot> needs { Win } fails { Trouble } {
     .None
 }
 
-/// Takes back the pieces that were played, and hands over new ones until there is enough ahead.
+/// Takes back the pieces that were played, and hands over new ones until there is enough ahead. It does not run far ahead
+/// of the pictures, because Windows keeps those that it passes in the file.
 pub fn Film.feed(mut f: Film, wall: i64) needs { Win } fails { Trouble } {
     if f.silent { return }
     while !f.pieces.is_empty() && f.played(f.pieces[0]) { f.drop_first() }
-    while !f.sound_ended && f.given * 1000 / f.rate - f.heard() < AHEAD {
+    while !f.sound_ended && f.given * 1000 / f.rate - f.heard() < AHEAD && (f.ended || f.sound_at + f.given * 1000 / f.rate < f.seen + 2 * AHEAD) {
         let .Some((at_ms, bytes)) = f.read(SOUND)? else { f.sound_ended = true; break }
         let len = bytes.len().to_i64()
         if len == 0 || at_ms + len * 1000 / f.rate <= f.from { continue }
@@ -296,6 +315,7 @@ pub fn Film.jump(mut f: Film, to_ms: i64, wall: i64) needs { Win } fails { Troub
     place.append_move([0 for _ in 0..8])
     check("jump", Win.jump(slot(f.reader, 8), f.reader, id(0, 0, 0, [0; 8]).view_of(), place.view_of()))?
     f.from = to
+    f.seen = to
     f.ended = false
     f.sound_ended = f.silent
     f.beat = Beat { at: to, wall, going: f.beat.going }
@@ -318,6 +338,8 @@ pub fn Film.close(mut f: Film) needs { Win } {
     if f.speaker != 0 { let _ = Win.speaker_close(f.speaker) }
     f.speaker = 0
     give_back(mut f.reader)
+    if f.started { let _ = Win.plain(named("mfplat.dll", "MFShutdown"), 0) }
+    f.started = false
     f.silent = true
     f.ended = true
 }

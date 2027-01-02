@@ -133,7 +133,7 @@ priv fn Desk.rest(d: Desk) -> u64 {
     if d.owed > 0 { return 2 }
     if d.looking > 0 { return 8 }
     // The next picture of a film, or the first one after the start or a jump.
-    if d.a.state.film is .Some(f) && !f.broken && (f.going || !f.ready) { return 4 }
+    if d.a.state.film is .Some(f) && !f.broken && (f.going || !f.ready) { return 10 }
     if d.away > 0 { return 60 }
     let now = d.a.state.now_ms
     let wake = now - now % 60_000 + 60_000

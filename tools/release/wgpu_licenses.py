@@ -118,6 +118,9 @@ def main() -> int:
     with concurrent.futures.ThreadPoolExecutor(12) as pool:
         for lock, manifests in roots:
             packages = [p for p in tomllib.loads(lock.decode())["package"] if "checksum" in p]
+            unchecked = [p["name"] for p in tomllib.loads(lock.decode())["package"] if "source" in p and "checksum" not in p]
+            if unchecked:
+                raise ValueError(f"these come from elsewhere, so this tool cannot fetch them: {' '.join(unchecked)}")
             by_name: dict[str, list[dict]] = {}
             for p in packages:
                 by_name.setdefault(p["name"].replace("_", "-"), []).append(p)

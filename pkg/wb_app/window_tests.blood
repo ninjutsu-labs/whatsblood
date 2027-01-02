@@ -700,3 +700,24 @@ test "a tile shows the middle of a photo" {
     assert middle(960, 640, 640, 316) == (0, 83, 960, 474)
     assert middle(1, 5000, 640, 316) == (0, 2499, 1, 1) && middle(5000, 1, 10, 10) == (2499, 0, 1, 1)
 }
+
+test "of a group with hundreds of photos only the tiles are shown, wherever the screen begins" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = bench()?
+        let row = b.d.a.state.model.messages.len()
+        for i in 0..300 {
+            let file = wb_model.File { name: "bat.jpg", path: "/bat.jpg", mime: "image/jpeg", state: .Ready, bytes: 1000, width: 40, height: 30 }
+            b.d.a.state.take(.Arrived { message: wb_model.Message { id: "many-${i}", chat: "owls", from: "mina", name: "Mina", at: START / 1000, body: .Photo { file, caption: "" }, ticks: .Incoming } })
+        }
+        // The window may have let go of the oldest messages.
+        let first = b.d.a.state.model.message_at("many-0") ?? row
+        let s = b.d.a.state
+        assert s.group(first + 150) == (first, 300)
+        let all: Vec<(u64, u64, u64)> = [(first, 0, 300), (first + 1, 1, 300), (first + 2, 2, 300), (first + 3, 3, 300)]
+        assert s.shown_photos(first, first + 300) == all
+        // From inside the group, cut off after two, and where only hidden ones are.
+        assert s.shown_photos(first + 2, first + 300) == [(first + 2, 2u64, 300u64), (first + 3, 3, 300)]
+        assert s.shown_photos(first, first + 2) == [(first, 0u64, 300u64), (first + 1, 1, 300)]
+        assert s.shown_photos(first + 10, first + 300).is_empty() && s.shown_photos(first, first).is_empty()
+    }
+}

@@ -49,6 +49,11 @@ test "a press on a video plays it in the viewer, and the space bar, the button a
         b.d.film_asks = []
         b.click(film_bar_id().child("way"))
         assert film_of(b).at_ms >= 1900 && film_of(b).at_ms <= 2100 && b.d.film_asks[0] is .Jump { to_ms } && to_ms == film_of(b).at_ms
+        // After its end a jump makes it go on, in this order.
+        b.news(n, .Ended)
+        b.d.film_asks = []
+        b.click(film_bar_id().child("way"))
+        assert film_of(b).going && !film_of(b).ended && b.d.film_asks.len() == 2 && b.d.film_asks[0] is .Jump { .. } && b.d.film_asks[1] == FilmAsk.Go { on: true }
         // At the end it begins again from the start.
         b.news(n, .Ended)
         assert !film_of(b).going && film_of(b).at_ms == 4000
@@ -141,6 +146,13 @@ test "the thread plays a real film on Windows, and elsewhere says at once that i
                 assert s.serial == 7 && s.w == 240 && s.h == 320
                 let right = (s.w.to_u64() - 1) * 4
                 assert s.pixels[0] > 200 && s.pixels[2] < 60 && s.pixels[right + 2] > 200
+                // Behind the last picture there is none to show, and still the film ends. Twice, as after another jump there.
+                for _ in 0..2 {
+                    let _ = l.films.try_send(.Jump { to_ms: length_ms })
+                    let _ = l.films.try_send(.Go { on: true })
+                    let end = l.film_news.recv_timeout(10_000_000_000)
+                    assert end is .Ok(e) && e.0 == 7 && e.1 is .Ended
+                }
             } else { assert first.1 is .Broken }
             let _ = l.films.try_send(.Stop)
             l.hang_up()

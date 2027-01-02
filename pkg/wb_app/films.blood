@@ -73,17 +73,20 @@ priv fn play_film(l: Line, serial: u64, path: str, w: u64, h: u64) -> Option<Fil
     loop {
         let now = wall()
         f.feed(now)?
-        if next is .Some(s) && (at_once || (f.going() && s.at_ms <= f.now(now))) {
-            if at_once || f.now(now) - s.at_ms < LATE || now - shown > 2 * LATE {
+        let due = next is .Some(s) && (at_once || (f.going() && s.at_ms <= f.now(now)))
+        if due && std.mem.replace(mut next, .None) is .Some(s) {
+            let wb_windows.Shot { at_ms, w, h, pixels } = move s
+            if at_once || f.now(now) - at_ms < LATE || now - shown > 2 * LATE {
                 shown = now
                 let way: u8 = match f.turn { 90 => 6, 180 => 3, 270 => 8, _ => 1 }
-                let p = turned(image.Image { w: s.w, h: s.h, pixels: s.pixels.clone() }, way)
-                let _ = l.film_shots.try_send(FilmShot { serial, at_ms: s.at_ms, w: p.w, h: p.h, pixels: move p.pixels })
+                let p = turned(image.Image { w, h, pixels }, way)
+                let _ = l.film_shots.try_send(FilmShot { serial, at_ms, w: p.w, h: p.h, pixels: move p.pixels })
             }
             at_once = false
             next = f.shot()?
-            if next is .None { let _ = l.film_news.try_send((serial, FilmNews.Ended)); f.rest(wall()) }
         }
+        // Also when nothing came after the start or after a jump to the end.
+        if next is .None && f.going() { let _ = l.film_news.try_send((serial, FilmNews.Ended)); f.rest(wall()) }
         // Until the next picture is due. Asleep when nothing moves.
         let wait: i64 = if !f.going() { 60_000 } else if next is .Some(s) { std.num.max<i64>(0, std.num.min<i64>(s.at_ms - f.now(wall()), 100)) } else { 100 }
         let ask = match l.films.recv_timeout((wait * 1_000_000).to_u64()) {
@@ -133,10 +136,10 @@ pub fn State.jump_film(mut s: State, part: f32) {
     if !f.ready || f.broken || f.length_ms <= 0 { return }
     let to_ms = (between(part, 0.0, 1.0) * f.length_ms.to_f32()).to_i64()
     let now = Playing { at_ms: to_ms, ended: false, ..f.clone() }
-    // After its end the film rests, so it has to be told to go on.
+    s.asks.push(.Film { ask: .Jump { to_ms } })
+    // After its end the film rests, so it has to be told to go on, and not before the jump: there it would end again.
     if f.ended { s.asks.push(.Film { ask: .Go { on: true } }); now.going = true }
     s.film = .Some(move now)
-    s.asks.push(.Film { ask: .Jump { to_ms } })
 }
 
 pub fn State.film_news(mut s: State, serial: u64, news: FilmNews) {
