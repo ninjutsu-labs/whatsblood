@@ -66,7 +66,7 @@ After 30 seconds idle at 1280x800 with a chat open and 2 million messages: **149
 
 - A real driver comes on top of the rest. **On a Windows computer with a graphics card the Task Manager shows 113.9 MB** (version
   0.1.0, demo, 0 % processor at rest), so the goal is missed there too. What these are is not looked at yet.
-- **On GitHub's Windows computer, which has no graphics card, it is 140 MB** (demo at rest, "private memory", 2 January 2027).
+- **On GitHub's Windows computer, which has no graphics card, it is 141 MB** (demo at rest, "private memory", 2 January 2027).
   Windows draws everything by itself there, in the memory of the program. It is measured at every build, so a change that makes it
   grow is seen; it says little about a computer with a card.
 - **The colour of the emoji had cost about 65 MB there:** 125 MB before them, 196 to 206 MB with them. Each size of emoji kept a
