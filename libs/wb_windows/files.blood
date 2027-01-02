@@ -160,12 +160,24 @@ pub fn picture_of(b: [u8]) -> Option<(u32, u32, Vec<u8>)> {
 /// The path as Windows writes it. Most of Windows takes `/` too, but its dialogs and its file manager do not.
 pub fn own(path: str) -> str { path.replace("/", "\\") }
 
+/// The name of the mark that hangs on a file. Blood refuses a second `:` in a name, because it could lead
+/// somewhere unexpected, unless the path says by `\\?\` that it is meant exactly as it is written.
+pub fn mark_name(path: str) -> Option<str> {
+    let p = own(path)
+    let whole = if p.starts_with("\\\\?\\") { p.clone() }
+        else if p.starts_with("\\\\") { "\\\\?\\UNC\\${p[2..p.len()]}" }
+        else if p.len() > 3 && p.byte(1) == 58u8 && p.byte(2) == 92u8 { "\\\\?\\${p}" }
+        else { return .None }
+    .Some("${whole}:Zone.Identifier")
+}
+
 /// Writes "from the internet" beside a file that somebody sent, as browsers do. Office then opens it without
 /// letting it do anything, and Windows warns before it starts a program. False when the disk cannot keep it.
 pub fn mark_foreign(path: str) -> bool needs { std.sys.Fs } {
     if !(std.os.target() is .Windows) { return false }
+    let .Some(name) = mark_name(path) else { return false }
     // `Fs.write` would write another file and rename it, which cannot be done with a stream that hangs on a file.
-    let fd = std.sys.Fs.open("${own(path)}:Zone.Identifier", .Truncate) catch { std.sys.IoError { .. } => return false }
+    let fd = std.sys.Fs.open(name, .Truncate) catch { std.sys.IoError { .. } => return false }
     let done = (try std.sys.Fs.write_all(fd, std.bytes.of_str("[ZoneTransfer]\r\nZoneId=3\r\n").view_of())) is .Ok(_)
     let closed = (try std.sys.Fs.close(move fd)) is .Ok(_)
     done && closed
