@@ -20,6 +20,15 @@ pub const DELETED: str = "This message was deleted"
 pub const UNSUPPORTED: str = "Open this on your phone"
 pub const BROKEN_PHOTO: str = "This photo cannot be shown"
 pub const LOADING: str = "Loading…"
+pub const BEFORE_TITLE: str = "Before you link your phone"
+pub const BEFORE: [(str, str); 3] = [
+    ("Whatsblood is unofficial.", "It is a hobby project. WhatsApp did not make it and does not approve it.")
+    ("WhatsApp can log you out or block your account.", "That can happen to anybody who uses an unofficial program, and a blocked account may be gone for good. Better use a spare account.")
+    ("Make a backup on your phone first.", "In WhatsApp on your phone: Settings, Chats, Chat backup. Wait until it is finished.")
+]
+pub const BEFORE_YES: str = "I understand, show the code"
+pub const NOT_NOW: str = "Not now"
+pub const CODE_COMES: str = "Getting a code…"
 pub const LINK_TITLE: str = "Link your phone"
 pub const LINK_STEPS: [str; 3] = ["Open WhatsApp on your phone.", "Open Settings there (on Android: the three dots), then Linked devices, then Link a device.", "Point your phone at this code."]
 pub const LINK_STAYS: str = "Your messages and keys stay on this computer and on your phone."
