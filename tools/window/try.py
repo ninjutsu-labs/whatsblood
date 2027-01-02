@@ -5,7 +5,8 @@ screen and then something happens. Never the real WhatsApp. About a minute.
     python3 -I tools/window/try.py PROGRAM FAKESERVER FOLDER [STORY...]
 
 PROGRAM is from tools/window/build.sh, FAKESERVER from `go build` in tools/fakeserver. Pictures and logs go to FOLDER, which has to be
-new; a person has to look at the pictures. Needs Xvfb and ffmpeg. The story "hours" runs only by its name, for HOURS hours (3).
+new; a person has to look at the pictures. Needs Xvfb and ffmpeg. The story "hours" runs only by its name, for HOURS hours (3),
+and so does "unclear" (12 minutes). KILLS (50) says how often the story "kills" kills.
 """
 import ctypes
 import hashlib
@@ -306,6 +307,7 @@ def load(s):
 
 OLD = 300_000
 # With LONG=1 as often as the plan says, which takes five minutes.
+KILLS = int(os.environ.get("KILLS", "50"))
 CUTS = 100 if os.environ.get("LONG") else 10
 AGAIN = (131, 153)
 # "Try now", under two lines of words.
@@ -340,18 +342,18 @@ def finish(s):
 
 
 def kills(s):
-    """The program is killed 50 times while it saves."""
+    """The program is killed again and again while it saves."""
     s.link(away=False)
     s.must("/past", json.dumps({"count": OLD, "chats": 300, "parts": 60}).encode())
     chance, busy = random.Random(5), 0
-    for _ in range(50):
+    for _ in range(KILLS):
         time.sleep(chance.uniform(0.4, 0.8))
         busy += not all_saved(s)
         s.w.kill()
         s.w.wait()
         s.window()
-    s.say(f"killed 50 times, {busy} times before all was there")
-    if busy < 25:
+    s.say(f"killed {KILLS} times, {busy} times before all was there")
+    if busy < KILLS / 2:
         s.wrong("most kills came too late to say anything")
     finish(s)
 
@@ -592,6 +594,9 @@ def run(name):
     said = (s.dir / "window.err").read_text()
     if said:
         s.say("the window wrote:", said[:400])
+    if s.bad:
+        # At GitHub nothing is kept of a run that failed, only what was said.
+        s.say("its log ends with:\n   ", "\n    ".join(s.log().splitlines()[-25:]))
     s.say(f"done after {time.monotonic() - begin:.0f} s")
     return s.bad
 
