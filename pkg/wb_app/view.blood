@@ -155,7 +155,7 @@ priv fn chat_row(a: Scenery, c: wb_model.Chat, ix: u64, t: Theme, mut v: ui.View
             v.row("bottom", ui.Box { w: .Fill, h: .Fixed(20.0), gap: 5.0, align: .Center }, |mut v| {
                 if c.typing.is_empty() { tick(mut v, c.last_ticks, t.muted, t) }
                 let room: f32 = 240.0 - (if c.last_ticks is .Incoming { 0.0 } else { 20.0 }) - (if c.unread > 0 { 40.0 } else { 0.0 })
-                if c.typing.is_empty() { words_line(a, mut v, "last", c.last, .Fill, room, 20.0, 14.0, t.muted, false) }
+                if c.typing.is_empty() { words_line(a, mut v, "last", without_signs(c.last), .Fill, room, 20.0, 14.0, t.muted, false) }
                 else { words_line(a, mut v, "last", typing_line(c), .Fill, room, 20.0, 14.0, t.accent_text, false) }
                 if c.unread > 0 { badge(mut v, c.unread, t) }
             })

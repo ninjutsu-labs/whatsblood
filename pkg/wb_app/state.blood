@@ -15,6 +15,8 @@ pub enum Over {
     Delete { ids: Vec<str> }
     /// Choosing the chats that these messages go to.
     Forward { ids: Vec<str> }
+    /// This address looks as if it led somewhere else. Really open it?
+    Link { address: str }
     Keys
     /// The full photo of this message.
     Photo { id: str }
@@ -42,6 +44,8 @@ pub enum Ask {
     SaveLook { look: Look }
     /// Our own page, in the browser.
     OpenWebsite
+    /// An address from a message.
+    OpenPage { address: str }
     Copy { text: str }
     FocusSearch
     FocusFind
@@ -90,6 +94,9 @@ pub enum Msg {
     React { id: str, emoji: str }
     /// Yes to the new security key of this person.
     Trust { person: str }
+    OpenLink { address: str }
+    /// Yes to `Over.Link`.
+    OpenLinkNow
     Act { id: str, what: Action }
     /// The same for all the chosen messages.
     ActAll { what: Action }
@@ -647,6 +654,8 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.asks.push(.FocusText)
         }
         .Trust { person } => s.out.push(.Trust { person })
+        .OpenLink { address } => { if is_odd(address) { s.over = .Link { address } } else { s.over = .None; s.asks.push(.OpenPage { address }) } }
+        .OpenLinkNow => { if s.over is .Link { address } { s.asks.push(.OpenPage { address: address.clone() }); s.over = .None } }
         .Act { id, what } => s.act(id, what)
         .ActAll { what } => s.act_all(what)
         .Select { id } => s.pick(id)

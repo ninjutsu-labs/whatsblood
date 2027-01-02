@@ -1,7 +1,7 @@
 namespace wb_app
 
 /// Every letter (all are ASCII here) is one wide, an emoji two, a space one.
-priv fn broken(text: str, width: f32) -> Vec<Vec<Piece>> { wrap(text, width, 2.0, 1.0, { part => part.len().to_f32() }) }
+priv fn broken(text: str, width: f32) -> Vec<Vec<Piece>> { wrap([Run { text: text.clone() }], width, 2.0, 1.0, { part, _ => part.len().to_f32() }) }
 
 priv fn lines(text: str, width: f32) -> str {
     let out = ""

@@ -8,7 +8,7 @@
 ///   --quiet           the same chats, but nobody writes
 ///   --look NAME       blood, dark or light
 ///   --chat ID         open this chat
-///   --over NAME       emoji, keys, photo, files, sending, throw, hanging, names, zoom, key, menu, edit, delete, forward, select, about, license or trouble on top
+///   --over NAME       emoji, keys, photo, files, sending, throw, hanging, names, zoom, key, rich, link, menu, edit, delete, forward, select, about, license or trouble on top
 ///   --shot FILE.png   draw once without a window, write the picture, and end
 namespace wb_app
 
@@ -92,6 +92,7 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
 
     let mode = if shot.is_empty() { ui.SurfaceMode.Standard {} } else { ui.SurfaceMode.Headless { scale: .Retina2x } }
     let sh = ui.Window.open(WIDTH, HEIGHT, words.APP, look.base(), mode)
+    a.glyphs.find_italics(mut sh)
     if !sh.is_open() {
         cannot_start(words.NO_WINDOW)
         return 1
@@ -169,6 +170,13 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
     for _ in 0..3 { let _ = d.turn(mut sh, line) }
     match over {
         "emoji" => d.a.state.update(.Show { over: .Emoji })
+        "rich" | "link" => {
+            let (chat, now) = (d.a.state.model.current.clone(), d.a.state.now_ms / 1000)
+            let said = "*Midnight* means _midnight_, ~not noon~. 🦇 Bring *_garlic-free_* snacks and see https://example.com/castle/how_to_get_there?by=bat&from=the%20old%20mill (or www.example.org)."
+            d.a.state.take(.Arrived { message: wb_model.Message { id: "shown-0", chat: chat.clone(), from: "vlad", name: "Vlad", at: now - 60, body: .Text { text: said.clone() }, ticks: .Incoming } })
+            d.a.state.take(.Arrived { message: wb_model.Message { id: "shown-1", chat, from: wb_model.ME.clone(), name: "You", at: now, body: .Text { text: "The door code is `1666`:\n```if night {\n    open(door)\n}```\n*Do not* tell ~anybody~ _Van Helsing_. https://example.com" }, ticks: .Read } })
+            if over == "link" { d.a.state.update(.OpenLink { address: "https://bank.example@evil.example/login" }) }
+        }
         "key" => d.a.state.take(.NewKey { person: wb_demo.NEW_PHONE, name: "Aunt Agatha", waiting: 2 })
         "menu" | "edit" | "delete" | "forward" | "select" => {
             // A message of mine from just now, because only such a one can be changed and taken back.

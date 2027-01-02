@@ -1,0 +1,113 @@
+/// Bold, italic, struck and code text, and links.
+namespace wb_app
+
+/// The runs in short: b, i, s, c for the form, and the text.
+priv fn told(text: str) -> Vec<str> {
+    [
+        "${if r.form.bold { "b" } else { "" }}${if r.form.italic { "i" } else { "" }}${if r.form.strike { "s" } else { "" }}${if r.form.code { "c" } else { "" }}:${r.text}"
+        for r in runs_of(text)
+    ]
+}
+
+test "the signs make a form, alone and one inside the other" {
+    assert told("plain") == [":plain"]
+    assert told("a *b c* d") == [":a ", "b:b c", ": d"]
+    assert told("_i_, ~s~ and `x*y*z`.") == ["i:i", ":, ", "s:s", ": and ", "c:x*y*z", ":."]
+    assert told("*b _both_ b*") == ["b:b ", "bi:both", "b: b"]
+    assert told("```let a = 1\n  b```!") == ["c:let\u{a0}a\u{a0}=\u{a0}1\n\u{a0}\u{a0}b", ":!"]
+}
+
+test "signs that mean nothing stay as they are" {
+    for t in ["2 * 3 * 4", "a*b*c", "snake_case_name", "* a point", "*not\nclosed*", "**", "*", "***", "``", "````", "~ ~", "5*", "* *", "*a *"] { assert told(t) == [":${t}"] }
+    assert told("") == []
+}
+
+test "addresses are found, without the end of the sentence" {
+    assert links_of("See https://example.com/a_b_c?x=1*2.") == ["https://example.com/a_b_c?x=1*2"]
+    assert links_of("(https://example.com/a_(b)) and WWW.example.com, http://x.y!") == ["https://example.com/a_(b)", "https://WWW.example.com", "http://x.y"]
+    assert links_of("*https://example.com*") == ["https://example.com"]
+    for t in ["xhttps://example.com", "https://", "www.", "www.a", "javascript://x.y", "file:///etc/passwd", "ftp://x.y", "https://example.com/cut…"] { assert links_of(t).is_empty() }
+    // An address ends where something that nobody sees stands.
+    assert links_of("https://example.com/\u{202e}gpj.exe") == ["https://example.com/"]
+}
+
+test "the real host is shown, also where an address pretends" {
+    assert host_of("https://Example.com:80/a@b") == "example.com:80" && !is_odd("https://Example.com/a@b")
+    assert host_of("https://bank.example@evil.example/x") == "evil.example" && is_odd("https://bank.example@evil.example/x")
+    assert host_of("https://evil.example\\@bank.example") == "evil.example" && is_odd("https://evil.example\\@bank.example")
+    // The second letter is Cyrillic.
+    assert is_odd("https://b\u{430}nk.example/") && is_odd("https://xn--bnk-5cd.example/") && is_odd("nothing") && is_odd("https://%65vil.example")
+}
+
+test "however bad the text, reading it takes time in step with its length" {
+    for part in ["*a ", "*a", "_*~`", "```", "https://", "*_~", "(((", "www.a.", "`a "] {
+        let text = ""
+        while text.len() < 60_000 { text.push(part) }
+        let before = std.perf.now_ns()
+        let n: u64 = 0
+        for r in runs_of(text) { n += r.text.len() }
+        assert n > 0
+        // Far more than it takes, far less than with every sign looked for to the end.
+        assert std.perf.now_ns() - before < 1_000_000_000
+    }
+}
+
+test "a line is broken between words, and a word of two forms is not torn" {
+    let lines = wrap(runs_of("aaaa *bb*, cc"), 7.0, 2.0, 1.0) { part, _ => part.len().to_f32() }
+    assert [[p.text.clone() for p in l] for l in lines] == [["aaaa"], ["bb", ", cc"]]
+    assert lines[1][0].form.bold && !lines[1][1].form.bold && !lines[1][1].gap
+    // A long address is cut at the end of the line, and each part leads to the whole.
+    let long = wrap(runs_of("https://example.com/abc"), 10.0, 2.0, 1.0) { part, _ => part.len().to_f32() }
+    assert long.len() == 3 && long[2][0].link == "https://example.com/abc"
+}
+
+test "a click on a link opens it, one that pretends asks first" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.write("look: https://example.com/bats")
+        b.put(.Key { key: .Enter })
+        let line = bubble_id(b.d.a.state.model.messages.len() - 1).child("textbox").index(0)
+        b.click(line.child("w1"))
+        assert b.d.errands.contains(Errand.Web { address: "https://example.com/bats" }) && b.d.a.state.over is .None
+        b.d.errands = []
+        b.write("https://bank.example@evil.example")
+        b.put(.Key { key: .Enter })
+        let odd = bubble_id(b.d.a.state.model.messages.len() - 1).child("textbox").index(0)
+        b.click(odd.child("w0"))
+        assert b.d.errands.is_empty() && b.d.a.state.over is .Link { .. }
+        b.click(over_panel().child("foot").child("keep"))
+        assert b.d.errands.is_empty() && b.d.a.state.over is .None
+        b.click(odd.child("w0"))
+        b.click(over_panel().child("foot").child("go"))
+        assert b.d.errands.contains(Errand.Web { address: "https://bank.example@evil.example" }) && b.d.a.state.over is .None
+    }
+}
+
+test "a link can be opened from the menu too, which the keys reach" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.write("שלום https://example.com")
+        b.put(.Key { key: .Enter })
+        let id = b.d.a.state.model.messages[b.d.a.state.model.messages.len() - 1].id.clone()
+        assert b.d.a.state.actions(id).contains(.OpenLink)
+        b.d.a.state.act(id, .OpenLink)
+        b.settle()
+        assert b.d.errands.contains(Errand.Web { address: "https://example.com" })
+    }
+}
+
+test "a message full of signs does not stop the window, also when all of it is shown" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        for (k, most) in [(0u64, FORMED_MOST - 10), (1, 60_000)] {
+            let text = ""
+            while text.len() < most { text.push("*a* ") }
+            b.d.a.state.take(.Arrived { message: wb_model.Message { id: "bad-${k}", chat: "owls", from: "vlad", name: "Vlad", at: START / 1000 + 1, body: .Text { text } } })
+            let _ = b.d.a.state.expanded.insert("bad-${k}")
+            let before = std.perf.now_ns()
+            b.d.scene.invalidate()
+            b.settle()
+            assert std.perf.now_ns() - before < 3_000_000_000
+        }
+    }
+}

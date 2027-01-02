@@ -189,10 +189,17 @@ pub fn open_file(path: str) needs { Win } fails { Trouble } {
     if Win.execute(0, wide("open").view_of(), wide(own(path)).view_of(), .None, 0, 1) <= 32 { fail bad("No program was found to open this file.") }
 }
 
-/// Shows a page in the browser the person chose. Only `https`, because other addresses can start programs.
+priv fn is_page(address: str) -> bool {
+    let start = address[0..std.num.min<u64>(address.len(), 8)].lower()
+    if !start.starts_with("https://") && !start.starts_with("http://") { return false }
+    for i in 0..address.len() { if address.byte(i) <= ' ' || address.byte(i) == '"' || address.byte(i) == 0x7fu8 { return false } }
+    true
+}
+
+/// Shows a page in the browser the person chose. Other addresses can start programs, so they are refused.
 pub fn open_web(address: str) needs { Win } fails { Trouble } {
     if !(std.os.target() is .Windows) { fail bad("This works on Windows only.") }
-    if !address.starts_with("https://") || address.contains("\0") { fail bad("This address is not opened.") }
+    if !is_page(address) { fail bad("This address is not opened.") }
     if Win.execute(0, wide("open").view_of(), wide(address).view_of(), .None, 0, 1) <= 32 { fail bad("No browser was found.") }
 }
 

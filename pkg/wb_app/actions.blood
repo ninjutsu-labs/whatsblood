@@ -2,7 +2,7 @@
 namespace wb_app
 
 @derive(Copy, Eq, Show)
-pub enum Action { Reply, Copy, Edit, Forward, Star, Unstar, Select, Save, Folder, Cancel, Delete }
+pub enum Action { OpenLink, Reply, Copy, Edit, Forward, Star, Unstar, Select, Save, Folder, Cancel, Delete }
 
 /// A message of mine whose words are being changed in the message field.
 @derive(Eq, Show)
@@ -45,6 +45,7 @@ pub fn State.actions(s: State, id: str) -> Vec<Action> {
     if m.unsent() { return [.Cancel, .Folder] }
     if m.body is .Notice { .. } { return [] }
     if !(m.body is .Deleted) {
+        if wb_model.words_of(m.body) is .Some(w) && !links_of(w).is_empty() { out.push(.OpenLink) }
         out.push(.Reply)
         if wb_model.words_of(m.body) is .Some(w) && !w.is_empty() { out.push(.Copy) }
         if m.may_edit(s.now_ms / 1000) { out.push(.Edit) }
@@ -61,6 +62,7 @@ pub fn State.act(mut s: State, id: str, what: Action) {
     let .Some(m) = s.known(id) else { s.over = .None; return }
     s.over = .None
     match what {
+        .OpenLink => { if wb_model.words_of(m.body) is .Some(w) { let all = links_of(w); if !all.is_empty() { s.update(.OpenLink { address: all[0].clone() }) } } }
         .Reply => s.update(.Reply { id: id.clone() })
         .Copy => { if wb_model.words_of(m.body) is .Some(w) { s.asks.push(.Copy { text: w.clone() }) } }
         .Edit => s.start_edit(m)
@@ -301,6 +303,7 @@ fn State.let_go_message(mut s: State, id: str) {
 
 priv fn face_of(what: Action) -> (Icon, str) {
     match what {
+        .OpenLink => (.Link, words.OPEN_LINK)
         .Reply => (.Reply, words.REPLY)
         .Copy => (.Copy, words.COPY)
         .Edit => (.Edit, words.EDIT)
@@ -363,6 +366,22 @@ priv fn delete_question(a: Scenery, ids: Vec<str>, t: Theme, mut v: ui.View<Msg>
             if a.state.can_take_back(ids.clone()) { word_button(mut v, "all", words.DELETE_FOR_ALL, true, t, .DeleteNow { for_all: true }) }
             word_button(mut v, "me", words.DELETE_FOR_ME, true, t, .DeleteNow { for_all: false })
             word_button(mut v, "keep", words.CANCEL, false, t, .Back)
+        })
+    }
+}
+
+/// Asks before opening an address that looks as if it led somewhere else.
+priv fn link_question(address: str, t: Theme, mut v: ui.View<Msg>) {
+    let st_veil = fill(mut v, t.veil, 0.0, ui.Insets.zero())
+    v.rect("veil", ui.Box { style: st_veil, w: .Fill, h: .Fill })
+    v.on_click(.Back)
+    panel(mut v, t, 420.0, false) { mut v =>
+        v.text("ask", words.LEADS_TO, ink(mut v, 14.0, t.muted, false))
+        v.text("host", start_of(host_of(address), 200), ink(mut v, 18.0, t.text, true))
+        v.text("why", words.LEADS_WHY, ink(mut v, 14.0, t.muted, false))
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+            word_button(mut v, "go", words.OPEN_ANYWAY, false, t, .OpenLinkNow)
+            word_button(mut v, "keep", words.CANCEL, true, t, .Back)
         })
     }
 }

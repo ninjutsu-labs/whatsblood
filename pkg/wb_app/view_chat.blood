@@ -429,6 +429,7 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         .Menu { id } => menu(a, id, t, mut v)
         .Delete { ids } => delete_question(a, ids.clone(), t, mut v)
         .Forward { .. } => pass_panel(a, t, mut v)
+        .Link { address } => link_question(address, t, mut v)
         .Keys => {
             let st_key = ink(mut v, 14.0, t.accent_text, true)
             let st_what = ink(mut v, 14.0, t.text, false)

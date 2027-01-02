@@ -1,0 +1,206 @@
+/// The signs for bold, italic, struck and code text, and addresses of pages inside a message.
+/// The text is from strangers: reading it takes time in step with its length, whatever stands in it.
+namespace wb_app
+
+@derive(Copy, Eq, Show)
+pub struct Form {
+    pub bold: bool = false
+    pub italic: bool = false
+    pub strike: bool = false
+    pub code: bool = false
+}
+
+/// A part of a text that looks the same throughout.
+@derive(Eq, Show)
+pub struct Run {
+    pub text: str
+    pub form: Form = Form {}
+    /// The page that a click opens, empty when there is none.
+    pub link: str = ""
+}
+
+/// A longer text is drawn as it was written, because every form is a box of its own.
+pub const FORMED_MOST: u64 = 8000
+
+/// A quick look whether there can be anything in it. Text that runs right to left is drawn by the system in
+/// one piece, so it stays as it was written.
+pub fn is_formed(text: str) -> bool {
+    text.len() <= FORMED_MOST && (text.contains("*") || text.contains("_") || text.contains("~") || text.contains("`") || text.contains("://") || text.contains("www.")) && !has_rtl(text)
+}
+
+pub fn runs_of(text: str) -> Vec<Run> {
+    let out: Vec<Run> = []
+    read(text, Form {}, mut out)
+    out
+}
+
+/// The text without the signs, for one line in a list.
+pub fn without_signs(text: str) -> str {
+    if !is_formed(text) { return text.clone() }
+    let out = ""
+    for r in runs_of(text) { out.push(r.text) }
+    out
+}
+
+/// The addresses in a text, in any direction of writing.
+pub fn links_of(text: str) -> Vec<str> {
+    if !(text.contains("://") || text.contains("www.")) { return [] }
+    [r.link.clone() for r in runs_of(text) if !r.link.is_empty()]
+}
+
+priv fn add(mut out: Vec<Run>, text: str, form: Form) { if !text.is_empty() { out.push(Run { text: text.clone(), form }) } }
+
+priv fn read(text: str, form: Form, mut out: Vec<Run>) {
+    let n = text.len()
+    let start: u64 = 0
+    let i: u64 = 0
+    // Where a sign was looked for in vain, there is none for the later ones on the same line either.
+    let none_to: [u64; 5] = [0, 0, 0, 0, 0]
+    while i < n {
+        let c = text.byte(i)
+        if c == '`' && text[i..n].starts_with("```") {
+            if i >= none_to[4] {
+                if find(text, "```", i + 3) is .Some(end) && !text[i + 3..end].trim().is_empty() {
+                    add(mut out, text[start..i].clone(), form)
+                    // Spaces that hold, so that the lines of a program stay as they are.
+                    let inside = text[i + 3..end].clone()
+                    add(mut out, inside.trim_matches("\n").replace(" ", "\u{a0}"), Form { code: true, ..form })
+                    i = end + 3
+                    start = i
+                    continue
+                }
+                none_to[4] = n
+            }
+            i += 3
+            continue
+        }
+        let which: u64 = match c { '*' => 0, '_' => 1, '~' => 2, '`' => 3, _ => 9 }
+        if which < 4 {
+            let active = match which { 0 => form.bold, 1 => form.italic, 2 => form.strike, _ => form.code }
+            if !active && i >= none_to[which] && !letter_before(text, i) && i + 1 < n && !is_space(text.byte(i + 1)) && text.byte(i + 1) != c {
+                match closing(text, c, i + 1) {
+                    .Ok(end) => {
+                        add(mut out, text[start..i].clone(), form)
+                        let inner = text[i + 1..end].clone()
+                        match which {
+                            0 => read(inner, Form { bold: true, ..form }, mut out)
+                            1 => read(inner, Form { italic: true, ..form }, mut out)
+                            2 => read(inner, Form { strike: true, ..form }, mut out)
+                            _ => add(mut out, inner, Form { code: true, ..form })
+                        }
+                        i = end + 1
+                        start = i
+                        continue
+                    }
+                    .Err(line_end) => none_to[which] = line_end
+                }
+            }
+            i += 1
+            continue
+        }
+        if (c == 'h' || c == 'H' || c == 'w' || c == 'W') && !letter_before(text, i) && link_at(text, i) is .Some(end) {
+            add(mut out, text[start..i].clone(), form)
+            let said = text[i..end].clone()
+            out.push(Run { text: said.clone(), form, link: if c == 'w' || c == 'W' { "https://${said}" } else { said } })
+            i = end
+            start = i
+            continue
+        }
+        i += 1
+    }
+    add(mut out, text[start..n].clone(), form)
+}
+
+priv fn is_space(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' || b == '\r' }
+
+priv fn find(text: str, what: str, from: u64) -> Option<u64> {
+    if from >= text.len() { return .None }
+    if (try text[from..text.len()].find(what)) is .Ok(at) { .Some(from + at) } else { .None }
+}
+
+priv fn letter_before(text: str, i: u64) -> bool {
+    if i == 0 { return false }
+    let at = i - 1
+    while at > 0 && text.byte(at) & 0xc0u8 == 0x80u8 { at -= 1 }
+    std.text.is_alphanumeric(std.text.decode_char(text, at).c)
+}
+
+/// The sign that ends what begins before `from`: on the same line, right after a word and not inside one.
+/// Otherwise where the line ends.
+priv fn closing(text: str, sign: u8, from: u64) -> Result<u64, u64> {
+    let j = from
+    while j < text.len() {
+        let c = text.byte(j)
+        if c == '\n' { return .Err(j) }
+        if c == sign && j > from && !is_space(text.byte(j - 1)) {
+            if j + 1 >= text.len() || !std.text.is_alphanumeric(std.text.decode_char(text, j + 1).c) { return .Ok(j) }
+        }
+        j += 1
+    }
+    .Err(j)
+}
+
+/// Where the address that begins at `i` ends, if there is one.
+priv fn link_at(text: str, i: u64) -> Option<u64> {
+    let n = text.len()
+    let begin = ""
+    for (word, len) in [("https://", 8u64), ("http://", 7), ("www.", 4)] {
+        if i + len < n && text.is_char_boundary(i + len) && text[i..i + len].lower() == word { begin = word.clone(); break }
+    }
+    if begin.is_empty() { return .None }
+    let end = i + begin.len()
+    let (opened, closed) = (0u64, 0u64)
+    while end < n {
+        let d = std.text.decode_char(text, end)
+        if d.c <= ' ' || d.c == '<' || d.c == '>' || d.c == '"' || d.c == '`' || std.text.is_whitespace(d.c) || is_hidden(d.c) { break }
+        // Here "Read more" cut it off, and a part of an address leads somewhere else.
+        if d.c == '…' { return .None }
+        if d.c == '(' { opened += 1 }
+        if d.c == ')' { closed += 1 }
+        end += d.len
+    }
+    // The end of a sentence does not belong to it, nor a bracket that was opened before it.
+    while end > i + begin.len() {
+        let c = text.byte(end - 1)
+        if c == ')' && closed > opened { closed -= 1; end -= 1; continue }
+        if c == '.' || c == ',' || c == ';' || c == ':' || c == '!' || c == '?' || c == '\'' || c == '*' || c == '_' || c == '~' || c == ']' || c == '}' { end -= 1; continue }
+        break
+    }
+    if end <= i + begin.len() { return .None }
+    // A page has a name with a point in it, or is on this computer's own network.
+    if begin == "www." && !text[i + 4..end].contains(".") { return .None }
+    .Some(end)
+}
+
+/// Signs that nobody sees: they turn the direction of writing or take no room.
+priv fn is_hidden(u: u32) -> bool {
+    (u >= 0x200b && u <= 0x200f) || (u >= 0x202a && u <= 0x202e) || (u >= 0x2060 && u <= 0x206f) || u == 0xfeff || u == 0xad || (u >= 0x7f && u < 0xa0)
+}
+
+/// The computer that this address really leads to, as a browser reads it.
+pub fn host_of(address: str) -> str {
+    let .Ok(at) = (try address.find("://")) else { return "" }
+    let rest = address[at + 3..address.len()].clone()
+    let end: u64 = 0
+    while end < rest.len() {
+        let c = rest.byte(end)
+        // A browser takes this sign for a slash.
+        if c == '/' || c == '?' || c == '#' || c == '\\' { break }
+        end += 1
+    }
+    let host = rest[0..end].clone()
+    if (try host.rfind("@")) is .Ok(k) { host = host[k + 1..host.len()].clone() }
+    host.lower()
+}
+
+/// Whether an address looks as if it led somewhere else than it does: a name before an @, letters that only
+/// look like Latin ones, or signs that have no business in a name.
+pub fn is_odd(address: str) -> bool {
+    let .Ok(at) = (try address.find("://")) else { return true }
+    let rest = address[at + 3..address.len()].clone()
+    let host = host_of(address)
+    if host.is_empty() || host.contains("%") || host.contains("xn--") || !rest.lower().starts_with(host) { return true }
+    for i in 0..host.len() { if host.byte(i) >= 0x80u8 { return true } }
+    // The sign that a browser turns into a slash.
+    rest.contains("\\")
+}
