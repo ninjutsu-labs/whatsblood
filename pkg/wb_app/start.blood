@@ -50,8 +50,8 @@ pub shareable extern service WinStart {
     fn set_env(@ptr name: [u16], @ptr value: [u16]) -> i32 = "SetEnvironmentVariableW"
 }
 
-/// Gives the system back what was freed. The C library of Linux keeps it otherwise: 18 MB after a big history. Not for the thread of the
-/// window, as whoever needs memory meanwhile may wait for it.
+/// Gives the system back what was freed. The C library of Linux keeps it otherwise: 18 MB after a big history. Called beside the
+/// thread of the window, which may still wait for it a moment when it needs memory: no picture got slow by it.
 pub fn give_back() needs { WinStart } { if std.os.target() is .Linux { let _ = WinStart.trim(0) } }
 
 /// Takes the rights of everybody else away from a file with messages and keys, and from the files beside

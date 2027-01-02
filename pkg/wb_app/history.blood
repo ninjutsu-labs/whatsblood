@@ -297,7 +297,12 @@ priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job
             let _ = l.answers.try_send(Answer { events: [], needed: match move names { .Some(all) => .Files { names: move all }, .None => .Unknown } })
         }
         // When it fails, it only keeps its memory.
-        .Slim => { let _ = try s.slim(); l.say([], true) }
+        .Slim => {
+            // What still waits to be saved would fill it again.
+            while !k.saves.is_empty() && (try k.save(mut s, l)) is .Ok(_) {}
+            let _ = try s.slim()
+            l.say([], true)
+        }
         .Health { health, now } => match health {
             .Fine => { let _ = try s.checked(now) }
             .Damaged { why } => {

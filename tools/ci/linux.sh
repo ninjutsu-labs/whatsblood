@@ -28,26 +28,31 @@ setup() {
   make setup
 }
 
-# The gate, and beside it the real window against the fake server. Both are heard to the end, whatever the other says.
+# The gate, and then the real window against the fake server. Both are heard to the end, whatever the other says. Only the programs for
+# the second are built beside the first: the stories measure times, so nothing else may run then.
 check() {
-  local log="$RUNNER_TEMP/stories.log" gate=0 window=0
+  local log="$RUNNER_TEMP/programs.log" gate=0 window=0
   mkdir -p "$out"
-  stories > "$log" 2>&1 &
-  local stories=$!
+  programs > "$log" 2>&1 &
+  local programs=$!
   # One part after the other: this computer has few cores, and the tests of the fake server wait only some
   # seconds for an answer.
   make check JOBS=1 || gate=$?
-  echo "the stories of the real window"
-  wait "$stories" || window=$?
+  echo "the programs for the stories of the real window"
+  wait "$programs" || window=$?
   cat "$log"
+  if [ "$window" = 0 ]; then stories || window=$?; fi
   [ "$gate" = 0 ] && [ "$window" = 0 ] || { echo "NOT OK: the gate ended with $gate, the stories with $window, fix: read above" >&2; exit 1; }
+}
+
+programs() {
+  export PATH="$HOME/.blood/bin:$PATH" BLOOD_CC="$HOME/.local/wb-ui/bin/wgpu-clang"
+  make build && tools/window/build.sh build/window-probe && (cd tools/fakeserver && go build -o ../../build/fakeserver .)
 }
 
 # Everybody in them is made up. The pictures are for a person to look at.
 stories() {
   local code=0
-  export PATH="$HOME/.blood/bin:$PATH" BLOOD_CC="$HOME/.local/wb-ui/bin/wgpu-clang"
-  make build && tools/window/build.sh build/window-probe && (cd tools/fakeserver && go build -o ../../build/fakeserver .) || return 1
   KILLS=20 python3 -I tools/window/try.py build/window-probe build/fakeserver "$RUNNER_TEMP/stories" || code=$?
   (cd "$RUNNER_TEMP/stories" && find . -name "*.png" -o -name "*.err" -size +0 -o -name log) | tar -C "$RUNNER_TEMP/stories" -czf "$out/stories.tar.gz" -T -
   return "$code"

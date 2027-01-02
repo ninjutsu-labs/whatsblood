@@ -178,13 +178,11 @@ pub fn Store.waiting(path: str) -> Store needs { std.sys.Fs } fails { bsqlite.Er
     Store { db: move bsqlite.Database.open_memory_rw()?, path: path.clone(), lost: true }
 }
 
-/// How much of the file the library may keep in memory, in KiB. What it takes by itself, too.
-priv const CACHE: u64 = 16_384
-
 /// Lets go of what is kept of the file in memory, after much was written. Then it is as after a start, and fills again with what is read.
 pub fn Store.slim(mut s: Store) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let usual = int(s.db.query_params("PRAGMA cache_size", [])?, 0, 0)
     let _ = s.db.exec("PRAGMA cache_size=-256")?
-    let _ = s.db.exec("PRAGMA cache_size=-$CACHE")?
+    let _ = s.db.exec("PRAGMA cache_size=$usual")?
 }
 
 /// Opens the file again when that is needed: after a write that failed bsqlite refuses everything,
