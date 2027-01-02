@@ -179,6 +179,8 @@ test "a place that comes too late is cleared away, and a file that lies there al
         // Somebody has put a file or a link where the new one is to be.
         std.sys.Fs.write("${at}.8.part", [7u8])?
         assert export_place(at, true, 8) is .None && all_in(home.path()) == ["a.txt.8.part"] && std.sys.Fs.read("${at}.8.part")? == [7u8]
+        // A disk that is full: no piece is called written that is not there whole.
+        assert export_piece(ExportPlace { at: at.clone(), part: "/dev/full" }, [ExportLine { text: std.text.repeat("garlic ", 20_000) }]) is .None
         // And one that is gone is not made anew.
         assert export_piece(ExportPlace { at: at.clone(), part: "${at}.9.part" }, [ExportLine { text: "x" }]) is .None
     }
