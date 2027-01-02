@@ -15,6 +15,8 @@ pub struct Desk {
     /// The demo's messages were handed to the database, which happens at the first search.
     priv indexed: bool = false
     pub errands: Vec<Errand> = []
+    /// Notifications on their way to the system.
+    pub signs: Vec<Sign> = []
     /// Errands that are not back yet.
     pub away: u64 = 0
     /// Text on its way to the clipboard.
@@ -338,6 +340,8 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
 /// Sends errands out and takes in what they brought.
 pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost } {
     let errands = std.mem.replace(mut d.errands, [])
+    let signs = std.mem.replace(mut d.signs, [])
+    for x in signs { let _ = l.signs.try_send(wb_desktop.Note { title: x.title.clone(), body: x.body.clone(), loud: x.loud }) }
     for e in move errands { if l.errands.try_send(move e) is .Ok(_) { d.away += 1 } }
     if !d.copy.is_empty() {
         let text = std.mem.replace(mut d.copy, "")
@@ -381,6 +385,7 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .OpenFile { path, foreign } => d.errands.push(.Open { path: path.clone(), foreign: foreign || d.came_in(path) })
             .SaveHabit { text } => { if !d.habit_file.is_empty() { let _ = try std.sys.Fs.write(d.habit_file, std.bytes.of_str(text)) } }
             .SavePrefs { text } => { if !d.prefs_file.is_empty() { std.sys.Fs.write(d.prefs_file, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_PREFS) } } }
+            .Notify { sign } => d.signs.push(sign.clone())
             .SaveLook { look } => {
                 if !d.look_file.is_empty() {
                     std.sys.Fs.write(d.look_file, std.bytes.of_str(look.word())) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_LOOK) }
@@ -430,6 +435,7 @@ priv fn Desk.dragged(mut d: Desk) needs { wb_windows.Win } {
 pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
     d.a.state.now_ms = std.time.wall_ns() / 1_000_000
     d.dragged()
+    d.a.state.ring_turn()
     d.serve()
     d.errands_(sh, l)
     d.exchange_looks(mut sh, l)

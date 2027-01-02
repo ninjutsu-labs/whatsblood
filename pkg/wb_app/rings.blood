@@ -1,0 +1,109 @@
+/// Notifications: what is shown outside the window while nobody looks at it. There is one at a time, and it grows, so a
+/// flood of messages is one sign and not a hundred.
+namespace wb_app
+
+@derive(Eq, Show)
+pub struct Ring {
+    pub id: str
+    pub chat: str
+    pub name: str
+    pub line: str
+}
+
+pub struct Ringing {
+    /// What came since the window lost the keys, the oldest first.
+    pub list: Vec<Ring> = []
+    /// Older ones, which are only counted.
+    pub more: u64 = 0
+    /// When to show it, or 0.
+    pub due: i64 = 0
+    pub shown_at: i64 = 0
+    pub loud_at: i64 = 0
+    /// Something is shown now.
+    pub up: bool = false
+}
+
+/// What the computer is asked to show. Without a title, what is shown goes away.
+@derive(Eq, Show)
+pub struct Sign {
+    pub title: str = ""
+    pub body: str = ""
+    /// The chat that a click opens.
+    pub chat: str = ""
+    pub loud: bool = false
+}
+
+priv const RINGS_MOST: u64 = 100
+priv const RING_LINES: u64 = 4
+/// Messages that come together are shown together.
+priv const GATHER_MS: i64 = 300
+priv const AGAIN_MS: i64 = 3_000
+priv const LOUD_MS: i64 = 10_000
+
+/// A message of somebody else came and made its chat unread, while the window had no keys.
+fn State.ring(mut s: State, m: wb_model.Message) {
+    if s.prefs.notify == .Off || s.model.focused { return }
+    let .Some(c) = s.model.chat_at(m.chat) else { return }
+    if s.ringing.list.find_index({ r => r.id == m.id }) is .Some(_) { return }
+    let chat = s.model.chats[c]
+    let ring = Ring { id: m.id.clone(), chat: m.chat.clone(), name: wb_model.one_line(chat.name), line: wb_model.chat_line(m, chat.group) }
+    if s.ringing.list.len() == RINGS_MOST { let _ = try s.ringing.list.remove(0); s.ringing.more += 1 }
+    s.ringing.list.push(move ring)
+    s.ring_soon()
+}
+
+fn State.ring_soon(mut s: State) {
+    if s.ringing.due == 0 { s.ringing.due = std.num.max<i64>(s.now_ms + GATHER_MS, if s.ringing.up { s.ringing.shown_at + AGAIN_MS } else { 0 }) }
+}
+
+/// It was deleted, so its words go from the screen too.
+fn State.unring(mut s: State, id: str) {
+    let n = s.ringing.list.len()
+    s.ringing.list.retain({ r => r.id != id })
+    if s.ringing.list.len() != n && s.ringing.up { s.ring_soon() }
+}
+
+/// Somebody looks at the window again, or wants no notifications.
+pub fn State.rings_away(mut s: State) {
+    if s.ringing.up { s.asks.push(.Notify { sign: Sign {} }) }
+    s.ringing = Ringing { loud_at: s.ringing.loud_at }
+}
+
+/// Somebody clicked on the notification.
+pub fn State.ring_clicked(mut s: State) {
+    let chat = s.sign().chat.clone()
+    s.rings_away()
+    if chat.is_empty() { return }
+    s.over = .None
+    s.update(.OpenChat { id: s.chat_now(chat) })
+}
+
+/// Shows what is due.
+pub fn State.ring_turn(mut s: State) {
+    if s.ringing.due == 0 || s.now_ms < s.ringing.due { return }
+    s.ringing.due = 0
+    if s.ringing.list.is_empty() { s.rings_away(); return }
+    let loud = s.prefs.ring_sound && s.now_ms - s.ringing.loud_at >= LOUD_MS
+    if loud { s.ringing.loud_at = s.now_ms }
+    s.ringing.shown_at = s.now_ms
+    s.ringing.up = true
+    let sign = s.sign()
+    sign.loud = loud
+    s.asks.push(.Notify { sign })
+}
+
+pub fn State.sign(s: State) -> Sign {
+    let list = s.ringing.list
+    if list.is_empty() { return Sign {} }
+    let count = list.len() + s.ringing.more
+    let last = list.len() - 1
+    let chat = list[last].chat.clone()
+    if s.prefs.notify == .Plain { return Sign { title: words.APP.clone(), body: words.new_messages(count), chat } }
+    let one = list.find_index({ r => r.chat != chat }) is .None
+    let body = ""
+    for k in list.len().saturating_sub(RING_LINES)..list.len() {
+        if !body.is_empty() { body.push("\n") }
+        body.push(if one { list[k].line.clone() } else { "${list[k].name}: ${list[k].line}" })
+    }
+    Sign { title: if one { list[last].name.clone() } else { words.new_messages(count) }, body, chat }
+}

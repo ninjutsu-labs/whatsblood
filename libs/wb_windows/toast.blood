@@ -1,0 +1,199 @@
+/// Notifications of Windows (`Windows.UI.Notifications`, from Windows 10 on), and the click on one. Windows wants an object
+/// with a function for the click and calls it on a thread of its own. So that function only leaves a mark in memory and wakes
+/// the window.
+namespace wb_windows
+
+/// The object in memory: first where its functions are, then the window and the mark.
+priv const EAR_LEN: u64 = 64
+priv const EAR_WINDOW: u64 = 8
+priv const EAR_MARK: u64 = 16
+priv const EAR_TABLE: u64 = 24
+
+/// Hears the clicks. It is there until the program ends.
+@derive(Copy)
+pub struct Ear { priv object: u64 }
+
+/// What to show. Without a title, what is shown goes away.
+@derive(Eq, Show)
+pub struct Toast {
+    pub title: str = ""
+    pub body: str = ""
+    pub loud: bool = false
+}
+
+/// The names of `IUnknown`, `IAgileObject` (may be called from any thread) and of the function for a click. The last one is made
+/// of the names of its parts, by the rule of Windows for such types.
+priv fn click_names() -> Vec<Vec<u8>> {
+    [
+        id(0, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46])
+        id(0x94ea2b94, 0xe9cc, 0x49e0, [0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90])
+        id(0xab54de2d, 0x97d9, 0x5528, [0xb6, 0xad, 0x10, 0x5a, 0xfe, 0x15, 0x65, 0x30])
+    ]
+}
+
+@target(os: "windows")
+@c_fn("wb_toast_query")
+pub fn toast_query(me: u64, face: u64, out: u64) -> i32 {
+    provide { std.Unsafe, Win } {
+        let name: Vec<u8> = [0 for _ in 0..16]
+        let _ = Win.read(mut name[..], face, 16)
+        let ours = click_names().contains(name)
+        set(out, if ours { me } else { 0 })
+        if ours { 0 } else { NO_INTERFACE }
+    }
+}
+
+@target(os: "windows")
+@c_fn("wb_toast_click")
+pub fn toast_click(me: u64, _toast: u64, _more: u64) -> i32 {
+    provide { std.Unsafe, Win } {
+        let yes: [u8; 8] = [1, 0, 0, 0, 0, 0, 0, 0]
+        let _ = Win.write(me + EAR_MARK, yes[..], 8)
+        let _ = Win.post(word(me + EAR_WINDOW), 0x8001, 0, 0)
+    }
+    0
+}
+
+/// `.None` outside Windows.
+pub fn Ear.new() -> Option<Ear> needs { Win } {
+    if !(std.os.target() is .Windows) { return .None }
+    ear()
+}
+
+priv fn ear() -> Option<Ear> needs { Win } {
+    let object = Win.alloc(EAR_LEN)
+    if object == 0 { return .None }
+    for k in 0..EAR_LEN / 8 { set(object + k * 8, 0) }
+    set(object, object + EAR_TABLE)
+    let table: Vec<u64> = [Win.toast_query_at().raw(), Win.count_at().raw(), Win.count_at().raw(), Win.toast_click_at().raw()]
+    for k in 0..table.len() { set(object + EAR_TABLE + k * 8, table[k]) }
+    .Some(Ear { object })
+}
+
+/// Whether somebody clicked since the last time. Costs nothing, so a window can ask whenever it wakes up.
+pub fn Ear.clicked(e: Ear) -> bool needs { Win } {
+    if !(std.os.target() is .Windows) || word(e.object + EAR_MARK) == 0 { return false }
+    set(e.object + EAR_MARK, 0)
+    true
+}
+
+/// Text inside the notification's XML. Signs that XML cannot hold at all are left out.
+fn in_xml(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if (c < 32 && c != 10) || c == 0xfffe || c == 0xffff { continue }
+        match c { 38 => out.push("&amp;"), 60 => out.push("&lt;"), 62 => out.push("&gt;"), 34 => out.push("&quot;"), 39 => out.push("&apos;"), _ => out.push_char(std.text.Char(c)) }
+    }
+    out
+}
+
+fn toast_xml(t: Toast) -> str {
+    let sound = if t.loud { "<audio src=\"ms-winsoundevent:Notification.IM\"/>" } else { "<audio silent=\"true\"/>" }
+    "<toast><visual><binding template=\"ToastGeneric\"><text>${in_xml(t.title)}</text><text>${in_xml(t.body)}</text></binding></visual>${sound}</toast>"
+}
+
+/// The functions of `combase.dll`, and what they made. Used on one thread.
+pub struct Toasts {
+    priv app: str
+    priv string: u64
+    priv string_gone: u64
+    priv notifier: u64
+    priv factory: u64
+    priv document: u64
+    /// What is shown now, or 0.
+    priv shown: u64 = 0
+}
+
+priv fn failed(what: str, how: i32) -> Trouble { Trouble { text: "Windows shows no notifications (${what}: ${how})." } }
+
+/// Runs `f` with a text of Windows.
+priv fn with_text(make: u64, gone: u64, text: str, f: |u64| -> i32) -> i32 needs { Win } {
+    let units = wide(text)
+    let made: u64 = 0
+    let how = Win.new_text(make, units.view_of(), (units.len() - 1).to_u32(), mut made)
+    if how < 0 { return how }
+    let done = f(made)
+    let _ = Win.end_text(gone, made)
+    done
+}
+
+/// Another face of an object.
+priv fn face_of(object: u64, name: Vec<u8>) -> u64 needs { Win } {
+    let out: u64 = 0
+    if Win.get_long(slot(object, 0), object, name.view_of(), mut out) < 0 { 0 } else { out }
+}
+
+priv fn let_go(object: u64) needs { Win } { if object != 0 { let _ = Win.plain(slot(object, 2), object) } }
+
+/// Gets ready to show notifications as `app`, the name that stands on them. Windows wants to know that name first: it goes into the
+/// person's own part of the registry, where it changes nothing but this.
+pub fn Toasts.new(app: str) -> Toasts needs { Win } fails { Trouble } {
+    if !(std.os.target() is .Windows) { fail Trouble { text: "Only Windows has these notifications." } }
+    toasts(app)?
+}
+
+priv fn toasts(app: str) -> Toasts needs { Win } fails { Trouble } {
+    let _ = Win.start(0, 0)
+    let key = wide("Software\\Classes\\AppUserModelId\\${app}")
+    let value = wide("DisplayName")
+    let name: Vec<u8> = []
+    for c in wide(app) { name.append_move(bytes_of(c.to_u64(), 2)) }
+    let put = named("advapi32.dll", "RegSetKeyValueW")
+    // HKEY_CURRENT_USER, and "a text".
+    if put == 0 || Win.registry(put, 0xffff_ffff_8000_0001, key.view_of(), value.view_of(), 1, name.view_of(), name.len().to_u32()) != 0 { fail failed("name", 0) }
+    let (string, string_gone) = (named("combase.dll", "WindowsCreateString"), named("combase.dll", "WindowsDeleteString"))
+    let (factory_of, make) = (named("combase.dll", "RoGetActivationFactory"), named("combase.dll", "RoActivateInstance"))
+    if string == 0 || string_gone == 0 || factory_of == 0 || make == 0 { fail failed("functions", 0) }
+
+    let manager: u64 = 0
+    let face = id(0x50ac103f, 0xd235, 0x4598, [0xbb, 0xef, 0x98, 0xfe, 0x4d, 0x1a, 0x3a, 0xd4])
+    let how = with_text(string, string_gone, "Windows.UI.Notifications.ToastNotificationManager") { t => Win.factory(factory_of, t, face.view_of(), mut manager) }
+    if how < 0 { fail failed("manager", how) }
+    defer let_go(manager)
+    let out = Toasts { app: app.clone(), string, string_gone, notifier: 0, factory: 0, document: 0 }
+    how = with_text(string, string_gone, app) { t => Win.make(slot(manager, 7), manager, t, mut out.notifier) }
+    if how < 0 { fail failed("notifier", how) }
+    let factory_face = id(0x04124b20, 0x82c6, 0x4229, [0xb1, 0x09, 0xfd, 0x9e, 0xd4, 0x66, 0x2b, 0x53])
+    how = with_text(string, string_gone, "Windows.UI.Notifications.ToastNotification") { t => Win.factory(factory_of, t, factory_face.view_of(), mut out.factory) }
+    if how < 0 { let_go(out.notifier); fail failed("factory", how) }
+    how = with_text(string, string_gone, "Windows.Data.Xml.Dom.XmlDocument") { t => Win.activate(make, t, mut out.document) }
+    if how < 0 { let_go(out.notifier); let_go(out.factory); fail failed("document", how) }
+    out
+}
+
+/// Shows it in the place of what is shown now.
+pub fn Toasts.show(mut s: Toasts, t: Toast, ear: Ear) needs { Win } fails { Trouble } {
+    if !(std.os.target() is .Windows) { return }
+    s.swap(t, ear)?
+}
+
+priv fn Toasts.swap(mut s: Toasts, t: Toast, ear: Ear) needs { Win } fails { Trouble } {
+    let old = s.shown
+    s.shown = 0
+    if old != 0 { let _ = Win.show(slot(s.notifier, 7), s.notifier, old); let_go(old) }
+    if t.title.is_empty() { return }
+    // The window may have come after the ear.
+    set(ear.object + EAR_WINDOW, find(s.app))
+    let io = face_of(s.document, id(0x6cd0e74e, 0xee65, 0x4489, [0x9e, 0xbf, 0xca, 0x43, 0xe8, 0x7b, 0xa6, 0x37]))
+    let tree = face_of(s.document, id(0xf7f3a506, 0x1e87, 0x42d6, [0xbc, 0xfb, 0xb8, 0xc8, 0x09, 0xfa, 0x54, 0x94]))
+    defer let_go(io)
+    defer let_go(tree)
+    if io == 0 || tree == 0 { fail failed("faces", 0) }
+    let how = with_text(s.string, s.string_gone, toast_xml(t)) { x => Win.show(slot(io, 6), io, x) }
+    if how < 0 { fail failed("words", how) }
+    let toast: u64 = 0
+    how = Win.make(slot(s.factory, 6), s.factory, tree, mut toast)
+    if how < 0 { fail failed("notification", how) }
+    let token: u64 = 0
+    how = Win.make(slot(toast, 11), toast, ear.object, mut token)
+    if how >= 0 { how = Win.show(slot(s.notifier, 6), s.notifier, toast) }
+    if how < 0 { let_go(toast); fail failed("show", how) }
+    s.shown = toast
+}
+
+/// What is shown goes away.
+pub fn Toasts.close(move s: Toasts) needs { Win } {
+    if !(std.os.target() is .Windows) { return }
+    if s.shown != 0 { let _ = Win.show(slot(s.notifier, 7), s.notifier, s.shown) }
+    for x in [s.shown, s.document, s.factory, s.notifier] { let_go(x) }
+}

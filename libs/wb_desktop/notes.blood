@@ -1,0 +1,117 @@
+/// Notifications of the desktop (`org.freedesktop.Notifications`): one that changes as long as it is there, and the click on it.
+namespace wb_desktop
+
+priv const NOTES: str = "org.freedesktop.Notifications"
+priv const NOTES_PATH: str = "/org/freedesktop/Notifications"
+
+/// What to show. Without a title, what is shown goes away.
+@derive(Eq, Show)
+pub struct Note {
+    pub title: str = ""
+    pub body: str = ""
+    pub loud: bool = false
+}
+
+/// Notifications may hold a little HTML, so the signs of a message are made harmless.
+pub fn plain(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+/// What the desktop can show. Some print the signs of HTML as they are, and some have no clicks.
+@derive(Copy)
+priv struct Able { markup: bool = false, clicks: bool = false }
+
+/// Shows what comes through `notes` until that is closed. Every click on what is shown sends a word through `clicks` and then
+/// one byte into `bell`, for a window that waits. Waits most of the time, so it needs a thread of its own. A desktop without
+/// notifications is no trouble: then nothing is shown.
+pub fn show_notes(s: Session, app: str, icon: str, notes: std.sync.Channel<Note>, clicks: std.sync.Channel<bool>, bell: std.os.Fd) needs { std.sys.Unix, std.sys.Net, std.tasks.Tasks } {
+    loop {
+        let note = notes.recv() catch { std.sync.ChannelClosed => return }
+        if note.title.is_empty() { continue }
+        let _ = try { with_bus(s, app, icon, note, notes, clicks, bell)? }
+    }
+}
+
+/// Until the channel is closed or the bus hangs up.
+priv fn with_bus(s: Session, app: str, icon: str, first: Note, notes: std.sync.Channel<Note>, clicks: std.sync.Channel<bool>, bell: std.os.Fd) needs { std.sys.Unix, std.sys.Net, std.tasks.Tasks } fails { Trouble } {
+    let b = Bus.of(s)?
+    let able = match (try b.greet_notes()) {
+        .Ok(a) => a
+        .Err(e) => { b.close(); fail e }
+    }
+    let (fd, early, serial) = b.parts()
+    defer std.sys.Net.close_quiet(move fd)
+    let ids = std.sync.Channel.new<u32>(0)
+    defer std.sync.Channel.release(move ids)
+    scope {
+        let ears = fork { hear(fd, early, ids, clicks, bell) }
+        talk(fd, serial, app, icon, able, first, notes, ids)
+        std.tasks.Task.cancel(move ears)
+    }
+}
+
+priv fn Bus.greet_notes(mut b: Bus) -> Able needs { std.sys.Net } fails { Trouble } {
+    let able = Able {}
+    let got = b.call(NOTES, NOTES_PATH, NOTES, "GetCapabilities", [])?
+    if !got.is_empty() && got[0] is .List { items, .. } {
+        for i in items { if i is .Text { x } { if x == "body-markup" { able.markup = true }; if x == "actions" { able.clicks = true } } }
+    }
+    // Most desktops tell only the one who asked, some tell everybody who listens.
+    b.listen(NOTES, "ActionInvoked")?
+    able
+}
+
+priv fn talk(fd: std.os.Fd, from: u32, app: str, icon: str, able: Able, first: Note, notes: std.sync.Channel<Note>, ids: std.sync.Channel<u32>) needs { std.sys.Net } {
+    let (serial, shown) = (from, 0u32)
+    let next = first.clone()
+    loop {
+        serial += 1
+        let bytes = if next.title.is_empty() { closing(serial, shown) } else { calling(serial, "Notify", note_body(next, app, icon, able, shown)) }
+        if !next.title.is_empty() || shown != 0 {
+            let sent = try std.sys.Net.send(fd, bytes.view_of())
+            if sent is .Err(_) { return }
+        }
+        if !next.title.is_empty() {
+            // A service that says nothing for so long is asked anew with the next one.
+            let .Ok(x) = ids.recv_timeout(ANSWER_NS) else { return }
+            shown = x
+        } else { shown = 0 }
+        next = notes.recv() catch { std.sync.ChannelClosed => {
+            // The program ends, and a click would reach nobody.
+            if shown != 0 { let _ = try std.sys.Net.send(fd, closing(serial + 1, shown).view_of()) }
+            return
+        } }
+    }
+}
+
+priv const ANSWER_NS: u64 = 5_000_000_000
+
+priv fn calling(serial: u32, member: str, move body: Vec<Value>) -> Vec<u8> {
+    Message { kind: CALL, serial, to: NOTES.clone(), path: NOTES_PATH.clone(), face: NOTES.clone(), member: member.clone(), body: move body }.to_bytes()
+}
+priv fn closing(serial: u32, shown: u32) -> Vec<u8> { calling(serial, "CloseNotification", [.Num { x: shown }]) }
+
+priv fn note_body(n: Note, app: str, icon: str, able: Able, shown: u32) -> Vec<Value> {
+    let hints: Vec<Value> = [option("category", .Text { x: "im.received" })]
+    hints.push(if n.loud { option("sound-name", .Text { x: "message-new-instant" }) } else { option("suppress-sound", .Bool { x: true }) })
+    let clicks: Vec<Value> = if able.clicks { [.Text { x: "default" }, .Text { x: "Open" }] } else { [] }
+    [
+        .Text { x: app.clone() }, .Num { x: shown }, .Text { x: icon.clone() }, .Text { x: n.title.clone() }
+        .Text { x: if able.markup { plain(n.body) } else { n.body.clone() } }, .List { of: "s", items: clicks }, options(hints), .Int { x: -1 }
+    ]
+}
+
+/// Reads what the bus says. The answer to "Notify" holds the number of what is shown, and comes from the desktop itself: the bus
+/// writes the sender. So a click counts only from there, and only on what is shown now.
+priv fn hear(fd: std.os.Fd, early: std.bytes.Bytes, ids: std.sync.Channel<u32>, clicks: std.sync.Channel<bool>, bell: std.os.Fd) needs { std.sys.Net } {
+    let into = std.bytes.Bytes.new()
+    for i in 0..early.len() { into.push_byte(early.byte(i)) }
+    let (desktop, shown) = ("", 0u32)
+    loop {
+        let m = read_message(fd, mut into) catch { Trouble { .. } => { std.sync.Channel.close(ids); return } }
+        if m.kind == ERROR { let _ = ids.try_send(0) }
+        else if m.kind == REPLY { if !m.body.is_empty() && m.body[0] is .Num { x } { desktop = m.from.clone(); shown = x; let _ = ids.try_send(x) } }
+        else if m.kind == SIGNAL && m.face == NOTES && m.member == "ActionInvoked" && m.from == desktop && shown != 0 && !m.body.is_empty() && m.body[0] is .Num { x } && x == shown {
+            let _ = clicks.try_send(true)
+            let _ = try std.sys.Net.send(bell, [1u8][..])
+        }
+    }
+}

@@ -7,7 +7,7 @@ Package {
     test_caps: [.Env, .Fs]
     ffi: Ffi {
         symbols: [
-            "@indirect", "memcpy", "wb_drop_*"
+            "@indirect", "memcpy", "wb_drop_*", "wb_toast_*"
             "CoInitializeEx", "CoCreateInstance", "CoTaskMemAlloc", "CoTaskMemFree", "LoadLibraryExW", "GetProcAddress"
             "D2D1CreateFactory", "DWriteCreateFactory"
             "OleInitialize", "RegisterDragDrop", "RevokeDragDrop", "ReleaseStgMedium", "DragQueryFileW", "PostMessageW", "ScreenToClient"
@@ -15,7 +15,7 @@ Package {
             "OpenClipboard", "CloseClipboard", "GetClipboardData", "RegisterClipboardFormatW", "GlobalLock", "GlobalUnlock", "GlobalSize", "ShellExecuteW"
             "GetFullPathNameW", "waveOutGetNumDevs"
             "waveOutOpen", "waveOutClose", "waveOutRestart", "waveOutPause", "waveOutReset", "waveOutGetPosition", "waveOutPrepareHeader", "waveOutWrite", "waveOutUnprepareHeader"
-            "CreateWindowExW", "DestroyWindow", "OleGetClipboard", "EmptyClipboard", "SetClipboardData", "GlobalAlloc", "Sleep", "SendMessageW", "GetCurrentProcess", "K32GetProcessMemoryInfo"
+            "CreateWindowExW", "DestroyWindow", "OleGetClipboard", "EmptyClipboard", "SetClipboardData", "GlobalAlloc", "Sleep", "SendMessageW", "GetCurrentProcess", "CreateThread", "WaitForSingleObject", "CloseHandle", "K32GetProcessMemoryInfo"
         ]
         windows: Link { libs: ["ole32", "d2d1", "dwrite", "shell32", "user32", "kernel32", "winmm"] }
     }

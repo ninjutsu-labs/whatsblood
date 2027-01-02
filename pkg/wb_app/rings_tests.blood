@@ -1,0 +1,85 @@
+/// Notifications, without a desktop.
+namespace wb_app
+
+priv fn away() -> State {
+    let s = State.new(.Blood, true)
+    s.now_ms = START
+    s.take(.Chats { chats: [wb_model.Chat { id: "g", name: "Owls", group: true }, wb_model.Chat { id: "p", name: "Mina" }] })
+    s.update(.OpenChat { id: "p" })
+    s.update(.Prefs { it: .Focus { on: false } })
+    s.asks = []
+    s
+}
+priv fn comes(mut s: State, id: str, chat: str, from: str, text: str) {
+    s.take(.Arrived { message: wb_model.Message { id: id.clone(), chat: chat.clone(), from: from.clone(), name: from.clone(), at: s.now_ms / 1000, body: .Text { text: text.clone() }, ticks: .Incoming } })
+}
+priv fn signs(mut s: State, later: i64) -> Vec<Sign> {
+    s.now_ms += later
+    s.ring_turn()
+    let out: Vec<Sign> = []
+    for a in s.asks { if a is .Notify { sign } { out.push(sign.clone()) } }
+    s.asks = []
+    out
+}
+
+test "what comes while nobody looks is shown together, and goes away when somebody looks again" {
+    let s = away()
+    comes(mut s, "1", "p", "Mina", "hi")
+    assert signs(mut s, 0).is_empty()
+    comes(mut s, "2", "p", "Mina", "are you\nthere?")
+    assert signs(mut s, 300) == [Sign { title: "Mina", body: "hi\nare you there?", chat: "p", loud: true }]
+    // The next one waits a little, and makes no second sound so soon.
+    comes(mut s, "3", "g", "Vlad", "boo")
+    assert signs(mut s, 400).is_empty()
+    assert signs(mut s, 3_000) == [Sign { title: "3 new messages", body: "Mina: hi\nMina: are you there?\nOwls: Vlad: boo", chat: "g" }]
+    s.out = []
+    s.update(.Prefs { it: .Focus { on: true } })
+    assert signs(mut s, 0) == [Sign {}] && s.ringing.list.is_empty()
+    // Only now is the open chat read.
+    assert s.out.contains(.MarkRead { chat: "p" })
+    comes(mut s, "4", "g", "Vlad", "nobody hears this")
+    assert signs(mut s, 9_000).is_empty()
+}
+
+test "my own messages and notices make no sign, and a message that comes twice is told once" {
+    let s = away()
+    comes(mut s, "1", "p", wb_model.ME, "from my phone")
+    s.take(.Arrived { message: wb_model.Message { id: "2", chat: "g", from: "v", name: "Vlad", at: START / 1000, body: .Notice { text: "Vlad left" }, ticks: .Incoming } })
+    assert signs(mut s, 1_000).is_empty()
+    comes(mut s, "3", "p", "Mina", "hi")
+    comes(mut s, "3", "p", "Mina", "hi")
+    assert signs(mut s, 1_000) == [Sign { title: "Mina", body: "hi", chat: "p", loud: true }]
+}
+
+test "a message that is deleted goes from the sign" {
+    let s = away()
+    comes(mut s, "1", "g", "Vlad", "secret")
+    comes(mut s, "2", "g", "Vlad", "hello")
+    assert signs(mut s, 300).len() == 1
+    s.take(.Deleted { chat: "g", id: "1" })
+    assert signs(mut s, 3_000) == [Sign { title: "Owls", body: "Vlad: hello", chat: "g" }]
+    s.take(.Gone { chat: "g", id: "2" })
+    assert signs(mut s, 3_000) == [Sign {}]
+}
+
+test "the settings decide about signs, words and sound" {
+    let s = away()
+    s.update(.Prefs { it: .Sound { on: false } })
+    s.update(.Prefs { it: .Notify { how: .Plain } })
+    comes(mut s, "1", "p", "Mina", "secret")
+    assert signs(mut s, 300) == [Sign { title: words.APP.clone(), body: "1 new message", chat: "p" }]
+    s.update(.Prefs { it: .Notify { how: .Off } })
+    assert signs(mut s, 0) == [Sign {}]
+    comes(mut s, "2", "p", "Mina", "more")
+    assert signs(mut s, 9_000).is_empty()
+}
+
+test "a flood is one sign with the newest lines, and signs that turn the writing are taken out" {
+    let s = away()
+    for k in 0..250 { comes(mut s, "m${k}", "p", "Mina", "no ${k}") }
+    let got = signs(mut s, 300)
+    assert got.len() == 1 && got[0].body == "no 246\nno 247\nno 248\nno 249" && s.ringing.list.len() == 100
+    comes(mut s, "x", "g", "Vlad", "a\u{202e}b")
+    let more = signs(mut s, 3_000)
+    assert more[0].title == "251 new messages" && more[0].body.ends_with("Owls: Vlad: ab")
+}

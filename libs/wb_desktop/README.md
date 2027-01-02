@@ -6,7 +6,7 @@ app. MIT licence.
 | What | Call | Needs on the computer |
 |---|---|---|
 | The desktop's own dialog for choosing files | `Bus.pick_files(title)` | `xdg-desktop-portal` |
-| A notification | `Bus.notify(app, title, body)` | any notification service |
+| A notification that can change, and the click on it | `show_notes(…)`, on a thread of its own | any notification service |
 | Open a file with the person's program for it | `open_file(path)` | `xdg-open` |
 | Files or a picture from the clipboard | `paste(session)` | `wl-paste` on Wayland, `xclip` on X11 |
 | Any other call over D-Bus | `Bus.call`, `Bus.listen`, `Bus.signal` | a session bus |

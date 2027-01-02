@@ -1,6 +1,16 @@
 /// The settings. Every change works at once and is kept in a small file of words, which a person can read.
 namespace wb_app
 
+/// What is shown outside the window when messages come.
+@derive(Copy, Eq, Show)
+pub enum Notify {
+    Off
+    /// Only how many.
+    Plain
+    /// Who wrote, and what.
+    Words
+}
+
 @derive(Copy, Eq, Show)
 pub struct Prefs {
     /// The size of everything in the window, in percent.
@@ -9,6 +19,8 @@ pub struct Prefs {
     pub enter_sends: bool = true
     /// Others see when this computer is used, and I see when they are there. Off until the person wants it.
     pub online: bool = false
+    pub notify: Notify = .Words
+    pub ring_sound: bool = true
 }
 
 pub const SIZES: [u64; 5] = [85, 100, 115, 130, 150]
@@ -21,13 +33,19 @@ pub fn Prefs.read(text: str) -> Prefs {
         match line.trim() {
             "enter line" => p.enter_sends = false
             "online on" => p.online = true
+            "notify off" => p.notify = .Off
+            "notify plain" => p.notify = .Plain
+            "sound off" => p.ring_sound = false
             other => for size in SIZES { if other == "size ${size}" { p.size = size } }
         }
     }
     p
 }
 
-pub fn Prefs.text(p: Prefs) -> str { "size ${p.size}\nenter ${if p.enter_sends { "send" } else { "line" }}\nonline ${if p.online { "on" } else { "off" }}\n" }
+pub fn Prefs.text(p: Prefs) -> str {
+    let notify = match p.notify { .Off => "off", .Plain => "plain", .Words => "words" }
+    "size ${p.size}\nenter ${if p.enter_sends { "send" } else { "line" }}\nonline ${if p.online { "on" } else { "off" }}\nnotify ${notify}\nsound ${if p.ring_sound { "on" } else { "off" }}\n"
+}
 
 @derive(Eq, Show)
 pub enum PrefsMsg {
@@ -37,6 +55,8 @@ pub enum PrefsMsg {
     SizeBy { by: i64 }
     Enter { sends: bool }
     Online { on: bool }
+    Notify { how: Notify }
+    Sound { on: bool }
     /// The window got the keys, or lost them.
     Focus { on: bool }
 }
@@ -53,7 +73,13 @@ pub fn State.prefs_update(mut s: State, m: PrefsMsg) {
         }
         .Enter { sends } => s.prefs.enter_sends = sends
         .Online { on } => { if s.can_be_seen { s.prefs.online = on } }
-        .Focus { on } => s.focused = on
+        .Notify { how } => { s.prefs.notify = how; if how == .Off { s.rings_away() } else if s.ringing.up { s.ring_soon() } }
+        .Sound { on } => s.prefs.ring_sound = on
+        .Focus { on } => {
+            s.focused = on
+            s.model.focused = on
+            if on { s.rings_away(); s.seen() }
+        }
     }
     if s.prefs != old { s.asks.push(.SavePrefs { text: s.prefs.text() }) }
     s.tell_here()
@@ -90,23 +116,35 @@ pub fn prefs_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     let s = a.state
     middle_panel(mut v, t, PREFS_W) { mut v =>
         v.text("title", words.SETTINGS, ink(mut v, 17.0, t.text, true))
-        setting(mut v, "look", words.THEME_IS, "", t) { mut v =>
-            for (k, look, label) in [(0u64, Look.Blood, "Blood"), (1, .Dark, "Dark"), (2, .Light, "Light")] { choice(mut v, "c${k}", label, s.look == look, true, t, .SetLook { look }) }
-        }
-        setting(mut v, "size", words.SIZE, "", t) { mut v =>
-            for k in 0..SIZES.len { choice(mut v, "c${k}", "${SIZES[k]} %", s.prefs.size == SIZES[k], true, t, .Prefs { it: .Size { percent: SIZES[k] } }) }
-        }
-        setting(mut v, "enter", words.ENTER_KEY, if s.prefs.enter_sends { words.ENTER_SENDS_MORE } else { words.ENTER_LINE_MORE }, t) { mut v =>
-            choice(mut v, "c0", words.ENTER_SENDS, s.prefs.enter_sends, true, t, .Prefs { it: .Enter { sends: true } })
-            choice(mut v, "c1", words.ENTER_LINE, !s.prefs.enter_sends, true, t, .Prefs { it: .Enter { sends: false } })
-        }
-        // A client that only reads never offers it.
-        if s.can_be_seen {
-            setting(mut v, "online", words.ONLINE, words.ONLINE_MORE, t) { mut v =>
-                choice(mut v, "c0", words.ONLINE_OFF, !s.prefs.online, true, t, .Prefs { it: .Online { on: false } })
-                choice(mut v, "c1", words.ONLINE_ON, s.prefs.online, true, t, .Prefs { it: .Online { on: true } })
+        // In a low window the settings scroll, and the buttons below them stay.
+        v.scroll("list", ui.Box { w: .Fill, h: .Hug, max_h: v.vp().h - 120.0, gap: 8.0 }, |mut v| {
+            setting(mut v, "look", words.THEME_IS, "", t) { mut v =>
+                for (k, look, label) in [(0u64, Look.Blood, "Blood"), (1, .Dark, "Dark"), (2, .Light, "Light")] { choice(mut v, "c${k}", label, s.look == look, true, t, .SetLook { look }) }
             }
-        }
+            setting(mut v, "size", words.SIZE, "", t) { mut v =>
+                for k in 0..SIZES.len { choice(mut v, "c${k}", "${SIZES[k]} %", s.prefs.size == SIZES[k], true, t, .Prefs { it: .Size { percent: SIZES[k] } }) }
+            }
+            setting(mut v, "enter", words.ENTER_KEY, if s.prefs.enter_sends { words.ENTER_SENDS_MORE } else { words.ENTER_LINE_MORE }, t) { mut v =>
+                choice(mut v, "c0", words.ENTER_SENDS, s.prefs.enter_sends, true, t, .Prefs { it: .Enter { sends: true } })
+                choice(mut v, "c1", words.ENTER_LINE, !s.prefs.enter_sends, true, t, .Prefs { it: .Enter { sends: false } })
+            }
+            setting(mut v, "notify", words.NOTIFY, if s.prefs.notify == .Plain { words.NOTIFY_PLAIN_MORE } else { "" }, t) { mut v =>
+                for (k, how, label) in [(0u64, Notify.Words, words.NOTIFY_WORDS), (1, .Plain, words.NOTIFY_PLAIN), (2, .Off, words.NOTIFY_OFF)] { choice(mut v, "c${k}", label, s.prefs.notify == how, true, t, .Prefs { it: .Notify { how } }) }
+            }
+            if s.prefs.notify != .Off {
+                setting(mut v, "sound", words.RING_SOUND, "", t) { mut v =>
+                    choice(mut v, "c0", words.ON, s.prefs.ring_sound, true, t, .Prefs { it: .Sound { on: true } })
+                    choice(mut v, "c1", words.OFF, !s.prefs.ring_sound, true, t, .Prefs { it: .Sound { on: false } })
+                }
+            }
+            // A client that only reads never offers it.
+            if s.can_be_seen {
+                setting(mut v, "online", words.ONLINE, words.ONLINE_MORE, t) { mut v =>
+                    choice(mut v, "c0", words.ONLINE_OFF, !s.prefs.online, true, t, .Prefs { it: .Online { on: false } })
+                    choice(mut v, "c1", words.ONLINE_ON, s.prefs.online, true, t, .Prefs { it: .Online { on: true } })
+                }
+            }
+        })
         v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }, |mut v| {
             word_button(mut v, "about", words.ABOUT, false, t, .ReadPage { page: 0 })
             word_button(mut v, "close", words.CLOSE, false, t, .Back)
