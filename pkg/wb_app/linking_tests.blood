@@ -408,3 +408,17 @@ test "a real click ends the pause, once" {
         assert b.d.wishes.len() == 1
     }
 }
+
+test "a client that goes on after it has halted takes the card away, but not the word about the clock" {
+    let s = State.new(.Blood, false)
+    s.now_ms = 10_000
+    s.linking.stopped = false
+    // "Try now" was clicked just as the client gave up, so it goes on and never says that it has stopped.
+    s.take(.Halted { why: .Unclear })
+    assert s.is_halted()
+    s.take(.Linked { link: .Connecting })
+    assert !s.is_halted() && s.linking.halt is .None
+    s.take(.Halted { why: .WrongClock { server: 5 } })
+    s.take(.Linked { link: .Connecting })
+    assert s.linking.halt is .Some(.WrongClock { .. })
+}
