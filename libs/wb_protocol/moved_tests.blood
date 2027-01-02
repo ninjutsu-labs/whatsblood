@@ -87,6 +87,8 @@ test "everything under the old number goes to the person, and what is there alre
         provide { Disk(a.disk) } { a.c.pair_up(new_number().user, mina().user)? }
         a.keep(a.c.finish())
         assert a.traces(mina_number()) == ["contact/155501000021@s.whatsapp.net", "crowd/15550100002", "file/88@g.us /15550100002@s.whatsapp.net", "owner/other"]
+        // The guess was about the number, not about the person.
+        assert !a.disk.contains("twin/100000000000002@lid")
         for (key, want) in [("account/100000000000002@lid", "account"), ("contact/100000000000002@lid", "new"), ("group/77/100000000000002:3@lid", "group key"), ("file/100000000000002@lid M1", "file"), ("unproven/100000000000002:3@lid", "x"), ("owner/a+b/c=", "100000000000002:3@lid"), ("contact/1555010000@s.whatsapp.net", "b")] {
             assert a.disk.get(key)?.eq(text(want))
         }

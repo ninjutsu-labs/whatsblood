@@ -144,10 +144,11 @@ pub struct Client {
     /// It is not saved, so set it after each `new` and `open`.
     pub read_only: bool = false
     /// The account that the chats here belong to. With another one the client takes the link back at the login, before it has
-    /// taken any message. Not saved here either. `.None` when there are no chats yet.
+    /// taken any message. Not saved here either. `.None` when nobody has logged in
+    /// yet: then the first account that does gets the chats.
     pub owner: Option<Jid> = .None
     /// This is another account.
-    priv foreign: bool = false
+    foreign: bool = false
     /// What this step changes. It is not on the disk yet.
     priv changes: Map<str, Option<Vec<u8>>>
     /// What the last step has changed. Questions between its end and its saving see it too. Who cannot save a step
@@ -248,6 +249,8 @@ pub fn Client.finish(mut c: Client) -> Step {
     c.saving = std.mem.replace(mut c.changes, Map.new())
     let me = c.device.jid ?? server_jid()
     let nodes = may_go(c.read_only, without_device(me), std.mem.replace(mut c.out, []))
+    // Whatever somebody asks for: nothing is said or done in the name of the other account.
+    if c.foreign { nodes.retain({ n => n.child("remove-companion-device") is .Some(_) }) }
     Step { changes, events: std.mem.replace(mut c.events, []), nodes }
 }
 

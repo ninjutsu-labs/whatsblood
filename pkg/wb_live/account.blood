@@ -18,7 +18,9 @@ pub fn run_account(w: Wire, one: OneStore, t: Target, dir: str) -> bool
         match over {
             .HungUp => return false,
             .Unlinked { .. } => return true,
-            .GaveUp | .KeyLost | .OtherAccount { .. } => (),
+            .GaveUp | .KeyLost => (),
+            // `run` has told it already, and gives it as `GaveUp`.
+            .OtherAccount { .. } => (),
         }
         now.agreed = match w.idle() {
             .Start { agreed } => agreed,

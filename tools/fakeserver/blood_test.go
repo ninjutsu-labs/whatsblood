@@ -433,8 +433,12 @@ func TestOurClientUnlinksItselfWithoutAnAnswer(t *testing.T) {
 	nothingLeft(t, file)
 }
 
+// onlyReads is all that a client ever says that only reads.
+var onlyReads = []string{"ack encrypt", "ack server_sync", "iq get encrypt", "iq get w:g2", "iq set encrypt", "iq set passive", "iq set w:m", "iq set w:sync:app:state", "message text", "receipt hist_sync", "receipt inactive",
+	"receipt peer_msg", "receipt sender", "receipt server-error"}
+
 // A client that only reads gets everything, and nobody can see that it is
-// there. The list below is all that it ever says.
+// there.
 func TestOurClientOnlyReads(t *testing.T) {
 	s := startServer(t, NoFault)
 	file := filepath.Join(t.TempDir(), "keep.db")
@@ -493,10 +497,7 @@ func TestOurClientOnlyReads(t *testing.T) {
 	}
 	p.wait("message")
 	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
-	got := slices.Sorted(slices.Values(s.State().Kinds))
-	want := []string{"ack encrypt", "ack server_sync", "iq get encrypt", "iq get w:g2", "iq set encrypt", "iq set passive", "iq set w:m", "iq set w:sync:app:state", "message text", "receipt hist_sync", "receipt inactive",
-		"receipt peer_msg", "receipt sender", "receipt server-error"}
-	if !slices.Equal(got, want) {
+	if got := slices.Sorted(slices.Values(s.State().Kinds)); !slices.Equal(got, onlyReads) {
 		t.Errorf("the client has said %q", got)
 	}
 	p.quit()

@@ -6,6 +6,7 @@ import (
 	mathrand "math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -113,6 +114,13 @@ func TestMeasureHoursOfReading(t *testing.T) {
 	t.Logf("the end: %s, %d new messages, %d cuts, %d wait", used(t, p.cmd.Process.Pid), sent, cuts, s.Waiting())
 	if st := s.State(); len(st.Retried) != 0 || len(st.Received) != 0 {
 		t.Errorf("asked again for %d messages, wrote %d", len(st.Retried), len(st.Received))
+	}
+	kinds := slices.Sorted(slices.Values(s.State().Kinds))
+	t.Logf("it has said: %q", kinds)
+	for _, kind := range kinds {
+		if !slices.Contains(onlyReads, kind) {
+			t.Errorf("%q is not on the list for reading", kind)
+		}
 	}
 	p.say("quit")
 	if n := <-connected; n < cuts {

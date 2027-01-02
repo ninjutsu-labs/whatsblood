@@ -73,7 +73,7 @@ pub fn Client.order(mut c: Client, serial: u64, what: Order) -> Step needs { Vau
 }
 
 priv fn Client.put_order(mut c: Client, serial: u64, what: Order) needs { Vault, std.sys.Random } fails { VaultError } {
-    if c.read_only {
+    if c.read_only || c.foreign {
         c.events.push(.Ordered { serial, chat: .None, why: .Some(.NotAllowed), refused: [] })
         return
     }

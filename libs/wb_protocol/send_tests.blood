@@ -256,6 +256,53 @@ test "a message to an old number asks who has it now, and one that waits still g
     }
 }
 
+test "a change of the number in the middle of everything takes along what was written and sent before" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        assert a.sends(mut w, mina_number(), "A", "before")? == "person sent A to 15550100002"
+        // No connection now, and the client goes on with what it has in its memory.
+        a.c.ready = false
+        assert a.sends(mut w, mina_number(), "B", "waits")? == ""
+        let _ = w.took()
+        a.keep(change_mina(mut a)?)
+        w.gadgets.push(gadget("ben", mina_number(), wb_signal.KeyPair.generate()?, .None)?)
+        w.moved = true
+        a.c.ready = true
+        let s = provide { Disk(a.disk) } {
+            a.c.pump()?
+            a.c.finish()
+        }
+        a.keep(s)
+        assert w.serve(mut a, s)? == "sent B to 100000000000002"
+        assert w.took() == "mina: waits, laptop: waits, me: (100000000000002) waits"
+        // What was sent to the number before is Mina's, who may ask for it again. Ben may not.
+        assert a.on(wants_again(mina_number(), "A", 1, []))?.nodes.find_index({ n => n.tag == "message" }) is .None
+        assert a.on(wants_again(mina(), "A", 1, []))?.nodes.find_index({ n => n.tag == "message" }) is .Some(_)
+    }
+}
+
+test "whoever has the number now is asked for their own devices" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        // Nobody knows a LID yet, so the devices are remembered under the number.
+        w.moved = true
+        w.gadgets.push(gadget("early", mina_number(), wb_signal.KeyPair.generate()?, .None)?)
+        assert a.sends(mut w, mina_number(), "A", "one")? == "sent A to 15550100002"
+        provide { Disk(a.disk) } { a.c.pair_up(mina_number().user, mina().user)? }
+        a.keep(a.c.finish())
+        a.keep(change_mina(mut a)?)
+        let _ = w.took()
+        let account = wb_signal.KeyPair.generate()?
+        let _ = w.gadgets.pop()?
+        w.gadgets.push(gadget("ben", mina_number(), account, .None)?)
+        w.gadgets.push(gadget("tablet", Jid { device: 4, ..mina_number() }, wb_signal.KeyPair.generate()?, .Some(account))?)
+        assert a.sends(mut w, mina_number(), "B", "two")? == "sent B to 15550100002"
+        assert w.took() == "ben: two, tablet: two, me: (15550100002) two"
+    }
+}
+
 priv fn change_mina(mut a: App) -> Step needs { std.sys.Random } fails { VaultError } {
     provide { Disk(a.disk) } {
         a.c.pair_up("15550100077", mina().user)?

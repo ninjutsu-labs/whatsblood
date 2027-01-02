@@ -37,6 +37,10 @@ test "another account goes again at once, and nothing of it is taken" {
             // The server is not that fast.
             let m = a.on(message("1", mina(), p.writes("for the other one", 1)?))?
             assert m.events.is_empty() && m.nodes.is_empty() && m.changes.len() == 0 && a.disk.len() == size
+            // And whatever the window wants in the meantime, nothing goes out.
+            a.c.read_only = false
+            let made = provide { Disk(a.disk) } { a.c.order(3, .Make { name: "x", people: [mina()] })? }
+            assert made.nodes.is_empty()
             let s = a.on(answer(s.nodes[0].text("id") ?? "", []))?
             assert s.events.len() == 1 && s.events[0] is .LoggedOut && a.disk.len() == 0
         }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -189,7 +190,8 @@ func TestOurClientRefusesAnotherAccount(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			p = stays(t, s, file)
+			// One that may write, as it must not do that either.
+			p = startProbe(t, s, file, "--unasked", "--stays")
 			p.wait("stopped")
 			p.say("start with a yes")
 			code := strings.TrimPrefix(p.wait("codes https"), "codes ")
@@ -199,6 +201,17 @@ func TestOurClientRefusesAnotherAccount(t *testing.T) {
 			}
 			if err = s.Scan(code); err != nil {
 				t.Fatal(err)
+			}
+			if mute {
+				// Nothing is done in the name of the new account, and when the window closes now, the next start goes on.
+				waitFor(t, s, "the end of the new link", func(st State) bool { return slices.Contains(st.Kinds, "iq set md") })
+				p.say("newgroup x " + minaLID.String())
+				p.wait("opened 2 Why.Offline")
+				p.quit()
+				if orders := s.OrdersTaken(); len(orders) != 0 {
+					t.Errorf("the other account has made %q", orders)
+				}
+				p = stays(t, s, file)
 			}
 			p.waitLong(fmt.Sprintf("halted Halt.OtherAccount { phone_knows: %v }", !mute), 15*time.Second)
 			p.wait("stopped")
