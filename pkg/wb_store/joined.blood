@@ -18,6 +18,10 @@ priv fn person(mut db: bsqlite.Database, who: str) -> str needs { std.sys.Fs } f
 
 priv fn join(mut db: bsqlite.Database, chat: str, was: str) needs { std.sys.Fs } fails { bsqlite.Error } {
     if chat == was || chat.is_empty() || was.is_empty() { return }
+    // What was cleared in one of them says nothing about the messages of the other. So it goes now, also when that takes a
+    // moment: two chats become one only once, and hardly ever within the seconds of a clearing.
+    while clear_some(mut db, chat)? {}
+    while clear_some(mut db, was)? {}
     let _ = db.exec_params("UPDATE also SET chat = ? WHERE chat = ?", [t(chat), t(was)])?
     let _ = db.exec_params("DELETE FROM also WHERE was = ?", [t(chat)])?
     let _ = db.exec_params("INSERT OR REPLACE INTO also VALUES (?, ?)", [t(was), t(chat)])?
@@ -42,7 +46,7 @@ priv fn join(mut db: bsqlite.Database, chat: str, was: str) needs { std.sys.Fs }
             let kept = message_at(mut db, there)?
             kept.absorb(m)
             put(mut db, kept, int(new, 0, 0), .Some(there))?
-            erase(mut db, row)?
+            erase(mut db, [row])?
             if m.from != wb_model.ME { twice += 1 }
         } else { put(mut db, m, int(new, 0, 0), .Some(row))? }
     }

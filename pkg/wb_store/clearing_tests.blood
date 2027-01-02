@@ -1,0 +1,165 @@
+namespace wb_store
+
+priv fn many(chat: str, from: i64, to: i64) -> Vec<wb_model.Message> {
+    [wb_model.Message { id: "$chat$i", chat: chat.clone(), from: "x", name: "X", at: 1000 + i, starred: i % 300 == 0
+        body: if i % 5 == 0 { .Photo { file: wb_model.File { name: "", mime: "image/jpeg", path: "/f/$chat$i.jpg", state: .Ready }, caption: "bat $i" } } else { .Text { text: "bat https://example.org/$i" } } } for i in from..to]
+}
+
+/// What a person can see of a chat, in numbers: messages, media, links, hits, stars; and the last line.
+priv fn Store.seen(mut s: Store, chat: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let (all, _) = s.page(chat, "", 5000)?
+    let (media, _) = s.shelf(chat, .Media, "", 5000)?
+    let (links, _) = s.shelf(chat, .Links, "", 5000)?
+    let (stars, _) = s.starred("", "", 5000)?
+    let hits = s.search_in(chat, "bat", 5000)?
+    let mine = s.chats()?
+    let row = mine.find_index({ c => c.id == chat })
+    "${all.len()} ${media.len()} ${links.len()} ${hits.len()} ${stars.len()} ${if row is .Some(i) { mine[i].last.clone() } else { "no chat" }}"
+}
+
+priv fn Store.rows(mut s: Store) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } { count(s.db.query_params("SELECT count(*) FROM msg", [])?, 0, 0) }
+
+/// The files that are to be deleted, when all steps are done.
+priv fn Store.tidy_all(mut s: Store) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let files: u64 = 0
+    while s.is_untidy()? {
+        let g = s.gone(false)? ?? []
+        files += g.len()
+        s.tidied(g, [])?
+    }
+    files
+}
+
+test "a big chat that is cleared is not seen any more at once, and goes in steps, also after a new start" {
+    for stars in [false, true] { provide { std.sys.MemFs } {
+        let s = Store.open("/c.db")?
+        let first = try {
+            s.save(many("a", 1, 1001).view_of())?
+            s.save(many("b", 1, 11).view_of())?
+            assert s.seen("a")?.starts_with("1000 200 800 1000 3 ")
+            let heard = s.commit([], [.Cleared { chat: "a", until: 1990, stars }])?
+            assert heard.len() == 2 && heard[1] is .Chats { .. }
+            // From 991 to 1000. With a star: 300, 600 and 900, and all of them are pictures.
+            assert s.seen("a")?.starts_with(if stars { "13 5 8 13 3 " } else { "10 2 8 10 0 " })
+            assert s.seen("b")?.starts_with("10 2 8 10 ")
+            assert s.rows()? == 1010 - CLEAR_MOST
+            s.tidy_step()?
+            assert s.rows()? == 1010 - 2 * CLEAR_MOST && s.is_untidy()?
+        }
+        s.close()
+        first?
+        let s = Store.open("/c.db")?
+        let second = try {
+            assert s.is_untidy()? && s.seen("a")?.starts_with(if stars { "13 5 8 13 3 " } else { "10 2 8 10 0 " })
+            // Messages go on meanwhile.
+            s.save(many("a", 1001, 1003).view_of())?
+            // 40 files were in the first step, before the new start.
+            assert s.tidy_all()? == if stars { 155 } else { 158 }
+            assert s.rows()? == if stars { 25 } else { 22 }
+            assert s.seen("a")?.starts_with(if stars { "15 5 10 15 3 " } else { "12 2 10 12 0 " }) && s.seen("b")?.starts_with("10 2 8 10 ")
+        }
+        s.close()
+        second?
+        assert check("/c.db") is .Fine
+    } }
+}
+
+test "a chat can go, come again and get another name while it is being cleared" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        let result = try {
+            s.save(many("a", 1, 601).view_of())?
+            let _ = s.commit([], [.Cleared { chat: "a", until: 5000, stars: false }, .ChatGone { chat: "a" }])?
+            assert s.rows()? == 600 - CLEAR_MOST && s.chats()?.is_empty()
+            // Another chat may get the number of the old one, and shows nothing of it.
+            s.save(many("n", 5001, 5003).view_of())?
+            assert s.seen("n")?.starts_with("2 0 2 2 0 ")
+            s.save(many("a", 5001, 5004).view_of())?
+            assert s.seen("a")?.starts_with("3 0 3 3 0 ")
+            // A number turns out to be a person, in the middle of it.
+            let _ = s.commit([], [.Joined { chat: "a@lid", was: "a" }])?
+            assert s.seen("a@lid")?.starts_with("3 0 3 3 0 ")
+            let _ = s.tidy_all()?
+            assert s.rows()? == 5 && s.seen("a@lid")?.starts_with("3 0 3 3 0 ") && s.seen("n")?.starts_with("2 0 2 2 0 ")
+            // Twice, with and without the stars.
+            s.save(many("a@lid", 6001, 6601).view_of())?
+            let _ = s.commit([], [.Cleared { chat: "a@lid", until: 9000, stars: true }, .Cleared { chat: "a@lid", until: 7100, stars: false }])?
+            let _ = s.tidy_all()?
+            assert s.seen("a@lid")?.starts_with("2 2 0 2 2 ") && s.rows()? == 4
+            // Twice, and the second time up to a later moment, before the first is through.
+            s.save(many("n", 7001, 7601).view_of())?
+            let _ = s.commit([], [.Cleared { chat: "n", until: 8450, stars: false }, .Cleared { chat: "n", until: 8590, stars: false }])?
+            assert s.seen("n")?.starts_with("10 2 8 10 ")
+            let _ = s.tidy_all()?
+            assert s.seen("n")?.starts_with("10 2 8 10 ") && s.rows()? == 12
+        }
+        s.close()
+        result?
+    }
+}
+
+test "when two chats become one while one is being cleared, only what was cleared goes" {
+    for (cleared, dropped) in [("num", false), ("lid", false), ("both", false), ("num", true), ("lid", true)] { provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        let result = try {
+            s.save(many("num", 1, 601).view_of())?
+            s.save(many("lid", 301, 901).view_of())?
+            let (a, b): (i64, i64) = (1500, 1700)
+            if cleared != "lid" { let _ = s.commit([], [.Cleared { chat: "num", until: a, stars: false }])? }
+            if cleared != "num" { let _ = s.commit([], [.Cleared { chat: "lid", until: b, stars: false }])? }
+            if dropped { let _ = s.commit([], [.ChatGone { chat: cleared.clone() }])? }
+            let _ = s.commit([], [.Joined { chat: "lid", was: "num" }])?
+            let want: u64 = (if cleared == "lid" { 600 } else { 100 }) + (if cleared == "num" { 600 } else { 200 })
+            let (before, _) = s.page("lid", "", 5000)?
+            let _ = s.tidy_all()?
+            let (after, _) = s.page("lid", "", 5000)?
+            let _ = dbg("$cleared $dropped: ${before.len()} ${after.len()}, in the file ${s.rows()?}, wanted $want")
+            assert before.len() == want && after.len() == want && s.rows()? == want
+        }
+        s.close()
+        result?
+    } }
+}
+
+test "what comes after a clearing is not taken for a part of it, in a small chat and in a big one" {
+    for size in [100i64, 1000] { provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        let result = try {
+            s.save(many("a", 1, size).view_of())?
+            s.save([wb_model.Message { id: "star", chat: "a", from: "x", name: "X", at: 1500, starred: true, body: .Text { text: "bat" } }])?
+            let _ = s.commit([], [.Cleared { chat: "a", until: 5000, stars: true }])?
+            let (kept, _) = s.page("a", "", 5000)?
+            // The star goes only now, and an older message was long on its way.
+            let _ = s.commit([], [.Starred { chat: "a", id: "star", on: false }])?
+            let _ = s.commit([], [.Cleared { chat: "b", until: 5000, stars: false }, .Arrived { message: wb_model.Message { id: "late", chat: "a", from: "x", name: "X", at: 1400, body: .Text { text: "bat" } } }])?
+            let _ = s.tidy_all()?
+            let (left, _) = s.page("a", "", 5000)?
+            let _ = dbg("$size: ${kept.len()} and then ${left.len()}")
+            assert left.len() == kept.len() + 1
+            assert left.find_index({ m => m.id == "star" && !m.starred }) is .Some(_) && left.find_index({ m => m.id == "late" }) is .Some(_)
+            assert s.rows()? == left.len()
+        }
+        s.close()
+        result?
+    } }
+    // The late one alone, and among old messages.
+    for past in [false, true] { provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        let result = try {
+            s.save(many("a", 1, 1000).view_of())?
+            let _ = s.commit([], [.Cleared { chat: "a", until: 5000, stars: false }])?
+            let late = wb_model.Message { id: "late", chat: "a", from: "x", name: "X", at: 1400, body: .Text { text: "bat" } }
+            let _ = s.commit([], [if past { .History { chat: "a", messages: [late], more: false } } else { .Arrived { message: late } }])?
+            let _ = s.tidy_all()?
+            assert s.rows()? == 1 && s.seen("a")?.starts_with("1 0 0 1 0 ")
+            // Times that make no sense.
+            s.save(many("a", 1, 1000).view_of())?
+            let _ = s.commit([], [.Cleared { chat: "a", until: 5000, stars: false }])?
+            for at in [std.i64.MAX, std.i64.MIN] { s.save([wb_model.Message { id: "$at", chat: "a", from: "x", name: "X", at, body: .Text { text: "bat" } }])? }
+            let _ = s.tidy_all()?
+            assert s.rows()? == 2
+        }
+        s.close()
+        result?
+    } }
+}

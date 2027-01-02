@@ -68,10 +68,13 @@ priv fn take(mut db: bsqlite.Database, e: wb_model.Event) -> Option<wb_model.Eve
         }
         .History { messages, .. } => { let _ = put_all(mut db, messages.view_of())? }
         .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } | .Starred { .. } | .Until { .. } => {
+            // A message that was kept for its star stays when the star goes.
+            if e is .Starred { chat, id, .. } && find(mut db, chat, id)? is .Some(row) { finish_clearing(mut db, chat, row)? }
             if wb_model.about(e) is .Some((chat, id)) && find(mut db, chat, id)? is .Some(row) {
                 let m = message_at(mut db, row)?
                 if m.change(e) { rewrite(mut db, m, row)? }
-            }
+                else if e is .FileChanged { chat, id, path, .. } && !path.is_empty() && wb_model.file_of(m.body) is .None { note_file(mut db, chat, id, path)? }
+            } else if e is .FileChanged { chat, id, path, .. } && !path.is_empty() { note_file(mut db, chat, id, path)? }
         }
         // Only this one vote is written, not the whole poll: a big group votes often.
         .Voted { chat, id, vote } => if find(mut db, chat, id)? is .Some(row) {
@@ -92,7 +95,7 @@ priv fn take(mut db: bsqlite.Database, e: wb_model.Event) -> Option<wb_model.Eve
         }
         .Cleared { chat, until, stars } => clear(mut db, chat, until, stars)?
         .ChatGone { chat } => {
-            if !db.query_params("SELECT 1 FROM msg WHERE chat = ? LIMIT 1", [t(chat)])?.is_empty() { return .None }
+            if !db.query_params("SELECT 1 FROM msg m WHERE m.chat = ?${not_cleared(mut db)?} LIMIT 1", [t(chat)])?.is_empty() { return .None }
             let _ = db.exec_params("DELETE FROM chat WHERE id = ?", [t(chat)])?
         }
         .Vanishing { chat, seconds } => { let _ = db.exec_params("UPDATE chat SET vanish = ? WHERE id = ?", [n(seconds.to_u64()), t(chat)])? }
@@ -106,32 +109,27 @@ priv fn take(mut db: bsqlite.Database, e: wb_model.Event) -> Option<wb_model.Eve
 /// Takes a message out without a trace.
 priv fn forget(mut db: bsqlite.Database, chat: str, id: str, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
     unquote(mut db, chat, id)?
-    erase(mut db, row)?
+    wipe(mut db, [row])?
+    erase(mut db, [row])?
     last_line(mut db, chat, row)?
 }
 
-/// Takes all messages up to this time out, with `stars` all but those with a star.
-priv fn clear(mut db: bsqlite.Database, chat: str, until: i64, stars: bool) needs { std.sys.Fs } fails { bsqlite.Error } {
-    // Nonsense times from outside must not overflow.
-    let edge = (std.num.max(std.num.min(until, 1_000_000_000_000), 0) + 1) * PER_SECOND
-    let rows = db.query_params("SELECT n, id FROM msg WHERE chat = ? AND n < ? AND (starred = 0 OR ? = 0)", [t(chat), .Int(edge), n(if stars { 1 } else { 0 })])?
-    if rows.is_empty() { return }
-    let left = stars || !db.query_params("SELECT 1 FROM msg WHERE chat = ? AND n >= ? LIMIT 1", [t(chat), .Int(edge)])?.is_empty()
-    for r in 0..rows.len() {
-        if left { unquote(mut db, chat, word(rows, r, 1))? }
-        erase(mut db, int(rows, r, 0))?
+/// The row of the newest message. The chat says about when that was, and looking near it saves reading the whole chat.
+priv fn newest(mut db: bsqlite.Database, chat: str) -> bsqlite.RowSet needs { std.sys.Fs } fails { bsqlite.Error } {
+    let about = count(db.query_params("SELECT last_at FROM chat WHERE id = ?", [t(chat)])?, 0, 0)
+    let shown = not_cleared(mut db)?
+    for days in SPANS {
+        let low = if days == 0 { std.i64.MIN } else { (std.num.min<u64>(about, 1_000_000_000_000).to_i64() + 1) * PER_SECOND - days * DAY }
+        let rows = db.query_params("SELECT m.n FROM msg m WHERE m.chat = ? AND m.n > ?$shown ORDER BY m.n DESC LIMIT 1", [t(chat), .Int(low)])?
+        if !rows.is_empty() || days == 0 { return rows }
     }
-    let unread = count(db.query_params("SELECT unread FROM chat WHERE id = ?", [t(chat)])?, 0, 0)
-    if unread > 0 {
-        let others = count(db.query_params("SELECT count(*) FROM msg WHERE chat = ? AND n >= ? AND sender <> ?", [t(chat), .Int(edge), t(wb_model.ME)])?, 0, 0)
-        let _ = db.exec_params("UPDATE chat SET unread = ? WHERE id = ?", [n(std.num.min<u64>(unread, others)), t(chat)])?
-    }
-    last_line(mut db, chat, edge)?
+    fail bsqlite.Error.Corrupt
 }
 
 /// The line of the chat in the list, after the message at `row` has gone.
-priv fn last_line(mut db: bsqlite.Database, chat: str, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let last = db.query_params("SELECT n FROM msg WHERE chat = ? ORDER BY n DESC LIMIT 1", [t(chat)])?
+fn last_line(mut db: bsqlite.Database, chat: str, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let last = newest(mut db, chat)?
+    if last.is_empty() || int(last, 0, 0) <= row { let _ = db.exec_params("UPDATE chat SET ${blank("last")} WHERE id = ?", [t(chat)])? }
     if last.is_empty() { let _ = db.exec_params("UPDATE chat SET last = '', last_ticks = 0 WHERE id = ?", [t(chat)])?; return }
     if int(last, 0, 0) > row { return }
     let m = message_at(mut db, int(last, 0, 0))?
@@ -141,9 +139,12 @@ priv fn last_line(mut db: bsqlite.Database, chat: str, row: i64) needs { std.sys
 
 /// Answers do not go on showing the words of message `id`. The index has to be named: bsqlite does not
 /// choose it, and reads the whole chat instead.
-priv fn unquote(mut db: bsqlite.Database, chat: str, id: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+fn unquote(mut db: bsqlite.Database, chat: str, id: str) needs { std.sys.Fs } fails { bsqlite.Error } {
     let answers = db.query_params("SELECT n FROM msg INDEXED BY msg_quote WHERE chat = ? AND q_id = ? AND q_id IS NOT NULL", [t(chat), t(id)])?
-    for r in 0..answers.len() { let _ = db.exec_params("UPDATE msg SET q_text = ? WHERE n = ?", [t(wb_model.preview(.Deleted)), .Int(int(answers, r, 0))])? }
+    for r in 0..answers.len() {
+        let _ = db.exec_params("UPDATE msg SET ${blank("q_text")} WHERE n = ?", [.Int(int(answers, r, 0))])?
+        let _ = db.exec_params("UPDATE msg SET q_text = ? WHERE n = ?", [t(wb_model.preview(.Deleted)), .Int(int(answers, r, 0))])?
+    }
 }
 
 /// The last line stays when the file knows a newer one.

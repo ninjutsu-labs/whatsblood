@@ -19,7 +19,7 @@ priv const PER_SECOND: i64 = 1024
 /// How a file goes from one version to the next: step 1 makes version 1, and so on. A step that was ever
 /// released is never changed; something new gets a new step at the end. The number is the file's
 /// `user_version`. Files from before there were numbers have 0 and already hold what step 1 makes.
-priv const STEPS: [str; 7] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6, STEP_7]
+priv const STEPS: [str; 8] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6, STEP_7, STEP_8]
 
 /// What the page about a chat collects: 1 media, 2 files, 3 links, each under the number of its chat, and 4 stars of all
 /// chats under the number 0. So nothing has to be looked through for it.
@@ -85,6 +85,15 @@ priv const STEP_6: str = "
 priv const STEP_7: str = "
     CREATE TABLE named (msg INTEGER NOT NULL, first INTEGER NOT NULL, after INTEGER NOT NULL, who TEXT NOT NULL);
     CREATE INDEX named_msg ON named (msg)
+"
+
+/// Messages that are gone and what is still to be done for them, see `Store.gone`. `stuck` is how often a file could not be
+/// deleted. `fill` is empty but for a moment.
+priv const STEP_8: str = "
+    CREATE TABLE gone (chat TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, stuck INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (chat, id)) WITHOUT ROWID;
+    CREATE TABLE fill (x BLOB NOT NULL);
+    CREATE TABLE clearing (chat TEXT NOT NULL, stars INTEGER NOT NULL, edge INTEGER NOT NULL, PRIMARY KEY (chat, stars)) WITHOUT ROWID;
+    CREATE INDEX msg_path ON msg (path) WHERE path > ''
 "
 
 /// Brings a file up to the newest version, each step wholly or not at all. `settings` is set every time.
@@ -240,6 +249,7 @@ priv enum Was { New, Changed, Known }
 /// Saves all of them and says what the last one was.
 priv fn put_all(mut db: bsqlite.Database, messages: [wb_model.Message]) -> Was needs { std.sys.Fs } fails { bsqlite.Error } {
     let was = Was.Known
+    let clearing = !db.query_params("SELECT 1 FROM clearing LIMIT 1", [])?.is_empty()
     let newest: Map<str, u64> = Map.new<str, u64>()
     let numbers: Map<str, i64> = Map.new<str, i64>()
     for i in 0..messages.len() {
@@ -255,6 +265,7 @@ priv fn put_all(mut db: bsqlite.Database, messages: [wb_model.Message]) -> Was n
             chat = number_of(mut db, messages[i])?
             let _ = numbers.insert(messages[i].chat.clone(), chat)
         }
+        if clearing { finish_clearing(mut db, messages[i].chat, first_row(messages[i].at))? }
         put(mut db, messages[i], chat, .None)?
         let best = newest.get(messages[i].chat) catch { NotFound {} => i }
         if messages[i].at >= messages[best].at { let _ = newest.insert(messages[i].chat.clone(), i) }
@@ -309,7 +320,8 @@ priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64, old: Optio
     let row: i64 = 0
     if old is .Some(at) {
         row = at
-        erase(mut db, at)?
+        if m.body is .Deleted { wipe(mut db, [at])? }
+        erase(mut db, [at])?
     } else { row = free_row(mut db, m.at)? }
     let values: Vec<bsqlite.OwnedVal> = [
         .Int(row), t(m.chat), t(m.id), t(m.from), t(m.name), .Int(m.at), n(kind_of(m.body)), t(text), n(tick_code(m.ticks)), n(if m.edited { 1 } else { 0 })
@@ -343,21 +355,25 @@ priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64, old: Optio
     }
 }
 
-priv fn erase(mut db: bsqlite.Database, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let _ = db.exec_params("DELETE FROM words WHERE rowid = ?", [.Int(row)])?
-    let _ = db.exec_params("DELETE FROM reaction WHERE msg = ?", [.Int(row)])?
-    let _ = db.exec_params("DELETE FROM look WHERE msg = ?", [.Int(row)])?
-    let _ = db.exec_params("DELETE FROM named WHERE msg = ?", [.Int(row)])?
-    let _ = db.exec_params("DELETE FROM vote WHERE msg = ?", [.Int(row)])?
-    let _ = db.exec_params("DELETE FROM shelf WHERE msg = ?", [.Int(row)])?
-    let _ = db.exec_params("DELETE FROM msg WHERE n = ?", [.Int(row)])?
+/// Takes messages out of all tables. One by one: for a list of rows bsqlite reads the whole table.
+fn erase(mut db: bsqlite.Database, all: [i64]) needs { std.sys.Fs } fails { bsqlite.Error } {
+    for row in all {
+        let _ = db.exec_params("DELETE FROM words WHERE rowid = ?", [.Int(row)])?
+        let _ = db.exec_params("DELETE FROM reaction WHERE msg = ?", [.Int(row)])?
+        let _ = db.exec_params("DELETE FROM look WHERE msg = ?", [.Int(row)])?
+        let _ = db.exec_params("DELETE FROM vote WHERE msg = ?", [.Int(row)])?
+        let _ = db.exec_params("DELETE FROM shelf WHERE msg = ?", [.Int(row)])?
+        let _ = db.exec_params("DELETE FROM named WHERE msg = ?", [.Int(row)])?
+        let _ = db.exec_params("DELETE FROM msg WHERE n = ?", [.Int(row)])?
+    }
 }
+
+/// The first row of this second. Nonsense times from outside must not overflow.
+priv fn first_row(at: i64) -> i64 { std.num.max(std.num.min(at, 1_000_000_000_000), 0) * PER_SECOND }
 
 /// The first free row number for a message of time `at`.
 priv fn free_row(mut db: bsqlite.Database, at: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
-    // Nonsense times from outside must not overflow.
-    let second = if at < 0 { 0 } else if at > 1_000_000_000_000 { 1_000_000_000_000 } else { at }
-    let first = second * PER_SECOND
+    let first = first_row(at)
     let last = db.query_params("SELECT max(n) FROM msg WHERE n >= ? AND n < ?", [.Int(first), .Int(first + PER_SECOND)])?
     let row = if last.cell(0, 0) is .Some(v) && v.as_i64() is .Some(k) { k + 1 } else { first }
     // More than 1024 messages in one second run over into the next ones.
@@ -411,11 +427,11 @@ priv fn find(mut db: bsqlite.Database, chat: str, id: str) -> Option<i64> needs 
 }
 
 /// A day, in row numbers.
-priv const DAY: i64 = 86_400 * PER_SECOND
+const DAY: i64 = 86_400 * PER_SECOND
 
 /// bsqlite walks through every row that fits before it gives the first ones. So a page is looked for
 /// in one day, then in more, and only at the end (0) in the whole chat.
-priv const SPANS: [i64; 4] = [1, 16, 256, 0]
+const SPANS: [i64; 4] = [1, 16, 256, 0]
 
 /// Up to `limit` messages of `chat` older than message `before` (the newest when it is empty or
 /// unknown), oldest first, and whether older ones exist.
@@ -425,10 +441,11 @@ pub fn Store.page(mut s: Store, chat: str, before: str, limit: u64) -> (Vec<wb_m
 }
 
 priv fn Store.below(mut s: Store, chat: str, edge: i64, limit: u64) -> (Vec<wb_model.Message>, bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let shown = not_cleared(mut s.db)?
     for days in SPANS {
         let from = if edge == std.i64.MAX { s.newest_at(chat)? } else { edge }
         let low = if days == 0 { std.i64.MIN } else { from - days * DAY }
-        let rows = s.db.query_params("SELECT * FROM msg WHERE chat = ? AND n < ? AND n > ? ORDER BY n DESC LIMIT ?", [t(chat), .Int(edge), .Int(low), n(limit + 1)])?
+        let rows = s.db.query_params("SELECT * FROM msg m WHERE chat = ? AND n < ? AND n > ?$shown ORDER BY n DESC LIMIT ?", [t(chat), .Int(edge), .Int(low), n(limit + 1)])?
         if rows.len() <= limit && days != 0 { continue }
         let out = s.messages(rows, limit)?
         out.reverse()
@@ -445,9 +462,10 @@ priv fn Store.newest_at(mut s: Store, chat: str) -> i64 needs { std.sys.Fs } fai
 
 /// The same towards now: the messages after row `edge`, oldest first, and whether newer ones exist.
 priv fn Store.above(mut s: Store, chat: str, edge: i64, limit: u64) -> (Vec<wb_model.Message>, bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let shown = not_cleared(mut s.db)?
     for days in SPANS {
         let high = if days == 0 || edge > std.i64.MAX - days * DAY { std.i64.MAX } else { edge + days * DAY }
-        let rows = s.db.query_params("SELECT * FROM msg WHERE chat = ? AND n > ? AND n < ? ORDER BY n LIMIT ?", [t(chat), .Int(edge), .Int(high), n(limit + 1)])?
+        let rows = s.db.query_params("SELECT * FROM msg m WHERE chat = ? AND n > ? AND n < ?$shown ORDER BY n LIMIT ?", [t(chat), .Int(edge), .Int(high), n(limit + 1)])?
         if rows.len() <= limit && days != 0 { continue }
         return (s.messages(rows, limit)?, rows.len() > limit)
     }
@@ -572,6 +590,6 @@ pub fn Store.search_month(mut s: Store, chat: str, typed: str, below: i64, limit
     let q = question(typed, m, number)
     if q.is_empty() { return ([], .None) }
     let rows = s.db.query_params(
-        "SELECT m.chat, m.id, m.name, m.text, m.at, m.kind FROM words JOIN msg m ON m.n = words.rowid WHERE words MATCH ? ORDER BY words.rowid DESC LIMIT ?", [t(q), n(limit)])?
+        "SELECT m.chat, m.id, m.name, m.text, m.at, m.kind FROM words JOIN msg m ON m.n = words.rowid WHERE words MATCH ?${not_cleared(mut s.db)?} ORDER BY words.rowid DESC LIMIT ?", [t(q), n(limit)])?
     ([wb_model.Hit { chat: word(rows, r, 0), chat_name: "", id: word(rows, r, 1), name: word(rows, r, 2), text: hit_text(int(rows, r, 5), word(rows, r, 3)), at: int(rows, r, 4) } for r in 0..rows.len()], .Some(m))
 }

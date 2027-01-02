@@ -315,6 +315,16 @@ fn Client.forget_file(mut c: Client, chat: Jid, id: str, by: Option<Jid>) needs 
     if writer == by { c.put(key, .None) }
 }
 
+/// These messages are gone, so their files must not be fetched again.
+pub fn Client.drop_files(mut c: Client, all: [(Jid, str)]) -> Step needs { Vault } fails { VaultError } {
+    for (chat, id) in all {
+        let now = c.canonical(chat)?
+        c.put(file_key(now, id), .None)
+        if c.number_of(now)? is .Some(old) { c.put(file_key(old, id), .None) }
+    }
+    c.finish()
+}
+
 // ---- Gone from the server
 
 /// What our phone needs to see that we know the key and want the file again.
