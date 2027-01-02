@@ -1,0 +1,32 @@
+/// Which files are on the screen and not on this computer. The backend hears it and decides what comes by itself: a stranger must not put
+/// anything on this disk only because a chat was opened.
+namespace wb_app
+
+/// The screen has to stand still this long first, in milliseconds. While somebody scrolls past, nothing is worth fetching.
+pub const STANDS_STILL: i64 = 150
+
+pub struct OnScreen {
+    priv chat: str = ""
+    priv ids: Vec<str> = []
+    priv since: i64 = 0
+    priv told: bool = true
+}
+
+/// Takes what is on the screen now, and gives back whether the backend should hear of it.
+pub fn OnScreen.look(mut o: OnScreen, chat: str, ids: Vec<str>, now: i64) -> bool {
+    let opened = chat != o.chat
+    if opened || ids != o.ids {
+        // Nothing before and nothing now is no news. Nothing any more is: what has not begun need not come.
+        o.told = ids.is_empty() && (opened || o.ids.is_empty())
+        o.chat = chat.clone()
+        o.ids = ids.clone()
+        o.since = now
+    }
+    // Nobody scrolls in a chat that was opened just now. The clock may also have been set back.
+    if o.told || (!opened && now >= o.since && now - o.since < STANDS_STILL) { return false }
+    o.told = true
+    true
+}
+
+/// When to look again, if something waits.
+pub fn OnScreen.due(o: OnScreen) -> Option<i64> { if o.told { .None } else { .Some(o.since + STANDS_STILL) } }
