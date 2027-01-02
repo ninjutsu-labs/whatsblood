@@ -33,6 +33,13 @@ fn clear(mut db: bsqlite.Database, chat: str, until: i64, stars: bool) needs { s
     let _ = clear_some(mut db, chat)?
 }
 
+/// Finishes what is being cleared in this chat, if it goes up to `row` or beyond. For what comes after the clearing and would
+/// be taken for a part of it. That happens hardly ever, so it may take a moment.
+fn finish_clearing(mut db: bsqlite.Database, chat: str, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if db.query_params("SELECT 1 FROM clearing WHERE chat = ? AND edge > ? LIMIT 1", [t(chat), .Int(row)])?.is_empty() { return }
+    while clear_some(mut db, chat)? {}
+}
+
 /// The next step in this chat, or in any when it is empty. False when there is nothing more to clear.
 fn clear_some(mut db: bsqlite.Database, only: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
     let next = db.query_params("SELECT chat, stars, edge FROM clearing WHERE chat = ?1 OR ?1 = '' LIMIT 1", [t(only)])?

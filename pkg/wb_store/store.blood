@@ -249,6 +249,7 @@ priv enum Was { New, Changed, Known }
 /// Saves all of them and says what the last one was.
 priv fn put_all(mut db: bsqlite.Database, messages: [wb_model.Message]) -> Was needs { std.sys.Fs } fails { bsqlite.Error } {
     let was = Was.Known
+    let clearing = !db.query_params("SELECT 1 FROM clearing LIMIT 1", [])?.is_empty()
     let newest: Map<str, u64> = Map.new<str, u64>()
     let numbers: Map<str, i64> = Map.new<str, i64>()
     for i in 0..messages.len() {
@@ -264,6 +265,7 @@ priv fn put_all(mut db: bsqlite.Database, messages: [wb_model.Message]) -> Was n
             chat = number_of(mut db, messages[i])?
             let _ = numbers.insert(messages[i].chat.clone(), chat)
         }
+        if clearing { finish_clearing(mut db, messages[i].chat, first_row(messages[i].at))? }
         put(mut db, messages[i], chat, .None)?
         let best = newest.get(messages[i].chat) catch { NotFound {} => i }
         if messages[i].at >= messages[best].at { let _ = newest.insert(messages[i].chat.clone(), i) }
@@ -366,11 +368,12 @@ fn erase(mut db: bsqlite.Database, all: [i64]) needs { std.sys.Fs } fails { bsql
     }
 }
 
+/// The first row of this second. Nonsense times from outside must not overflow.
+priv fn first_row(at: i64) -> i64 { std.num.max(std.num.min(at, 1_000_000_000_000), 0) * PER_SECOND }
+
 /// The first free row number for a message of time `at`.
 priv fn free_row(mut db: bsqlite.Database, at: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
-    // Nonsense times from outside must not overflow.
-    let second = if at < 0 { 0 } else if at > 1_000_000_000_000 { 1_000_000_000_000 } else { at }
-    let first = second * PER_SECOND
+    let first = first_row(at)
     let last = db.query_params("SELECT max(n) FROM msg WHERE n >= ? AND n < ?", [.Int(first), .Int(first + PER_SECOND)])?
     let row = if last.cell(0, 0) is .Some(v) && v.as_i64() is .Some(k) { k + 1 } else { first }
     // More than 1024 messages in one second run over into the next ones.
