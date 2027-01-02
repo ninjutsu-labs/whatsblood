@@ -92,7 +92,7 @@ priv struct Hunt {
     hits: Vec<wb_model.Hit>
 }
 
-priv struct Keeper {
+struct Keeper {
     /// The store of the demo, in memory and small. It gets its messages only when somebody searches, so they
     /// are saved before the question is answered.
     at_once: bool = false
@@ -107,6 +107,10 @@ priv struct Keeper {
     stuck: bool = false
     /// The last question failed, and the person was told.
     blind: bool = false
+    /// The file has to be read through here, since this time in seconds.
+    doubt: Option<i64> = .None
+    /// So often it gave way to somebody who asked.
+    gave_way: u64 = 0
     /// The window has the list of chats.
     listed: bool = false
 }
@@ -116,10 +120,24 @@ priv const HITS: u64 = 50
 priv const STEP: u64 = 50
 /// How long to wait after a save that failed.
 priv const AGAIN_NS: u64 = 1_000_000_000
+/// Nobody asked for anything for so long: then the file can be read through on Windows.
+pub const CALM_NS: u64 = 30_000_000_000
+/// After so many times the check goes through to its end. Otherwise a busy day would never see one.
+priv const WAYS_GIVEN: u64 = 3
+
+/// A disk that reads only as long as nobody waits for the store.
+priv layer Patient(l: Line, firm: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        if l.asks.is_closed() || (!firm && l.asks.len() > 0) { fail std.sys.IoError { kind: .WouldBlock, path: "" } }
+        std.sys.Fs.read_at(fd, at, len, mut into)?
+    }
+    ..
+}
 
 /// What the thread does until the window hangs up. An empty `path` is a store that is gone at the end.
-/// `files` is the folder of the files, and `now` is in seconds.
-pub fn keep_history(path: str, l: Line, now: i64, files: str = "") needs { std.sys.Fs } {
+/// `files` is the folder of the files, and `now` is in seconds. On Windows only one connection can have the file, so there this thread
+/// reads it through, after `calm_ns` without a question. With 0 `keep_health` does it.
+pub fn keep_history(path: str, l: Line, now: i64, files: str = "", calm_ns: u64 = 0) needs { std.sys.Fs } {
     let opened = try { if path.is_empty() { wb_store.Store.memory()? } else { wb_store.Store.open(path)? } }
     let trouble: bsqlite.Error = match move opened {
         .Ok(s) => {
@@ -132,10 +150,10 @@ pub fn keep_history(path: str, l: Line, now: i64, files: str = "") needs { std.s
                     .Ok(list) => { k.listed = true; l.say([.Chats { chats: move list }], true) }
                     .Err(e) => { k.stuck = true; l.say([.Trouble { text: words.cannot_open(bsqlite.error_text(e)) }], true) }
                 }
-                if !((try s.needs_check(now)) is .Ok(x) && !x) { let _ = l.doubts.try_send(now) }
+                if !((try s.needs_check(now)) is .Ok(x) && !x) { if calm_ns > 0 { k.doubt = .Some(now) } else { let _ = l.doubts.try_send(now) } }
             }
             clear_recordings(mut s, files, now * 1000)
-            k.work(mut s, l)
+            k.work(mut s, l, calm_ns)
             s.close()
             return
         }
@@ -149,7 +167,7 @@ pub fn keep_history(path: str, l: Line, now: i64, files: str = "") needs { std.s
             .Ok(s) => {
                 let s = move s
                 let k = Keeper { stuck: true }
-                k.work(mut s, l)
+                k.work(mut s, l, calm_ns)
                 s.close()
                 return
             }
@@ -212,7 +230,7 @@ priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job
 }
 
 /// Questions go first, in their order; then the search; then saving.
-priv fn Keeper.work(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } {
+priv fn Keeper.work(mut k: Keeper, mut s: wb_store.Store, l: Line, calm_ns: u64) needs { std.sys.Fs } {
     loop {
         let closed = false
         if k.stuck && k.asks.is_empty() && k.hunt is .None {
@@ -220,6 +238,12 @@ priv fn Keeper.work(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.s
             match move next {
                 .Ok(job) => k.take(mut s, l, move job)
                 .Err(e) => closed = e is .Closed
+            }
+        } else if k.asks.is_empty() && k.hunt is .None && k.saves.is_empty() && !k.hurt && k.doubt is .Some(since) {
+            let next = l.asks.recv_timeout(calm_ns)
+            match move next {
+                .Ok(job) => k.take(mut s, l, move job)
+                .Err(e) => if e is .Closed { return } else { k.look(mut s, l, since) }
             }
         } else if k.asks.is_empty() && k.hunt is .None && k.saves.is_empty() {
             k.take(mut s, l, move l.asks.recv() catch { std.sync.ChannelClosed => return })
@@ -244,6 +268,15 @@ priv fn Keeper.work(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.s
         // The window is gone and the last try did not work either.
         if closed && k.stuck { return }
     }
+}
+
+/// Reads the whole file through. It gives way to whoever asks, and tries again when it is calm.
+fn Keeper.look(mut k: Keeper, mut s: wb_store.Store, l: Line, since: i64) needs { std.sys.Fs } {
+    let firm = k.gave_way >= WAYS_GIVEN
+    let health = provide { Patient(l, firm) } { s.check_here() }
+    if health is .Unknown { .. } && !firm { k.gave_way += 1; return }
+    k.doubt = .None
+    k.take(mut s, l, .Health { health, now: since })
 }
 
 /// Who waits for a save gets an answer now, also when it did not work: the person was told.

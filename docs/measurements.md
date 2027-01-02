@@ -177,6 +177,8 @@ Opening reads only what is needed (0.4 to 15 ms). Blood's normal opening reads t
 on its own thread beside the work, 7.5 s for 631 MB: after the program ended badly, and once a week. Damage gives a
 message and stops all saving. It finds every broken page of the test file, but not a letter that changed inside a text: SQLite
 keeps no checksum of the content.
+On Windows the thread of the store does it itself when nobody has asked for anything for 30 s. Measured on Linux with 2 million messages
+in 927 MB: 12.2 s (10.3 s beside the work), 43 MB of memory. A question stops it after 57 µs, and opening the file again takes 8 ms.
 
 ## Tests
 
