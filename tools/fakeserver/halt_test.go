@@ -7,6 +7,7 @@ import (
 	"time"
 
 	waBinary "go.mau.fi/whatsmeow/binary"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 )
 
 // What the server says about a login ends it at once, and the window hears why.
@@ -75,4 +76,44 @@ func TestOurClientNamesAWrongClock(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.wait("message " + minaLID.String())
+}
+
+// When the time of the server jumps, no message goes by it until the next
+// start, also after the line was cut. What went by a wrong time cannot come back.
+func TestOurClientLetsNothingGoAfterAJumpOfTheTime(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	p := linkProbe(t, s, file)
+	life := uint32(3600)
+	text := "gone in an hour"
+	if err := s.Send(&waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: &text, ContextInfo: &waE2E.ContextInfo{Expiration: &life}}}); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("message " + minaLID.String())
+	// The certificate stays as it is, so the client connects.
+	s.lock.Lock()
+	s.clock = 30 * time.Hour
+	s.lock.Unlock()
+	for range 2 {
+		if err := s.Restart(); err != nil {
+			t.Fatal(err)
+		}
+		p.wait("link Link.Connected")
+	}
+	// A message goes in the moment after the login, so one that came later shows that the other one has stayed.
+	if err := s.SendText("still here"); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		line := p.next()
+		if strings.HasPrefix(line, "gone ") {
+			t.Fatal("a message has gone by a time that nobody can trust")
+		}
+		if strings.HasSuffix(line, "still here") {
+			break
+		}
+	}
+	p.quit()
+	// Two starts with the same time are enough to believe it.
+	startProbe(t, s, file).wait("gone ")
 }
