@@ -1,42 +1,49 @@
-/// Which chats the list shows: all, those with something unread, or the groups.
+/// Which chats the list shows: all, those with something unread, the groups, or the archive. The others leave the archive out.
 namespace wb_app
 
 @derive(Copy, Eq, Show)
-pub enum Filter { All, Unread, Groups }
+pub enum Filter { All, Unread, Groups, Archive }
 
 priv fn State.passes(s: State, c: wb_model.Chat) -> bool {
+    if c.archived != (s.filter == .Archive) { return false }
     match s.filter {
-        .All => true
+        .All | .Archive => true
         // The one that was opened from this list is read now, but does not vanish under the mouse.
-        .Unread => c.unread > 0 || c.id == s.chat_now(s.kept)
+        .Unread => c.unread > 0 || c.marked || c.id == s.chat_now(s.kept)
         .Groups => c.group
     }
 }
 
 /// How many rows the list of chats has.
-pub fn State.listed(s: State) -> u64 { if s.filter == .All { s.model.chats.len() } else { s.passing_chats.len() } }
+pub fn State.listed(s: State) -> u64 { s.passing_chats.len() }
 
 /// The chat of a row, as its place in the model.
 pub fn State.chat_of_row(s: State, row: u64) -> Option<u64> {
-    let at = if s.filter == .All { row } else { if row >= s.passing_chats.len() { return .None }; s.passing_chats[row] }
+    if row >= s.passing_chats.len() { return .None }
+    let at = s.passing_chats[row]
     if at < s.model.chats.len() { .Some(at) } else { .None }
 }
 
 /// The row of the open chat.
 pub fn State.open_row(s: State) -> Option<u64> {
     let at = s.model.chat_at(s.model.current)?
-    if s.filter == .All { .Some(at) } else { s.passing_chats.find_index({ i => i == at }) }
+    s.passing_chats.find_index({ i => i == at })
 }
 
 /// Remembers a chat that is about to be read, so that it stays in the list of the unread ones.
 pub fn State.keep(mut s: State, id: str) {
-    s.kept = if s.model.chat_at(id) is .Some(i) && s.model.chats[i].unread > 0 { id.clone() } else { "" }
+    s.kept = if s.model.chat_at(id) is .Some(i) && (s.model.chats[i].unread > 0 || s.model.chats[i].marked) { id.clone() } else { "" }
 }
 
 /// Goes through the chats again, after any of them changed.
 pub fn State.sift(mut s: State) {
-    if s.filter == .All { return }
-    let out: Vec<u64> = []
+    s.archived = 0
+    for i in 0..s.model.chats.len() { if s.model.chats[i].archived { s.archived += 1 } }
+    // The last one has left it.
+    if s.archived == 0 && s.filter == .Archive { s.filter = .All }
+    // This runs for every event, so the list keeps its memory.
+    let out = std.mem.replace(mut s.passing_chats, [])
+    out.clear()
     for i in 0..s.model.chats.len() { if s.passes(s.model.chats[i]) { out.push(i) } }
     s.passing_chats = out
 }
@@ -49,6 +56,7 @@ pub fn State.set_filter(mut s: State, f: Filter) {
 }
 
 pub fn filters(s: State, t: Theme, mut v: ui.View<Msg>) {
+    if s.filter == .Archive { return }
     v.row("filters", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
         for (key, label, f) in [("all", words.ALL_CHATS, Filter.All), ("unread", words.UNREAD, Filter.Unread), ("groups", words.GROUPS, Filter.Groups)] {
             choice(mut v, key, label, s.filter == f, true, t, .Filter { to: f })
@@ -56,4 +64,4 @@ pub fn filters(s: State, t: Theme, mut v: ui.View<Msg>) {
     })
 }
 
-pub fn nothing_passes(f: Filter) -> str { match f { .All => words.NO_CHATS, .Unread => words.NO_UNREAD, .Groups => words.NO_GROUPS } }
+pub fn nothing_passes(f: Filter) -> str { match f { .All | .Archive => words.NO_CHATS, .Unread => words.NO_UNREAD, .Groups => words.NO_GROUPS } }

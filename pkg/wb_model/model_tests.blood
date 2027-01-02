@@ -387,3 +387,20 @@ test "the question about a new key comes once for each person, and goes with the
     let _ = m.apply(.NewKey { person: "nobody", name: "", waiting: 0, digits: "" })
     assert m.new_keys == [KeyQuestion { person: "ben", name: "Ben", waiting: 2 }]
 }
+
+test "pinned chats stand on top, the one pinned last first, and a new message does not pass them" {
+    let m = Model.new()
+    let _ = m.apply(.Chats { chats: [Chat { id: "a", name: "A", last_at: 30 }, Chat { id: "b", name: "B", last_at: 20, pinned: 5 }, Chat { id: "c", name: "C", last_at: 10 }] })
+    assert [c.id.clone() for c in m.chats] == ["b", "a", "c"]
+    let _ = m.apply(.ChatState { chat: "c", pinned: 9, muted: 0, archived: false, marked: false })
+    assert [c.id.clone() for c in m.chats] == ["c", "b", "a"]
+    let _ = m.apply(.Arrived { message: Message { id: "x", chat: "a", from: "a", name: "A", at: 99, body: .Text { text: "hi" } } })
+    assert [c.id.clone() for c in m.chats] == ["c", "b", "a"]
+    let _ = m.apply(.ChatState { chat: "c", pinned: 0, muted: 0, archived: false, marked: false })
+    assert [c.id.clone() for c in m.chats] == ["b", "a", "c"]
+}
+
+test "a mute ends by itself, and one without an end does not" {
+    assert !Chat { id: "a", name: "" }.is_muted(50) && Chat { id: "a", name: "", muted: 51 }.is_muted(50)
+    assert !Chat { id: "a", name: "", muted: 50 }.is_muted(50) && Chat { id: "a", name: "", muted: FOREVER }.is_muted(4_000_000_000)
+}

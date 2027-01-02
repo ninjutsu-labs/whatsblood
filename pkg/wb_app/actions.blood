@@ -83,7 +83,12 @@ pub fn State.act(mut s: State, id: str, what: Action) {
 /// Up and down in the menu, by key.
 pub fn State.light(mut s: State, by: i64) {
     let .Menu { id } = s.over else { return }
-    let n = s.actions(id).len().to_i64()
+    s.step_lit(s.actions(id).len(), by)
+}
+
+/// Lights the next of `count` lines, and after the last one the first.
+fn State.step_lit(mut s: State, count: u64, by: i64) {
+    let n = count.to_i64()
     if n == 0 { return }
     let at = match s.lit { .Some(k) => k.to_i64() + by, .None => if by > 0 { 0 } else { n - 1 } }
     s.lit = .Some(((at + n) % n).to_u64())

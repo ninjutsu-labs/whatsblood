@@ -173,6 +173,7 @@ fn list_row(c: Chatter, now: i64) -> wb_model.Chat {
     let row = wb_model.Chat {
         id: c.room.id.clone(), name: c.room.name.clone(), group: c.room.group
         last_at: now - c.room.ago * 60, unread: c.room.unread, vanish: c.room.vanish
+        pinned: c.room.pinned, muted: c.room.muted, archived: c.room.archived, marked: c.room.marked
     }
     if c.messages.is_empty() { return row }
     let m = c.messages[c.messages.len() - 1]
@@ -211,6 +212,15 @@ pub fn Demo.start(now_ms: i64, mut out: Vec<wb_model.Event>) -> Demo {
 }
 
 fn Demo.at(d: Demo, chat: str) -> Option<u64> { d.chatters.find_index({ c => c.room.id == chat }) }
+
+/// Nothing that was planned for this chat comes any more.
+fn Demo.forget_due(mut d: Demo, chat: str) {
+    d.due.retain({ x => match x.event {
+        .Arrived { message } => message.chat != chat
+        .Typing { chat: of, .. } => of != chat
+        other => if wb_model.about(other) is .Some((of, _)) { of != chat } else { true }
+    } })
+}
 
 fn Demo.later(mut d: Demo, at: i64, move event: wb_model.Event) {
     d.due.push(Due { at, event })
@@ -493,6 +503,7 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
         }
         .AskReceipts { chat, id } => { d.watched_chat = chat.clone(); d.watched = id.clone(); d.receipts(mut out) }
         .AskPeople { .. } | .NewChat { .. } | .NewGroup { .. } | .AddMembers { .. } | .RemoveMember { .. } | .SetAdmin { .. } | .Rename { .. } | .SetAbout { .. } | .Leave { .. } => d.crowd(c, now_ms, mut out)
+        .Pin { .. } | .Mute { .. } | .Archive { .. } | .Mark { .. } | .ClearChat { .. } | .DropChat { .. } => d.chat_state(c, now_ms, mut out)
         // The host answers these: it has the disk and the search index.
         .Fetch { .. } | .Search { .. } | .SearchIn { .. } | .AskShelf { .. } | .AskStarred { .. } => {}
         .Typing { .. } | .Visible { .. } => {}

@@ -261,6 +261,12 @@ pub struct Chat {
     pub vanish: u32 = 0
 }
 
+/// Whether nothing rings in this chat now. In seconds.
+pub fn Chat.is_muted(c: Chat, now: i64) -> bool { c.muted > now }
+
+/// More chats than this cannot be pinned, as on the phone.
+pub const PINS_MOST: u64 = 3
+
 /// The end of a mute that has none.
 pub const FOREVER: i64 = 9_223_372_036_854_775_807
 
@@ -432,6 +438,19 @@ pub enum Command {
     /// Sends a copy of message `id` of `chat` to the chat `to`, where it has the id `new_id`, which the window makes.
     Forward { chat: str, id: str, to: str, new_id: str }
     MarkRead { chat: str }
+    /// The answer to this and the next ones is `ChatState` and then `Done`. Nothing has changed before.
+    Pin { serial: u64, chat: str, on: bool }
+    /// Until when, in seconds since 1970. 0: no longer, `FOREVER`: without an end.
+    Mute { serial: u64, chat: str, until: i64 }
+    /// What goes into the archive is no longer pinned.
+    Archive { serial: u64, chat: str, on: bool }
+    /// Unread by hand, or no longer.
+    Mark { serial: u64, chat: str, on: bool }
+    /// Takes all messages away, here and on the phone, with `stars` all but the starred ones. Cannot be taken back, so a person was
+    /// asked. The answer is `Cleared` and then `Done`.
+    ClearChat { serial: u64, chat: str, stars: bool }
+    /// Takes the whole chat away in the same way. In a group only after I left. The answer is `Cleared`, `ChatGone` and then `Done`.
+    DropChat { serial: u64, chat: str }
     Typing { chat: str, on: bool }
     Search { serial: u64, text: str }
     /// The same inside one chat.

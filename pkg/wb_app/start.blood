@@ -38,6 +38,8 @@ priv extern service WinStart {
     fn message_box(window: u64, @ptr text: Option<[u16]>, @ptr title: Option<[u16]>, kind: u32) -> i32 = "MessageBoxW"
     @target(os: "windows")
     fn attach_console(process: u32) -> i32 = "AttachConsole"
+    @target(os: "windows")
+    fn set_env(@ptr name: [u16], @ptr value: [u16]) -> i32 = "SetEnvironmentVariableW"
 }
 
 /// Takes the rights of everybody else away from a file with messages and keys, and from the files beside
@@ -57,6 +59,15 @@ pub fn join_console() -> bool needs { WinStart } {
     if !(std.os.target() is .Windows) { return true }
     WinStart.attach_console(0xFFFF_FFFF) != 0
 }
+
+/// Letters with grey edges instead of coloured ones (ClearType). For the coloured ones Blood keeps three sheets in memory, 50 MB in all,
+/// and they look no sharper. Blood asks for this when the window opens. Who sets it from outside decides.
+pub fn plain_letters() needs { std.sys.Env, WinStart } {
+    if !(std.os.target() is .Windows) || !from_env(LETTERS, "").is_empty() { return }
+    let _ = WinStart.set_env(std.sys.utf8_to_utf16_nul(LETTERS).view_of(), std.sys.utf8_to_utf16_nul("0").view_of())
+}
+
+priv const LETTERS: str = "BLOOD_UI_CLEARTYPE"
 
 /// Tells why the program cannot start. After a double click nobody sees a console, so it is a box.
 pub fn cannot_start(why: str) needs { std.sys.Stdio, WinStart } {
