@@ -120,3 +120,46 @@ test "when two chats become one while one is being cleared, only what was cleare
         result?
     } }
 }
+
+test "what comes after a clearing is not taken for a part of it, in a small chat and in a big one" {
+    for size in [100i64, 1000] { provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        let result = try {
+            s.save(many("a", 1, size).view_of())?
+            s.save([wb_model.Message { id: "star", chat: "a", from: "x", name: "X", at: 1500, starred: true, body: .Text { text: "bat" } }])?
+            let _ = s.commit([], [.Cleared { chat: "a", until: 5000, stars: true }])?
+            let (kept, _) = s.page("a", "", 5000)?
+            // The star goes only now, and an older message was long on its way.
+            let _ = s.commit([], [.Starred { chat: "a", id: "star", on: false }])?
+            let _ = s.commit([], [.Cleared { chat: "b", until: 5000, stars: false }, .Arrived { message: wb_model.Message { id: "late", chat: "a", from: "x", name: "X", at: 1400, body: .Text { text: "bat" } } }])?
+            let _ = s.tidy_all()?
+            let (left, _) = s.page("a", "", 5000)?
+            let _ = dbg("$size: ${kept.len()} and then ${left.len()}")
+            assert left.len() == kept.len() + 1
+            assert left.find_index({ m => m.id == "star" && !m.starred }) is .Some(_) && left.find_index({ m => m.id == "late" }) is .Some(_)
+            assert s.rows()? == left.len()
+        }
+        s.close()
+        result?
+    } }
+    // The late one alone, and among old messages.
+    for past in [false, true] { provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        let result = try {
+            s.save(many("a", 1, 1000).view_of())?
+            let _ = s.commit([], [.Cleared { chat: "a", until: 5000, stars: false }])?
+            let late = wb_model.Message { id: "late", chat: "a", from: "x", name: "X", at: 1400, body: .Text { text: "bat" } }
+            let _ = s.commit([], [if past { .History { chat: "a", messages: [late], more: false } } else { .Arrived { message: late } }])?
+            let _ = s.tidy_all()?
+            assert s.rows()? == 1 && s.seen("a")?.starts_with("1 0 0 1 0 ")
+            // Times that make no sense.
+            s.save(many("a", 1, 1000).view_of())?
+            let _ = s.commit([], [.Cleared { chat: "a", until: 5000, stars: false }])?
+            for at in [std.i64.MAX, std.i64.MIN] { s.save([wb_model.Message { id: "$at", chat: "a", from: "x", name: "X", at, body: .Text { text: "bat" } }])? }
+            let _ = s.tidy_all()?
+            assert s.rows()? == 2
+        }
+        s.close()
+        result?
+    } }
+}

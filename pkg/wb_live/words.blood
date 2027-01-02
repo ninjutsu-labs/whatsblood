@@ -193,6 +193,8 @@ fn state_events(all: [wb_protocol.StateChange], same: [SamePerson]) -> Vec<wb_mo
 
 /// What we call this person now: as in the address book, or as they call themselves.
 fn Live.calls(mut l: Live, who: wb_protocol.Jid, own: str) -> str needs { Keep } fails { wb_protocol.VaultError } {
+    // They may have changed it, so it is looked up again when somebody asks.
+    let _ = l.names.remove(who.chat())
     if l.contact(who)? is .Some(name) { name } else { self_named(own) }
 }
 

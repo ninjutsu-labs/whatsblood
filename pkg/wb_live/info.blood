@@ -51,10 +51,11 @@ fn Live.info(mut l: Live, chat: str) -> Option<wb_model.Info> needs { Keep } fai
 /// Everybody in the address book of the phone, by name.
 fn Live.people_known(mut l: Live) -> Vec<wb_model.Person> needs { Keep } fails { wb_protocol.VaultError } {
     let out: Vec<wb_model.Person> = []
-    for (who, name) in provide { KeepVault } { l.client.contacts()? } {
+    for c in provide { KeepVault } { l.client.contacts()? } {
+        let who = c.who.clone()
         if l.client.is_me(who) { continue }
-        let name = neat(name)
-        let phone = l.phone(who)?
+        let name = neat(c.name)
+        let phone = match c.number { .Some(j) => phone_of(j), .None => "" }
         // Nothing that anybody could recognize.
         if name.is_empty() && phone.is_empty() { continue }
         out.push(wb_model.Person { id: who.chat(), name: if name.is_empty() { phone.clone() } else { name }, phone })
