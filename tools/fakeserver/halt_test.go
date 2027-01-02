@@ -196,6 +196,44 @@ func TestOurClientDoesNotComeWithEachClick(t *testing.T) {
 	stays(t, s, file).wait("link Link.Connected")
 }
 
+// A click ends the pause, and what the server says then ends it all. The window
+// has to hear that the client has stopped, or nobody could start it again.
+func TestOurClientStopsAfterAClick(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	linkProbe(t, s, file, "--read-only").quit()
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	s.RefuseLogins(waBinary.Attrs{"reason": "503", "backoff": "600"}, waBinary.Attrs{"reason": "403"})
+	p := stays(t, s, file)
+	p.wait("pause")
+	p.say("start")
+	p.wait("halted Halt.LoggedOut")
+	p.wait("stopped")
+}
+
+// A connection that has held for a minute makes the refusals before it forgotten,
+// also when the program ends before the line does. It takes a minute and a half:
+// WB_MINUTES=2 go test -run ForgetsOldRefusals .
+func TestOurClientForgetsOldRefusals(t *testing.T) {
+	if os.Getenv("WB_MINUTES") == "" {
+		t.Skip("only when asked for")
+	}
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	linkProbe(t, s, file, "--read-only").quit()
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	no := waBinary.Attrs{"reason": "418"}
+	s.RefuseLogins(no)
+	p := stays(t, s, file)
+	p.wait("link Link.Connected")
+	time.Sleep(65 * time.Second)
+	p.kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	// Four more would be the fifth.
+	s.RefuseLogins(no, no, no, no)
+	stays(t, s, file).waitLong("link Link.Connected", time.Minute)
+}
+
 // What ends before the login without a word is not clear. It counts apart.
 func TestOurClientDoesNotKnowWhyItIsSilent(t *testing.T) {
 	s := startServer(t, NoFault)

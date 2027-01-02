@@ -40,7 +40,7 @@ test "a click in a pause is heard once, and is no yes" {
     assert !w.pause_over(mut open) && !open && w.pause_over(mut open)
     assert !w.ends_pause() && !w.drop_asks({ _ => () })
     // So it goes on, and no second click counts, nor a yes.
-    w.stop_or_go_on()
+    w.tell_over(.GaveUp)
     w.start(false)
     w.start(true)
     let all: Vec<News> = []
@@ -52,7 +52,7 @@ test "a click in a pause is heard once, and is no yes" {
     w.hears_click()
     // Without a click it stops, and hears one.
     w.halt(.Refused)
-    w.stop_or_go_on()
+    w.tell_over(.GaveUp)
     let _ = w.news.drain(mut all)
     assert all[all.len() - 1] is .Stopped
     w.start(false)
