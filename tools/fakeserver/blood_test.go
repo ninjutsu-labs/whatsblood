@@ -90,6 +90,15 @@ func (p *probe) kill() {
 	_ = p.cmd.Wait()
 }
 
+// ends waits for a client that has stopped. It reads its input to the end.
+func (p *probe) ends() {
+	p.t.Helper()
+	_ = p.in.Close()
+	if err := p.cmd.Wait(); err != nil {
+		p.t.Error(err)
+	}
+}
+
 func (p *probe) say(line string) {
 	p.t.Helper()
 	if _, err := io.WriteString(p.in, line+"\n"); err != nil {
@@ -258,6 +267,68 @@ func TestPhoneUnlinksOurClient(t *testing.T) {
 	if left, err := filepath.Glob(filepath.Join(keysOf(file), "key-*")); err != nil || len(left) != 0 {
 		t.Errorf("the key is still there: %q, %v", left, err)
 	}
+}
+
+// nothingLeft looks for anything that a client keeps.
+func nothingLeft(t *testing.T, file string) {
+	t.Helper()
+	for _, pattern := range []string{file + "*", keysOf(file) + "*"} {
+		if left, err := filepath.Glob(pattern); err != nil || len(left) != 0 {
+			t.Errorf("still there: %q, %v", left, err)
+		}
+	}
+}
+
+// Unlink and delete everything here. The server is told, and the phone with it.
+func TestOurClientUnlinksItself(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	p := linkProbe(t, s, file)
+	if err := s.SendText("secret"); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("message")
+	p.say("unlink")
+	p.wait("unlinked, the phone knows true")
+	p.wait("stopped")
+	waitFor(t, s, "the end of the link", inPhase("waiting"))
+	p.ends()
+	nothingLeft(t, file)
+	// The next start begins anew.
+	linkProbe(t, s, file)
+}
+
+// Without a network, and while the client is waiting for the next try.
+func TestOurClientUnlinksItselfOffline(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	linkProbe(t, s, file).kill()
+	s.Close()
+	p := startProbe(t, s, file)
+	p.wait("link Link.Connecting")
+	p.wait("link Link.Connecting")
+	begin := time.Now()
+	p.say("unlink")
+	p.wait("unlinked, the phone knows false")
+	if took := time.Since(begin); took > 3*time.Second {
+		t.Errorf("it took %v", took)
+	}
+	p.wait("stopped")
+	p.ends()
+	nothingLeft(t, file)
+}
+
+// The server hears the wish and says nothing.
+func TestOurClientUnlinksItselfWithoutAnAnswer(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	p := linkProbe(t, s, file)
+	s.Mute()
+	p.say("unlink")
+	p.waitLong("unlinked, the phone knows false", 15*time.Second)
+	p.wait("stopped")
+	p.ends()
+	nothingLeft(t, file)
 }
 
 func TestOurClientUploadsNewKeys(t *testing.T) {

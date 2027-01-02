@@ -114,7 +114,7 @@ fn Digest.new(path: str) -> Digest { Digest { path: path.clone() } }
 
 /// `digest` has something to do now, so the client must not sleep.
 fn Live.digests(l: Live, d: Digest) -> bool needs { std.sys.Clock } {
-    if !l.ready || !l.shown { return false }
+    if !l.ready || !l.shown || l.leaving > 0 { return false }
     match d.stage {
         .Checking { .. } | .Looking(_) | .Reading { .. } => true,
         .Idle => l.more_past,
@@ -142,7 +142,7 @@ priv fn Digest.piece(mut d: Digest, p: wb_protocol.HistoryPart) -> (Vec<u8>, boo
 /// One small piece of work on the history, if there is any. Only after everything new has come.
 fn Live.digest(mut l: Live, mut d: Digest, mut line: Line, w: Wire, loads: Loads) -> Option<End>
     needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
-    if !l.ready || !l.shown { return .None }
+    if !l.ready || !l.shown || l.leaving > 0 { return .None }
     let end: Option<End> = try { l.digest_piece(mut d, mut line, w, loads)? } catch {
         // The file was there a moment ago. Fetch it again, later.
         std.sys.IoError { .. } => {

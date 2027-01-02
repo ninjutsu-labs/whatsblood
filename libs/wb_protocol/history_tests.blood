@@ -248,3 +248,18 @@ test "a small part comes inside of the message" {
     let (_, all) = read_all(p, p.contents(), mut dice)?
     assert p.address() is .None && all == ["100000000000002 - A 1 Progress.Sent small"]
 }
+
+test "the hash and the signature of a file both have to be right" {
+    let (p, file) = sealed_part(b"whatever")?
+    let dice = std.rand.seeded(1)
+    assert checked(p, file, mut dice)
+    // Another signature, and the phone has announced the hash of exactly this.
+    let forged = file.clone()
+    forged[forged.len() - 1] ^= 1
+    let q = p.clone()
+    q.hash = wb_signal.sha256(forged)
+    assert !checked(q, forged, mut dice)
+    // The right signature, and another hash.
+    q.hash = wb_signal.sha256(b"other")
+    assert !checked(q, file, mut dice)
+}

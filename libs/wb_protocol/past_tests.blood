@@ -83,6 +83,11 @@ test "old messages are kept in steps, under the names we use now, and a crash re
         assert chats.len() == 2 && chats[0].chat == mina() && chats[0].name == "Mina" && chats[0].unread == 2 && chats[1].name == "Team"
 
         assert (provide { Disk(a.disk) } { a.c.name_of(mina_number())? }) == .Some("Mina")
+        // What we know already is not changed by an old list.
+        let other = Outline { people: [(jid("100000000000009", "lid", 0), mina_number())], names: [], messages: 0, chats: [] }
+        let again_met = provide { Disk(a.disk) } { a.c.meet(other)? }
+        a.keep(again_met)
+        assert again_met.events.is_empty() && (provide { Disk(a.disk) } { a.c.canonical(mina_number())? }) == mina()
         let first = provide { Disk(a.disk) } { a.c.keep_past(mut p, o, [old(0, "1", .None), old(0, "2", .None), old(1, "3", .Some(mina_number()))], 3)? }
         a.keep(first)
         assert first.events.len() == 2
@@ -122,6 +127,20 @@ test "a part that cannot be read is asked for again, five times at most" {
             let plain = std.bytes.Bytes.new()
             std.crypto.aes_gcm_open(key, (box.child("enc_iv") ?? box).bytes(), std.bytes.of_str("H$i"), (box.child("enc_p") ?? box).bytes(), mut plain)?
             assert schema.ServerErrorReceipt.decode(plain.view_of(), LIMIT)?.stanzaID == .Some("H$i")
+        }
+    }
+}
+
+test "after a part that could be read, a broken one has all its tries again" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let phone = own_peer(a, a.account.clone())?
+        for i in 0..12 {
+            let _ = announce(mut a, mut phone, "H$i", 3, 1)?
+            let p = parts(a)?[0].clone()
+            let s = provide { Disk(a.disk) } { if i % 4 == 3 { a.c.part_saved(p)? } else { a.c.part_broken(p)? } }
+            a.keep(s)
+            assert s.events == [if i % 4 == 3 { Event.PartSaved { progress: 40 } } else { Event.PartBroken { lost: false } }]
         }
     }
 }

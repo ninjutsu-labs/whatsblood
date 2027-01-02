@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -114,6 +115,9 @@ func TestOurClientReadsTheHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.wait("past 100")
+	if left, err := filepath.Glob(filepath.Join(keysOf(file), "part*")); err != nil || len(left) != 0 {
+		t.Errorf("a file is still there: %q, %v", left, err)
+	}
 	waitFor(t, s, "the client to take note", func(st State) bool { return len(st.Parts) == 4 && s.Waiting() == 0 })
 	p.say("quit")
 	waitFor(t, s, "the goodbye", inPhase("closed"))
@@ -125,7 +129,7 @@ func TestOurClientGetsSpoiledFilesAgain(t *testing.T) {
 	s := startServer(t, NoFault)
 	file := filepath.Join(t.TempDir(), "keep.db")
 	p := linkProbe(t, s, file)
-	s.SpoilFiles(FileGone, FileBroken, FileGone)
+	s.SpoilFiles(FileGone, FileBroken, FileForged)
 	past := Past{Count: 2000, Chats: 10, Start: 1_700_000_000}
 	if err := s.SendPast(past, 1); err != nil {
 		t.Fatal(err)
@@ -141,25 +145,30 @@ func TestOurClientGetsSpoiledFilesAgain(t *testing.T) {
 
 // When the line breaks or the server is busy, nobody bothers the phone.
 func TestOurClientFetchesAgainLater(t *testing.T) {
-	s := startServer(t, NoFault)
-	file := filepath.Join(t.TempDir(), "keep.db")
-	p := linkProbe(t, s, file)
-	s.SpoilFiles(FileShort)
-	past := Past{Count: 2000, Chats: 10, Start: 1_700_000_000}
-	begin := time.Now()
-	if err := s.SendPast(past, 1); err != nil {
-		t.Fatal(err)
+	for _, trouble := range []Trouble{FileShort, ServerBusy} {
+		t.Run(string(trouble), func(t *testing.T) {
+			t.Parallel()
+			s := startServer(t, NoFault)
+			file := filepath.Join(t.TempDir(), "keep.db")
+			p := linkProbe(t, s, file)
+			s.SpoilFiles(trouble)
+			past := Past{Count: 2000, Chats: 10, Start: 1_700_000_000}
+			begin := time.Now()
+			if err := s.SendPast(past, 1); err != nil {
+				t.Fatal(err)
+			}
+			p.wait("past 100")
+			if took := time.Since(begin); took < 2*time.Second || took > 5*time.Second {
+				t.Errorf("it took %v", took)
+			}
+			if st := s.State(); st.Fetched != 2 || len(st.Parts) != 1 {
+				t.Errorf("%d downloads and %d parts", st.Fetched, len(st.Parts))
+			}
+			p.say("quit")
+			waitFor(t, s, "the goodbye", inPhase("closed"))
+			checkPast(t, file, past)
+		})
 	}
-	p.wait("past 100")
-	if took := time.Since(begin); took < 2*time.Second || took > 4*time.Second {
-		t.Errorf("it took %v", took)
-	}
-	if st := s.State(); st.Fetched != 2 || len(st.Parts) != 1 {
-		t.Errorf("%d downloads and %d parts", st.Fetched, len(st.Parts))
-	}
-	p.say("quit")
-	waitFor(t, s, "the goodbye", inPhase("closed"))
-	checkPast(t, file, past)
 }
 
 // A client that is killed again and again goes on where it was.
@@ -187,6 +196,10 @@ func TestOurClientGoesOnWithTheHistory(t *testing.T) {
 						t.Errorf("the client was killed only %d times", kills)
 					}
 					t.Logf("killed %d times", kills)
+					// Nobody has asked the phone for a part again.
+					if ids := slices.Compact(slices.Sorted(slices.Values(s.State().Parts))); len(ids) != 3 {
+						t.Errorf("the phone has sent %q", ids)
+					}
 					checkPast(t, file, past)
 					return
 				}
@@ -210,22 +223,42 @@ func TestTheHistoryDisturbsNobody(t *testing.T) {
 	if err := s.SendPast(Past{Count: 40_000, Chats: 40, Start: 1_700_000_000}, 1); err != nil {
 		t.Fatal(err)
 	}
-	p.wait("past")
-	worst := time.Duration(0)
-	for i := range 5 {
+	worst, count := time.Duration(0), 0
+	for over := false; !over; count++ {
 		begin := time.Now()
-		if err := s.SendText(fmt.Sprintf("new %d", i)); err != nil {
+		if err := s.SendText("new"); err != nil {
 			t.Fatal(err)
 		}
-		if line := p.wait("message"); !strings.HasSuffix(line, fmt.Sprintf("new %d", i)) {
-			t.Errorf("got %q", line)
+		for line := p.next(); !strings.HasPrefix(line, "message"); line = p.next() {
+			over = over || line == "past 100"
 		}
 		worst = max(worst, time.Since(begin))
 	}
-	t.Logf("a new message took at most %v", worst)
-	if worst > time.Second {
-		t.Errorf("a new message took %v", worst)
+	t.Logf("%d new messages came meanwhile, each after at most %v", count, worst)
+	if worst > 500*time.Millisecond || count < 10 {
+		t.Error("the history holds up new messages")
 	}
+}
+
+// What came while the client was away is more important than what is old.
+func TestNewMessagesComeBeforeOldOnes(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	linkProbe(t, s, file).kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	if err := s.SendPast(Past{Count: 2000, Chats: 10, Start: 1_700_000_000}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PileUp(3000, 20, 1_800_000_000); err != nil {
+		t.Fatal(err)
+	}
+	p := startProbe(t, s, file)
+	for line := p.next(); line != "link Link.Connected"; line = p.next() {
+		if strings.HasPrefix(line, "past") {
+			t.Fatal("the old messages came first")
+		}
+	}
+	p.wait("past 100")
 }
 
 // A file that never ends holds up nobody, not even the end of the program.

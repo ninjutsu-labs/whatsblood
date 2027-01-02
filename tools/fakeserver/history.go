@@ -34,6 +34,7 @@ type Trouble string
 const (
 	FileGone   Trouble = "gone"   // the server does not have it any more
 	FileBroken Trouble = "broken" // one bit of it is changed
+	FileForged Trouble = "forged" // only the signature at its end is changed
 	FileShort  Trouble = "short"  // the line breaks in the middle
 	FileStuck  Trouble = "stuck"  // the line stays open, and nothing more comes
 	ServerBusy Trouble = "busy"   // the server wants to be asked later
@@ -134,6 +135,9 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 	case FileBroken:
 		data = bytes.Clone(data)
 		data[len(data)/2] ^= 1
+	case FileForged:
+		data = bytes.Clone(data)
+		data[len(data)-1] ^= 1
 	case FileShort, FileStuck:
 		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 		_, _ = w.Write(data[:len(data)/2])

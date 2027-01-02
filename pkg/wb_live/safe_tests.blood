@@ -130,6 +130,7 @@ test "a missing or broken key is never replaced in silence" {
             let fault: Option<SafeFault> = try { let _ = SafeKey.open(DIR, NOW + DAY)?; .None } catch { e => .Some(e) }
             assert fault == .Some(.Gone) && Keep.secret("session/a")? is .Some(_)
             // After a yes it begins anew.
+            std.sys.Fs.write("$DIR/part", [1])?
             start_over(DIR)?
             assert Keep.secret_keys("")?.is_empty() && files()? == ""
             put(SafeKey.open(DIR, NOW)?, "session/a", "two")?

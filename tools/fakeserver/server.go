@@ -105,6 +105,7 @@ type Server struct {
 	lastID  int
 
 	contacts    []*contact              // all devices but the linked one
+	mute        bool                    // no answer to a client that wants to unlink itself
 	files       map[string]*historyFile // by path
 	announced   map[string]*historyFile // by the id of the message
 	troubles    []Trouble               // for the next downloads
@@ -628,9 +629,22 @@ func (s *Server) logOut(ctx context.Context, conn *noiseConn, node *waBinary.Nod
 		return fmt.Errorf("the client wants to unlink %v", child.Attrs["jid"])
 	}
 	s.lock.Lock()
-	s.forget()
+	mute := s.mute
+	if !mute {
+		s.forget()
+	}
 	s.lock.Unlock()
+	if mute {
+		return nil
+	}
 	return conn.WriteNode(ctx, result(id))
+}
+
+// Mute makes the server ignore that a client unlinks itself.
+func (s *Server) Mute() {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.mute = true
 }
 
 // forget removes the linked device. The caller holds the lock.
