@@ -258,11 +258,23 @@ test "Windows hears what we wrote" {
         defer o.close()
         let (got, off): (Vec<u8>, f64) = ([], 0.0)
         while o.read()? is .Some((_, piece)) { got.append_move(piece.clone()) }
-        assert got.len() == 96_000
-        for i in 4800..43_200u64 {
-            let d = (sound_at(got.view_of(), i) - sound[i].to_i32()).to_f64()
-            off += d * d
+        let report = "bytes ${got.len()};"
+        // The best shift, and what is left then.
+        let (best, best_off) = (0i64, 1.0e18f64)
+        for lag in -1400..1400i64 {
+            let sum: f64 = 0.0
+            for i in 10_000..11_000i64 {
+                let d = (sound_at(got.view_of(), (i + lag).to_u64()) - sound[i.to_u64()].to_i32()).to_f64()
+                sum += d * d
+            }
+            if lag == 0 { report.push(" at 0: ${std.f64.sqrt(sum / 1000.0)};") }
+            if sum < best_off { best = lag; best_off = sum }
         }
+        report.push(" best shift ${best}: ${std.f64.sqrt(best_off / 1000.0)}; first values")
+        for i in 0..1400u64 { if i % 100 == 0 { report.push(" ${sound_at(got.view_of(), i)}") } }
+        report.push("; in the middle")
+        for i in 20_000..20_110u64 { if i % 10 == 0 { report.push(" ${sound_at(got.view_of(), i)}/${sound[i]}") } }
+        assert report == ""
         // The difference is below a tenth of the tone.
         assert std.f64.sqrt(off / 38_400.0) < 640.0
     }

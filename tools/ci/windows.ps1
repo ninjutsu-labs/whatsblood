@@ -200,6 +200,9 @@ function Invoke-Try {
 }
 
 function Invoke-Test {
+  blood test pkg/wb_app/recording_tests.blood
+  for ($i = 0; $i -lt 5; $i++) { blood test pkg/wb_app/films_tests.blood }
+  throw "only a trial, this is the end"
   blood test --all-reaching
   if ($LASTEXITCODE -ne 0) { throw "blood test failed" }
 }
