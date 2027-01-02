@@ -21,11 +21,35 @@ test "an old list of chats does not overwrite what is here" {
             ] }], [])?
             let out = ""
             for c in l.chats_of([listed("1@lid", "", 5), listed("2@lid", "Anna", 5), listed("3@lid", "", 5), listed(TEAM, "", 2), listed("155@s.whatsapp.net", "", 0)])? { out.push(row(c)) }
-            // A chat that is new and has no name gets one from its first message.
-            assert out == "1@lid Mina 0, 2@lid Anna 1, 3@lid  5, $TEAM Group 2 group, 155@s.whatsapp.net +155 0, "
+            assert out == "1@lid Mina 0, 2@lid Anna 1, 3@lid Somebody 5, $TEAM Group 2 group, 155@s.whatsapp.net +155 0, "
             let named = ""
             for c in l.named([(at("1@lid"), "Other"), (at("2@lid"), "Anna"), (at("9@lid"), "Nobody")])? { named.push(row(c)) }
             assert named == "2@lid ~Anna 1, "
+            // "Somebody" and a number are there until a message or the phone says the name. The number may come after the title.
+            let _ = Keep.commit([wb_protocol.Change { key: "number/4", value: .Some(std.bytes.of_str("15550100004").clone()) }], [], [], [])?
+            let new = l.chats_of([listed("3@lid", "", 5), listed("4@lid", "", 0), listed("6@lid", "", 0)])?
+            out = ""
+            for c in new { out.push(row(c)) }
+            assert out == "3@lid Somebody 5, 4@lid +15550100004 0, 6@lid Somebody 0, "
+            let _ = Keep.commit([wb_protocol.Change { key: "number/6", value: .Some(std.bytes.of_str("15550100006").clone()) }], [], [.Chats { chats: new }], [])?
+            named = ""
+            for c in l.named([(at("3@lid"), ""), (at("4@lid"), "Dora"), (at("6@lid"), "Finn")])? { named.push(row(c)) }
+            assert named == "4@lid ~Dora 0, 6@lid ~Finn 0, "
+            let says = wb_protocol.PastMessage { id: "A", chat: 0, from: .Some(at("3@lid")), mine: false, name: "", at: 7, edited: false, progress: .Read, said: .Text { text: "yes", quote: .None }, reactions: [] }
+            assert l.first_name(at("3@lid"), [says.clone()])?.is_empty() && l.first_name(at("1@lid"), [says.clone()])?.is_empty()
+            says.name = "Cleo"
+            // What I am called is no name for the chat.
+            let mine = says.clone()
+            mine.mine = true
+            assert l.first_name(at("3@lid"), [mine.clone()])?.is_empty()
+            let w = Wire.new()
+            defer Wire.release(move w)
+            let none: Vec<wb_model.Event> = []
+            assert l.save(w, wb_protocol.Step { changes: [], events: [.Past { chat: at("3@lid"), messages: [mine, says.clone()] }], nodes: [] }, mut none) is .None
+            named = ""
+            for c in Keep.chats()? { if c.id == "3@lid" { named.push(row(c)) } }
+            assert named == "3@lid ~Cleo 5, "
+            assert l.first_name(at("3@lid"), [says])?.is_empty()
         }
     }
 }
@@ -42,8 +66,8 @@ test "an old message looks like a new one" {
                 reactions: [wb_protocol.PastReaction { from: .None, emoji: "👍" }, wb_protocol.PastReaction { from: .Some(at("3@lid")), emoji: "🎉" }, wb_protocol.PastReaction { from: .Some(at("3@lid")), emoji: "❤" }]
             }
             let m = l.past_of(at(TEAM), old)?
-            assert m.chat == TEAM && m.from == "2@lid" && m.name == "2" && m.at == 7 && m.edited && m.ticks is .Incoming
-            assert m.body == .Text { text: "yes" } && m.quote == .Some(wb_model.Quote { id: "Q", name: "3", text: "now?" })
+            assert m.chat == TEAM && m.from == "2@lid" && m.name == "Somebody" && m.at == 7 && m.edited && m.ticks is .Incoming
+            assert m.body == .Text { text: "yes" } && m.quote == .Some(wb_model.Quote { id: "Q", name: "Somebody", text: "now?" })
             assert m.reactions == [wb_model.Reaction { from: wb_model.ME, emoji: "👍" }, wb_model.Reaction { from: "3@lid", emoji: "❤" }]
             old.mine = true
             old.said = .Delete { of: "A", by: .Sender }
@@ -70,7 +94,7 @@ test "an old chat knows how long its messages live, and what is known here count
             let said: wb_protocol.Said = .Poll(wb_protocol.Question { text: "When?", options: ["now", "la\nter"], most: 1 })
             let m = l.past_of(at(TEAM), wb_protocol.PastMessage { id: "P", chat: 0, from: .Some(at("2@lid")), mine: false, name: "", at: 7, edited: false, progress: .Read, said, reactions: [], votes })?
             assert m.body is .Poll { poll } && poll.question == "When?" && poll.options == ["now", "la ter"] && poll.most == 1
-            assert m.body is .Poll { poll } && ["${v.from} ${v.name} ${v.chosen}" for v in poll.votes] == ["2@lid 2 [1]", "${wb_model.ME} You [0]"]
+            assert m.body is .Poll { poll } && ["${v.from} ${v.name} ${v.chosen}" for v in poll.votes] == ["2@lid Somebody [1]", "${wb_model.ME} You [0]"]
         }
     }
 }

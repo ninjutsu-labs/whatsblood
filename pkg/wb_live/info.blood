@@ -19,12 +19,10 @@ fn no_to(c: wb_model.Command, why: wb_model.Why) -> Option<wb_model.Event> {
     }
 }
 
-priv fn phone_of(j: wb_protocol.Jid) -> str { if j.server == wb_protocol.USER_SERVER { "+${j.user}" } else { "" } }
-
 /// The phone number of somebody, as people read it. Empty when nobody knows it.
-priv fn Live.phone(l: Live, who: wb_protocol.Jid) -> str needs { Keep } fails { wb_protocol.VaultError } {
-    if who.server == wb_protocol.USER_SERVER { return phone_of(who) }
-    match provide { KeepVault } { l.client.number_of(who)? } { .Some(number) => phone_of(number), .None => "" }
+fn phone_of(c: wb_protocol.Client, who: wb_protocol.Jid) -> str needs { Keep } fails { wb_protocol.VaultError } {
+    let number = if who.server == wb_protocol.LID_SERVER { provide { KeepVault } { c.number_of(who)? } ?? return "" } else { who.clone() }
+    if number.server == wb_protocol.USER_SERVER { "+${number.user}" } else { "" }
 }
 
 fn Live.number(l: Live, who: wb_protocol.Jid) -> Option<wb_protocol.Jid> needs { Keep } fails { wb_protocol.VaultError } {
@@ -35,7 +33,7 @@ fn Live.number(l: Live, who: wb_protocol.Jid) -> Option<wb_protocol.Jid> needs {
 fn Live.info(mut l: Live, chat: str) -> Option<wb_model.Info> needs { Keep } fails { wb_protocol.VaultError } {
     let j = wb_protocol.Jid.from_chat(chat) ?? return .None
     let writes = !l.client.read_only
-    if j.server != wb_protocol.GROUP_SERVER { return .Some(wb_model.Info { chat: chat.clone(), phone: l.phone(j)?, may_write: writes }) }
+    if j.server != wb_protocol.GROUP_SERVER { return .Some(wb_model.Info { chat: chat.clone(), phone: phone_of(l.client, j)?, may_write: writes }) }
     let g = provide { KeepVault } { l.client.group(j)? } ?? return .None
     let members: Vec<wb_model.Member> = []
     let (inside, leads) = (false, false)
@@ -59,7 +57,7 @@ fn Live.people_known(mut l: Live) -> Vec<wb_model.Person> needs { Keep } fails {
         let who = c.who.clone()
         if l.client.is_me(who) { continue }
         let name = neat(c.name)
-        let phone = match c.number { .Some(j) => phone_of(j), .None => "" }
+        let phone = match c.number { .Some(j) => phone_of(l.client, j)?, .None => "" }
         // Nothing that anybody could recognize.
         if name.is_empty() && phone.is_empty() { continue }
         out.push(wb_model.Person { id: who.chat(), name: if name.is_empty() { phone.clone() } else { name }, phone })

@@ -291,6 +291,8 @@ struct Live {
     dir: str = ""
     /// Names that were looked up, by address.
     names: Map<str, str> = Map.new()
+    /// Chats out of the history whose title is only a stopgap, until somebody writes there and says their name.
+    unnamed: Map<str, bool> = Map.new()
     /// Names in the address book, by address. Empty for somebody who is not in it.
     contacts: Map<str, str> = Map.new()
     /// What is in the list of chats.
@@ -895,7 +897,13 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
     let asks = false
     let same: Vec<SamePerson> = []
     // First of all who is who: an earlier message of this step may still name the number.
-    for e in step.events { if e is .Person { lid, number } { same.push(SamePerson { lid: lid.chat(), number: number.chat() }) } }
+    for e in step.events {
+        if e is .Person { lid, number } {
+            same.push(SamePerson { lid: lid.chat(), number: number.chat() })
+            // Who was "Somebody" has a number now.
+            let _ = l.names.remove(lid.chat())
+        }
+    }
     // Who has my messages by now, and which of them are in groups.
     let reached: Vec<wb_store.Reached> = []
     let crowds: Map<str, Crowd> = Map.new<str, Crowd>()
@@ -992,6 +1000,8 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
                 if !chats.is_empty() { events.push(.Chats { chats }) }
             },
             .Past { chat, messages } => {
+                let now = try { l.first_name(chat, messages)? } catch { why => return .Some(.Disk(why)) }
+                if !now.is_empty() { events.push(.Chats { chats: now }) }
                 let old: Vec<wb_model.Message> = []
                 for m in messages { old.push(try { l.past_of(chat, m)? } catch { why => return .Some(.Disk(why)) }) }
                 events.push(.History { chat: chat.chat(), messages: old, more: true })

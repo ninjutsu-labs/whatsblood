@@ -1071,7 +1071,7 @@ func TestOurClientReadsAllKinds(t *testing.T) {
 	chat := minaLID.String()
 	want := []string{
 		"message " + chat + " " + chat + " " + first + " Ticks.Incoming Are you there?",
-		"message " + chat + " me " + mine + " Ticks.Sent Only at night (to " + first + " of " + minaLID.User + ": Are you there?)",
+		"message " + chat + " me " + mine + " Ticks.Sent Only at night (to " + first + " of ~Mina: Are you there?)",
 		"reacted " + mine + " " + chat + " 🦇",
 		"edited " + first + " Are you awake?",
 		"message " + chat + " " + chat + " FAKE" + got[len(got)-2][strings.Index(got[len(got)-2], "FAKE")+4:][:6] + " Ticks.Incoming <photo my cellar 0 FileState.Failed small 0>",

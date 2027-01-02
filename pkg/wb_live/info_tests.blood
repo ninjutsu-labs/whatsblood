@@ -244,6 +244,21 @@ test "somebody who calls themselves something else is called that from then on" 
                 let _ = Keep.commit([wb_protocol.Change { key: "name/20@lid", value: .Some(std.bytes.of_str(name).clone()) }], [], [], [])?
                 assert l.calls(ben.jid, name)? == "~$name" && l.member(ben)? == "~$name"
             }
+            // Who has no name is called by the phone number, and never by the number behind a hidden address.
+            let (hidden, known) = (who_is("300000000000019"), who_is("300000000000020"))
+            let number = wb_protocol.Jid { user: "15550100020", server: "s.whatsapp.net" }
+            assert l.calls(hidden, "")? == "Somebody" && l.title_of(hidden)? == "Somebody" && l.member(wb_protocol.GroupMember { jid: hidden.clone() })? == "somebody"
+            assert titles_in(l.client, [.Contact { who: hidden.clone(), name: "" }])? == [("300000000000019@lid", "Somebody")]
+            assert l.called(known)? == "Somebody"
+            let w = Wire.new()
+            defer Wire.release(move w)
+            let _ = Keep.commit([wb_protocol.Change { key: "number/300000000000020", value: .Some(std.bytes.of_str(number.user).clone()) }], [], [], [])?
+            let none: Vec<wb_model.Event> = []
+            assert l.save(w, wb_protocol.Step { changes: [], events: [.Person { lid: known.clone(), number: number.clone() }], nodes: [] }, mut none) is .None
+            for who in [known.clone(), number.clone()] { assert l.called(who)? == "+15550100020" && l.member(wb_protocol.GroupMember { jid: who.clone() })? == "+15550100020" }
+            let quote = l.quote_of(wb_protocol.Quoted { id: "Q", from: .Some(hidden.clone()), text: "now?" }, known, "Ada")?
+            assert quote.name == "Somebody"
+            assert l.event_of(.Unproven { from: hidden.clone(), id: "A" }, [], [])? is .Some(.Trouble { text }) && text.starts_with("A message of somebody came")
         }
     }
 }
