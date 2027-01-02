@@ -221,3 +221,54 @@ test "a question comes in softly, can be answered at once, and is gone for every
         assert !b.d.scene.wants_frame() && b.d.scene.slab.shown.exiting_from.to_u64() == b.d.scene.slab.shown.id.len()
     }
 }
+
+test "a new reaction pops up and rests, and with less motion it is simply there" {
+    provide { std.sys.Host, ui.WindowHost } {
+        for (moves, pops) in [(Moves.Full, true), (.Reduced, false), (.Off, false)] {
+            let b = lively()?
+            b.d.a.state.prefs.moves = moves
+            let id = b.d.a.state.model.messages[0].id.clone()
+            b.d.a.state.take(.Reacted { chat: "owls", id: id.clone(), from: "vlad", emoji: "🦇" })
+            b.d.scene.invalidate()
+            let most: f32 = 0.0
+            let first = b.d.a.state.pop_size(id, "🦇")
+            for _ in 0..50 { let _ = b.pass(1); most = std.num.max<f32>(most, b.d.a.state.pop_size(id, "🦇")) }
+            // It goes a little over its size, and back.
+            assert if pops { first == 0.5 && most > 1.0 && most < 1.1 } else { first == 1.0 && most == 1.0 }
+            assert b.d.a.state.pop_size(id, "🦇") == 1.0 && !b.d.scene.wants_frame()
+            // Taking it back shows nothing.
+            b.d.a.state.take(.Reacted { chat: "owls", id: id.clone(), from: "vlad", emoji: "" })
+            assert b.d.a.state.pops.is_empty()
+        }
+    }
+}
+
+test "a photo grows out of its bubble and goes back, and the next one is simply there" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = lively()?
+        let at = b.send_photos(1)
+        let id = b.d.a.state.model.messages[at].id.clone()
+        // Without a graphics card there is no picture, so this one has only a number.
+        let image = ui.ImageId { raw: 7 }
+        let _ = b.d.a.photos.insert(id.clone(), Picture { image, w: 280.0, h: 187.0 })
+        let _ = b.d.a.fulls.insert(id.clone(), Picture { image, w: 960.0, h: 640.0, asked: 9000.0 })
+        b.d.scene.invalidate()
+        let _ = b.pass(60)
+        let before = b.picture()
+        b.d.a.state.update(.ShowPhoto { id: id.clone() })
+        b.d.scene.invalidate()
+        let wide: Vec<f32> = []
+        let full = ui.key("window").child("front").child("photo").child("viewer").child("full")
+        for _ in 0..40 {
+            let _ = b.pass(1)
+            let s = b.d.scene.slab.shown
+            for i in 0..s.id.len() { if s.id[i] == full { wide.push(s.presented[i].w) } }
+        }
+        assert wide.len() == 40 && wide[0] < wide[39] * 0.7 && wide[39] > 400.0
+        for k in 1..wide.len() { assert wide[k] >= wide[k - 1] - 0.1 }
+        b.d.a.state.update(.Back)
+        b.d.scene.invalidate()
+        let _ = b.pass(60)
+        assert !b.d.scene.wants_frame() && b.picture() == before
+    }
+}

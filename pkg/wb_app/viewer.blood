@@ -155,7 +155,7 @@ priv fn Scenery.frame(a: Scenery, id: str, room_w: f32, room_h: f32) -> Frame {
 priv fn viewer(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
     let white = ui.Color.from_rgb(0xffffff, 1.0)
     let soft = ui.Color.from_rgb(0xffffff, 0.75)
-    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)), clip_children: true })
+    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)), clip_children: true, fade_enter: true, fade_exit: true, transition: .Curve(QUICK_SPRING.enter) })
     let st_text = ink(mut v, 15.0, white, false)
     let room = v.vp()
     let st_bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 12.0) })
@@ -173,7 +173,8 @@ priv fn viewer(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
                 // The library enlarges round a point of the picture that stays where it is, so the way aside is
                 // said by choosing that point.
                 let (ax, ay) = if z.k > 1.0 { (0.5 + z.x / (1.0 - z.k) / f.w, 0.5 + z.y / (1.0 - z.k) / f.h) } else { (0.5f32, 0.5f32) }
-                v.image_styled("full", ui.Size.new(f.w, f.h), image, v.style(ui.Style { scale: z.k, anchor_x: ax, anchor_y: ay }))
+                v.image_styled("full", ui.Size.new(f.w, f.h), image, v.style(ui.Style { scale: z.k, anchor_x: ax, anchor_y: ay, transition: .Curve(SOFT_SPRING.enter) }))
+                if a.state.grown == id { v.shared("photo ${id}") }
             } else { v.text("t", if broken { words.BROKEN_PHOTO } else { words.LOADING }, st_text) }
         })
         v.on_input_masked(ui.InputMask.of(.Down).with(.Move).with(.Up).with(.Cancel).with(.Wheel)) { move e =>

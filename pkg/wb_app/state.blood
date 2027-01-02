@@ -235,6 +235,9 @@ pub struct State {
     /// The time of the frame, in nanoseconds. It never goes back.
     pub clock: u64 = 0
     pub glide: Option<Glide> = .None
+    pub pops: Vec<Pop> = []
+    /// The photo that grew out of its bubble, and goes back there.
+    pub grown: str = ""
     /// The chats on screen in their order, and until when they slide to another one.
     pub stood: Vec<str> = []
     pub sliding_until: i64 = 0
@@ -479,6 +482,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     let mine = match e { .Arrived { message } => message.from == wb_model.ME, _ => false }
     let joined = false
     if s.page_open || s.over is .Stars { s.page_hears(e) }
+    if e is .Reacted { id, emoji, .. } { s.pop(id, emoji) }
     if e is .Receipts { reach } { s.hear_reach(reach) }
     s.crowd_hears(e)
     s.chat_goes(e)
@@ -950,8 +954,8 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Press { id } => s.press(id)
         .SaveFile { id } => s.file_ask(id, true)
         .ShowFile { id } => s.file_ask(id, false)
-        .StepPhoto { by } => { if s.over is .Photo { id } && s.next_photo(id, by) is .Some(next) { s.show_photo(next) } }
-        .ShowPhoto { id } => s.show_photo(id)
+        .StepPhoto { by } => { if s.over is .Photo { id } && s.next_photo(id, by) is .Some(next) { s.grown = ""; s.show_photo(next) } }
+        .ShowPhoto { id } => { s.grown = id.clone(); s.show_photo(id) }
         .Touch { what, x, y, frame } => { if s.over is .Photo { .. } { s.touch(what, x, y, frame) } }
         .ZoomBy { by } => {
             if s.over is .Photo { id } && s.is_film(id) { return }

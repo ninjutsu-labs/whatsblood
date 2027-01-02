@@ -69,6 +69,8 @@ priv fn photo_tile(a: Scenery, id: str, file: wb_model.File, mine: bool, t: Them
         if !p.image.is_none() {
             let st = v.style(ui.Style { radius: 8.0 })
             v.image_styled("photo", fit(p.w, p.h, TILE_W, TILE_H), p.image, st)
+            // The large one takes this mark while it is open, and the library lets one grow out of the other.
+            if !(a.state.over is .Photo { .. }) || a.state.grown != id { v.shared("photo ${id}") }
             return
         }
         broken = true
@@ -150,6 +152,7 @@ priv fn reactions(a: Scenery, m: wb_model.Message, t: Theme, mut v: ui.View<Msg>
             let st = v.style(ui.Style {
                 bg: .Some(t.theirs), radius: 11.0, pad: ui.Insets.xy(8.0, 2.0), border_w: 1.0
                 border: .Some(if counted[i].mine { t.accent } else { t.line }), hover_bg: .Some(t.hover)
+                scale: a.state.pop_size(m.id, counted[i].emoji)
             })
             let st_text = ink(mut v, 13.0, t.text, false)
             v.row_ix(i, ui.Box { style: st, w: .Hug, h: .Fixed(24.0), gap: 4.0, align: .Center }, |mut v| {

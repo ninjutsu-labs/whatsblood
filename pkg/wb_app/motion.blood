@@ -23,6 +23,21 @@ priv const GLIDE_SCREENS: f32 = 2.0
 /// Closer than this, in points, it has arrived.
 priv const ARRIVED: f32 = 0.4
 
+/// A reaction begins so much smaller than it is.
+priv const POP: f32 = 0.5
+/// Longer than the spring needs.
+priv const POP_NS: u64 = 600_000_000
+/// More at once come without a show.
+priv const POPS_MOST: u64 = 6
+
+/// A reaction that was just given.
+pub struct Pop {
+    id: str
+    emoji: str
+    /// In nanoseconds. 0 until the first frame.
+    began: u64 = 0
+}
+
 /// How much the person wants to see moving.
 @derive(Copy, Eq, Show)
 pub enum Moves { Full, Reduced, Off }
@@ -114,6 +129,32 @@ pub fn State.welcome(mut s: State, id: str) {
     s.fresh.retain(|f| now - f.1 < RUSH_MS && now >= f.1)
     s.fresh.push((id.clone(), now))
     if s.fresh.len() > RUSH_MOST { s.glide = .None; s.to_end() } else { s.glide_to(.End) }
+}
+
+/// Lets a new reaction pop up.
+pub fn State.pop(mut s: State, id: str, emoji: str) {
+    if emoji.is_empty() || !(s.level() is .Full) || s.pops.len() >= POPS_MOST || s.model.message_at(id) is .None { return }
+    s.pops.retain(|p| p.id != id || p.emoji != emoji)
+    s.pops.push(Pop { id: id.clone(), emoji: emoji.clone() })
+}
+
+/// True while a reaction is popping up.
+pub fn State.pop_on(mut s: State, clock: u64) -> bool {
+    if s.pops.is_empty() { return false }
+    s.clock = clock
+    for i in 0..s.pops.len() { if s.pops[i].began == 0 { s.pops[i].began = clock } }
+    s.pops.retain(|p| clock - p.began < POP_NS)
+    true
+}
+
+/// How large a reaction is drawn now. 1 is its usual size.
+pub fn State.pop_size(s: State, id: str, emoji: str) -> f32 {
+    for p in s.pops {
+        if p.id != id || p.emoji != emoji { continue }
+        let since = if p.began == 0 { 0.0 } else { (s.clock - p.began).to_f64() / 1_000_000_000.0 }
+        return 1.0 - motion.pose(motion.segment(BOUNCY_SPRING.enter, POP, 0.0, 0.0), since.to_f32()).x
+    }
+    1.0
 }
 
 /// Just came, and not in a crowd.
