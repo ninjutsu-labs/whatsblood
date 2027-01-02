@@ -39,6 +39,8 @@ pub struct Desk {
     priv to_text: bool = true
     /// The bar of the search in a chat is there only after the next picture, and then it gets the focus.
     priv to_find: bool = false
+    /// The same for the search of the chats to pass something on to.
+    priv to_pass: bool = false
     /// Where the chosen look is kept, empty for nowhere.
     pub look_file: str = ""
 }
@@ -47,6 +49,7 @@ priv fn rows_id() -> ui.Id { ui.key("window").child("parts").child("main").child
 priv fn chats_id() -> ui.Id { ui.key("window").child("parts").child("side").child("chats") }
 priv fn search_id() -> ui.Id { ui.key("window").child("parts").child("side").child("search") }
 priv fn find_id() -> ui.Id { ui.key("window").child("parts").child("main").child("find").child("text") }
+priv fn pass_id() -> ui.Id { ui.key("window").child("over").child("panel").child("search") }
 priv fn viewer_id() -> ui.Id { ui.key("window").child("photo").child("viewer") }
 priv fn editor_id() -> ui.Id {
     ui.key("window").child("parts").child("main").child("compose").child("bar").child("write").child("text")
@@ -113,6 +116,15 @@ priv fn Desk.keep_focus(mut d: Desk) {
         if at == editor_id() || at == search_id() || at == find_id() { d.scene.input_with(mut d.a, .Focus { id: viewer_id() }, draw, on) }
         return
     }
+    if d.a.state.over is .Forward { .. } {
+        if d.to_pass && d.scene.rect_of(pass_id()) is .Some(_) {
+            d.to_pass = false
+            if at != pass_id() { d.scene.input_with(mut d.a, .Focus { id: pass_id() }, draw, on) }
+        }
+        return
+    }
+    // While messages are being chosen there is no message field.
+    if d.a.state.picked is .Some(_) { return }
     if d.to_find && d.scene.rect_of(find_id()) is .Some(_) {
         d.to_find = false
         if at != find_id() { d.scene.input_with(mut d.a, .Focus { id: find_id() }, draw, on) }
@@ -124,10 +136,11 @@ priv fn Desk.keep_focus(mut d: Desk) {
     d.scene.input_with(mut d.a, .Focus { id: editor_id() }, draw, on)
 }
 
-/// Where the bubble is that a reaction is being chosen for. The choice is drawn beside it.
+/// Where the bubble is that a reaction is being chosen for, or whose menu is open. Both are drawn beside it.
 priv fn Desk.find_spot(mut d: Desk) {
     let now: Option<ui.Rect> = .None
-    if d.a.state.over is .React { id } && d.a.state.model.message_at(id) is .Some(i) {
+    let of = match d.a.state.over { .React { id } | .Menu { id } => id.clone(), _ => "" }
+    if d.a.state.model.message_at(of) is .Some(i) {
         let (first, photos) = d.a.state.group(i)
         let bubble = rows_id().index(first).child("line").child("bubble")
         now = d.scene.rect_of(bubble)
@@ -318,6 +331,7 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .Film { ask } => d.film_asks.push(ask.clone())
             .FocusSearch => {}
             .FocusText => { d.to_text = true; d.to_find = false }
+            .FocusPass => d.to_pass = true
             .FocusFind => { d.to_find = true; d.to_text = false }
         }
         d.scene.invalidate()

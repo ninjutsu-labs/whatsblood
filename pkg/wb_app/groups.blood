@@ -144,6 +144,6 @@ priv fn tile(a: Scenery, m: wb_model.Message, size: ui.Size, more: u64, at: u64,
         }
     })
     v.on_click(.Press { id: m.id.clone() })
-    v.on_right_click(.Show { over: .React { id: m.id.clone() } })
+    v.on_right_click(.Show { over: .Menu { id: m.id.clone() } })
     v.describe_label(words.PHOTO)
 }

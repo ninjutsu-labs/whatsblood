@@ -1,0 +1,430 @@
+/// What can be done with a message: its menu, changing and deleting it, passing it on, and choosing several.
+namespace wb_app
+
+@derive(Copy, Eq, Show)
+pub enum Action { Reply, Copy, Edit, Forward, Star, Unstar, Select, Save, Folder, Cancel, Delete }
+
+/// A message of mine whose words are being changed in the message field.
+@derive(Eq, Show)
+pub struct Editing {
+    pub id: str
+    pub was: str
+    /// What stood in the message field before. It comes back afterwards.
+    pub parked: str
+}
+
+/// Where messages are about to be passed on to.
+@derive(Eq, Show)
+pub struct Passing {
+    pub query: str = ""
+    pub to: Vec<str> = []
+}
+
+/// At most so many chats at once, as in WhatsApp.
+pub const PASS_MOST: u64 = 5
+/// So many chats are offered. For the others there is the search.
+priv const PASS_ROWS: u64 = 50
+
+/// A message that is loaded, or one that was chosen before the list moved on.
+pub fn State.known(s: State, id: str) -> Option<wb_model.Message> {
+    if s.model.message_at(id) is .Some(i) { return .Some(s.model.messages[i].clone()) }
+    if s.picked is .Some(all) { for m in all { if m.id == id { return .Some(m.clone()) } } }
+    .None
+}
+
+priv fn State.all_known(s: State, ids: Vec<str>) -> Vec<wb_model.Message> {
+    let out: Vec<wb_model.Message> = []
+    for id in ids { if s.known(id) is .Some(m) { out.push(m.clone()) } }
+    out
+}
+
+/// What the menu of a message offers, in this order.
+pub fn State.actions(s: State, id: str) -> Vec<Action> {
+    let .Some(m) = s.known(id) else { return [] }
+    let out: Vec<Action> = []
+    if m.unsent() { return [.Cancel, .Folder] }
+    if !(m.body is .Deleted) {
+        out.push(.Reply)
+        if wb_model.words_of(m.body) is .Some(w) && !w.is_empty() { out.push(.Copy) }
+        if m.may_edit(s.now_ms / 1000) { out.push(.Edit) }
+        if m.may_forward() { out.push(.Forward) }
+        out.push(if m.starred { .Unstar } else { .Star })
+        if has_file(m) { out.push(.Save); out.push(.Folder) }
+    }
+    out.push(.Select)
+    out.push(.Delete)
+    out
+}
+
+pub fn State.act(mut s: State, id: str, what: Action) {
+    let .Some(m) = s.known(id) else { s.over = .None; return }
+    s.over = .None
+    match what {
+        .Reply => s.update(.Reply { id: id.clone() })
+        .Copy => { if wb_model.words_of(m.body) is .Some(w) { s.asks.push(.Copy { text: w.clone() }) } }
+        .Edit => s.start_edit(m)
+        .Forward => s.start_passing([id.clone()])
+        .Star | .Unstar => s.out.push(.Star { chat: m.chat.clone(), id: id.clone(), on: what is .Star })
+        .Select => s.pick(id)
+        .Save => s.update(.SaveFile { id: id.clone() })
+        .Folder => s.update(.ShowFile { id: id.clone() })
+        .Cancel => s.update(.Cancel { id: id.clone() })
+        .Delete => s.over = .Delete { ids: [id.clone()] }
+    }
+}
+
+/// Up and down in the menu, by key.
+pub fn State.light(mut s: State, by: i64) {
+    let .Menu { id } = s.over else { return }
+    let n = s.actions(id).len().to_i64()
+    if n == 0 { return }
+    let at = match s.lit { .Some(k) => k.to_i64() + by, .None => if by > 0 { 0 } else { n - 1 } }
+    s.lit = .Some(((at + n) % n).to_u64())
+}
+
+/// Enter in the menu.
+fn State.take_lit(mut s: State) {
+    let .Menu { id } = s.over else { return }
+    let id = id.clone()
+    let all = s.actions(id)
+    if s.lit is .Some(k) && k < all.len() { s.act(id, all[k]) }
+}
+
+/// Chooses the message above or below by key. Below the newest one none is chosen.
+pub fn State.step_message(mut s: State, by: i64) {
+    let n = s.model.messages.len()
+    if n == 0 { return }
+    let at = s.model.message_at(s.chosen) ?? n
+    loop {
+        if by < 0 {
+            if at == 0 { s.fill(); return }
+            at -= 1
+        } else {
+            at += 1
+            if at >= n { s.chosen = ""; s.to_end(); return }
+        }
+        // Photos of a group are one row.
+        if !s.joins(at) { break }
+    }
+    s.chosen = s.model.messages[at].id.clone()
+    let (first, count) = s.group(at)
+    let top = s.rows.rows.top(first)
+    let end = if first + count < n { s.rows.rows.top(first + count) } else { s.rows.rows.total() }
+    if top < s.rows.offset() || end - top > s.rows.view { let _ = s.rows.scroll_to(top) }
+    else if end > s.rows.offset() + s.rows.view { let _ = s.rows.scroll_to(end - s.rows.view) }
+    s.stick = s.at_end()
+    s.fill()
+}
+
+priv fn State.start_edit(mut s: State, m: wb_model.Message) {
+    s.stop_edit()
+    if !m.may_edit(s.now_ms / 1000) { s.say(words.TOO_LATE); return }
+    let was = wb_model.words_of(m.body) ?? ""
+    s.editing = .Some(Editing { id: m.id.clone(), was: was.clone(), parked: s.draft.clone() })
+    s.reply = .None
+    s.chosen = ""
+    s.draft = was.clone()
+    s.asks.push(.SetText { text: was })
+    s.asks.push(.FocusText)
+}
+
+/// Ends changing a message, and what was being written before comes back.
+pub fn State.stop_edit(mut s: State) {
+    let .Some(e) = std.mem.replace(mut s.editing, .None) else { return }
+    s.draft = e.parked.clone()
+    s.asks.push(.SetText { text: e.parked.clone() })
+}
+
+/// Enter while a message is being changed. When it is too late, the words stay, so that they can be copied.
+fn State.finish_edit(mut s: State) {
+    let .Some(e) = s.editing else { return }
+    let (id, was) = (e.id.clone(), e.was.clone())
+    let text = s.draft.trim().clone()
+    let .Some(m) = s.known(id) else { s.say(words.TOO_LATE); return }
+    if text == was { s.stop_edit(); return }
+    if !m.may_edit(s.now_ms / 1000) { s.say(words.TOO_LATE); return }
+    // Words below a file may go, but a text without words is none.
+    if text.is_empty() && m.body is .Text { .. } { return }
+    s.stop_typing()
+    s.out.push(.Edit { chat: m.chat.clone(), id, text })
+    s.stop_edit()
+}
+
+/// Chooses a message, or no longer. The photos of a group go together.
+pub fn State.pick(mut s: State, id: str) {
+    let list = match std.mem.replace(mut s.picked, .None) { .Some(l) => move l, .None => [] }
+    s.chosen = ""
+    if s.model.message_at(id) is .Some(i) {
+        let (first, count) = s.group(i)
+        let there = list.find_index({ m => m.id == id }) is .Some(_)
+        for k in first..first + count {
+            let one = s.model.messages[k].id.clone()
+            list.retain({ m => m.id != one })
+            if !there { list.push(s.model.messages[k].clone()) }
+        }
+    }
+    // As they stand in the chat. Many can be from the same second. What is no longer loaded is older.
+    let places = [(s.model.message_at(m.id) ?? 0, m.clone()) for m in list]
+    places.sort_by { a, b => a.0.cmp(b.0) }
+    list = [p.1.clone() for p in places]
+    s.picked = if list.is_empty() { .None } else { .Some(move list) }
+    if s.picked is .None { s.asks.push(.FocusText) }
+}
+
+/// What the buttons below the chosen messages do.
+pub fn State.act_all(mut s: State, what: Action) {
+    let .Some(list) = s.picked else { return }
+    let all = list.clone()
+    let ids = [m.id.clone() for m in all]
+    match what {
+        .Copy => {
+            s.asks.push(.Copy { text: as_text(all, s.now_ms / 1000, s.zone) })
+            s.picked = .None
+            s.asks.push(.FocusText)
+        }
+        .Star | .Unstar => {
+            for m in all { if !(m.body is .Deleted) && m.starred != (what is .Star) { s.out.push(.Star { chat: m.chat.clone(), id: m.id.clone(), on: what is .Star }) } }
+            s.picked = .None
+            s.asks.push(.FocusText)
+        }
+        .Forward => s.start_passing(ids)
+        .Delete => s.over = .Delete { ids }
+        _ => {}
+    }
+}
+
+/// Several messages as text: when, who and what, a line for each.
+pub fn as_text(all: Vec<wb_model.Message>, now: i64, zone: i64) -> str {
+    if all.len() == 1 && wb_model.words_of(all[0].body) is .Some(w) && !w.is_empty() { return w.clone() }
+    let out = ""
+    for m in all {
+        if !out.is_empty() { out.push("\n") }
+        let text = match m.body { .Text { text } => text.clone(), _ => wb_model.preview(m.body) }
+        out.push("[${wb_model.day_label(m.at, now, zone)}, ${wb_model.clock(m.at, zone)}] ${if m.from == wb_model.ME { words.YOU } else { wb_model.one_line(m.name) }}: ${text}")
+    }
+    out
+}
+
+/// Whether all of them can still be deleted for everybody.
+pub fn State.can_take_back(s: State, ids: Vec<str>) -> bool {
+    let all = s.all_known(ids)
+    for m in all { if !m.may_take_back(s.now_ms / 1000) { return false } }
+    !all.is_empty()
+}
+
+pub fn State.delete(mut s: State, for_all: bool) {
+    let .Delete { ids } = s.over else { return }
+    let all = s.all_known(ids)
+    if for_all && !s.can_take_back(ids.clone()) { s.over = .None; s.say(words.TOO_LATE_TO_DELETE); return }
+    for m in all {
+        // One that never left is stopped, so that it does not go after all.
+        if m.unsent() { s.out.push(.Cancel { chat: m.chat.clone(), id: m.id.clone() }) }
+        else { s.out.push(.Delete { chat: m.chat.clone(), id: m.id.clone(), for_all }) }
+    }
+    s.over = .None
+    s.picked = .None
+    s.chosen = ""
+    s.asks.push(.FocusText)
+}
+
+priv fn State.start_passing(mut s: State, ids: Vec<str>) {
+    let able: Vec<str> = []
+    for m in s.all_known(ids) { if m.may_forward() { able.push(m.id.clone()) } }
+    if able.is_empty() { s.say(words.NOT_FORWARD); return }
+    s.passing = Passing {}
+    s.over = .Forward { ids: able }
+    s.asks.push(.FocusPass)
+}
+
+/// How many chats these messages may go to at once. What was passed on often goes to one.
+pub fn State.pass_most(s: State) -> u64 {
+    let .Forward { ids } = s.over else { return 0 }
+    for m in s.all_known(ids) { if m.forwarded >= wb_model.OFTEN { return 1 } }
+    PASS_MOST
+}
+
+pub fn State.pass_to(mut s: State, chat: str) {
+    if s.passing.to.contains(chat) { s.passing.to.retain({ c => c != chat }); return }
+    let most = s.pass_most()
+    if most == 1 { s.passing.to = [] }
+    if s.passing.to.len() < most && s.model.chat_at(chat) is .Some(_) { s.passing.to.push(chat.clone()) }
+}
+
+/// The chats that are offered, by their place in the list.
+pub fn State.pass_rows(s: State) -> Vec<u64> {
+    let wanted = s.passing.query.trim().lower()
+    let out: Vec<u64> = []
+    for i in 0..s.model.chats.len() {
+        if out.len() >= PASS_ROWS { break }
+        if wanted.is_empty() || s.model.chats[i].name.lower().contains(wanted) { out.push(i) }
+    }
+    out
+}
+
+/// Enter in the search of the chats: takes the first one that fits. Without a search it sends.
+pub fn State.pass_enter(mut s: State) {
+    if s.passing.query.trim().is_empty() { s.pass_on(); return }
+    let rows = s.pass_rows()
+    if rows.is_empty() { return }
+    let chat = s.model.chats[rows[0]].id.clone()
+    if !s.passing.to.contains(chat) { s.pass_to(chat) }
+    s.passing.query = ""
+}
+
+pub fn State.pass_on(mut s: State) {
+    let .Forward { ids } = s.over else { return }
+    if s.passing.to.is_empty() { return }
+    let all = s.all_known(ids)
+    for to in s.passing.to.clone() {
+        for m in all { s.out.push(.Forward { chat: m.chat.clone(), id: m.id.clone(), to: to.clone(), new_id: s.new_id() }) }
+    }
+    s.over = .None
+    s.picked = .None
+    s.chosen = ""
+    s.passing = Passing {}
+    s.say(words.FORWARDED)
+    s.asks.push(.FocusText)
+}
+
+/// A message went away, so nothing may point at it any more.
+fn State.let_go_message(mut s: State, id: str) {
+    if s.chosen == id { s.chosen = "" }
+    if s.picked is .Some(l) {
+        let list = l.clone()
+        list.retain({ m => m.id != id })
+        s.picked = if list.is_empty() { .None } else { .Some(move list) }
+    }
+    let shown = match s.over { .Menu { id: one } | .React { id: one } => one == id, .Delete { ids } | .Forward { ids } => ids.contains(id), _ => false }
+    if shown { s.over = .None }
+}
+
+priv fn face_of(what: Action) -> (Icon, str) {
+    match what {
+        .Reply => (.Reply, words.REPLY)
+        .Copy => (.Copy, words.COPY)
+        .Edit => (.Edit, words.EDIT)
+        .Forward => (.Forward, words.FORWARD)
+        .Star => (.Star, words.STAR)
+        .Unstar => (.Star, words.UNSTAR)
+        .Select => (.Select, words.SELECT)
+        .Save => (.Save, words.SAVE_AS)
+        .Folder => (.Folder, words.SHOW_IN_FOLDER)
+        .Cancel => (.Close, words.CANCEL)
+        .Delete => (.Trash, words.DELETE)
+    }
+}
+
+priv const ITEM_H: f32 = 36.0
+
+/// The menu of a message: the quick reactions, and below them what can be done.
+priv fn menu(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
+    let all = a.state.actions(id)
+    let quick = all.contains(.Reply)
+    let st = v.style(ui.Style { bg: .Some(t.side), radius: 14.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(5.0) })
+    let h = all.len().to_f32() * ITEM_H + 10.0 + (if quick { 54.0 } else { 0.0 })
+    let (x, y) = beside(a.spot, ui.Size.new(QUICK_W, h), v.vp())
+    v.rect("away", ui.Box { w: .Fill, h: .Fill })
+    v.on_click(.Back)
+    v.col("over", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }, |mut v| {
+        v.col("panel", ui.Box { style: st, w: .Fixed(QUICK_W), h: .Fixed(h) }, |mut v| {
+            if quick {
+                v.row("quick", ui.Box { w: .Fill, h: .Fixed(54.0) }, |mut v| {
+                    for k in 0..QUICK.len { emoji_button(a, mut v, k, QUICK[k], 48.0, t, .React { id: id.clone(), emoji: QUICK[k].clone() }) }
+                })
+            }
+            v.col("items", ui.Box { w: .Fill, h: .Hug }, |mut v| {
+                for k in 0..all.len() {
+                    let (which, label) = face_of(all[k])
+                    let color = if all[k] is .Delete { t.accent_text } else { t.text }
+                    let lit = a.state.lit == .Some(k)
+                    let st_item = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(12.0, 0.0), hover_bg: .Some(t.hover), bg: if lit { .Some(t.hover) } else { .None } })
+                    let st_text = ink(mut v, 14.5, color, false)
+                    v.row_ix(k, ui.Box { style: st_item, w: .Fill, h: .Fixed(ITEM_H), gap: 12.0, align: .Center }, |mut v| {
+                        icon(mut v, "i", which, 19.0, if all[k] is .Delete { t.accent_text } else { t.muted })
+                        v.text("t", label, st_text)
+                    })
+                    v.on_click(.Act { id: id.clone(), what: all[k] })
+                    v.describe_label(label)
+                }
+            })
+        })
+    })
+}
+
+priv fn delete_question(a: Scenery, ids: Vec<str>, t: Theme, mut v: ui.View<Msg>) {
+    let st = ink(mut v, 16.0, t.text, true)
+    let st_veil = fill(mut v, t.veil, 0.0, ui.Insets.zero())
+    v.rect("veil", ui.Box { style: st_veil, w: .Fill, h: .Fill })
+    v.on_click(.Back)
+    panel(mut v, t, 320.0, false) { mut v =>
+        v.text("ask", words.delete_question(ids.len()), st)
+        v.col("answers", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .End, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+            if a.state.can_take_back(ids.clone()) { word_button(mut v, "all", words.DELETE_FOR_ALL, true, t, .DeleteNow { for_all: true }) }
+            word_button(mut v, "me", words.DELETE_FOR_ME, true, t, .DeleteNow { for_all: false })
+            word_button(mut v, "keep", words.CANCEL, false, t, .Back)
+        })
+    }
+}
+
+/// A round mark that is filled when something is chosen.
+priv fn check_mark(mut v: ui.View<Msg>, on: bool, t: Theme) {
+    let st = v.style(ui.Style { radius: 11.0, border_w: 1.5, border: .Some(if on { t.accent } else { t.muted }), bg: if on { .Some(t.accent) } else { .None } })
+    v.row("mark", ui.Box { style: st, w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center }, |mut v| {
+        if on { icon(mut v, "i", .Tick, 15.0, t.on_accent) }
+    })
+}
+
+priv fn pass_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let st = ink(mut v, 16.0, t.text, true)
+    let st_none = ink(mut v, 14.0, t.muted, false)
+    let st_veil = fill(mut v, t.veil, 0.0, ui.Insets.zero())
+    let st_field = v.style(ui.Style {
+        bg: .Some(t.hover), radius: 17.0, pad: ui.Insets.xy(14.0, 7.0), color: .Some(if s.passing.query.is_empty() { t.muted } else { t.text }), caret_ink: .Some(t.accent)
+        font: font(14.0, ui.FACE_REGULAR)
+    })
+    v.rect("veil", ui.Box { style: st_veil, w: .Fill, h: .Fill })
+    v.on_click(.Back)
+    panel(mut v, t, 400.0, false) { mut v =>
+        v.text("title", words.FORWARD_TO, st)
+        v.field("search", words.FIND_CHAT, s.passing.query, ui.FieldSpec { h: .Fixed(34.0), style: st_field }) { move text => .PassSearch { text } }
+        v.on_key(.Enter, ui.Mods {}, .PassEnter)
+        let rows = s.pass_rows()
+        v.scroll("chats", ui.Box { w: .Fill, h: .Fixed(330.0) }, |mut v| {
+            if rows.is_empty() { v.text("none", words.NO_HITS, st_none) }
+            for i in rows {
+                let c = s.model.chats[i]
+                let st_row = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(t.hover) })
+                v.row_ix(i, ui.Box { style: st_row, w: .Fill, h: .Fixed(50.0), gap: 12.0, align: .Center }, |mut v| {
+                    avatar(mut v, c.id, c.name, 36.0)
+                    words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, 250.0, 20.0, 15.0, t.text, false)
+                    check_mark(mut v, s.passing.to.contains(c.id), t)
+                })
+                v.on_click(.PassTo { chat: c.id.clone() })
+                v.describe_label(c.name)
+            }
+        })
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            v.text_box("n", words.of_most(s.passing.to.len(), s.pass_most()), .Fill, .Fixed(18.0), st_none)
+            word_button(mut v, "keep", words.CANCEL, false, t, .Back)
+            if !s.passing.to.is_empty() { word_button(mut v, "go", words.FORWARD, true, t, .PassOn) }
+        })
+    }
+}
+
+/// Instead of the message field while messages are being chosen.
+priv fn picked_bar(all: Vec<wb_model.Message>, t: Theme, mut v: ui.View<Msg>) {
+    let st = fill(mut v, t.hover, 23.0, ui.Insets.xy(18.0, 5.0))
+    let st_text = ink(mut v, 15.0, t.text, false)
+    let starred = all.find_index({ m => !m.starred }) is .None
+    v.col("compose", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 16.0, top: 6.0, right: 16.0, bottom: 16.0 } }, |mut v| {
+        v.row("picked", ui.Box { style: st, w: .Fill, h: .Fixed(46.0), gap: 6.0, align: .Center }, |mut v| {
+            v.text_box("n", words.chosen(all.len()), .Fill, .Fixed(20.0), st_text)
+            for what in [Action.Copy, if starred { .Unstar } else { .Star }, .Forward, .Delete] {
+                let (which, label) = face_of(what)
+                icon_button(mut v, label, label, which, 36.0, t, t.text, .ActAll { what })
+            }
+            icon_button(mut v, "close", words.CLOSE, .Close, 36.0, t, t.muted, .Back)
+        })
+    })
+}

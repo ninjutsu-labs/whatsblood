@@ -145,16 +145,24 @@ priv fn bubble(a: Scenery, i: u64, photos: u64, m: wb_model.Message, group: bool
     let mine = m.from == wb_model.ME
     let tail = ui.CornerRadii { tl: 12.0, tr: 12.0, br: if mine { 3.0 } else { 12.0 }, bl: if mine { 12.0 } else { 3.0 } }
     let here = a.state.finding is .Some(_) && a.state.found_here() == m.id
+    let chosen = a.state.chosen == m.id
     let st = v.style(ui.Style { bg: .Some(if mine { t.mine } else { t.theirs }), radii: .Some(tail), pad: ui.Insets.xy(12.0, 8.0)
-        border_w: if here { 2.0 } else { 0.0 }, border: if here { .Some(ui.Color.from_rgb(MARK, 1.0)) } else { Option<ui.Color>.None } })
+        border_w: if here || chosen { 2.0 } else { 0.0 }, border: if here { .Some(ui.Color.from_rgb(MARK, 1.0)) } else if chosen { .Some(t.accent_text) } else { Option<ui.Color>.None } })
     let quiet = if mine { t.mine_muted } else { t.muted }
     let st_time = ink(mut v, 11.5, quiet, false)
     v.col("bubble", ui.Box { style: st, w: .Hug, h: .Hug, gap: 4.0 }, |mut v| {
         if group && !mine { words_line(a, mut v, "name", wb_model.one_line(m.name), .Hug, TEXT_W, 18.0, 13.0, t.accent_text, true) }
+        if m.forwarded > 0 {
+            v.row("passed", ui.Box { w: .Hug, h: .Fixed(17.0), gap: 5.0, align: .Center }, |mut v| {
+                icon(mut v, "i", .Forward, 14.0, quiet)
+                v.text("t", if m.forwarded >= wb_model.OFTEN { words.FORWARDED_OFTEN } else { words.FORWARDED_ONCE }, ink(mut v, 12.5, quiet, false))
+            })
+        }
         if m.quote is .Some(q) { quoted(a, q, mine, t, mut v) }
         if photos > 1 { photo_group(a, i, photos, t, mut v) } else { body(a, m, mine, t, mut v) }
         if photos == 1 && m.unsent() { on_its_way(m, t, mut v) }
         v.row("foot", ui.Box { w: .Fill, h: .Fixed(15.0), gap: 4.0, align: .Center, justify: .End }, |mut v| {
+            if m.starred { icon(mut v, "star", .Star, 13.0, quiet) }
             if m.edited { v.text("edited", words.EDITED, st_time) }
             let last = a.state.model.messages[i + photos - 1]
             v.text("time", wb_model.clock(last.at, a.state.zone), st_time)
@@ -208,9 +216,22 @@ priv fn message(a: Scenery, i: u64, group: bool, t: Theme, mut v: ui.View<Msg>) 
         return
     }
     let (_, photos) = a.state.group(i)
-    let near = v.hover_within(rows_id().index(i)) || a.state.over == .React { id: m.id.clone() }
+    let near = v.hover_within(rows_id().index(i)) || a.state.over == .React { id: m.id.clone() } || a.state.over == .Menu { id: m.id.clone() }
     v.col_ix(i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 38.0, top: 0.0, right: 38.0, bottom: 9.0 }, gap: 3.0, align: if mine { .End } else { .Start } }, |mut v| {
         day(a.state, i, t, mut v)
+        if a.state.picked is .Some(all) {
+            // A click anywhere on it chooses the message, so nothing in it can be clicked.
+            v.stack("pick", ui.Box { w: .Fill, h: .Hug }, |mut v| {
+                v.row("whole", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }, |mut v| {
+                    check_mark(mut v, all.find_index({ x => x.id == m.id }) is .Some(_), t)
+                    v.col("line", ui.Box { w: .Fill, h: .Hug, align: if mine { .End } else { .Start } }, |mut v| { bubble(a, i, photos, m, group, t, mut v) })
+                })
+                v.rect("take", ui.Box { w: .Fill, h: .Fill })
+                v.on_click(.Select { id: m.id.clone() })
+                v.describe_label(words.SELECT)
+            })
+            return
+        }
         v.row("line", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
             if mine { tools(m, near, t, mut v) }
             bubble(a, i, photos, m, group, t, mut v)
@@ -218,14 +239,14 @@ priv fn message(a: Scenery, i: u64, group: bool, t: Theme, mut v: ui.View<Msg>) 
         })
         if photos == 1 && !m.reactions.is_empty() { reactions(a, m, t, mut v) }
     })
-    if m.body is .Deleted { return }
-    v.on_right_click(.Show { over: .React { id: m.id.clone() } })
+    if a.state.picked is .Some(_) { return }
+    v.on_right_click(.Show { over: .Menu { id: m.id.clone() } })
     // Only what can be dragged or clicked notices the pointer. So the row takes drags and does nothing with
     // them: the buttons do not vanish on the way to them, and the Tab key does not stop here.
     v.on_drag { _ => .None }
 }
 
-/// Reply and react, beside the bubble. They show when the pointer is anywhere on the message's row. What
+/// Reply, react and the menu, beside the bubble. They show when the pointer is anywhere on the message's row. What
 /// is fully transparent takes no clicks, so they have to be seen before they work.
 priv fn tools(m: wb_model.Message, near: bool, t: Theme, mut v: ui.View<Msg>) {
     if m.body is .Deleted { return }
@@ -234,6 +255,7 @@ priv fn tools(m: wb_model.Message, near: bool, t: Theme, mut v: ui.View<Msg>) {
         if has_file(m) { icon_button(mut v, "save", words.SAVE_AS, .Save, 32.0, t, t.text, .SaveFile { id: m.id.clone() }) }
         icon_button(mut v, "reply", words.REPLY, .Reply, 32.0, t, t.text, .Reply { id: m.id.clone() })
         icon_button(mut v, "react", words.REACT, .Smile, 32.0, t, t.text, .Show { over: .React { id: m.id.clone() } })
+        icon_button(mut v, "more", words.MORE, .Down, 32.0, t, t.text, .Show { over: .Menu { id: m.id.clone() } })
     })
 }
 
@@ -278,9 +300,20 @@ priv fn conversation(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
 
 priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     let s = a.state
+    if s.picked is .Some(all) { picked_bar(all.clone(), t, mut v); return }
     let st = fill(mut v, t.hover, 23.0, ui.Insets.xy(8.0, 5.0))
     let st_text = v.style(ui.Style { bg: .Some(t.hover), color: .Some(if s.draft.is_empty() { t.muted } else { t.text }), caret_ink: .Some(t.accent), font: font(15.0, ui.FACE_REGULAR) })
     v.col("compose", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets { left: 16.0, top: 6.0, right: 16.0, bottom: 16.0 } }, |mut v| {
+        if s.editing is .Some(e) {
+            v.row("editing", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                icon(mut v, "i", .Edit, 20.0, t.accent_text)
+                v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }, |mut v| {
+                    v.text("t", words.EDITING, ink(mut v, 13.0, t.accent_text, true))
+                    words_line(a, mut v, "was", start_of(wb_model.one_line(e.was), 90), .Fill, TEXT_W, 18.0, 13.0, t.muted, false)
+                })
+                icon_button(mut v, "drop", words.CANCEL, .Close, 30.0, t, t.muted, .Back)
+            })
+        }
         if s.reply is .Some(q) {
             v.row("replying", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
                 quoted(a, q, false, t, mut v)
@@ -297,9 +330,21 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             icon_button(mut v, "emoji", words.EMOJI, .Smile, 36.0, t, t.muted, .Show { over: .Emoji })
             v.stack("write", ui.Box { w: .Fill, h: .Hug, min_h: 36.0, max_h: 160.0 }, |mut v| {
                 v.editor("text", if s.tray.files.is_empty() { words.TYPE_HERE } else { words.WORDS_HERE }, a.doc, a.pane, ui.EditorSpec { style: st_text }) { move change => .Edit { change } }
-                v.on_key(.Enter, ui.Mods {}, .Send)
+                let by_key = s.draft.is_empty() && s.over is .None && s.tray.files.is_empty() && s.editing is .None
+                v.on_key(.Enter, ui.Mods {}, if by_key && !s.chosen.is_empty() { .OpenMenu } else { .Send })
                 // With words in it, this key goes to the end of the text as everywhere.
                 if s.draft.is_empty() { v.on_key(.End, ui.Mods { cmd: true }, .Newest) }
+                if s.over is .Menu { .. } {
+                    v.on_key(.Up, ui.Mods {}, .Light { by: -1 })
+                    v.on_key(.Down, ui.Mods {}, .Light { by: 1 })
+                } else if by_key {
+                    v.on_key(.Up, ui.Mods {}, .StepMessage { by: -1 })
+                    if !s.chosen.is_empty() {
+                        v.on_key(.Down, ui.Mods {}, .StepMessage { by: 1 })
+                        v.on_key(.Delete, ui.Mods {}, .ActChosen { what: .Delete })
+                        v.on_key(letter('c'), ui.Mods { cmd: true }, .ActChosen { what: .Copy })
+                    }
+                }
                 v.on_key(letter('v'), ui.Mods { cmd: true }, .Paste)
             })
             icon_button(mut v, "send", words.SEND, .Send, 36.0, t, if s.draft.is_empty() && s.tray.files.is_empty() { t.muted } else { t.accent_text }, .Send)
@@ -322,9 +367,10 @@ priv fn panel(mut v: ui.View<Msg>, t: Theme, w: f32, low: bool, inside: |mut ui.
     })
 }
 
-priv const SHORTCUTS: [(str, str); 13] = [
+priv const SHORTCUTS: [(str, str); 15] = [
     ("Ctrl+K", "Search"), ("Ctrl+F", "Search in this chat"), ("Ctrl+Up / Down", "Previous or next chat"), ("Ctrl+1 / 2 / 3", "Blood, Dark or Light")
     ("Ctrl+E", "Emoji"), ("Ctrl+O", "Attach files"), ("Ctrl+V", "Paste text, files or a picture"), ("Enter", "Send"), ("Shift+Enter", "New line")
+    ("Up / Down", "Choose a message, in an empty message field"), ("Enter / Ctrl+C / Del", "Its menu, copy it, delete it")
     ("Page up / down", "With files: the one before or after"), ("Shift+Page up / down", "With files: change the order")
     ("Ctrl+End", "Newest message"), ("Esc", "Close or cancel")
 ]
@@ -332,13 +378,13 @@ priv const SHORTCUTS: [(str, str); 13] = [
 priv const QUICK_W: f32 = 300.0
 priv const QUICK_H: f32 = 60.0
 
-/// Where the choice of reactions goes: above the bubble, or below it when there is no room, and always
+/// Where the choice of reactions or a menu goes: above the bubble, or below it when there is no room, and always
 /// inside the window. Without a bubble in the middle.
-pub fn beside(spot: Option<ui.Rect>, room: ui.Size) -> (f32, f32) {
-    let .Some(r) = spot else { return ((room.w - QUICK_W) / 2.0, (room.h - QUICK_H) / 2.0) }
-    let above = r.y - QUICK_H - 6.0
+pub fn beside(spot: Option<ui.Rect>, size: ui.Size, room: ui.Size) -> (f32, f32) {
+    let .Some(r) = spot else { return ((room.w - size.w) / 2.0, (room.h - size.h) / 2.0) }
+    let above = r.y - size.h - 6.0
     let y = if above >= 64.0 { above } else { r.y + r.h + 6.0 }
-    (std.num.clamp<f32>(r.x, 8.0, std.num.max<f32>(room.w - QUICK_W - 8.0, 8.0)), std.num.clamp<f32>(y, 8.0, std.num.max<f32>(room.h - QUICK_H - 8.0, 8.0)))
+    (std.num.clamp<f32>(r.x, 8.0, std.num.max<f32>(room.w - size.w - 8.0, 8.0)), std.num.clamp<f32>(y, 8.0, std.num.max<f32>(room.h - size.h - 8.0, 8.0)))
 }
 
 priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
@@ -353,7 +399,7 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         }
         .React { id } => {
             let st = v.style(ui.Style { bg: .Some(t.side), radius: 30.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(5.0) })
-            let (x, y) = beside(a.spot, v.vp())
+            let (x, y) = beside(a.spot, ui.Size.new(QUICK_W, QUICK_H), v.vp())
             // A click anywhere else closes it. It lies below the choice and not around it, because what lies
             // around takes the click.
             v.rect("away", ui.Box { w: .Fill, h: .Fill })
@@ -364,6 +410,9 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                 })
             })
         }
+        .Menu { id } => menu(a, id, t, mut v)
+        .Delete { ids } => delete_question(a, ids.clone(), t, mut v)
+        .Forward { .. } => pass_panel(a, t, mut v)
         .Keys => {
             let st_key = ink(mut v, 14.0, t.accent_text, true)
             let st_what = ink(mut v, 14.0, t.text, false)

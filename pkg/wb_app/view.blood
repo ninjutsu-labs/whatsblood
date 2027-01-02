@@ -273,6 +273,7 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
         if a.state.hanging { hanging(a, t, mut v) }
     })
     keys(mut v, a.state.over is .About, !a.state.tray.files.is_empty(), a.state.over is .Photo { .. })
+    if a.state.picked is .Some(_) && a.state.over is .None { v.key(.Delete, ui.Mods {}, .ActAll { what: .Delete }) }
 }
 
 priv fn nothing_open(t: Theme, mut v: ui.View<Msg>) {

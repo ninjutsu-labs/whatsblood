@@ -8,7 +8,7 @@
 ///   --quiet           the same chats, but nobody writes
 ///   --look NAME       blood, dark or light
 ///   --chat ID         open this chat
-///   --over NAME       emoji, keys, photo, files, sending, throw, hanging, names, zoom, about, license or trouble on top
+///   --over NAME       emoji, keys, photo, files, sending, throw, hanging, names, zoom, menu, edit, delete, forward, select, about, license or trouble on top
 ///   --shot FILE.png   draw once without a window, write the picture, and end
 namespace wb_app
 
@@ -168,6 +168,20 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
     for _ in 0..3 { let _ = d.turn(mut sh, line) }
     match over {
         "emoji" => d.a.state.update(.Show { over: .Emoji })
+        "menu" | "edit" | "delete" | "forward" | "select" => {
+            // A message of mine from just now, because only such a one can be changed and taken back.
+            let (chat, now) = (d.a.state.model.current.clone(), d.a.state.now_ms / 1000)
+            d.a.state.take(.Arrived { message: wb_model.Message { id: "shown-0", chat: chat.clone(), from: "vlad", name: "Vlad", at: now - 60, body: .Text { text: "Bring garlic bread!" }, ticks: .Incoming, forwarded: 6, starred: true } })
+            d.a.state.take(.Arrived { message: wb_model.Message { id: "shown-1", chat, from: wb_model.ME.clone(), name: "You", at: now, body: .Text { text: "Very funny, Vlad" }, ticks: .Delivered } })
+            let _ = d.step(mut sh)
+            match over {
+                "menu" => { d.a.state.step_message(-1); d.a.state.update(.OpenMenu) }
+                "edit" => d.a.state.act("shown-1", .Edit)
+                "delete" => d.a.state.act("shown-1", .Delete)
+                "forward" => { d.a.state.act("shown-1", .Forward); d.a.state.pass_to("grandma"); d.a.state.pass_to("helsing") }
+                _ => { d.a.state.pick("shown-0"); d.a.state.pick("shown-1") }
+            }
+        }
         "trouble" => d.a.state.take(.Trouble { text: words.damaged("corrupt page, cell, or record") })
         "keys" => d.a.state.update(.Show { over: .Keys })
         "about" => d.a.state.update(.ReadPage { page: 0 })
