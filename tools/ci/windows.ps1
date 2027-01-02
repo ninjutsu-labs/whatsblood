@@ -199,7 +199,22 @@ function Invoke-Try {
   if (-not (Test-Path $chats)) { throw "removing the program took the chats with it" }
 }
 
+function Show-Encoders {
+  "encoder: " + (Get-CimInstance Win32_OperatingSystem).Caption
+  $root = "HKLM:\SOFTWARE\Classes\MediaFoundation\Transforms"
+  foreach ($kind in "91c64bd0-f91e-4d8c-9276-db248279d975", "9ea73fb4-ef7a-4559-8d5d-719d8f0426c7") {
+    Get-ChildItem "$root\Categories\$kind" -ErrorAction SilentlyContinue | ForEach-Object {
+      $name = (Get-ItemProperty "$root\$($_.PSChildName)" -ErrorAction SilentlyContinue)."(default)"
+      "encoder: $kind $($_.PSChildName) $name"
+    }
+  }
+  Get-ChildItem "$env:SystemRoot\System32" -Filter "*opus*" -ErrorAction SilentlyContinue | ForEach-Object { "encoder: file $($_.Name)" }
+  $names = "waveInOpen", "waveInGetNumDevs"
+  "encoder: microphone functions asked for: $($names -join ', ')"
+}
+
 function Invoke-Test {
+  Show-Encoders
   blood test --all-reaching
   if ($LASTEXITCODE -ne 0) { throw "blood test failed" }
 }
