@@ -32,6 +32,8 @@ pub enum Over {
     Prefs
     /// All messages with a star.
     Stars
+    /// Really take this computer off the phone, and delete everything here?
+    Unlink
     /// This address looks as if it led somewhere else. Really open it?
     Link { address: str }
     Keys
@@ -73,6 +75,10 @@ pub enum Ask {
     SavePrefs { text: str }
     /// Shows something outside the window.
     Notify { sign: Sign }
+    /// New codes to link with.
+    LinkAgain
+    /// Takes this computer off the phone and deletes everything. `State.unlinked` follows.
+    Unlink
     /// Starts with the computer, or no longer. Without a wish it only looks.
     AtLogin { wish: Option<bool> }
     /// The next letters go into the message field.
@@ -128,6 +134,7 @@ pub enum Msg {
     Poll { it: PollMsg }
     Crowd { it: CrowdMsg }
     Prefs { it: PrefsMsg }
+    Link { it: LinkMsg }
     /// The choice above the message field after an "@", see `State.calling`. Without a row the lit one is taken.
     CallBy { by: i64 }
     CallTake { row: Option<u64> }
@@ -198,6 +205,7 @@ pub struct State {
     pub model: wb_model.Model
     pub look: Look = .Blood
     pub demo: bool = false
+    pub linking: Linking = Linking {}
     /// The time in milliseconds since 1970, and the local zone in seconds. The loop sets both.
     pub now_ms: i64 = 0
     pub zone: i64 = 0
@@ -474,6 +482,8 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
         // The search may have begun before the two became one.
         e = .Found { serial, hits: [wb_model.Hit { chat: s.chat_now(h.chat), ..h.clone() } for h in hits] }
     }
+    let codes = e is .Codes { .. }
+    defer s.link_hears(codes)
     match s.model.apply(move e) {
         .Nothing | .Chats | .Results => {}
         .All => {
@@ -851,6 +861,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Poll { it } => s.poll_update(it)
         .Crowd { it } => s.crowd_update(it)
         .Prefs { it } => s.prefs_update(it)
+        .Link { it } => s.link_update(it)
         .CallBy { by } => s.call_by(by)
         .CallTake { row } => s.call_take(row)
         .Page { it } => s.page_update(it)

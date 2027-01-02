@@ -22,6 +22,8 @@ pub struct Scenery {
     pub insides: Map<str, Picture> = Map.new<str, Picture>()
     /// The newest picture of the film that plays.
     pub film: Option<Picture> = .None
+    /// The code to link a phone with.
+    pub code: Option<Picture> = .None
     /// Small pictures of the files that wait to be sent, and the chosen one in large.
     pub thumbs: Map<u64, Picture> = Map.new<u64, Picture>()
     pub big: Option<(u64, Picture)> = .None
@@ -239,6 +241,7 @@ priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         // One question at a time. The one about the open chat stands there.
         if s.model.new_keys.find_index({ k => k.person != s.model.current }) is .Some(i) { key_question(a, s.model.new_keys[i], t, mut v) }
         v.field("search", words.SEARCH, s.query, ui.FieldSpec { h: .Fixed(38.0), style: st_search }) { move text => .Search { text } }
+        coming_line(s, t, mut v)
         if s.query.trim().is_empty() {
             filters(s, t, mut v)
             archive_row(s, t, mut v)
@@ -294,6 +297,11 @@ priv fn line(mut v: ui.View<Msg>, key: str, t: Theme, upright: bool) {
 pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
     let t = a.state.look.theme()
     let st = fill(mut v, t.bg, 0.0, ui.Insets.zero())
+    if !(a.state.linking.page is .None) {
+        v.stack("window", ui.Box { style: st, w: .Fill, h: .Fill }, |mut v| { link_page(a, t, mut v) })
+        if a.state.link_closes() { v.key(.Escape, ui.Mods {}, .Link { it: .Close }) }
+        return
+    }
     v.stack("window", ui.Box { style: st, w: .Fill, h: .Fill }, |mut v| {
         // What the page covers is not there, so that no key finds it either.
         if a.state.covered() { info_page(a, t, mut v) } else {

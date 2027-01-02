@@ -26,6 +26,8 @@ pub struct Desk {
     /// Files to look at, and how many of these looks are not back yet.
     pub glances: Vec<Glance> = []
     pub film_asks: Vec<FilmAsk> = []
+    /// The code whose picture is on the graphics card.
+    priv code_shown: Option<wb_model.Code> = .None
     pub on_screen: OnScreen = OnScreen {}
     pub looking: u64 = 0
     /// The files of the tray whose pictures were asked for.
@@ -443,6 +445,8 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .FocusText => { d.to_text = true; d.to_find = false }
             .FocusPass => d.to_pass = true
             .FocusFind => { d.to_find = true; d.to_text = false }
+            // For whoever runs the real client. Without one nobody can wish for it.
+            .LinkAgain | .Unlink => {}
         }
         d.scene.invalidate()
     }
@@ -478,6 +482,7 @@ pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind
     d.errands_(sh, l)
     d.exchange_looks(mut sh, l)
     d.show_film(mut sh, l)
+    d.show_code(mut sh)
     d.talk()
     d.exchange(l)
     d.photos(mut sh)

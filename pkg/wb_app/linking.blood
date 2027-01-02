@@ -1,0 +1,260 @@
+/// Linking this computer to a phone, and taking it off again. The page fills the window, because nothing else can be done meanwhile.
+/// The demo shows the same page with a code that links nothing.
+namespace wb_app
+
+@derive(Copy, Eq, Show)
+pub enum LinkPage {
+    None
+    /// The code to point the phone at.
+    Code
+    /// All codes are too old by now.
+    Old
+    /// Everything here is deleted. If the phone does not know, only the person can tell it.
+    Gone { phone_knows: bool }
+}
+
+/// What still comes from the phone. The chats can be used meanwhile.
+@derive(Copy, Eq, Show)
+pub enum Coming {
+    Nothing
+    /// Old chats, in percent.
+    Past { percent: u32 }
+    /// What was written while this computer was off.
+    Missed { done: u64, total: u64 }
+}
+
+@derive(Eq, Show)
+pub enum LinkMsg {
+    /// Only in the demo: shows how it looks, with a made-up code.
+    Try
+    /// Only in the demo: as if a phone had read the code.
+    Pretend
+    Close
+    /// New codes, please.
+    Again
+    /// Asks whether to take this computer off.
+    AskUnlink
+    Unlink
+}
+
+pub struct Linking {
+    pub page: LinkPage = .None
+    /// When the codes came.
+    pub since: i64 = 0
+    pub coming: Coming = .Nothing
+    /// The demo pretends since then that chats come. 0 when it does not.
+    priv plays_since: i64 = 0
+}
+
+/// The first code is good for a minute, the later ones for 20 seconds each.
+priv const FIRST_MS: i64 = 60_000
+priv const LATER_MS: i64 = 20_000
+/// So long the demo pretends that chats come.
+priv const DEMO_MS: i64 = 8_000
+/// The code with its border is about this large, in points of a screen with twice the usual sharpness.
+priv const CODE_PIXELS: u64 = 584
+
+/// Which code is good now. `.None` when all are too old.
+pub fn code_at(count: u64, age: i64) -> Option<u64> {
+    let k: u64 = if age < FIRST_MS { 0 } else { 1 + ((age - FIRST_MS) / LATER_MS).to_u64() }
+    if k < count { .Some(k) } else { .None }
+}
+
+/// The text of the code on screen.
+pub fn State.code_now(s: State) -> Option<wb_model.Code> {
+    if !(s.linking.page is .Code) { return .None }
+    let .Some(k) = code_at(s.model.codes.len(), std.num.max<i64>(s.now_ms - s.linking.since, 0)) else { return .None }
+    .Some(s.model.codes[k].clone())
+}
+
+/// Hears what the client says about the link, after the model has.
+fn State.link_hears(mut s: State, codes: bool) {
+    if !codes { return }
+    s.linking.since = s.now_ms
+    s.linking.page = if s.model.codes.is_empty() { .None } else { .Code }
+}
+
+/// What the time brings: another code, or none any more.
+pub fn State.link_turn(mut s: State) -> bool {
+    let old = (s.linking.page, s.linking.coming)
+    // The clock can be set back.
+    if s.now_ms < s.linking.since { s.linking.since = s.now_ms }
+    if s.linking.page is .Code && s.code_now() is .None { s.linking.page = .Old; s.model.codes = [] }
+    if s.linking.plays_since > 0 {
+        let percent = std.num.clamp<i64>((s.now_ms - s.linking.plays_since) * 100 / DEMO_MS, 0, 100)
+        if percent >= 100 { s.linking.plays_since = 0; s.linking.coming = .Nothing } else { s.linking.coming = .Past { percent: percent.to_u32() } }
+    }
+    (s.linking.page, s.linking.coming) != old
+}
+
+/// When `link_turn` has something to do again.
+pub fn State.link_due(s: State) -> Option<i64> {
+    if s.linking.plays_since > 0 { return .Some(s.now_ms + DEMO_MS / 50) }
+    if !(s.linking.page is .Code) { return .None }
+    let .Some(k) = code_at(s.model.codes.len(), std.num.max<i64>(s.now_ms - s.linking.since, 0)) else { return .Some(s.now_ms) }
+    .Some(s.linking.since + FIRST_MS + k.to_i64() * LATER_MS)
+}
+
+/// The demo's own page can be left. With a real account there is nothing behind it.
+pub fn State.link_closes(s: State) -> bool { s.demo }
+
+pub fn State.link_update(mut s: State, m: LinkMsg) {
+    match m {
+        .Try => { if s.demo { s.over = .None; s.made_up_codes() } }
+        .Pretend => {
+            if !s.demo || !(s.linking.page is .Code) { return }
+            s.take(.Codes { codes: [] })
+            s.linking.plays_since = std.num.max<i64>(s.now_ms, 1)
+            s.linking.coming = .Past { percent: 0 }
+        }
+        .Close => { if s.link_closes() { s.linking.page = .None; s.model.codes = []; s.asks.push(.FocusText) } }
+        .Again => { if s.demo { s.made_up_codes() } else { s.asks.push(.LinkAgain) } }
+        .AskUnlink => s.over = .Unlink
+        .Unlink => {
+            if !(s.over is .Unlink) { return }
+            s.over = .None
+            // Nothing is deleted in the demo. It shows how it would end.
+            if s.demo { s.unlinked(true) } else { s.asks.push(.Unlink) }
+        }
+    }
+}
+
+/// The client has gone, and everything of it here.
+pub fn State.unlinked(mut s: State, phone_knows: bool) { s.linking = Linking { page: .Gone { phone_knows } } }
+
+priv fn State.made_up_codes(mut s: State) {
+    // Long enough to look like a real one. It says what it is to whoever reads it.
+    s.take(.Codes { codes: [wb_model.Code { text: "Whatsblood demo, code ${k}. This is made up and links nothing. Nobody has to point a phone at it, but it does no harm." } for k in 1..7] })
+}
+
+/// One code as a picture, black on white with the border that readers need, and how wide it is.
+pub fn code_picture(code: wb_model.Code) -> Option<(Vec<u8>, u64)> {
+    let .Ok(q) = (try wb_qr.Code.encode(code.text)) else { return .None }
+    let squares = q.size + 8
+    let each = std.num.max<u64>(CODE_PIXELS / squares, 2)
+    let side = squares * each
+    let out: Vec<u8> = Vec.with_capacity<u8>(side * side * 4)
+    for y in 0..side {
+        for x in 0..side {
+            let (a, b) = (x / each, y / each)
+            let light: u8 = if a >= 4 && b >= 4 && q.is_dark(a - 4, b - 4) { 0 } else { 255 }
+            out.push(light)
+            out.push(light)
+            out.push(light)
+            out.push(255)
+        }
+    }
+    .Some((out, side))
+}
+
+/// Puts the code of this moment on the graphics card, and takes the old one away.
+pub fn Desk.show_code(mut d: Desk, mut sh: ui.Window) needs { ui.WindowHost } {
+    if d.a.state.link_turn() { d.scene.invalidate() }
+    let now = d.a.state.code_now()
+    if now == d.code_shown { return }
+    if d.a.code is .Some(p) { sh.release_image(p.image) }
+    d.a.code = .None
+    if now is .Some(c) && code_picture(c) is .Some((pixels, side)) {
+        d.a.code = .Some(Picture { image: sh.upload_image(pixels.view_of(), side, side), w: side.to_f32() / 2.0, h: side.to_f32() / 2.0 })
+    }
+    d.code_shown = now
+    d.scene.invalidate()
+}
+
+pub fn link_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    v.col("link page", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 26.0 }, |mut v| {
+        v.row("name", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }, |mut v| {
+            if !a.logo.is_none() { v.image("logo", ui.Size.new(46.0, 46.0), a.logo) }
+            v.text("app", words.APP, ink(mut v, 24.0, t.text, true))
+        })
+        let st = v.style(ui.Style { bg: .Some(t.side), radius: 18.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(28.0) })
+        v.row("card", ui.Box { style: st, w: .Hug, h: .Hug, gap: 34.0, align: .Center }, |mut v| {
+            match s.linking.page {
+                .None => {}
+                .Gone { phone_knows } => {
+                    v.col("gone", ui.Box { w: .Fixed(430.0), h: .Hug, gap: 12.0 }, |mut v| {
+                        v.text("title", words.UNLINKED, ink(mut v, 19.0, t.text, true))
+                        v.text("more", if phone_knows { words.UNLINKED_MORE } else { words.UNLINKED_ALONE }, ink(mut v, 15.0, t.text, false))
+                        v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+                            if s.demo { word_button(mut v, "close", words.BACK_TO_DEMO, true, t, .Link { it: .Close }) } else { word_button(mut v, "again", words.LINK_AGAIN, true, t, .Link { it: .Again }) }
+                        })
+                    })
+                }
+                .Code | .Old => {
+                    v.col("steps", ui.Box { w: .Fixed(330.0), h: .Hug, gap: 15.0 }, |mut v| {
+                        v.text("title", words.LINK_TITLE, ink(mut v, 19.0, t.text, true))
+                        for k in 0..words.LINK_STEPS.len {
+                            v.row_ix(k, ui.Box { w: .Fill, h: .Hug, gap: 12.0 }, |mut v| {
+                                let st_round = fill(mut v, t.hover, 12.0, ui.Insets.zero())
+                                v.row("n", ui.Box { style: st_round, w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }, |mut v| { v.text("t", "${k + 1}", ink(mut v, 13.0, t.accent_text, true)) })
+                                v.text_box("t", words.LINK_STEPS[k], .Fill, .Hug, ink(mut v, 15.0, t.text, false))
+                            })
+                        }
+                        v.text("stays", words.LINK_STAYS, ink(mut v, 13.0, t.muted, false))
+                        v.text("risk", words.LINK_RISK, ink(mut v, 13.0, t.muted, false))
+                    })
+                    v.col("code", ui.Box { w: .Fixed(292.0), h: .Hug, gap: 12.0, align: .Center }, |mut v| {
+                        if s.linking.page is .Old {
+                            let st_old = fill(mut v, t.hover, 12.0, ui.Insets.all(20.0))
+                            v.col("old", ui.Box { style: st_old, w: .Fixed(292.0), h: .Fixed(292.0), gap: 14.0, align: .Center, justify: .Center }, |mut v| {
+                                v.text("t", words.CODE_OLD, ink(mut v, 15.0, t.text, false))
+                                word_button(mut v, "again", words.CODE_NEW, true, t, .Link { it: .Again })
+                            })
+                        } else if a.code is .Some(p) {
+                            v.image("picture", ui.Size.new(p.w, p.h), p.image)
+                            v.describe_label(words.CODE_LABEL)
+                        }
+                        if s.demo {
+                            v.text("demo", words.CODE_DEMO, ink(mut v, 13.0, t.muted, false))
+                            v.row("foot", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }, |mut v| {
+                                if s.linking.page is .Code { word_button(mut v, "pretend", words.PRETEND, true, t, .Link { it: .Pretend }) }
+                                word_button(mut v, "close", words.CLOSE, false, t, .Link { it: .Close })
+                            })
+                        }
+                    })
+                }
+            }
+        })
+        v.text("unofficial", words.NO_CHAT_MORE, ink(mut v, 13.0, t.muted, false))
+    })
+}
+
+/// A quiet line above the chats while something still comes from the phone.
+pub fn coming_line(s: State, t: Theme, mut v: ui.View<Msg>) {
+    let (text, part) = match s.linking.coming {
+        .Nothing => return
+        .Past { percent } => (words.past_comes(std.num.min<u32>(percent, 100)), percent.to_f32() / 100.0)
+        .Missed { done, total } => (words.missed_comes(done, total), if total == 0 { 0.0f32 } else { done.to_f32() / total.to_f32() })
+    }
+    let wide = SIDE_W - 36.0
+    v.col("coming", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| {
+        v.text("t", text, ink(mut v, 13.0, t.muted, false))
+        let st_way = fill(mut v, t.hover, 1.5, ui.Insets.zero())
+        v.row("way", ui.Box { style: st_way, w: .Fixed(wide), h: .Fixed(3.0) }, |mut v| {
+            let st_done = fill(mut v, t.accent, 1.5, ui.Insets.zero())
+            v.rect("done", ui.Box { style: st_done, w: .Fixed(wide * between(part, 0.0, 1.0)), h: .Fixed(3.0) })
+        })
+    })
+}
+
+/// The part of the settings about the phone.
+priv fn account_setting(s: State, t: Theme, mut v: ui.View<Msg>) {
+    setting(mut v, "account", words.ACCOUNT, if s.demo { words.ACCOUNT_DEMO } else { words.ACCOUNT_MORE }, t) { mut v =>
+        if s.demo { word_button(mut v, "try", words.LINK_TRY, false, t, .Link { it: .Try }) }
+        word_button(mut v, "unlink", if s.demo { words.UNLINK_TRY } else { words.UNLINK }, false, t, .Link { it: .AskUnlink })
+    }
+}
+
+/// Cannot be taken back, so it asks.
+pub fn unlink_question(s: State, t: Theme, mut v: ui.View<Msg>) {
+    middle_panel(mut v, t, 400.0) { mut v =>
+        v.text("title", words.UNLINK_ASK, ink(mut v, 17.0, t.text, true))
+        v.text("more", words.UNLINK_ASK_MORE, ink(mut v, 14.5, t.text, false))
+        if s.demo { v.text("demo", words.UNLINK_DEMO, ink(mut v, 13.0, t.muted, false)) }
+        v.row("answers", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+            word_button(mut v, "keep", words.CANCEL, false, t, .Back)
+            word_button(mut v, "go", words.UNLINK_GO, true, t, .Link { it: .Unlink })
+        })
+    }
+}

@@ -1,0 +1,92 @@
+namespace wb_app
+
+priv fn link_key(name: str) -> ui.Id { ui.key("window").child("link page").child("card").child(name) }
+
+test "the first code is good for a minute, the later ones for 20 seconds" {
+    assert code_at(3, 0) == .Some(0) && code_at(3, 59_999) == .Some(0) && code_at(3, 60_000) == .Some(1) && code_at(3, 80_000) == .Some(2)
+    assert code_at(3, 100_000) is .None && code_at(0, 0) is .None
+}
+
+test "a code on screen changes with the time, is too old in the end, and goes away when the phone has read it" {
+    let s = State.new(.Blood, false)
+    s.now_ms = 1_000_000
+    s.take(.Codes { codes: [wb_model.Code { text: "one" }, wb_model.Code { text: "two" }] })
+    assert s.linking.page == .Code && s.code_now() is .Some(c) && c.text == "one" && s.link_due() == .Some(1_060_000)
+    s.now_ms += 60_000
+    assert !s.link_turn() && s.code_now() is .Some(c) && c.text == "two" && s.link_due() == .Some(1_080_000)
+    s.now_ms += 20_000
+    assert s.link_turn() && s.linking.page == .Old && s.code_now() is .None && s.model.codes.is_empty()
+    s.update(.Link { it: .Again })
+    assert s.asks.contains(.LinkAgain)
+    s.take(.Codes { codes: [wb_model.Code { text: "three" }] })
+    assert s.linking.page == .Code
+    // With a real account only the phone closes it.
+    s.update(.Link { it: .Close })
+    assert s.linking.page == .Code
+    s.take(.Codes { codes: [] })
+    assert s.linking.page == .None
+}
+
+test "a clock that was set back does not keep a code for hours" {
+    let s = State.new(.Blood, false)
+    s.now_ms = 9_000_000
+    s.take(.Codes { codes: [wb_model.Code { text: "one" }] })
+    s.now_ms = 1_000_000
+    let _ = s.link_turn()
+    assert s.link_due() == .Some(1_060_000)
+    s.now_ms = 1_060_000
+    assert s.link_turn() && s.linking.page == .Old
+}
+
+test "the picture of a code has its border and only black and white" {
+    let .Some((pixels, side)) = code_picture(wb_model.Code { text: "Whatsblood" }) else { assert false; return }
+    assert pixels.len() == side * side * 4 && side > 400 && side <= CODE_PIXELS
+    let (dark, grey) = (0u64, 0u64)
+    for i in 0..side * side { if pixels[i * 4] == 0 { dark += 1 } else if pixels[i * 4] != 255 { grey += 1 } }
+    assert dark > side * side / 8 && grey == 0
+    for i in 0..side { assert pixels[i * 4] == 255 && pixels[i * side * 4] == 255 }
+    assert code_picture(wb_model.Code { text: "x".repeat(3000) }) is .None
+}
+
+test "unlinking asks first, does nothing in the demo, and says when the phone does not know" {
+    let s = State.new(.Blood, false)
+    s.update(.Link { it: .Unlink })
+    assert s.asks.is_empty()
+    s.update(.Link { it: .AskUnlink })
+    assert s.over is .Unlink && !s.asks.contains(.Unlink)
+    s.update(.Link { it: .Unlink })
+    assert s.asks.contains(.Unlink) && s.linking.page == .None
+    s.unlinked(false)
+    assert s.linking.page == .Gone { phone_knows: false }
+    let demo = State.new(.Blood, true)
+    demo.update(.Link { it: .AskUnlink })
+    demo.update(.Link { it: .Unlink })
+    assert !demo.asks.contains(.Unlink) && demo.linking.page == .Gone { phone_knows: true }
+}
+
+test "in the demo every button of linking works with a real click" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.update(.Link { it: .Try })
+        b.d.show_code(mut b.sh)
+        b.d.scene.invalidate()
+        b.settle()
+        assert b.d.a.code is .Some(_)
+        b.click(link_key("code").child("foot").child("pretend"))
+        assert b.d.a.state.linking.page == .None && b.d.a.state.linking.coming == .Past { percent: 0 }
+        b.d.a.state.now_ms += 4000
+        assert b.d.a.state.link_turn() && b.d.a.state.linking.coming == .Past { percent: 50 }
+        b.d.a.state.now_ms += 4000
+        assert b.d.a.state.link_turn() && b.d.a.state.linking.coming == .Nothing && b.d.a.state.link_due() is .None
+        b.d.a.state.update(.Link { it: .Try })
+        b.d.scene.invalidate()
+        b.settle()
+        b.click(link_key("code").child("foot").child("close"))
+        assert b.d.a.state.linking.page == .None
+        b.d.a.state.unlinked(true)
+        b.d.scene.invalidate()
+        b.settle()
+        b.click(link_key("gone").child("foot").child("close"))
+        assert b.d.a.state.linking.page == .None
+    }
+}

@@ -152,6 +152,7 @@ pub fn prefs_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                     choice(mut v, "c1", words.ONLINE_ON, s.prefs.online, true, t, .Prefs { it: .Online { on: true } })
                 }
             }
+            account_setting(s, t, mut v)
         })
         v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }, |mut v| {
             word_button(mut v, "about", words.ABOUT, false, t, .ReadPage { page: 0 })
