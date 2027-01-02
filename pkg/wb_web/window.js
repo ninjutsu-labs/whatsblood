@@ -9,9 +9,12 @@ const KEYS = { Tab: 9, Enter: 13, Escape: 27, Backspace: 127, ArrowUp: 0xF700, A
 const ROLES = ['group', 'grid', 'group', 'list', 'listitem', 'heading', 'note', 'button', '', 'switch', 'dialog', 'group', 'radio', 'img']
 const EV = { tick: 1, resize: 2, move: 3, down: 4, up: 5, scroll: 6, key: 7, blur: 12, focus: 13 }
 const OVERLAY = 4, NONE = 0xffffffff
+// A few systems have a letter without colour for an emoji. Where there is nothing but emoji, the coloured font goes first.
+const EMOJI = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", '
+const PICTURE = /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u200d\ufe0f]+$/u
 const utf8 = new TextEncoder()
 
-const font = (size, weight, mono) => `${weight} ${size}px ${mono ? MONO : FONT}`
+const font = (size, weight, mono, text = '') => `${weight} ${size}px ${text > '\u2000' && PICTURE.test(text) ? EMOJI : ''}${mono ? MONO : FONT}`
 const half = w => {
   const e = w >> 10 & 31, f = w & 1023, v = e ? (1024 + f) * 2 ** (e - 25) : f * 2 ** -24
   return e === 31 ? 0 : w & 0x8000 ? -v : v
@@ -37,6 +40,8 @@ export async function openDemo(place, module, { calm = false, leave = () => {} }
   // The names of the fields, and which one has the focus.
   const labels = new Map()
   let lastImage = 0, focused = 0n
+  // Where the lines of the last picture stood. The same again after a turn of the wheel: nothing was left to scroll.
+  let places = 0
   const mem = () => e.memory.buffer
   const read = (at, n) => new TextDecoder().decode(new Uint8Array(mem(), Number(at), Number(n)))
   const nowNs = () => BigInt(Math.round(performance.now() * 1e6))
@@ -202,34 +207,40 @@ export async function openDemo(place, module, { calm = false, leave = () => {} }
       at => {
         const kind = v.getUint8(at + 42), w = f(at + 8), t = f(at + 12)
         if ((kind & 3) !== 2 || !(kind & 64 ? slot(u(at + 16)) : box(at + 16))) return
-        ctx.font = font(u(at + 40) % 65536 / 64 || t * 0.8, 400); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff'
-        ctx.fillText(text(u(at + 32), u(at + 36)), f(at) + w / 2, f(at + 4) + t / 2)
+        const sign = text(u(at + 32), u(at + 36))
+        ctx.font = font(v.getUint16(at + 40, true) / 64 || t * 0.8, 400, false, sign); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff'
+        ctx.fillText(sign, f(at) + w / 2, f(at + 4) + t / 2)
         ctx.textBaseline = 'alphabetic'
       },
       at => {
         const flags = v.getUint8(at + 43), banded = (flags & 72) === 72, face = v.getUint8(at + 42)
         const grow = banded && f(at + 24) > 0 ? f(at + 24) : 1, px = v.getUint16(at + 40, true) / 64 * grow
         if (!px || !(flags & 64 ? slot(u(at + 16)) : box(at + 16))) return
-        const css = font(px, WEIGHTS[face] ?? 400, face === 4), [up, down] = heights(css), align = flags & 3
+        const words = text(u(at + 32), u(at + 36)), css = font(px, WEIGHTS[face] ?? 400, face === 4, words), [up, down] = heights(css), align = flags & 3
         const x = f(at) + f(at + 48), y = f(at + 4) + f(at + 52), w = f(at + 8), t = f(at + 12)
         ctx.fillStyle = `rgba(${v.getUint8(at + 44)},${v.getUint8(at + 45)},${v.getUint8(at + 46)},${v.getUint8(at + 47) / 255})`
         ctx.textAlign = align === 1 ? 'center' : align === 2 ? 'right' : 'left'
         // What is taller than two lines is a text of several. The demo has counted them in the same way.
         if (!(flags & 4) && t > px * 2.2) {
           const given = banded ? (u(at + 20) >>> 19 & 0xfff) / 16 : 0, pitch = given || up + down, top = y + (pitch - up - down) / 2 + up
-          lines(text(u(at + 32), u(at + 36)), css, w).forEach((line, i) => {
+          lines(words, css, w).forEach((line, i) => {
             if (i * pitch + up + down > t + 1) return
             if (ctx.font !== css) ctx.font = css
             ctx.fillText(line, x + align * w / 2, Math.round((top + i * pitch) * scale) / scale)
           })
           return
         }
-        const line = cut(text(u(at + 32), u(at + 36)), css, w)
+        const line = cut(words, css, w)
         if (ctx.font !== css) ctx.font = css
         ctx.fillText(line, x + align * w / 2, Math.round((y + (t - up - down) / 2 + up) * scale) / scale)
       },
     ]
-    for (const [, kind, at] of order) draw[kind](at)
+    let sum = 0
+    for (const [, kind, at] of order) {
+      draw[kind](at)
+      if (kind === 5) sum = (sum * 31 + f(at) * 8 + f(at + 4) * 64 + u(at + 32)) % 4294967291
+    }
+    places = sum
     ctx.restore()
   }
 
@@ -288,7 +299,7 @@ export async function openDemo(place, module, { calm = false, leave = () => {} }
       })
       return BigInt(n)
     },
-    blood_ui_measure_text: (_host, at, n, px, face) => width(read(at, n), font(px, WEIGHTS[Number(face)] ?? 400, Number(face) === 4)),
+    blood_ui_measure_text: (_host, at, n, px, face) => { const words = read(at, n); return width(words, font(px, WEIGHTS[Number(face)] ?? 400, Number(face) === 4, words)) },
     blood_ui_font_metrics(_host, px, face, out, room) {
       if (room < 4) return 0n
       new Float32Array(mem(), Number(out), 4).set(heights(font(px, WEIGHTS[Number(face)] ?? 400, Number(face) === 4)))
@@ -432,7 +443,12 @@ export async function openDemo(place, module, { calm = false, leave = () => {} }
   const press = ([x, y], button = 0) => {
     send(EV.move, 0, x * 16, y * 16); send(EV.down, button << 16, x * 16, y * 16); send(EV.up, button << 16, x * 16, y * 16); turn()
   }
-  const scroll = (p, dx, dy) => { send(EV.move, 0, ...p); send(EV.scroll, 0, dx * 16, dy * 16); return turn() }
+  const scroll = (p, dx, dy) => {
+    send(EV.move, 0, ...p); turn()
+    const before = places
+    send(EV.scroll, 0, dx * 16, dy * 16); turn()
+    return places !== before
+  }
   let finger = null, slide = 0
   canvas.addEventListener('pointerdown', ev => {
     cancelAnimationFrame(slide)
