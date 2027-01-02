@@ -297,7 +297,7 @@ priv fn halted(why: wb_model.Halt) -> Bench needs { std.sys.Fs, ui.WindowHost } 
 
 test "real clicks on every button of the card about the connection do what it says" {
     provide { std.sys.Host, ui.WindowHost } {
-        for why in [wb_model.Halt.Refused, .Replaced] {
+        for why in [wb_model.Halt.Refused, .Unclear, .Replaced] {
             let b = halted(why)?
             b.click(halt_id("retry"))
             assert b.d.a.state.linking.halt is .None && b.d.wishes.len() == 1 && b.d.wishes[0] is .Start { agreed: false }
@@ -359,5 +359,49 @@ test "before the code the person reads that others can look into the folder, and
             b.settle()
             assert !(b.d.scene.rect_of(link_key("before").child("shared")) is .None) == shared && b.d.wishes.is_empty() && !(b.d.scene.rect_of(link_key("before").child("foot").child("agree")) is .None)
         }
+    }
+}
+
+test "a pause says when the next try is, and the words change only when they have to" {
+    let s = State.new(.Blood, false)
+    s.now_ms = 1_000_000
+    s.hear(.Pause { until: 1_170_000 })
+    // At once, and not after three seconds.
+    assert s.cut_words().contains("in 3 minutes") && s.cut_due() == .Some(1_050_000)
+    s.now_ms = 1_050_000
+    assert s.cut_words().contains("in 2 minutes") && s.cut_due() == .Some(1_110_000)
+    s.now_ms = 1_110_000
+    assert s.cut_words().contains("less than a minute") && s.cut_due() is .None
+    s.now_ms = 1_200_000
+    assert s.cut_words().contains("less than a minute") && s.cut_due() is .None
+    // The next try has begun.
+    s.take(.Linked { link: .Connecting })
+    assert s.cut_words() == words.NO_LINK
+    s.take(.Linked { link: .Connected })
+    assert s.cut_words() == "" && s.cut_due() is .None
+    for why in [wb_model.Halt.Unclear, .Refused] {
+        s.hear(.Pause { until: s.now_ms + 9000 })
+        s.take(.Halted { why })
+        assert s.cut_words() == "" && s.pause_until == 0 && s.may_retry()
+    }
+}
+
+test "a pause on a clock that was put back does not say years" {
+    assert words.breaks(std.i64.MAX).contains("more than a day") && words.breaks(3 * 3_600_000).contains("about 3 hours") && words.breaks(900_000).contains("15 minutes") && words.breaks(-5).contains("less than a minute") && words.breaks(60_001).contains("2 minutes")
+}
+
+test "a real click ends the pause, once" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.demo = false
+        b.d.a.state.hear(.Pause { until: b.d.a.state.now_ms + 200_000 })
+        b.d.scene.invalidate()
+        b.settle()
+        let now = ui.key("window").child("parts").child("side").child("cut").child("now")
+        b.click(now)
+        assert b.d.wishes.len() == 1 && b.d.wishes[0] is .Start { agreed: false } && b.d.scene.rect_of(now) is .None
+        b.d.a.state.update(.Link { it: .Now })
+        b.settle()
+        assert b.d.wishes.len() == 1
     }
 }

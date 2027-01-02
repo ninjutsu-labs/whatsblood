@@ -409,6 +409,8 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, move
         "phone" => { d.a.state.update(.Prefs { it: .Open }); d.a.state.update(.Prefs { it: .Turn { tab: .Phone } }) }
         "coming" => { d.a.state.linking.coming = .Past { percent: 34 } }
         // For looking at the cards that no test server plays.
+        "pause" => d.a.state.hear(.Pause { until: d.a.state.now_ms + 170_000 })
+        "unclear" => d.a.state.take(.Halted { why: .Unclear })
         "replaced" => d.a.state.take(.Halted { why: .Replaced })
         "other" => d.a.state.take(.Halted { why: .OtherAccount { phone_knows: false } })
         "unlink" => d.a.state.update(.Link { it: .AskUnlink })
