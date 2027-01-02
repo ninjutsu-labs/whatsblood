@@ -3,7 +3,7 @@
 # usage: tools/measure.sh PROGRAM STORE.db [more options for the program]
 # --grow: only the waiting times, while messages are saved (10 s). --cold: only the waiting times, three times, each with
 # nothing of STORE in the system's memory (30 s).
-# RUNTIME: about 42 s. Needs Xvfb. Make a STORE with: build/bench fill STORE.db real
+# RUNTIME: about 50 s. Needs Xvfb. Make a STORE with: build/bench fill STORE.db real
 set -euo pipefail
 prog=$1; store=$2; shift 2
 screen=":$((80 + RANDOM % 100))"
@@ -33,12 +33,11 @@ os.posix_fadvise(f, 0, 0, os.POSIX_FADV_DONTNEED)' "$store"
   exit 0
 fi
 
-# This one only waits, so it does not disturb the timings. They are over long before its memory is read.
-"$prog" --store "$store" "$@" & p=$!
-since=$SECONDS
-sleep 4
+# One after the other, because a store opens in one window only.
 echo "== waiting times"
 timeout 20 "$prog" --store "$store" --pace "$(date +%s%N)" "$@"
+"$prog" --store "$store" "$@" & p=$!
+since=$SECONDS
 
 echo "== memory and idle work after 30 s, 1280x800, a chat open"
 sleep $((30 - SECONDS + since))

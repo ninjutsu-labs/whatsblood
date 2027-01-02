@@ -6,8 +6,8 @@ Everything Whatsblood can do and cannot do yet. We tick it off as we go. The sho
 <!-- percent -->
 | | | |
 |---|---|---:|
-| **Windows** | 🩸🩸🩸🩸🩸▫️▫️▫️▫️▫️ | **55 %** |
-| **Linux** | 🩸🩸🩸🩸▫️▫️▫️▫️▫️▫️ | **49 %** |
+| **Windows** | 🩸🩸🩸🩸🩸🩸▫️▫️▫️▫️ | **60 %** |
+| **Linux** | 🩸🩸🩸🩸🩸▫️▫️▫️▫️▫️ | **54 %** |
 | **macOS** | ▫️▫️▫️▫️▫️▫️▫️▫️▫️▫️ | **0 %** |
 | **Real WhatsApp** | 🩸🩸🩸▫️▫️▫️▫️▫️▫️▫️ | **38 %** with our test server, **0 %** switched on |
 <!-- /percent -->
@@ -32,9 +32,9 @@ There is no version for macOS yet. The first version that links a real phone wil
 | Clear and delete a chat | ✅ | ✅ | ⬜ | 🧪 reads |
 | Page about a chat: media, files, links, members | ✅ | ✅ | ⬜ | 🧪 |
 | Page about a person: about, groups in common | ⬜ | ⬜ | ⬜ | ⬜ |
-| Filters for favourites and own lists, with the number of unread chats | ⬜ | ⬜ | ⬜ | ⬜ |
-| Block somebody | ⬜ | ⬜ | ⬜ | ⬜ |
-| Export a chat | ⬜ | ⬜ | ⬜ | ⬜ |
+| Filters for favourites and own lists, with the number of unread chats | ✅ | ✅ | ⬜ | ⬜ |
+| Block somebody | ✅ | ✅ | ⬜ | ⬜ |
+| Export a chat | ✅ | ✅ | ⬜ | ⬜ |
 | Locked chats | ⬜ | ⬜ | ⬜ | ⬜ |
 
 ## Groups

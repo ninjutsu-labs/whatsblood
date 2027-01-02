@@ -17,7 +17,8 @@ blood build wb_app.main -o build/whatsblood
 blood build wb_store.bench.main --release -o build/bench
 build/bench fill build/real.db real                         # once, 4 minutes; "huge" is simpler text, nothing is 100,000 messages
 build/bench ask build/real.db                               # the database alone, 5 seconds
-tools/measure.sh build/whatsblood build/real.db             # the real window, 42 seconds
+build/bench export build/real.db                            # reading the first large chat as an export does, 6 seconds
+tools/measure.sh build/whatsblood build/real.db             # the real window, 50 seconds
 cp build/real.db build/busy.db
 tools/measure.sh build/whatsblood build/busy.db --grow      # while new messages are saved without a pause, 10 seconds
 tools/measure.sh build/whatsblood build/real.db --cold      # like the first start of the day, 3 times, 30 seconds
@@ -44,6 +45,10 @@ tools/measure.sh build/whatsblood build/real.db --cold      # like the first sta
 The links of the biggest chat, 60 at once, are on its page after 18 ms at most, and the list of starred messages, empty here, after 13 ms. The
 test messages hold no photos and no stars, so those two lists are not measured with content yet. The first start with a file from
 before these lists takes about 4 seconds, once.
+
+Reading 300,000 messages of one chat for an export takes 5.6 s, its slowest page of 500 takes 15 ms. Writing them comes on top, in a
+thread of its own. With the menus, lists and the export of 2 January 2027 (load 12 to 28) a frame while scrolling took up to 7.4 ms of our own
+work in three of four runs, and 30.5 ms once, in the fourth, right after a build. The program itself held 47 MB.
 
 On 2 January 2027, with the computer busy with other work (load about 40), the start took up to 0.19 s, and in one of five runs one
 frame while scrolling took 37 ms. The slowest frame of the other four was 9 ms. The table has the numbers without that load.
