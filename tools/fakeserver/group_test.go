@@ -198,8 +198,13 @@ func TestOurClientAnswersTheWindow(t *testing.T) {
 	if line := x.p.wait("receipts " + id); !strings.Contains(line, " got ~Member 0 unknown ") {
 		t.Errorf("one has it: %q", line)
 	}
+	// The question counts on the next connection too.
+	x.do(s.Restart())
+	x.p.wait("link Link.Connected")
 	x.do(s.SendGroupReceipt(1, "read", id))
-	x.p.wait("ticked " + id + " Ticks.Delivered")
+	if line := x.p.wait("receipts " + id); strings.Contains(line, " read  got ") || !strings.HasSuffix(line, " unknown ") {
+		t.Errorf("one has it, and one has read it: %q", line)
+	}
 	x.do(s.SendGroupReceipt(0, "read", id))
 	x.p.wait("ticked " + id + " Ticks.Read")
 	x.p.say("receipts " + chat + " " + id)

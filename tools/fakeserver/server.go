@@ -728,6 +728,18 @@ func (s *Server) Unlink() error {
 	})
 }
 
+// Restart asks the client to come again on a new connection.
+func (s *Server) Restart() error {
+	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
+	defer cancel()
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.online == nil {
+		return errors.New("no client is there")
+	}
+	return s.online.WriteNode(ctx, waBinary.Node{Tag: "stream:error", Attrs: waBinary.Attrs{"code": "515"}})
+}
+
 // UsePreKeys plays many strangers who each take a one-time key, until only
 // left remain, and tells the client.
 func (s *Server) UsePreKeys(left int) error {

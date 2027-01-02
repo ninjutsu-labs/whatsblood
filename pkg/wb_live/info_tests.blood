@@ -170,3 +170,18 @@ test "a change of the key that fails ends the connection, and nothing goes on wi
         provide { BrokenSmith() } { assert l.change_key(w, Digest { path: "/nowhere" }) is .Err(.KeyUnsure) }
     }
 }
+
+test "somebody who calls themselves something else is called that from then on" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            let l = me_here(true)?
+            let ben = wb_protocol.GroupMember { jid: who_is("20") }
+            for name in ["Ben", "Benjamin"] {
+                let _ = Keep.commit([wb_protocol.Change { key: "name/20@lid", value: .Some(std.bytes.of_str(name).clone()) }], [], [], [])?
+                assert l.calls(ben.jid, name)? == "~$name" && l.member(ben)? == "~$name"
+            }
+        }
+    }
+}
