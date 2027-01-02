@@ -405,6 +405,24 @@ def second(s):
     s.w = first
 
 
+def folders(s):
+    """The folder of the account is a link: to a place of ours it works, and where others may write nothing starts."""
+    place, mine = s.dir / "data" / "wb-desktop", s.dir / "elsewhere"
+    place.mkdir(parents=True)
+    mine.mkdir(mode=0o700)
+    (place / "account").symlink_to(mine)
+    s.link()
+    if not (mine / "chats.db").is_file():
+        s.wrong("the chats are not behind the link")
+    mine.chmod(0o777)
+    dials, before = s.state()["dials"], s.files("elsewhere")
+    s.window()
+    time.sleep(3)
+    s.picture("foreign")
+    if s.state()["dials"] != dials or s.files("elsewhere") != before:
+        s.wrong("it has started over a folder that others can change")
+
+
 def no_server(s):
     s.link(away=False)
     s.fake.kill()
@@ -529,7 +547,7 @@ def hours(s):
 STORIES = {
     "nobody-asked": nobody_asked, "reads": reads, "locked": refused("402", expire="7200"), "too-old": refused("405"), "refused": refused("418"),
     "logged-out": refused("403"), "five-times": five_times, "clock": clock, "missed": missed, "past": past, "load": load, "no-server": no_server,
-    "lost-key": lost_key, "damaged": damaged, "delete": delete, "delete-damaged": delete_damaged, "apart": apart, "second": second, "kills": kills, "cuts": cuts, "hours": hours,
+    "lost-key": lost_key, "damaged": damaged, "delete": delete, "delete-damaged": delete_damaged, "apart": apart, "second": second, "folders": folders, "kills": kills, "cuts": cuts, "hours": hours,
 }
 
 

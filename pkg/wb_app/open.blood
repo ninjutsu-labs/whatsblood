@@ -30,10 +30,7 @@ pub fn with_client(args: Vec<str>, t: wb_live.Target) -> u8
     let args = args.clone()
     if option(args, "--store").is_empty() {
         let place = folders(std.os.target() is .Windows).account
-        // Nobody else may see the names of what lies there. A link is the choice of whoever has the folder above it, and then the folder for the
-        // files is looked at on its own. One of somebody else is never used.
-        let found = private_folder(place)
-        if !(found is .Link) && goes_on(after_folder(found, place), is_watched(args), Look.from_word(option(args, "--look"))) is .Some(code) { return code }
+        if goes_on(after_account_folder(account_folder(place), place), is_watched(args), Look.from_word(option(args, "--look"))) is .Some(code) { return code }
         args.push("--store")
         args.push(std.path.join_in(std.path.host_flavor(), place, "chats.db"))
     }
@@ -53,7 +50,11 @@ priv fn open_window(args: Vec<str>, account: Option<wb_live.Target>) -> u8
     let seat = if needs_seat(store, watched) { find_seat(if store.is_empty() { files.clone() } else { store.clone() }) } else { Seat.Unknown }
     defer seat.leave()
     if goes_on(after_seat(seat, store), watched, look) is .Some(code) { return code }
-    if goes_on(after_folder(private_folder(files), files), watched, look) is .Some(code) { return code }
+    let found = private_folder(files)
+    let next = if account is .Some(_) { after_account_folder(found, files) } else { after_folder(found, files) }
+    if goes_on(next, watched, look) is .Some(code) { return code }
+    // A disk without rights shows itself by this folder, wherever the store lies.
+    let seen_by_others = if account is .Some(_) && found is .Open { std.path.parent_in(std.path.host_flavor(), store) ?? store } else { "" }
     let line = Line.new()
     defer Line.release(move line)
     // Other threads write a byte into the one end, and the window wakes up at the other. Windows has messages for that.
@@ -73,7 +74,7 @@ priv fn open_window(args: Vec<str>, account: Option<wb_live.Target>) -> u8
         let mics = fork { run_mic(line) }
         let signs = fork { run_signs(session, cache, line, bell, ear) }
         let busy = fork { if args.contains("--grow") { keep_busy(line, now) } }
-        let code = run(args, line, heard, ear, account)
+        let code = run(args, line, heard, ear, account, seen_by_others)
         line.hang_up()
         // It may still wait for a person in front of a dialog.
         std.tasks.Task.cancel(move errands)
@@ -126,7 +127,7 @@ priv fn on_windows_signs(cache: str, l: Line, ear: wb_windows.Ear) needs { std.s
 /// Where the files of the chats lie. Each store has its own folder beside it, so that nobody clears away what another one shows.
 pub fn files_folder(store: str, cache: str) -> str { if store.is_empty() { std.path.join(cache, "demo") } else { "${store}-files" } }
 
-priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb_windows.Ear>, account: Option<wb_live.Target>) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, WinStart, ui.WindowHost, wb_windows.Win } {
+priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb_windows.Ear>, account: Option<wb_live.Target>, seen_by_others: str) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, WinStart, ui.WindowHost, wb_windows.Win } {
     let stored = !option(args, "--store").is_empty()
     let Folders { settings, cache, before } = folders(std.os.target() is .Windows)
     let look_file = std.path.join(settings, "look")
@@ -151,6 +152,7 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
     if account is .Some(t) {
         let can = t.abilities()
         state.reads = t.read_only
+        state.seen_by_others = seen_by_others.clone()
         // Only a test comes with a yes.
         state.linking.agreed = t.agreed
         state.can_unlink = can.can_unlink
@@ -411,6 +413,7 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, move
         "other" => d.a.state.take(.Halted { why: .OtherAccount { phone_knows: false } })
         "unlink" => d.a.state.update(.Link { it: .AskUnlink })
         "unlinked" => d.a.state.unlinked(false, true)
+        "shared" => { d.a.state.seen_by_others = "/media/stick/bats"; d.a.state.linking.page = .Before }
         "crowd" => d.a.state.update(.Crowd { it: .Start { step: .Chat } })
         "stars" => d.a.state.update(.Page { it: .Stars })
         "add" => d.a.state.update(.Show { over: .Add })

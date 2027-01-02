@@ -105,6 +105,29 @@ pub fn private_folder(path: str) -> Folder needs { std.sys.Fs, std.os.Libc, WinS
     if (try dir.fstatat_bytes(here.view_of(), 0)) is .Ok(now) && std.sys.stat_mode(now) & 0o077 == 0 { .Ours } else { .Open }
 }
 
+/// The folder of an account, where the keys lie. It may be a link, when the place behind it belongs to the person and nobody else may write
+/// there. On Windows nothing here can tell whose that place is, so a link is taken as it is.
+pub fn account_folder(path: str) -> Folder needs { std.sys.Fs, std.os.Libc, WinStart } {
+    let found = private_folder(path)
+    if !(found is .Link) { return found }
+    if std.os.target() is .Windows { return .Ours }
+    let opened = try std.os.DirFd.open_dir_nofollow(end_of_links(path))
+    let dir = match move opened { .Ok(d) => move d, .Err(_) => return closed_folder(end_of_links(path)) }
+    defer std.os.DirFd.close_quiet(move dir)
+    let .Ok(there) = (try dir.fstatat_bytes(std.bytes.of_str(".").view_of(), 0)) else { return .Missing }
+    if std.sys.stat_uid(there) != WinStart.me() || std.sys.stat_mode(there) & 0o022 != 0 { .Foreign } else { .Ours }
+}
+
+/// Without a folder of its own an account has nothing to go on with. That others may read it stands on the page before the code.
+pub fn after_account_folder(f: Folder, path: str) -> Next {
+    match f {
+        .Ours | .Open => .Go { say: "" }
+        .Missing => .Stop { why: words.no_account_folder(path) }
+        .Foreign => .Stop { why: words.account_foreign(path) }
+        .Link => .Stop { why: words.folder_link(path) }
+    }
+}
+
 /// Why a folder could not be opened. One of somebody else may be closed to us.
 fn closed_folder(path: str) -> Folder needs { std.sys.Fs, std.os.Libc, WinStart } {
     if (try std.sys.Fs.read_link(path)) is .Ok(_) { return .Link }

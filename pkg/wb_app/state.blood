@@ -234,6 +234,8 @@ pub struct State {
     pub file_broken: bool = false
     /// The chats could be read, so the client is there. Before that it never starts.
     pub listed: bool = false
+    /// The folder of the account, when its disk knows no rights, so that others can read it. Otherwise empty.
+    pub seen_by_others: str = ""
     /// Since when there is no connection, or 0.
     pub lost_at: i64 = 0
     pub storage: Storage = Storage {}

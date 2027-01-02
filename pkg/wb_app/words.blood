@@ -409,6 +409,9 @@ pub const NO_LOCK: str = "This disk cannot tell whether another window has the s
 priv const OTHER_DISK: str = "To keep your chats on another disk, put all of them there: start Whatsblood with --store and the name of a file on that disk."
 pub fn folder_link(path: str) -> str { "Whatsblood did not start, because the folder for your files is a link to another place: ${path}\n\nPlease remove the link. ${OTHER_DISK}" }
 pub fn folder_foreign(path: str) -> str { "Whatsblood did not start, because the folder for your files belongs to another user of this computer: ${path}\n\n${OTHER_DISK}" }
+pub fn no_account_folder(path: str) -> str { "Whatsblood did not start, because the folder for your chats cannot be made: ${path}\n\nIs the disk full, or is something else there with this name?" }
+pub fn account_foreign(path: str) -> str { "Whatsblood did not start, because the folder for your chats belongs to another user of this computer, or others may change what is in it: ${path}\n\nYour chats and the keys for them would lie there." }
+pub fn seen_by_others(path: str) -> str { "Other users of this computer can read this folder, and with it your chats: ${path}" }
 pub fn others_can_read(path: str) -> str { "Other users of this computer may be able to read ${path}: its rights could not be changed." }
 
 pub fn to_whom(files: u64, name: str) -> str { "${files} ${if files == 1 { "file" } else { "files" }} for ${name}" }

@@ -325,6 +325,9 @@ pub fn link_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                                 v.text_box("more", more, .Fill, .Hug, ink(mut v, 14.5, t.text, false))
                             })
                         }
+                        if !s.seen_by_others.is_empty() {
+                            v.col("shared", ui.Box { style: fill(mut v, t.warn, 10.0, ui.Insets.xy(12.0, 10.0)), w: .Fill, h: .Hug }, |mut v| { v.text_box("text", words.seen_by_others(s.seen_by_others), .Fill, .Hug, ink(mut v, 14.0, t.on_warn, false)) })
+                        }
                         v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }, |mut v| {
                             if s.link_closes() { word_button(mut v, "close", words.NOT_NOW, false, t, .Link { it: .Close }) }
                             word_button(mut v, "agree", words.BEFORE_YES, true, t, .Link { it: .Agree })
