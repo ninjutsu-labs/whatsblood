@@ -29,7 +29,7 @@ pub enum SignalError {
     NoRandom
 }
 
-priv const VERSION: u8 = 0x33
+const VERSION: u8 = 0x33
 priv const MAC_SIZE: u64 = 8
 /// Marks a public key as one of Curve25519.
 priv const KEY_TYPE: u8 = 5
@@ -41,7 +41,7 @@ pub fn public_key_bytes(key: [u8; 32]) -> Vec<u8> {
     out
 }
 
-priv fn read_key(data: [u8]) -> [u8; 32] fails { SignalError } {
+fn read_key(data: [u8]) -> [u8; 32] fails { SignalError } {
     if data.len() != 33 || data[0] != KEY_TYPE { fail SignalError.Malformed }
     let key = key32(data[1..]) ?? fail SignalError.Malformed
     if !is_plain_key(key) { fail SignalError.Malformed }
@@ -56,7 +56,7 @@ priv fn is_plain_key(key: [u8; 32]) -> bool {
     key[0] < 0xed
 }
 
-priv fn check_version(data: [u8]) fails { SignalError } {
+fn check_version(data: [u8]) fails { SignalError } {
     if data.len() == 0 { fail SignalError.Malformed }
     if data[0] >> 4 != 3 { fail SignalError.Version }
 }
