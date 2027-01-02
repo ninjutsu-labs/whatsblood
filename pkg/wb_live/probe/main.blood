@@ -1,8 +1,8 @@
-/// probe --url ws://… --root HEX --file KEEP --keys DIR
+/// probe --url ws://… --root HEX --file KEEP --keys DIR [--read-only]
 ///
 /// Keeps keys and messages in the file KEEP, or in a real store when its name ends with .db, and the key
 /// for the keys in the folder DIR. It prints each event as one line, and reads commands from the standard
-/// input: "send CHAT ID TEXT" and "quit". Tests may kill it at any moment.
+/// input: "send CHAT ID TEXT", "unlink" (which deletes a real store too) and "quit". Tests may kill it at any moment.
 namespace wb_live.probe
 
 /// Everything in one file, which is replaced as a whole. Slow and simple.
@@ -32,6 +32,8 @@ layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs
             .None
         })
     }
+    fn unread_after(chat: str, ids: [str]) -> Option<u64> { .None }
+    fn chats() -> Vec<wb_model.Chat> { [] }
     fn commit(secrets: [wb_protocol.Change], same: [wb_live.SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let (path, text) = std.sync.Shared.with_mutex<Box, (str, str)>(shared, |mut box: Box| {
             for c in secrets {
@@ -109,6 +111,7 @@ priv fn event_line(e: wb_model.Event) -> str {
         .Trouble { text } => "trouble $text",
         .Codes { codes } => "codes ${if codes.len() > 0 { codes[0].text.clone() } else { "" }}",
         .Ticked { id, ticks, .. } => "ticked $id $ticks",
+        .Unread { chat, count } => "unread $chat $count",
         .Edited { id, text, .. } => "edited $id $text",
         .Deleted { id, .. } => "deleted $id",
         .Reacted { id, from, emoji, .. } => "reacted $id $from $emoji",
@@ -120,14 +123,19 @@ priv fn news_line(n: wb_live.News) -> str {
     match n {
         .Stopped => "stopped",
         .CatchingUp { done, total } => "catching up $done of $total",
+        .Past { percent } => "past $percent",
+        .Unlinked { phone_knows } => "unlinked, the phone knows $phone_knows",
         .Same(s) => "same ${s.lid} ${s.number}",
         .Event(e) => event_line(e),
     }
 }
 
-priv fn print_news(w: wb_live.Wire) needs { std.sys.Stdio } {
+/// True when the link was ended.
+priv fn print_news(w: wb_live.Wire) -> bool needs { std.sys.Stdio } {
+    let unlinked = false
     loop {
-        let n = w.news.recv() catch { std.sync.ChannelClosed => return }
+        let n = w.news.recv() catch { std.sync.ChannelClosed => return unlinked }
+        if n is .Unlinked { .. } { unlinked = true }
         std.sys.Stdio.write_out(std.bytes.of_str("${news_line(n)}\n")) ?? ()
     }
 }
@@ -146,7 +154,7 @@ priv fn read_commands(w: wb_live.Wire) needs { std.sys.Stdio } {
             if parts.len() > 3 && parts[0] == "send" {
                 let skip = parts[0].len() + parts[1].len() + parts[2].len() + 3
                 w.ask(.SendText { chat: parts[1].clone(), id: parts[2].clone(), text: line[skip..line.len()].clone(), reply: .None })
-            } else if line == "quit" { n = 0; break }
+            } else if line == "unlink" { w.unlink() } else if line == "quit" { n = 0; break }
         }
         if n == 0 {
             w.hang_up()
@@ -161,15 +169,17 @@ priv fn with_store(path: str, keys: str, target: wb_live.Target) -> u8
     let shared = std.sync.Shared.new_mutex<wb_store.Store>(move store)
     let w = wb_live.Wire.new()
     defer wb_live.Wire.release(move w)
+    let unlinked = false
     scope {
         let printer = fork { print_news(w) }
         let reader = fork { read_commands(w) }
         provide { wb_live.StoreKeep(shared) } { wb_live.run_sealed(w, target, keys) }
         w.news.close()
-        let _ = std.tasks.Task.join(move printer)
+        unlinked = std.tasks.Task.join_ok(move printer)
         std.tasks.Task.cancel(move reader)
     }
     std.sync.Shared.release_mutex_with<wb_store.Store>(move shared) { move s => s.close() }
+    if unlinked { wb_live.delete_all(path, keys) catch { e => { std.sys.Stdio.eprintln("$e"); return 2 } } }
     0
 }
 
@@ -179,11 +189,11 @@ pub fn main() -> u8 {
         let root = root_key(option(args, "--root")) ?? { std.sys.Stdio.eprintln("--root needs 64 hex digits"); return 2 }
         let path = option(args, "--file")
         let keys = option(args, "--keys")
-        if path.ends_with(".db") { return with_store(path, keys, wb_live.Target { url: option(args, "--url"), root }) }
+        if path.ends_with(".db") { return with_store(path, keys, wb_live.Target { url: option(args, "--url"), root, read_only: args.contains("--read-only") }) }
         let box = load(option(args, "--file")) catch { e => { std.sys.Stdio.eprintln("$e"); return 2 } }
         let shared = std.sync.Shared.new_mutex<Box>(box)
         defer std.sync.Shared.release_mutex<Box>(move shared)
-        let target = wb_live.Target { url: option(args, "--url"), root }
+        let target = wb_live.Target { url: option(args, "--url"), root, read_only: args.contains("--read-only") }
         let w = wb_live.Wire.new()
         defer wb_live.Wire.release(move w)
         scope {

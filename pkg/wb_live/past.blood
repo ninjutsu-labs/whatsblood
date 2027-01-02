@@ -1,0 +1,376 @@
+/// Old messages, as the phone sends them after linking: files with up to some hundred thousand messages.
+///
+/// A helper fetches one file after the other. The client reads them in small pieces, in the moments in which
+/// nothing else is to do, so new messages and commands never wait for old ones. After a crash it goes on
+/// where it was.
+namespace wb_live
+
+/// What the helper has to fetch, and where to put it. Any of the addresses will do.
+struct Load {
+    urls: Vec<str>
+    path: str
+}
+
+@derive(std.Eq, std.Show, Copy)
+enum Loaded {
+    Whole
+    /// The server does not have it any more, or does not give it to us.
+    Gone
+    /// No network, no room on the disk, or the server said this number. It may work later.
+    Failed(u16)
+}
+
+/// Between the client and its helper.
+struct Loads {
+    asked: std.sync.Channel<Load>
+    done: std.sync.Channel<Loaded>
+}
+
+fn Loads.new() -> Loads { Loads { asked: std.sync.Channel.unbounded<Load>(), done: std.sync.Channel.unbounded<Loaded>() } }
+
+fn Loads.release(move l: Loads) {
+    let Loads { asked, done } = move l
+    asked.release()
+    done.release()
+}
+
+/// The longest file that is fetched. Real ones have some megabytes.
+priv const MAX_FILE: u64 = 2_000_000_000
+/// So much is read from the network, hashed, or unpacked at once.
+priv const PIECE: u64 = 1 << 18
+/// And so many messages are saved in one step.
+priv const PAST_STEP: u64 = 500
+/// A part that cannot be fetched is tried so often. Then it waits for the next start.
+priv const MAX_LOADS: u64 = 6
+priv const TELL_EVERY: u64 = SECOND
+
+/// The helper's work, until `asked` is closed.
+fn fetch_all(l: Loads, bell: Bell, local: bool) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
+    provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: local, allow_private_ips: local }) } {
+        loop {
+            let next = l.asked.recv() catch { std.sync.ChannelClosed => return }
+            let result: Loaded = .Failed(0)
+            for url in next.urls {
+                result = try { fetch(url, next.path, l.asked)? } catch { std.sys.IoError { .. } | http.ClientError.Request { .. } | http.ClientError.Response { .. } | http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => .Failed(0) }
+                if result is .Whole || result is .Gone { break }
+            }
+            let _ = l.done.try_send(result)
+            bell.ring()
+        }
+    }
+}
+
+priv fn fetch(url: str, path: str, asked: std.sync.Channel<Load>) -> Loaded needs { http.Client, std.sys.Fs } fails { http.ClientError, http.InvalidHeader, std.sys.IoError } {
+    let ask = http.ClientRequest.get(url).with_header("Origin", "https://web.whatsapp.com")?.with_header("Referer", "https://web.whatsapp.com/")?
+    let (status, _, body) = http.Client.open(ask.with_timeout(http.ClientTimeout { total_ms: 0 }).with_max_response_bytes(MAX_FILE))?.into_parts()
+    defer http.Client.close_body_quiet(move body)
+    if status == 403 || status == 404 || status == 410 { return .Gone }
+    if status != 200 { return .Failed(status) }
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    loop {
+        let piece = http.Client.read_body(mut body, PIECE)?
+        // Whether all of it arrived shows when it is checked.
+        std.sys.Fs.write_all(fd, piece.data)?
+        if piece.done { return .Whole }
+        if asked.is_closed() { return .Failed(0) }
+    }
+}
+
+/// Where the reading of the history is. It outlives a connection, and begins with the same part after a
+/// crash.
+struct Digest {
+    /// The file that is being read, in the folder of the keys. It is encrypted, and the key for it is sealed.
+    path: str
+    priv part: Option<wb_protocol.HistoryPart> = .None
+    priv stage: Stage = .Idle
+    /// So much of the file is read in this stage.
+    priv at: u64 = 0
+    /// Files that could not be fetched, in a row, and when the next try may begin.
+    priv failed: u64 = 0
+    priv not_before: u64 = 0
+    /// In percent, as the phone counts.
+    priv progress: u32 = 0
+    /// Something was saved that the window has not heard of.
+    priv untold: bool = false
+    priv told_at: u64 = 0
+}
+
+priv enum Stage {
+    /// Nothing to do until the phone announces something.
+    Idle
+    /// The file is to be fetched.
+    Wanted
+    Fetching
+    /// Is it the file that the phone has made? `fresh` when it was fetched just now.
+    Checking { check: wb_protocol.HistoryCheck, fresh: bool }
+    /// Who is who, and which chats are there.
+    Looking(wb_protocol.HistoryOutline)
+    /// `seen` messages are read, and `batch` of them is not saved.
+    Reading { reader: wb_protocol.HistoryReader, outline: wb_protocol.Outline, seen: u64, batch: Vec<wb_protocol.PastMessage> }
+}
+
+fn Digest.new(path: str) -> Digest { Digest { path: path.clone() } }
+
+/// Only after everything new has come, and not when the link is about to end.
+fn Live.has_time(l: Live) -> bool { l.ready && l.shown && l.leaving == 0 }
+
+/// `digest` has something to do now, so the client must not sleep.
+fn Live.digests(l: Live, d: Digest) -> bool needs { std.sys.Clock } {
+    if !l.has_time() { return false }
+    match d.stage {
+        .Checking { .. } | .Looking(_) | .Reading { .. } => true,
+        .Idle => l.more_past,
+        .Wanted => d.failed < MAX_LOADS && !(l.hosts.is_empty() && l.asked_hosts) && std.sys.Clock.now() >= d.not_before,
+        // The helper rings the bell.
+        .Fetching => false,
+    }
+}
+
+/// The next piece of the part, and whether it is the last one.
+priv fn Digest.piece(mut d: Digest, p: wb_protocol.HistoryPart) -> (Vec<u8>, bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let inside = p.contents()
+    if !inside.is_empty() {
+        d.at = inside.len()
+        return (inside.to_vec(), true)
+    }
+    let fd = std.sys.Fs.open(d.path, .Read)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    let out = std.bytes.Bytes.new()
+    let n = std.sys.Fs.read_at(fd, d.at, PIECE, mut out)?
+    d.at += n
+    (out.view_of().to_vec(), d.at >= std.sys.Fs.size(fd)?)
+}
+
+/// One small piece of work on the history, if there is any.
+fn Live.digest(mut l: Live, mut d: Digest, mut line: Line, w: Wire, loads: Loads) -> Option<End>
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    if !l.has_time() { return .None }
+    let end: Option<End> = try { l.digest_piece(mut d, mut line, w, loads)? } catch {
+        // The file was there a moment ago. Fetch it again, later.
+        std.sys.IoError { .. } => {
+            d.fetch_later(w)
+            .None
+        },
+        wb_protocol.VaultError.Unreadable => .Some(.Disk(.Unreadable)),
+        wb_protocol.VaultError.Damaged => .Some(.Disk(.Damaged)),
+        // It is what the phone has made, and we cannot read it all the same.
+        wb_protocol.HistoryError.Damaged | wb_protocol.HistoryError.TooMuch => l.give_back(mut d, mut line, w),
+    }
+    // The next connection begins with what is saved.
+    if end is .Some(_) { d.part = .None; d.stage = .Idle }
+    end
+}
+
+priv fn Digest.fetch_later(mut d: Digest, w: Wire) needs { std.sys.Clock } {
+    d.failed += 1
+    if d.failed == MAX_LOADS { w.tell(.Trouble { text: "Your old messages could not be fetched. Whatsblood tries it again after the next start." }) }
+    d.stage = .Wanted
+    d.not_before = std.sys.Clock.now() + load_pause(d.failed) * SECOND
+}
+
+/// Seconds to wait after so many downloads that failed: 2, 8, 32, 128, 512.
+fn load_pause(failed: u64) -> u64 { if failed == 0 { 0 } else { std.num.min(1u64 << std.num.min(2 * failed - 1, 20), LONGEST_REFUSED) } }
+
+/// When `digest` has something to do without any sign from outside, at the latest.
+fn Digest.wakes(d: Digest) -> u64 needs { std.sys.Clock } {
+    if d.stage is .Wanted && d.failed < MAX_LOADS { let now = std.sys.Clock.now(); if d.not_before > now { return d.not_before } }
+    0xFFFF_FFFF_FFFF_FFFF
+}
+
+/// Asks the phone for the part again.
+priv fn Live.give_back(mut l: Live, mut d: Digest, mut line: Line, w: Wire) -> Option<End>
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    let p = std.mem.replace(mut d.part, .None)
+    d.stage = .Idle
+    l.more_past = true
+    std.sys.Fs.remove(d.path) ?? ()
+    let part = move p ?? return .None
+    let step = try { provide { KeepVault } { l.client.part_broken(part)? } } catch { e => return .Some(.Disk(e)) }
+    let none: Vec<wb_model.Event> = []
+    l.perform(mut line, w, step, mut none)
+}
+
+priv fn Live.digest_piece(mut l: Live, mut d: Digest, mut line: Line, w: Wire, loads: Loads) -> Option<End>
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { std.sys.IoError, wb_protocol.VaultError, wb_protocol.HistoryError } {
+    let none: Vec<wb_model.Event> = []
+    if d.part is .None {
+        if !l.more_past { return .None }
+        l.more_past = false
+        let all = provide { KeepVault } { l.client.history()? }
+        if all.is_empty() { return .None }
+        let p = all[0].clone()
+        d.at = 0
+        // Perhaps the file is here from before a crash.
+        d.stage = if !p.contents().is_empty() { .Looking(p.outline()) } else if std.sys.Fs.exists(d.path)? { .Checking { check: p.check(), fresh: false } } else { .Wanted }
+        w.note(Fact.part(p))
+        d.part = .Some(p)
+    }
+    let p = (d.part ?? return .None).clone()
+    match move std.mem.replace(mut d.stage, .Idle) {
+        .Idle => (),
+        .Wanted => {
+            d.stage = .Wanted
+            if !l.digests(d) { return .None }
+            if l.hosts.is_empty() {
+                l.asked_hosts = true
+                return l.perform(mut line, w, l.client.ask_hosts(), mut none)
+            }
+            let urls: Vec<str> = []
+            if p.address() is .Some(rest) { for h in l.hosts { urls.push("${if l.local { "http" } else { "https" }}://$h$rest") } }
+            d.stage = .Fetching
+            let _ = loads.asked.try_send(Load { urls, path: d.path.clone() })
+        },
+        .Fetching => { let got = loads.done.try_recv(); if got is .Ok(how) { w.note(Fact.file(how)) }; match got {
+            .Ok(.Whole) => {
+                d.at = 0
+                d.stage = .Checking { check: p.check(), fresh: true }
+            },
+            .Ok(.Gone) => return l.give_back(mut d, mut line, w),
+            .Ok(.Failed(_)) => {
+                d.fetch_later(w)
+                // Perhaps other servers are better.
+                l.hosts = []
+                l.asked_hosts = false
+            },
+            .Err(_) => d.stage = .Fetching,
+        } },
+        .Checking { check, fresh } => {
+            let (data, last) = d.piece(p)?
+            check.add(data)
+            if !last { d.stage = .Checking { check: move check, fresh }; return .None }
+            d.at = 0
+            let good = check.good()
+            w.note(Fact.file_checked(good))
+            if good { d.failed = 0; d.stage = .Looking(p.outline()) } else if fresh { return l.give_back(mut d, mut line, w) } else { d.stage = .Wanted }
+        },
+        .Looking(look) => {
+            let (data, last) = d.piece(p)?
+            look.add(data, last)?
+            if !last { d.stage = .Looking(move look); return .None }
+            let outline = look.finish()?
+            let step = provide { KeepVault } { l.client.meet(outline)? }
+            d.at = 0
+            d.untold = true
+            d.stage = .Reading { reader: p.reader(), outline: move outline, seen: 0, batch: [] }
+            return l.perform(mut line, w, step, mut none)
+        },
+        .Reading { reader, outline, seen, batch } => {
+            let over = false
+            let count: u64 = 0
+            while count < PAST_STEP {
+                let found: Option<wb_protocol.PastMessage> = .None
+                match reader.next()? {
+                    .More => {
+                        let (data, last) = d.piece(p)?
+                        reader.add(data, last)?
+                        continue
+                    },
+                    .End => { over = true; break },
+                    .Message(m) => found = .Some(m),
+                    .Nothing => (),
+                    .Chat(_) | .Person { .. } | .Name { .. } => continue,
+                }
+                count += 1
+                seen += 1
+                if seen > p.done { if found is .Some(m) { batch.push(m.clone()) } }
+            }
+            if seen > p.done {
+                let step = provide { KeepVault } { l.client.keep_past(mut p, outline, batch, seen)? }
+                if l.perform(mut line, w, step, mut none) is .Some(end) { return .Some(end) }
+                d.untold = true
+            }
+            if !over {
+                d.part = .Some(p)
+                d.stage = .Reading { reader: move reader, outline: move outline, seen, batch: [] }
+                d.tell(w, false)
+                return .None
+            }
+            let step = provide { KeepVault } { l.client.part_saved(p)? }
+            d.part = .None
+            l.more_past = true
+            let end = l.perform(mut line, w, step, mut none)
+            d.progress = std.num.max(d.progress, p.progress)
+            if (provide { KeepVault } { l.client.history()? }).len() > 0 { d.progress = std.num.min(d.progress, 99) }
+            std.sys.Fs.remove(d.path) ?? ()
+            d.untold = true
+            d.tell(w, true)
+            return end
+        },
+    }
+    .None
+}
+
+priv fn Digest.tell(mut d: Digest, w: Wire, now: bool) needs { std.sys.Clock } {
+    let at = std.sys.Clock.now()
+    if !d.untold || (!now && at - d.told_at < TELL_EVERY) { return }
+    d.untold = false
+    d.told_at = at
+    let _ = w.news.try_send(.Past { percent: d.progress })
+}
+
+// ---- In the words of the window
+
+/// A chat as it goes into the store. What is here already counts more than what the phone knew.
+fn Live.chats_of(l: Live, all: [wb_protocol.PastChat]) -> Vec<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
+    let here: Map<str, wb_model.Chat> = Map.new()
+    for c in Keep.chats()? { let _ = here.insert(c.id.clone(), c.clone()) }
+    let out: Vec<wb_model.Chat> = []
+    for p in all {
+        let id = p.chat.chat()
+        let group = p.chat.server == wb_protocol.GROUP_SERVER
+        let c = wb_model.Chat { id: id.clone(), name: if p.self_named { self_named(p.name) } else { p.name.clone() }, group, unread: p.unread.to_u64() }
+        if (try here.get(id)) is .Ok(old) {
+            // Nobody reads a chat and has it unread again because of an old list.
+            c.unread = old.unread
+            if c.name.is_empty() && old.name != id { c.name = old.name.clone() }
+        }
+        // Else the store would take the name of the first who wrote.
+        if c.name.is_empty() { c.name = if group { "Group" } else if p.chat.server == wb_protocol.USER_SERVER { "+${p.chat.user}" } else { "" } }
+        out.push(c)
+    }
+    out
+}
+
+/// Gives a name to the chats of these people that have none.
+fn Live.named(l: Live, names: [(wb_protocol.Jid, str)]) -> Vec<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
+    let known: Map<str, str> = Map.new()
+    for (who, name) in names { let _ = known.insert(who.chat(), self_named(name)) }
+    let out: Vec<wb_model.Chat> = []
+    for c in Keep.chats()? {
+        if c.name != c.id { continue }
+        if (try known.get(c.id)) is .Ok(name) {
+            let now = c.clone()
+            now.name = name.clone()
+            out.push(now)
+        }
+    }
+    out
+}
+
+fn Live.past_of(mut l: Live, chat: wb_protocol.Jid, m: wb_protocol.PastMessage) -> wb_model.Message needs { Keep } fails { wb_protocol.VaultError } {
+    let from = m.from ?? chat.clone()
+    let body: wb_model.Body = match m.said {
+        .Text { text, .. } => .Text { text: text.clone() },
+        .Delete { .. } => .Deleted,
+        _ => .Unsupported,
+    }
+    let name = if m.mine { "You" } else if m.name != "" { self_named(m.name) } else { l.called(from)? }
+    let out = wb_model.Message {
+        id: m.id.clone(), chat: chat.chat(), from: if m.mine { wb_model.ME.clone() } else { from.chat() }, name, at: m.at, body, edited: m.edited
+        ticks: if !m.mine { .Incoming } else { match m.progress { .Waiting => .Waiting, .Sent => .Sent, .Delivered => .Delivered, .Read => .Read } }
+    }
+    if m.said is .Text { quote: .Some(q), .. } { out.quote = .Some(l.quote_of(q, from, out.name)) }
+    for r in m.reactions { out.reactions.push(wb_model.Reaction { from: match r.from { .Some(j) => j.chat(), .None => wb_model.ME.clone() }, emoji: r.emoji.clone() }) }
+    out.reactions = wb_model.one_each(out.reactions.clone())
+    out
+}
+
+/// The name of somebody, or else the number.
+priv fn Live.called(mut l: Live, who: wb_protocol.Jid) -> str needs { Keep } fails { wb_protocol.VaultError } {
+    if (try l.names.get(who.chat())) is .Ok(name) { return name.clone() }
+    let name = match provide { KeepVault } { l.client.name_of(who)? } { .Some(own) => self_named(own), .None => who.user.clone() }
+    if l.names.len() > 10_000 { l.names = Map.new() }
+    let _ = l.names.insert(who.chat(), name.clone())
+    name
+}

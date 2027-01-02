@@ -1,0 +1,160 @@
+namespace wb_protocol
+
+priv const LIMIT: proto.Options = proto.Options {}
+
+priv fn announcement(kind: i32, chunk: u32) -> schema.Message {
+    ordered(schema.ProtocolMessage { historySyncNotification: .Some(schema.HistorySyncNotification {
+        fileEncSHA256: .Some(MEDIA_KEY.to_vec()), mediaKey: .Some(MEDIA_KEY.to_vec()), directPath: .Some("/v/history?ccb=1")
+        syncType: .Some(kind), chunkOrder: .Some(chunk), progress: .Some(40)
+    }) })
+}
+
+/// The phone announces a part under this id.
+priv fn announce(mut a: App, mut phone: Peer, id: str, kind: i32, chunk: u32) -> Step needs { std.sys.Random } fails { VaultError, wb_signal.SignalError } {
+    let n = message(id, jid("100000000000001", "lid", 0), phone.record.seal(1, padded(announcement(kind, chunk)))?)
+    a.on(with(n, attr("category", "peer")))?
+}
+
+priv fn kinds(s: Step) -> str {
+    let out: Vec<str> = []
+    for n in s.nodes { out.push("${n.tag}:${n.text("type") ?? ""}") }
+    std.text.join(out, " ")
+}
+
+priv fn parts(a: App) -> Vec<HistoryPart> fails { VaultError } { provide { Disk(a.disk) } { a.c.history()? } }
+
+test "the phone announces its history, and only the phone" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let phone = own_peer(a, a.account.clone())?
+        let n = with(message("H1", jid("100000000000001", "lid", 0), phone.record.seal(1, padded(announcement(3, 1)))?), attr("category", "peer"))
+        let s = a.on(n)?
+        assert s.events == [.History]
+        assert kinds(s) == "receipt:hist_sync receipt:peer_msg"
+        assert s.nodes[0].text("id") == .Some("H1") && s.nodes[0].address("to") == .Some(jid("15550100001", "s.whatsapp.net", 0))
+        // It is saved in the same step, and told again when it comes again.
+        a.restart()?
+        assert parts(a)?.len() == 1
+        assert kinds(a.on(n)?) == "receipt:hist_sync receipt:peer_msg"
+        assert parts(a)?.len() == 1
+        let p = peer(a, true)?
+        let s2 = a.on(message("H2", mina(), p.record.seal(1, padded(announcement(3, 1)))?))?
+        assert !s2.events.contains(.History)
+        assert parts(a)?.len() == 1
+    }
+}
+
+test "what is good to have early comes first" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let phone = own_peer(a, a.account.clone())?
+        let all: Vec<(str, i32, u32)> = [("A", 2, 1), ("B", 3, 2), ("C", 3, 1), ("D", 4, 1), ("E", 0, 1), ("F", 6, 1)]
+        for (id, kind, chunk) in all { let _ = announce(mut a, mut phone, id, kind, chunk)? }
+        let order = ""
+        for p in parts(a)? { order.push(p.id) }
+        assert order == "FEDCBA"
+    }
+}
+
+priv fn old(chat: u64, id: str, from: Option<Jid>) -> PastMessage {
+    PastMessage { chat, id: id.clone(), from: from.clone(), name: "", mine: false, at: 5, said: .Text { text: id.clone(), quote: .None }, edited: false, progress: .Sent, reactions: [] }
+}
+
+test "old messages are kept in steps, under the names we use now, and a crash repeats nothing" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let phone = own_peer(a, a.account.clone())?
+        let _ = announce(mut a, mut phone, "H1", 3, 1)?
+        let p = parts(a)?[0].clone()
+        let o = Outline {
+            people: [(mina(), mina_number())], names: [(mina_number(), "Mina")], messages: 4
+            chats: [
+                PastChat { chat: mina_number(), name: "", unread: 2, other: .None, messages: 2, complete: true }
+                PastChat { chat: jid("120363000000000001", "g.us", 0), name: "Team", unread: 0, other: .None, messages: 1, complete: false }
+                PastChat { chat: jid("status", "broadcast", 0), name: "", unread: 0, other: .None, messages: 1, complete: true }
+            ]
+        }
+        let met = provide { Disk(a.disk) } { a.c.meet(o)? }
+        a.keep(met)
+        assert met.events.contains(.Person { lid: mina(), number: mina_number() })
+        assert met.events.contains(.Names([(mina(), "Mina")]))
+        let chats: Vec<PastChat> = []
+        for e in met.events { if e is .PastChats(all) { chats = all.clone() } }
+        assert chats.len() == 2 && chats[0].chat == mina() && chats[0].name == "Mina" && chats[0].unread == 2 && chats[1].name == "Team"
+
+        assert (provide { Disk(a.disk) } { a.c.name_of(mina_number())? }) == .Some("Mina")
+        // What we know already is not changed by an old list.
+        let other = Outline { people: [(jid("100000000000009", "lid", 0), mina_number())], names: [], messages: 0, chats: [] }
+        let again_met = provide { Disk(a.disk) } { a.c.meet(other)? }
+        a.keep(again_met)
+        assert again_met.events.is_empty() && (provide { Disk(a.disk) } { a.c.canonical(mina_number())? }) == mina()
+        let first = provide { Disk(a.disk) } { a.c.keep_past(mut p, o, [old(0, "1", .None), old(0, "2", .None), old(1, "3", .Some(mina_number()))], 3)? }
+        a.keep(first)
+        assert first.events.len() == 2
+        assert first.events[0] is .Past { chat, messages } && chat == mina() && messages.len() == 2
+        assert first.events[1] is .Past { messages: team, .. } && team[0].from == .Some(mina())
+        a.restart()?
+        let again = parts(a)?[0].clone()
+        assert again.done == 3
+        // Status updates are not shown, but they count.
+        let last = provide { Disk(a.disk) } { a.c.keep_past(mut again, o, [old(2, "4", .None)], 4)? }
+        a.keep(last)
+        assert last.events.is_empty() && parts(a)?[0].done == 4
+        let end = provide { Disk(a.disk) } { a.c.part_saved(again)? }
+        a.keep(end)
+        assert end.events == [.PartSaved { progress: 40 }]
+        assert parts(a)?.is_empty() && a.count("history/") == 0
+    }
+}
+
+test "a part that cannot be read is asked for again, five times at most" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let phone = own_peer(a, a.account.clone())?
+        for i in 0..6 {
+            let _ = announce(mut a, mut phone, "H$i", 3, 1)?
+            let p = parts(a)?[0].clone()
+            let s = provide { Disk(a.disk) } { a.c.part_broken(p)? }
+            a.keep(s)
+            a.restart()?
+            assert s.events == [.PartBroken { lost: i == 5 }]
+            assert parts(a)?.is_empty()
+            if i == 5 { assert s.nodes.is_empty(); continue }
+            assert kinds(s) == "receipt:server-error" && s.nodes[0].text("category") == .Some("peer")
+            // The phone can read it with the key of the file.
+            let box = s.nodes[0].child("encrypt") ?? fail VaultError.Damaged
+            let key = wb_signal.hkdf_sha256(MEDIA_KEY, [], std.bytes.of_str("WhatsApp Media Retry Notification"), 32)
+            let plain = std.bytes.Bytes.new()
+            std.crypto.aes_gcm_open(key, (box.child("enc_iv") ?? box).bytes(), std.bytes.of_str("H$i"), (box.child("enc_p") ?? box).bytes(), mut plain)?
+            assert schema.ServerErrorReceipt.decode(plain.view_of(), LIMIT)?.stanzaID == .Some("H$i")
+        }
+    }
+}
+
+test "after a part that could be read, a broken one has all its tries again" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let phone = own_peer(a, a.account.clone())?
+        for i in 0..12 {
+            let _ = announce(mut a, mut phone, "H$i", 3, 1)?
+            let p = parts(a)?[0].clone()
+            let s = provide { Disk(a.disk) } { if i % 4 == 3 { a.c.part_saved(p)? } else { a.c.part_broken(p)? } }
+            a.keep(s)
+            assert s.events == [if i % 4 == 3 { Event.PartSaved { progress: 40 } } else { Event.PartBroken { lost: false } }]
+        }
+    }
+}
+
+test "the server names the hosts for files, and nothing else is a host" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let asked = a.c.ask_hosts().nodes[0].clone()
+        assert asked.text("xmlns") == .Some("w:m") && asked.child("media_conn") is .Some(_)
+        let hosts: Vec<Node> = []
+        for name in ["media-a.example.net", "b.example/x", "c.example?y", "", "u@d.example", "127.0.0.1:8080"] { hosts.push(Node { tag: "host", attrs: [attr("hostname", name)] }) }
+        let s = a.on(answer_to(asked, Node { tag: "media_conn", attrs: [attr("auth", "x"), attr("ttl", "300")], content: .Nodes(hosts) }))?
+        assert s.events == [.MediaHosts(["media-a.example.net", "127.0.0.1:8080"])]
+        let no = with(answer_to(asked, Node { tag: "error" }), attr("note", "refused"))
+        assert a.on(no)?.events == [.MediaHosts([])]
+    }
+}

@@ -29,7 +29,7 @@ fn Client.acknowledge(mut c: Client, n: Node) {
 fn session_name(j: Jid) -> str { "${j.user}:${j.device}@${j.server}" }
 
 /// Kinds of the outside that mean: this is for the program, not for a person.
-priv const PEER: str = "peer"
+const PEER: str = "peer"
 
 fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random } fails { VaultError } {
     let id = n.text("id") ?? ""
@@ -84,7 +84,8 @@ fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random } fai
             if !grouped { c.receipt(n, s.mine); return }
         },
         .Err(.Repeated) => {
-            c.events.push(.Repeated(id))
+            c.events.push(.Repeated(id.clone()))
+            c.confirm_part(id)?
             // Perhaps we ended before the first receipt went out, and the sender still waits for it.
             if !grouped { c.receipt(n, s.mine); return }
         },
@@ -122,17 +123,22 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], id: str, name: str, a
             m = inner.clone()
         }
     }
-    if meaning(m, kind) is .Said(it) {
+    let what = meaning(m, kind)
+    // Only our own devices have a history for us.
+    if what is .History(h) { if s.mine { c.announced(id, h) } }
+    if what is .Said(it) {
         // Only the server says that this was written in a group, and it could be a private message.
         let said: Said = if chat.server == GROUP_SERVER || chat.server == BROADCAST_SERVER { if s.mine { it.clone() } else { .Unsupported { kind: "group" } } } else { it.clone() }
         c.events.push(.Message { id: id.clone(), chat, from, mine: s.mine, name: name.clone(), at, said })
     }
 }
 
-/// Tells the sender that the message has arrived. The server takes it as the confirmation too.
+/// Tells the sender that the message has arrived. The server takes it as the confirmation too. "inactive"
+/// says that nobody is looking: WhatsApp's own apps do not show that as two ticks. whatsmeow says it too, as
+/// long as it is not online, and we never are yet.
 priv fn Client.receipt(mut c: Client, n: Node, mine: bool) {
     let attrs = reply_attrs(n)
-    if n.text("category") == .Some(PEER) { attrs.push(attr("type", "peer_msg")) } else if mine { attrs.push(attr("type", "sender")) }
+    if n.text("category") == .Some(PEER) { attrs.push(attr("type", "peer_msg")) } else if mine { attrs.push(attr("type", "sender")) } else { attrs.push(attr("type", "inactive")) }
     c.out.push(Node { tag: "receipt", attrs })
 }
 

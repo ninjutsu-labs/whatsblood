@@ -4,11 +4,15 @@ priv const DIR: str = "/home/me/keys"
 priv const NOW: i64 = 1_800_000_000
 
 priv fn put(k: SafeKey, name: str, value: str) needs { Keep, std.sys.Random } fails { wb_protocol.VaultError } {
-    provide { SealedKeep(k) } { let _ = Keep.commit([wb_protocol.Change { key: name.clone(), value: .Some(std.bytes.of_str(value).clone()) }], [], [])? }
+    let ring = std.sync.Shared.new_mutex<KeyRing>(KeyRing.new(k))
+    defer std.sync.Shared.release_mutex<KeyRing>(move ring)
+    provide { SealedKeep(ring) } { let _ = Keep.commit([wb_protocol.Change { key: name.clone(), value: .Some(std.bytes.of_str(value).clone()) }], [], [])? }
 }
 
 priv fn got(k: SafeKey, name: str) -> str needs { Keep, std.sys.Random } {
-    let value = provide { SealedKeep(k) } { Keep.secret(name) catch { e => return "$e" } }
+    let ring = std.sync.Shared.new_mutex<KeyRing>(KeyRing.new(k))
+    defer std.sync.Shared.release_mutex<KeyRing>(move ring)
+    let value = provide { SealedKeep(ring) } { Keep.secret(name) catch { e => return "$e" } }
     if value is .Some(v) { (std.bytes.to_str(v) ?? "no text").clone() } else { "nothing" }
 }
 
@@ -42,7 +46,9 @@ test "secrets are sealed on the disk, each under its own name" {
             // Another start finds the same key.
             assert got(SafeKey.open(DIR, NOW + 100)?, "session/a") == "the key of a"
             // Nobody sees the entry of the safe itself.
-            let seen = provide { SealedKeep(k) } { Keep.secret_keys("")? }
+            let ring = std.sync.Shared.new_mutex<KeyRing>(KeyRing.new(k))
+            defer std.sync.Shared.release_mutex<KeyRing>(move ring)
+            let seen = provide { SealedKeep(ring) } { Keep.secret_keys("")? }
             assert seen == ["session/a", "session/b"]
             // Two entries that changed places are noticed.
             let _ = Keep.commit([wb_protocol.Change { key: "session/b", value: .Some(raw) }], [], [])?
@@ -130,6 +136,7 @@ test "a missing or broken key is never replaced in silence" {
             let fault: Option<SafeFault> = try { let _ = SafeKey.open(DIR, NOW + DAY)?; .None } catch { e => .Some(e) }
             assert fault == .Some(.Gone) && Keep.secret("session/a")? is .Some(_)
             // After a yes it begins anew.
+            std.sys.Fs.write("$DIR/part", [1])?
             start_over(DIR)?
             assert Keep.secret_keys("")?.is_empty() && files()? == ""
             put(SafeKey.open(DIR, NOW)?, "session/a", "two")?
@@ -139,7 +146,7 @@ test "a missing or broken key is never replaced in silence" {
 }
 
 test "without its key the client ends, and what was just written is shown as failed" {
-    provide { std.sys.Host, http.DnsLookup, tls.Unaudited } { provide { std.sys.MemFs } {
+    provide { std.sys.Host, http.DnsLookup, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks } { provide { std.sys.MemFs } {
         let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
         defer std.sync.Shared.release_mutex<Shelf>(move shared)
         let w = Wire.new()
@@ -148,8 +155,113 @@ test "without its key the client ends, and what was just written is shown as fai
             put(SafeKey.open(DIR, NOW)?, "session/a", "one")?
             std.sys.Fs.remove("$DIR/key-1")?
             w.ask(.SendText { chat: "1@lid", id: "A", text: "hello", reply: .None })
-            run_sealed(w, Target { url: "ws://127.0.0.1:1", root: [0; 32] }, DIR)
+            run_sealed(w, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false }, DIR)
         }
         assert heard(w) == "trouble, Link.LoggedOut, 1@lid A Ticks.Failed, ?, "
     } }
+}
+
+test "unlinking leaves no key behind, before anything else is deleted" {
+    provide { std.sys.Host, http.DnsLookup, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks } { provide { std.sys.MemFs } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        provide { ShelfKeep(shared) } {
+            put(SafeKey.open(DIR, NOW)?, "session/a", "one")?
+            std.sys.Fs.write("$DIR/part", [1])?
+            w.unlink()
+            run_sealed(w, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false }, DIR)
+            assert Keep.secret_keys("")?.is_empty() && !std.sys.Fs.exists("$DIR/key-1")? && !std.sys.Fs.exists("$DIR/part")?
+        }
+        assert heard(w).ends_with("unlinked false, ?, ")
+    } }
+}
+
+test "the key is changed while the client works with it" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            let ring = std.sync.Shared.new_mutex<KeyRing>(KeyRing.new(SafeKey.open(DIR, NOW)?))
+            defer std.sync.Shared.release_mutex<KeyRing>(move ring)
+            provide { KeySmith(ring, DIR) } { provide { SealedKeep(ring) } {
+                let value: Vec<u8> = std.bytes.of_str("one").clone()
+                let _ = Keep.commit([wb_protocol.Change { key: "session/a", value: .Some(value.clone()) }], [], [])?
+                assert Locksmith.left(NOW + 10) == DAY - 10 && Locksmith.left(NOW + 3 * DAY) == -2 * DAY && Locksmith.left(NOW - 2 * DAY) == 0
+                assert Locksmith.change(NOW + DAY)? && files()? == "key-2 " && Keep.secret("session/a")? == .Some(value.clone())
+                assert Locksmith.left(NOW + DAY) == DAY
+                // No room on the disk: the old key still counts, and nobody tries it all the time.
+                let later = NOW + 2 * DAY
+                std.sync.Shared.with_mutex<Shelf, ()>(shared, |mut s: Shelf| { s.full = true })
+                assert !Locksmith.change(later)? && Keep.secret("session/a")? == .Some(value.clone())
+                assert Locksmith.left(later) == 3600 && Locksmith.left(later + 3601) < 0 && Locksmith.left(later - 9 * DAY) == 0
+                std.sync.Shared.with_mutex<Shelf, ()>(shared, |mut s: Shelf| { s.full = false })
+                assert Locksmith.change(later + 3601)? && Keep.secret("session/a")? == .Some(value.clone())
+                let _ = Keep.commit([wb_protocol.Change { key: "session/b", value: .Some(value.clone()) }], [], [])?
+            } }
+            // The next start finds it all.
+            let k = SafeKey.open(DIR, NOW + 2 * DAY + 4000)?
+            assert got(k, "session/a") == "one" && got(k, "session/b") == "one"
+        }
+    } }
+}
+
+// The two below use real files, so they show what Linux, Windows and macOS really do.
+
+test "two windows cannot use the same keys" {
+    provide { std.sys.Host, http.DnsLookup, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let dir = std.path.join(home.path(), "keys")
+        make_folder(dir)?
+        let other = std.sys.Fs.open(std.path.join(dir, "lock"), .ReadWriteCreate)?
+        let locked = try std.sys.Fs.lock(other, .ExclusiveNonBlocking)
+        defer std.sys.Fs.close(move other) ?? ()
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let target = Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false }
+        provide { ShelfKeep(shared) } { run_sealed(w, target, dir) }
+        assert locked is .Ok(_) && heard(w) == "trouble, ?, " && std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.steps }) == 0
+        // The other window is closed: then this one may.
+        std.sys.Fs.lock(other, .Unlock)?
+        w.unlink()
+        provide { ShelfKeep(shared) } { run_sealed(w, target, dir) }
+        assert heard(w).ends_with("unlinked false, ?, ")
+    }
+}
+
+test "nobody else on this computer can read the keys" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let dir = std.path.join(home.path(), "keys")
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } { let _ = SafeKey.open(dir, NOW)? }
+        let key = std.path.join(dir, "key-1")
+        if std.os.target() is .Windows {
+            // Windows gives a new folder the rights of the one above it, and this one is in the person's own
+            // folder. Everyone, Users, Authenticated Users and Guests must not be there. These are their
+            // numbers, because the names are in the language of Windows.
+            for path in [dir, key] {
+                let list = std.path.join(home.path(), "rights")
+                let cmd = std.sys.command("icacls")
+                std.sys.arg(mut cmd, path)
+                std.sys.arg(mut cmd, "/save")
+                std.sys.arg(mut cmd, list)
+                let out = std.sys.run_bytes(cmd, 100_000)?
+                assert out.status is .Code { code } && code == 0
+                let raw = std.sys.Fs.read(list)?
+                // It is written in UTF-16, and has only plain signs.
+                raw.retain({ b => b >= 32 && b < 127 })
+                let text = std.bytes.to_str(raw) ?? ""
+                assert text.contains("(A;") && !text.contains(";WD)") && !text.contains(";BU)") && !text.contains(";AU)") && !text.contains(";BG)")
+            }
+        } else {
+            assert std.sys.Fs.stat(dir)?.mode & 0o777 == 0o700 && std.sys.Fs.stat(key)?.mode & 0o777 == 0o600
+        }
+    }
 }

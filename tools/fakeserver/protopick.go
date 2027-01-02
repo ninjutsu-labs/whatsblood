@@ -18,6 +18,7 @@ import (
 	_ "go.mau.fi/whatsmeow/proto/waCompanionReg"
 	_ "go.mau.fi/whatsmeow/proto/waE2E"
 	_ "go.mau.fi/whatsmeow/proto/waHistorySync"
+	_ "go.mau.fi/whatsmeow/proto/waMmsRetry"
 	_ "go.mau.fi/whatsmeow/proto/waWa6"
 	_ "go.mau.fi/whatsmeow/proto/waWeb"
 )

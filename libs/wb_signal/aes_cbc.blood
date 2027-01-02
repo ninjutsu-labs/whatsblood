@@ -172,3 +172,40 @@ pub fn aes_cbc_decrypt(key: [u8; 32], iv: [u8; 16], data: [u8]) -> Vec<u8> fails
     while out.len() > n - pad { let _ = out.pop() ?? 0 }
     out
 }
+
+/// Decrypts a long text piece by piece. It does not look at the padding, and nothing may be used
+/// before its MAC was checked.
+pub struct CbcReader {
+    priv keys: [u8; 3840]
+    priv chain: [u8; 16]
+}
+
+pub fn CbcReader.new(key: [u8; 32], iv: [u8; 16]) -> CbcReader {
+    let keys: [u8; 3840] = [0; 3840]
+    expand_inverse(key, mut keys)
+    let out = CbcReader { keys, chain: iv }
+    std.mem.volatile_zero(mut keys)
+    out
+}
+
+/// Adds the text of `data` to `out`. A piece has whole blocks.
+pub fn CbcReader.read(mut c: CbcReader, data: [u8], mut out: Vec<u8>) requires data.len() % 16 == 0 {
+    let n = data.len()
+    let from = out.len()
+    out.reserve(n)
+    let batch: [u8; 256] = [0; 256]
+    defer std.mem.volatile_zero(mut batch)
+    for b in 0..(n + 255) / 256 {
+        let at = 256 * b
+        let size = std.num.min(n - at, 256)
+        for i in 0..size { batch[i] = data[at + i] }
+        decrypt_batch(c.keys, mut batch)
+        for i in 0..size {
+            let before = if at + i < 16 { c.chain[at + i] } else { data[at + i - 16] }
+            batch[i] = batch[i] ^ before
+        }
+        out.push_bytes(batch[0..size])
+    }
+    if n > 0 { for i in 0..16 { c.chain[i] = data[n - 16 + i] } }
+    assert out.len() == from + n
+}
