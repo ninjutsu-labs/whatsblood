@@ -122,3 +122,51 @@ test "what this client cannot do or may not do gets a no at once" {
         }
     }
 }
+
+test "a message of mine in a group has its ticks when everybody has it, and no sooner" {
+    provide { std.sys.Host } {
+        let secrets: Map<str, Vec<u8>> = Map.new()
+        let _ = secrets.insert("crowd/7", crowd("", ""))
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf { secrets })
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = me_here(true)?
+        let group = wb_protocol.Jid { user: "7", server: "g.us" }
+        provide { ShelfKeep(shared) } {
+            let none: Vec<wb_model.Event> = []
+            let _ = Keep.commit([], [], [.Arrived { message: wb_model.Message { id: "A", chat: "7@g.us", from: wb_model.ME, name: "You", at: 5, body: .Text { text: "x" }, ticks: .Sent } }], [])?
+            let (_, told) = l.order(.AskReceipts { chat: "7@g.us", id: "A" })?
+            assert told.len() == 1 && told[0] is .Receipts { reach } && reach.unknown.len() == 2 && reach.read.is_empty() && reach.got.is_empty()
+            for (who, how, ticks) in [
+                // 99 has left the group, and 10 is another device of mine.
+                ("20", wb_protocol.Reached.Delivered, ""), ("99", wb_protocol.Reached.Read, ""), ("10", wb_protocol.Reached.Read, ""), ("30", wb_protocol.Reached.Read, "Delivered"), ("20", wb_protocol.Reached.Read, "Read")
+            ] {
+                assert l.save(w, step([.Receipt { chat: group.clone(), who: who_is(who), ids: ["A"], how, at: 9 }]), mut none) is .None
+                let now = heard(w)
+                assert now.contains("Ticks.") == (ticks != "") && (ticks == "" || now.contains("A Ticks.$ticks, "))
+                assert now.contains("reach of A") == (who != "10")
+            }
+            let (_, told) = l.order(.AskReceipts { chat: "7@g.us", id: "A" })?
+            assert told[0] is .Receipts { reach } && reach.unknown.is_empty() && reach.read.len() == 3 && reach.got.is_empty()
+            // Nobody hears who has read what others wrote, or what is not there.
+            let (_, told) = l.order(.AskReceipts { chat: "7@g.us", id: "B" })?
+            assert told[0] is .Receipts { reach } && reach.unknown.is_empty() && reach.read.is_empty()
+        }
+    }
+}
+
+layer BrokenSmith(): Locksmith {
+    fn left(_now: i64) -> i64 { -2 * DAY }
+    fn change(_now: i64) -> bool fails { SafeFault } { fail SafeFault.Disk }
+    fn settle(_now: i64) {}
+}
+
+test "a change of the key that fails ends the connection, and nothing goes on with a key that may be the wrong one" {
+    provide { std.sys.Host } {
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = me_here(true)?
+        provide { BrokenSmith() } { assert l.change_key(w, Digest { path: "/nowhere" }) is .Err(.KeyUnsure) }
+    }
+}

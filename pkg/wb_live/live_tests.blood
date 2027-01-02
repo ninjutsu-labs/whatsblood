@@ -145,7 +145,11 @@ layer ShelfKeep(shared: std.sync.Shared<std.sync.Mutex<Shelf>>): Keep {
             s.steps += 1
             for c in secrets { match c.value { .Some(v) => { s.secrets.insert(c.key.clone(), v.clone()) }, .None => { let _ = s.secrets.remove(c.key) } } }
             for e in events { s.events.push(e.clone()) }
-            for x in reached { s.reached.push(x.clone()) }
+            // Each of them once, as in the store.
+            for x in reached {
+                s.reached.retain({ o => o.chat != x.chat || o.id != x.id || o.who != x.who })
+                s.reached.push(x.clone())
+            }
             false
         })
         if full { fail wb_protocol.VaultError.Unreadable }
@@ -168,6 +172,7 @@ fn heard(w: Wire) -> str {
             .Event(.Trouble { .. }) => out.push("trouble, "),
             .Event(.Linked { link }) => out.push("$link, "),
             .Event(.Ticked { id, ticks, .. }) => out.push("$id $ticks, "),
+            .Event(.Receipts { reach }) => out.push("reach of ${reach.id}, "),
             .Event(.Info { info }) => out.push("page of ${info.chat}, "),
             .Event(.Opened { serial, chat, why }) => out.push("$serial opened $chat ${shown_why(why)}, "),
             .Event(.Done { serial, why }) => out.push("$serial done ${shown_why(why)}, "),
