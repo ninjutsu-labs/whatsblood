@@ -348,6 +348,54 @@ func TestOurClientUnlinksItself(t *testing.T) {
 	linkProbe(t, s, file)
 }
 
+// Before the person has said yes, nothing may connect.
+func TestOurClientWaitsForAYes(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	unasked := func(what string) {
+		t.Helper()
+		before := s.State().Dials
+		p := startProbe(t, s, file, "--read-only", "--unasked")
+		// Also when the window wants something.
+		p.say("people")
+		p.wait("to link")
+		p.wait("stopped")
+		p.ends()
+		if now := s.State().Dials; now != before {
+			t.Errorf("%s: %d connections without a yes", what, now-before)
+		}
+	}
+	unasked("a new computer")
+	p := startProbe(t, s, file, "--read-only")
+	p.wait("codes https")
+	p.kill()
+	if s.State().Dials == 0 {
+		t.Error("the server does not count")
+	}
+	unasked("codes that nobody has used")
+
+	// Linked, it needs no other yes. Afterwards it does.
+	linkProbe(t, s, file, "--read-only").kill()
+	p = startProbe(t, s, file, "--read-only", "--unasked")
+	p.wait("link Link.Connected")
+	if err := s.Unlink(); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("link Link.LoggedOut")
+	p.wait("stopped")
+	p.ends()
+	unasked("the phone has ended the link")
+
+	// Who only reads can end it too.
+	p = linkProbe(t, s, file, "--read-only")
+	p.say("unlink")
+	p.wait("unlinked, the phone knows true")
+	p.wait("stopped")
+	p.ends()
+	nothingLeft(t, file)
+	unasked("the person has ended the link")
+}
+
 // Without a network, and while the client is waiting for the next try.
 func TestOurClientUnlinksItselfOffline(t *testing.T) {
 	s := startServer(t, NoFault)

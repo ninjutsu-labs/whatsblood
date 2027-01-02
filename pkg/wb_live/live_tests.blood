@@ -188,6 +188,7 @@ fn heard(w: Wire) -> str {
             .Same(s) => out.push("${s.number} is ${s.lid}, "),
             .CatchingUp { done, total } => out.push("$done of $total, "),
             .Unlinked { phone_knows } => out.push("unlinked $phone_knows, "),
+            .ToLink => out.push("to link, "),
             _ => out.push("?, "),
         }
     }
@@ -248,7 +249,7 @@ test "what cannot be saved is shown as failed, and nothing else is" {
             defer std.sync.Shared.release_mutex<Shelf>(move shared)
             provide { ShelfKeep(shared) } {
                 // No device is linked here, so without a full disk it fails for another reason, and is kept.
-                w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None, mentions: [] }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false })
+                w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None, mentions: [] }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false, agreed: true })
             }
             let told = heard(w)
             assert told == (if full { "trouble, 1@lid A Ticks.Failed, " } else { "1@lid A Ticks.Waiting, A Ticks.Failed, " })
@@ -264,7 +265,7 @@ test "a client that only reads keeps nothing for the day on which it may write" 
         let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
         defer std.sync.Shared.release_mutex<Shelf>(move shared)
         provide { ShelfKeep(shared) } {
-            w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None, mentions: [] }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true })
+            w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None, mentions: [] }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true, agreed: true })
         }
         assert heard(w) == "1@lid A Ticks.Failed, " && std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.steps }) == 0
     }
@@ -277,7 +278,7 @@ test "a yes that nobody has asked for changes nothing" {
         for person in ["1@lid", "nobody", ""] {
             let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
             defer std.sync.Shared.release_mutex<Shelf>(move shared)
-            provide { ShelfKeep(shared) } { w.keep_for_later(.Trust { person: person.clone() }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true }) }
+            provide { ShelfKeep(shared) } { w.keep_for_later(.Trust { person: person.clone() }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true, agreed: true }) }
             assert heard(w) == "" && std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.steps }) == 0
         }
     }

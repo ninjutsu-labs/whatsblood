@@ -60,6 +60,9 @@ pub enum News {
     /// The answer to `Wire.unlink`, before `Stopped`. Without `phone_knows` the phone still lists this computer,
     /// and only the person can remove it there.
     Unlinked { phone_knows: bool }
+    /// This computer is not linked, and nobody has said yes to that: see `Target.agreed`. Nothing has connected. `Stopped`
+    /// follows.
+    ToLink
 }
 
 /// What the window wants.
@@ -131,6 +134,8 @@ enum End {
     Outdated
     /// The window knows why already.
     Stopped
+    /// Not linked, and nobody has said yes to linking.
+    Unasked
     /// The person has ended the link. True when the server knows.
     Unlinked(bool)
     Disk(wb_protocol.VaultError)
@@ -336,11 +341,17 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
     defer f.drop(w)
     let watch = Watch {}
     loop {
+        let opened = open_saved(t)
+        if opened is .Err(.Unasked) {
+            w.note(Fact.end(.Unasked))
+            let _ = w.news.try_send(.ToLink)
+            return .GaveUp
+        }
         w.note(Fact.dial(p.tries))
         w.tell(.Linked { link: .Connecting })
         let end: End = .Broken(.NoRandom)
         let coded = false
-        match open_saved(t) {
+        match move opened {
             .Ok(client) => {
                 let l = Live { client, local: t.is_local(), dir: dir.clone(), watch: watch.clone() }
                 // A question without an answer comes again after each start. If the disk fails, `talk` says so.
@@ -383,7 +394,7 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
                 w.tell(.Trouble { text: "WhatsApp does not accept this version of Whatsblood any more. Please update it." })
                 return .GaveUp
             },
-            .Stopped => return .GaveUp,
+            .Stopped | .Unasked => return .GaveUp,
             .Disk(why) => w.tell(.Trouble { text: trouble(why) }),
             .Broken(_) => (),
         }
@@ -410,9 +421,12 @@ priv fn open_saved(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, L
     start(t)
 }
 
-/// The client as it was saved after the last step, or a new one.
+/// The client as it was saved after the last step, or a new one. Nothing connects without it, so this is the one place
+/// that asks for the yes.
 priv fn start(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, std.sys.Random } {
     let saved = try { provide { KeepVault } { wb_protocol.Client.open()? } } catch { e => return .Err(.Disk(e)) }
+    let linked = match saved { .Some(c) => c.device.jid is .Some(_), .None => false }
+    if !linked && !t.agreed { return .Err(.Unasked) }
     let c = saved ?? wb_protocol.Client.new(try { wb_protocol.Device.create("Whatsblood")? } catch { _ => return .Err(.Broken(.NoRandom)) })
     c.read_only = t.read_only
     .Ok(c)
@@ -541,8 +555,7 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
         if l.digest(mut d, mut line, w, loads) is .Some(end) { return end }
         if l.tidy(mut f, w) is .Some(end) { return end }
         if (try l.tell_watched(w)) is .Err(why) { return .Disk(why) }
-        let wake = if l.untidy { std.sys.Clock.now() + TIDY_PAUSE } else { std.num.min(d.wakes(), f.wakes(l)) }
-        if l.watch.waits() { wake = std.num.min(wake, l.watch.rest) }
+        let wake = l.wakes(d, f)
         if l.leaving > 0 { wake = l.leaving } else {
             match l.change_key(w, d) {
                 .Ok(next) => wake = std.num.min(wake, next),
@@ -582,6 +595,12 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
         if l.perform(mut line, w, l.client.finish(), mut more) is .Some(end) { return end }
         if broken is .Some(end) { return end }
     }
+}
+
+/// When there is something to do again, also if nobody says anything.
+fn Live.wakes(l: Live, d: Digest, f: Files) -> u64 needs { std.sys.Clock } {
+    let at = if l.untidy { std.sys.Clock.now() + TIDY_PAUSE } else { std.num.min(d.wakes(), f.wakes(l)) }
+    if l.watch.waits() { std.num.min(at, l.watch.rest) } else { at }
 }
 
 /// Changes the key for the saved keys once a day, when nothing is going on. Gives the moment at which to look again.

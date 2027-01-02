@@ -80,6 +80,7 @@ type State struct {
 	GroupsTold int      `json:"groups_told"` // answers about who is in a group
 	KeysAsked  []string `json:"keys_asked"`  // keys that the phone was asked for
 	StateAsked int      `json:"state_asked"` // questions for the state of the chats
+	Dials      int      `json:"dials"`       // connections of any kind, also those that said nothing
 	LastError  string   `json:"last_error"`
 }
 
@@ -180,7 +181,11 @@ func NewServer(opts Options) (*Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ws/chat", s.serveChat)
 	mux.HandleFunc("GET /v/file/", s.serveFile)
-	s.http = &http.Server{Handler: mux, ReadHeaderTimeout: stepTimeout}
+	s.http = &http.Server{Handler: mux, ReadHeaderTimeout: stepTimeout, ConnState: func(_ net.Conn, now http.ConnState) {
+		if now == http.StateNew {
+			s.update(func(st *State) { st.Dials++ })
+		}
+	}}
 	go func() { _ = s.http.Serve(s.listen) }()
 	return s, nil
 }

@@ -15,7 +15,7 @@ fn no_to(c: wb_model.Command, why: wb_model.Why) -> Option<wb_model.Event> {
         // The store answers these.
         .AskShelf { .. } | .AskStarred { .. } | .Open { .. } | .LoadOlder { .. } | .LoadNewer { .. } | .OpenAt { .. } | .Search { .. } | .SearchIn { .. } | .MarkRead { .. } => .None,
         // Nobody waits for an answer.
-        .AskInfo { .. } | .AskReceipts { .. } | .SendText { .. } | .Here { .. } | .Typing { .. } | .Visible { .. } | .Trust { .. } => .None,
+        .AskInfo { .. } | .AskReceipts { .. } | .SendText { .. } | .Here { .. } | .Typing { .. } | .Receipts { .. } | .Visible { .. } | .Trust { .. } => .None,
     }
 }
 
@@ -96,10 +96,11 @@ fn Live.tell_watched(mut l: Live, w: Wire) needs { Keep, std.sys.Clock } fails {
     let now = std.sys.Clock.now()
     if !l.watch.waits() || now < l.watch.rest { return }
     let x = l.watch.clone()
-    if x.new_page && l.info(x.page)? is .Some(info) { w.tell(.Info { info }) }
-    if x.new_reach { w.tell(.Receipts { reach: l.reach(x.chat, x.id)? }) }
+    // First, because what cannot be read now must not end the next connection too.
     l.watch.new_page = false
     l.watch.new_reach = false
+    if x.new_page && l.info(x.page)? is .Some(info) { w.tell(.Info { info }) }
+    if x.new_reach { w.tell(.Receipts { reach: l.reach(x.chat, x.id)? }) }
     let after = std.sys.Clock.now()
     l.watch.rest = after + (after - now) * 20
 }
