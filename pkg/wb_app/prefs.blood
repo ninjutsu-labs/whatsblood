@@ -75,6 +75,8 @@ pub enum PrefsMsg {
     Sweep
     /// Rather not.
     Keep
+    /// Shows where the files are.
+    Where
     /// The window got the keys, or lost them.
     Focus { on: bool }
 }
@@ -104,6 +106,7 @@ pub fn State.prefs_update(mut s: State, m: PrefsMsg) {
             s.asks.push(.Weigh { sweep: true })
         }
         .Keep => s.storage.asked = false
+        .Where => if s.storage.room is .Some(r) && !r.one.is_empty() { s.asks.push(.ShowFile { path: r.one.clone(), foreign: true }) }
         .AtLogin { on } => s.asks.push(.AtLogin { wish: .Some(on) })
         .Focus { on } => {
             s.focused = on
@@ -114,6 +117,12 @@ pub fn State.prefs_update(mut s: State, m: PrefsMsg) {
     if s.prefs != old { s.asks.push(.SavePrefs { text: s.prefs.text() }) }
     s.tell_here()
     s.tell_receipts()
+}
+
+/// The client hears first whether others may know, also when this is the first thing after the start.
+pub fn State.say_read(mut s: State, chat: str) {
+    s.tell_receipts()
+    s.out.push(.MarkRead { chat: chat.clone() })
 }
 
 /// Tells the client whether others may see what I have read. It sends receipts until it hears otherwise.

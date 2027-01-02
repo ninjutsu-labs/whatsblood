@@ -54,7 +54,7 @@ pub fn State.chat_do(mut s: State, id: str, what: ChatAct) {
     let chat = id.clone()
     if what is .Pin { on } && on && pinned_among(s.model.chats) + s.pins_asked() >= wb_model.PINS_MOST { s.say(words.PINS_FULL); return }
     if what is .Mark { on } && !on && s.model.chats[i].unread > 0 {
-        s.out.push(.MarkRead { chat: chat.clone() })
+        s.say_read(chat)
         if !s.model.chats[i].marked { return }
     }
     let serial = s.next_serial(what is .Pin { on } && on)

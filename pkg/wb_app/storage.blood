@@ -6,6 +6,8 @@ pub struct Room {
     pub chats: u64 = 0
     pub files: u64 = 0
     pub count: u64 = 0
+    /// One of the files, to show where they are.
+    pub one: str = ""
 }
 
 pub struct Storage {
@@ -27,7 +29,7 @@ pub fn weigh(store: str, files: str) -> Room needs { std.sys.Fs } {
     if !store.is_empty() {
         for path in [store.clone(), "${store}-wal", "${store}-shm"] { if (try std.sys.Fs.stat(path)) is .Ok(s) && s.kind is .File { r.chats += s.len } }
     }
-    for (_, size) in whole_files(files) { r.files += size; r.count += 1 }
+    for (path, size) in whole_files(files) { r.files += size; r.count += 1; r.one = path.clone() }
     r
 }
 
@@ -69,13 +71,13 @@ pub fn Desk.missing_files(mut d: Desk, ids: Vec<str>) needs { std.sys.Fs } {
     for id in ids {
         if d.there.contains(id) { continue }
         let .Some(i) = d.a.state.model.message_at(id) else { continue }
-        let m = d.a.state.model.messages[i].clone()
-        if m.unsent() { continue }
-        let .Some(f) = wb_model.file_of(m.body) else { continue }
+        // Most messages have no file, and this runs in every frame.
+        let .Some(f) = wb_model.file_of(d.a.state.model.messages[i].body) else { continue }
+        if d.a.state.model.messages[i].unsent() { continue }
         if !(f.state is .Ready) || !std.path.is_under_in(std.path.host_flavor(), f.path, d.files) { continue }
         let _ = d.there.insert(id.clone())
         // A disk that does not answer is no reason to forget a file.
-        if (try std.sys.Fs.exists(f.path)) is .Ok(there) && !there { d.forget_file(m.chat, id) }
+        if (try std.sys.Fs.exists(f.path)) is .Ok(there) && !there { let chat = d.a.state.model.messages[i].chat.clone(); d.forget_file(chat, id) }
     }
 }
 
@@ -101,6 +103,7 @@ pub fn storage_setting(s: State, t: Theme, mut v: ui.View<Msg>) {
         if s.storage.busy || r.count == 0 { v.text("none", if s.storage.busy { words.LOADING } else { words.NO_FILES }, ink(mut v, 13.5, t.muted, false)) }
         else {
             word_button(mut v, "sweep", if s.storage.asked { words.SWEEP_REALLY } else { words.SWEEP }, s.storage.asked, t, .Prefs { it: .Sweep })
+            if !s.storage.asked { word_button(mut v, "where", words.SHOW_IN_FOLDER, false, t, .Prefs { it: .Where }) }
             if s.storage.asked { word_button(mut v, "keep", words.CANCEL, false, t, .Prefs { it: .Keep }) }
         }
     }

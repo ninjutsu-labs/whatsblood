@@ -15,9 +15,10 @@ test "only whole files that came here count and can be swept away, and none that
         let folder = full_folder("sweep")
         let _ = try std.sys.Fs.write("${folder}.db", [1u8 for _ in 0..200])
         let _ = try std.sys.Fs.write("${folder}.db-wal", [1u8 for _ in 0..30])
-        assert weigh("${folder}.db", folder) == Room { chats: 230, files: 1500, count: 2 }
+        let full = weigh("${folder}.db", folder)
+        assert full.chats == 230 && full.files == 1500 && full.count == 2 && full.one.starts_with(folder)
         assert sweep_files(folder, ["${folder}/b.ogg"])
-        assert weigh("", folder) == Room { chats: 0, files: 500, count: 1 }
+        assert weigh("", folder) == Room { chats: 0, files: 500, count: 1, one: "${folder}/b.ogg" }
         for left in ["b.ogg", "c.jpg.part", "d.new", "x.state", "pasted-1.png", "inside/deep.jpg"] { assert (try std.sys.Fs.exists("${folder}/${left}")).ok() == .Some(true) }
         assert weigh("", "") == Room {} && weigh("nowhere.db", "build/tests/no such folder") == Room {} && sweep_files("", [])
         let _ = try std.sys.Fs.remove_tree(folder)
@@ -90,4 +91,23 @@ test "the client hears about read receipts only when it is news, and keeps quiet
         }
         assert b.d.a.state.out.find_index({ c => c is .Visible { ids, .. } && !ids.is_empty() }) is .None
     }
+}
+
+test "the wish about read receipts reaches the client before the first thing I read after a start" {
+    let s = State.new(.Blood, true)
+    s.prefs.receipts = false
+    s.take(.Chats { chats: [wb_model.Chat { id: "a", name: "A", unread: 2 }] })
+    s.update(.OpenChat { id: "a" })
+    let off = s.out.find_index({ c => c is .Receipts { on } && !on })
+    let read = s.out.find_index({ c => c is .MarkRead { .. } })
+    assert off is .Some(o) && read is .Some(r) && o < r
+}
+
+test "the button shows one of the files in its folder" {
+    let s = State.new(.Blood, true)
+    s.update(.Prefs { it: .Where })
+    assert s.asks.find_index({ a => a is .ShowFile { .. } }) is .None
+    s.storage.room = .Some(Room { files: 5, count: 1, one: "/files/a.jpg" })
+    s.update(.Prefs { it: .Where })
+    assert s.asks.contains(.ShowFile { path: "/files/a.jpg", foreign: true })
 }

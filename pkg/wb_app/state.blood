@@ -559,7 +559,7 @@ pub fn State.seen(mut s: State) {
     let .Some(i) = s.model.chat_at(s.model.current) else { return }
     if s.model.chats[i].unread == 0 { return }
     s.model.chats[i].unread = 0
-    s.out.push(.MarkRead { chat: s.model.current.clone() })
+    s.say_read(s.model.current.clone())
 }
 
 fn State.stop_typing(mut s: State) {
