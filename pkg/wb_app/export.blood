@@ -1,0 +1,343 @@
+/// A chat written into a file that a person can read, with its files beside it when they want that. The window only leads: the file
+/// with all chats is read in pages, and the thread for errands writes one piece after the other. Until all of it is there it has
+/// another name, so that nobody takes half a chat for a whole one.
+namespace wb_app
+
+@derive(Copy, Eq, Show)
+pub enum ExportStep {
+    /// The person chooses where.
+    Choosing
+    Reading
+    Writing
+    /// Everything is written, and gets its name.
+    Ending
+    Done
+}
+
+/// Where it goes. `part` is the file until it is whole, `folder` is empty without files.
+@derive(Eq, Show)
+pub struct ExportPlace {
+    pub at: str
+    pub part: str
+    pub folder: str = ""
+}
+
+@derive(Eq, Show)
+pub struct ExportFile {
+    pub path: str
+    /// What it is called in the folder.
+    pub name: str
+    pub bytes: u64 = 0
+    /// Somebody else sent it.
+    pub foreign: bool = false
+}
+
+/// One message. `gone` is written when its file is not there after all.
+@derive(Eq, Show)
+pub struct ExportLine {
+    pub text: str
+    pub gone: str = ""
+    pub file: Option<ExportFile> = .None
+}
+
+@derive(Eq, Show)
+pub struct Export {
+    pub serial: u64
+    pub chat: str
+    pub name: str
+    pub files: bool
+    pub step: ExportStep = .Choosing
+    pub place: ExportPlace = ExportPlace { at: "", part: "" }
+    /// What was read and is not written yet.
+    pub parts: Vec<Vec<ExportLine>> = []
+    /// Where the next page begins, 0 after the last.
+    pub next: i64 = 0
+    /// So many messages are in it, and so many files were given a name.
+    pub count: u64 = 0
+    pub named: u64 = 0
+    pub missing: u64 = 0
+}
+
+/// One piece holds no more files than this, so that "Stop" does not wait for long.
+priv const PIECE_BYTES: u64 = 20_000_000
+priv const PIECE_FILES: u64 = 50
+
+/// The text as lines without signs that turn it round. The second and every further line stands further in, so nobody can write
+/// one that looks like a message of somebody else.
+pub fn indented(text: str) -> str {
+    let plain = text.replace("\r\n", "\n")
+    for end in ["\r", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}"] { plain = plain.replace(end, "\n") }
+    let out = ""
+    let first = true
+    for l in plain.split("\n") {
+        if !first { out.push("\n    ") }
+        first = false
+        out.push(wb_model.bare(l))
+    }
+    out
+}
+
+priv const NAME_MOST: u64 = 80
+
+/// A name that every disk takes. What stands in front of it makes it one of its own.
+pub fn disk_name(name: str) -> str {
+    let start: u64 = 0
+    for k in 0..name.len() { if name.byte(k) == '/' || name.byte(k) == '\\' { start = k + 1 } }
+    let safe = wb_model.bare(name[start..name.len()])
+    let out = ""
+    let at: u64 = 0
+    while at < safe.len() {
+        let next = std.text.next_grapheme(safe, at)
+        let g = safe[at..next]
+        out.push(if g.len() == 1 && "<>:\"|?*".contains(g) { "_" } else { g })
+        at = next
+    }
+    let dot = out.len()
+    for k in 0..out.len() { if out.byte(k) == '.' { dot = k } }
+    // The end says what it is, as long as it looks like one.
+    let end = if out.len() - dot <= 10 { out[dot..out.len()].clone() } else { "" }
+    let front = out[0..out.len() - end.len()]
+    let cut: u64 = 0
+    while cut < front.len() && std.text.next_grapheme(front, cut) <= NAME_MOST { cut = std.text.next_grapheme(front, cut) }
+    let whole = "${front[0..cut]}${end}"
+    let stop = whole.len()
+    while stop > 0 && (whole.byte(stop - 1) == '.' || whole.byte(stop - 1) == ' ') { stop -= 1 }
+    if stop == 0 { "file" } else { whole[0..stop].clone() }
+}
+
+priv fn padded(n: u64, digits: u64) -> str {
+    let out = "${n}"
+    while out.len() < digits { out = "0${out}" }
+    out
+}
+
+priv fn stamp(at: i64, zone: i64) -> str {
+    let d = std.time.civil_from_days(wb_model.day_of(at, zone))
+    "${d.year}-${padded(d.month.to_u64(), 2)}-${padded(d.day.to_u64(), 2)} ${wb_model.clock(at, zone)}"
+}
+
+priv fn kind_word(b: wb_model.Body) -> str {
+    match b {
+        .Photo { file, .. } => if file.form is .Sticker { words.A_STICKER } else { words.A_PHOTO }
+        .Video { file, .. } => if file.form is .Gif { words.A_GIF } else { words.A_VIDEO }
+        .Audio { file } => if file.form is .Voice { words.A_VOICE } else { words.AN_AUDIO }
+        _ => words.A_FILE
+    }
+}
+
+/// What a message says, without its file.
+priv fn message_words(m: wb_model.Message) -> str {
+    match m.body {
+        .Text { text } => indented(text)
+        .Photo { caption, .. } | .Video { caption, .. } | .Document { caption, .. } => indented(caption)
+        .Poll { poll } => {
+            let out = "📊 ${wb_model.flat(poll.question)}"
+            for o in poll.options { out.push("\n    - ${wb_model.flat(o)}") }
+            out
+        }
+        .Contacts { contacts } => {
+            let out = "👤"
+            for c in contacts { out.push("${if out == "👤" { " " } else { "\n    " }}${wb_model.flat(c.name)}"); for p in c.phones { out.push(", ${wb_model.flat(p)}") } }
+            out
+        }
+        .Place { place } => {
+            let out = "📍"
+            for w in [place.name.clone(), place.address.clone(), place.spot()] { if !w.is_empty() { out.push(" ${wb_model.flat(w)}") } }
+            out
+        }
+        .Audio { .. } => ""
+        .Deleted | .Unsupported | .Notice { .. } => wb_model.preview(m.body)
+    }
+}
+
+/// The line of this message. `number` is for the name of its file.
+pub fn export_line(m: wb_model.Message, files: bool, number: u64, zone: i64) -> ExportLine {
+    let who = if m.body is .Notice { .. } { "* " } else { "${if m.from == wb_model.ME { words.YOU } else { wb_model.one_line(m.name) }}: " }
+    let front = "${stamp(m.at, zone)}  ${who}"
+    let rest = "${message_words(m)}${if m.edited { " ${words.IS_EDITED}" } else { "" }}${if m.ticks is .Waiting | .Failed { " ${words.IS_UNSENT}" } else { "" }}"
+    let .Some(f) = wb_model.file_of(m.body) else { return ExportLine { text: "${front}${rest}\n" } }
+    let word = kind_word(m.body)
+    let shown = wb_model.safe_name(f.name)
+    let after = "]${if rest.is_empty() { "" } else { " ${rest}" }}\n"
+    if !files { return ExportLine { text: "${front}[${word}: ${shown}${after}" } }
+    let gone = "${front}[${word}: ${shown}${words.IS_NOT_HERE}${after}"
+    if !(f.state is .Ready) || f.path.is_empty() { return ExportLine { text: move gone } }
+    let name = "${padded(number, 4)}-${disk_name(f.name)}"
+    ExportLine { text: "${front}[${word}: ${name}${after}", gone, file: .Some(ExportFile { path: f.path.clone(), name, bytes: f.bytes, foreign: m.from != wb_model.ME }) }
+}
+
+fn State.export_start(mut s: State, chat: str, files: bool) {
+    let .Some(i) = s.model.chat_at(chat) else { return }
+    if s.export is .Some(e) && e.step != .Done { s.say(words.EXPORT_ONE); return }
+    s.exports += 1
+    let name = wb_model.one_line(s.model.chats[i].name)
+    s.asks.push(.Export { it: .ExportTo { serial: s.exports, name: "${disk_name(words.chat_with(name))}.txt", files, stamp: s.now_ms } })
+    s.export = .Some(Export { serial: s.exports, chat: chat.clone(), name: move name, files })
+}
+
+/// Where it goes, or nowhere.
+pub fn State.export_to(mut s: State, serial: u64, place: Option<ExportPlace>) {
+    let .Some(now) = s.export else { return }
+    if now.serial != serial || now.step != .Choosing { return }
+    let .Some(p) = place else { s.export = .None; return }
+    let e = now.clone()
+    e.place = p.clone()
+    e.step = .Reading
+    e.parts = [[ExportLine { text: "${words.export_head(e.name, stamp(s.now_ms / 1000, s.zone))}\n\n" }]]
+    s.export = .Some(move e)
+    s.export_write()
+}
+
+/// One page of the chat.
+fn State.export_page(mut s: State, serial: u64, messages: Vec<wb_model.Message>, next: i64, whole: bool) {
+    let .Some(now) = s.export else { return }
+    if now.serial != serial || now.step != .Reading { return }
+    if !whole { s.export_stop(words.EXPORT_BROKE); return }
+    let e = now.clone()
+    let part: Vec<ExportLine> = []
+    let (bytes, files): (u64, u64) = (0, 0)
+    for m in messages {
+        // What goes by itself is not kept by a way round.
+        if m.until != 0 { continue }
+        let l = export_line(m, e.files, e.named + 1, s.zone)
+        e.count += 1
+        if l.file is .Some(f) {
+            e.named += 1
+            if files > 0 && (bytes + f.bytes > PIECE_BYTES || files >= PIECE_FILES) { e.parts.push(std.mem.replace(mut part, [])); bytes = 0; files = 0 }
+            bytes = bytes.saturating_add(f.bytes)
+            files += 1
+        }
+        part.push(move l)
+    }
+    if !part.is_empty() { e.parts.push(move part) }
+    e.next = next
+    s.export = .Some(move e)
+    if next == 0 { s.export_last() }
+    s.export_write()
+}
+
+/// The last line says that nothing is missing.
+priv fn State.export_last(mut s: State) {
+    let .Some(now) = s.export else { return }
+    let e = now.clone()
+    e.parts.push([ExportLine { text: "\n${words.export_foot(e.count)}\n" }])
+    e.next = -1
+    s.export = .Some(move e)
+}
+
+/// The next piece, or the next page, or the end.
+priv fn State.export_write(mut s: State) {
+    let .Some(now) = s.export else { return }
+    let e = now.clone()
+    if (try e.parts.remove(0)) is .Ok(lines) {
+        e.step = .Writing
+        s.asks.push(.Export { it: .ExportPart { serial: e.serial, place: e.place.clone(), lines } })
+    } else if e.next == -1 {
+        e.step = .Ending
+        s.asks.push(.Export { it: .ExportEnd { serial: e.serial, place: e.place.clone(), keep: true } })
+    } else {
+        e.step = .Reading
+        s.out.push(.AskExport { serial: e.serial, chat: e.chat.clone(), after: e.next })
+    }
+    s.export = .Some(move e)
+}
+
+pub fn State.export_wrote(mut s: State, serial: u64, ok: bool, missing: u64) {
+    let .Some(now) = s.export else { return }
+    if now.serial != serial || now.step != .Writing { return }
+    if !ok { s.export_stop(words.NOT_SAVED); return }
+    let e = now.clone()
+    e.missing += missing
+    s.export = .Some(move e)
+    s.export_write()
+}
+
+pub fn State.export_ended(mut s: State, serial: u64, ok: bool) {
+    let .Some(now) = s.export else { return }
+    if now.serial != serial || now.step != .Ending { return }
+    if !ok { s.export_stop(words.NOT_SAVED); return }
+    let e = now.clone()
+    e.step = .Done
+    s.export = .Some(move e)
+}
+
+/// Ends it before it is whole, and removes what was written. `why` is for the person.
+pub fn State.export_stop(mut s: State, why: str) {
+    let .Some(now) = s.export else { return }
+    // While the person still chooses there is nothing to remove, and what they choose comes too late.
+    if !(now.step is .Done | .Choosing) { s.asks.push(.Export { it: .ExportEnd { serial: now.serial, place: now.place.clone(), keep: false } }) }
+    if !(now.step is .Done) && !why.is_empty() { s.say(why) }
+    s.export = .None
+}
+
+/// The chat is gone, or is another one now.
+fn State.export_loses(mut s: State, chat: str) { if s.export is .Some(e) && e.chat == chat && e.step != .Done { s.export_stop(words.EXPORT_CHANGED) } }
+
+/// Below the name of the app: how far it is, and where it is when it is done.
+pub fn export_bar(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let .Some(e) = s.export else { return }
+    if e.step is .Choosing { return }
+    let done = e.step is .Done
+    let st = fill(mut v, t.hover, 10.0, ui.Insets.xy(12.0, 10.0))
+    v.col("export", ui.Box { style: st, w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
+        words_line(a, mut v, "name", if done { words.exported(e.name) } else { words.exporting(e.name) }, .Fill, SIDE_W - 50.0, 20.0, 14.0, t.text, true)
+        v.text("count", "${words.messages(e.count)}${if e.missing > 0 { " ${words.export_missing(e.missing)}" } else { "" }}", ink(mut v, 13.0, t.muted, false))
+        v.row("answers", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
+            if done {
+                word_button(mut v, "show", words.SHOW_IN_FOLDER, true, t, .ExportShow)
+                word_button(mut v, "close", words.CLOSE, false, t, .ExportStop)
+            } else { word_button(mut v, "stop", words.STOP, false, t, .ExportStop) }
+        })
+    })
+}
+
+/// A folder of its own beside the file. One that is there already is never used, or something in it could be replaced.
+pub fn export_place(at: str, files: bool, stamp: i64) -> Option<ExportPlace> needs { std.sys.Fs } {
+    let part = "${at}.${stamp}.part"
+    if std.sys.Fs.exists(part) ?? true { return .None }
+    if !files { return .Some(ExportPlace { at: at.clone(), part: move part }) }
+    let stem = if at.ends_with(".txt") { at[0..at.len() - 4] } else { at[0..at.len()] }
+    for k in 1..100 {
+        let folder = "${stem} ${words.FILES_OF}${if k == 1 { "" } else { " ${k}" }}"
+        if std.sys.Fs.exists(folder) ?? true { continue }
+        return match (try std.sys.Fs.create_dir_mode(folder, 0o700)) { .Ok(_) => .Some(ExportPlace { at: at.clone(), part: move part, folder: move folder }), .Err(_) => .None }
+    }
+    .None
+}
+
+/// Writes one piece behind what is there. Gives how many files were missing, or nothing when the disk does not take it.
+pub fn export_piece(p: ExportPlace, lines: Vec<ExportLine>) -> Option<u64> needs { std.sys.Fs, wb_windows.Win } {
+    let text = ""
+    let missing: u64 = 0
+    for l in lines {
+        let .Some(f) = l.file else { text.push(l.text); continue }
+        if !(std.sys.Fs.exists(f.path) ?? false) { missing += 1; text.push(l.gone); continue }
+        let to = std.path.join_in(std.path.host_flavor(), p.folder, f.name)
+        if !(copy_to(f.path, to, f.foreign) is .Saved) { return .None }
+        text.push(l.text)
+    }
+    match (try append_to(p.part, text)) { .Ok(_) => .Some(missing), .Err(_) => .None }
+}
+
+priv fn append_to(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Append)?
+    let wrote = try std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())
+    std.sys.Fs.close(move fd)?
+    move wrote?
+}
+
+/// Gives it its name, or removes it with every file that was copied.
+pub fn export_end(p: ExportPlace, keep: bool) -> bool needs { std.sys.Fs } {
+    if keep {
+        if (try std.sys.Fs.rename(p.part, p.at)) is .Err(_) { return false }
+        // Without a single file there is no reason for a folder.
+        if !p.folder.is_empty() && (std.sys.Fs.list(p.folder) ?? []).is_empty() { let _ = try std.sys.Fs.remove(p.folder) }
+        return true
+    }
+    drop_file(p.part)
+    if p.folder.is_empty() { return true }
+    for e in std.sys.Fs.list(p.folder) ?? [] { drop_file(std.path.join_in(std.path.host_flavor(), p.folder, e.name)) }
+    let _ = try std.sys.Fs.remove(p.folder)
+    true
+}

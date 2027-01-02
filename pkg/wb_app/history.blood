@@ -262,6 +262,7 @@ priv fn no_answer(command: wb_model.Command, now: i64) -> Vec<wb_model.Event> {
         .SearchIn { serial, .. } => [.FoundIn { serial, ids: [], done: true }]
         .AskShelf { serial, chat, shelf, .. } => [.ShelfPage { serial, chat: chat.clone(), shelf, messages: [], more: false }]
         .AskStarred { serial, .. } => [.StarredPage { serial, messages: [], more: false }]
+        .AskExport { serial, .. } => [.ExportPage { serial, messages: [], next: 0, whole: false }]
         .SendText { .. } => [.Arrived { message: written(command, now, .Failed) }]
         _ => []
     }

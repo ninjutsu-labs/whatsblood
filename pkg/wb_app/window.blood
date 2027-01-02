@@ -321,7 +321,7 @@ pub fn Desk.talk(mut d: Desk) needs { std.sys.Fs } {
                 // Photos and voice notes come by themselves. The real client also asks whether I know the person.
                 for id in ids { if d.a.state.model.message_at(id) is .Some(i) && comes_alone(d.a.state.model.messages[i].body) { events.push(d.fetch(chat, id)) } }
             }
-            else if d.stored || c is .Search { .. } || c is .SearchIn { .. } || c is .AskShelf { .. } || c is .AskStarred { .. } {
+            else if d.stored || c is .Search { .. } || c is .SearchIn { .. } || c is .AskShelf { .. } || c is .AskStarred { .. } || c is .AskExport { .. } {
                 if !d.stored && !d.indexed {
                     d.indexed = true
                     d.jobs.push(.Save { messages: d.demo.messages(), quiet: false })
@@ -449,6 +449,9 @@ pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost,
             .Files { paths } => d.a.state.update(.Chosen { paths })
             .Text => if sh.clipboard_read() is .Some(text) { d.write(text, false); d.a.state.update(.Typed) }
             .Saved => d.a.state.say(words.SAVED)
+            .ExportTo { serial, place } => d.a.state.export_to(serial, place)
+            .ExportWrote { serial, ok, missing } => d.a.state.export_wrote(serial, ok, missing)
+            .ExportEnded { serial, ok } => d.a.state.export_ended(serial, ok)
             .Sticker { it } => d.a.state.got_sticker(it, true)
             .AtLogin { on } => d.a.state.at_login = .Some(on)
             .Calm { on } => d.a.state.update(.Move { it: .System { calm: on } })
@@ -507,6 +510,7 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
                 if ask is .Open { d.tape = path.clone() }
                 d.mic_asks.push((d.a.state.mic, ask, path))
             }
+            .Export { it } => d.errands.push(it.clone())
             .DropFile { path } => d.errands.push(.Drop { path: path.clone() })
             .FocusSearch => {}
             .FocusText => { d.to_text = true; d.to_find = false }

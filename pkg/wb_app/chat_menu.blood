@@ -9,6 +9,8 @@ pub enum ChatStep {
     Mute
     /// How long do messages live?
     Vanish
+    /// With its files?
+    Export
     /// Really take all messages away?
     Clear
     Block
@@ -26,6 +28,7 @@ pub enum ChatAct {
     Vanish { seconds: u32 }
     Favourite { on: bool }
     ToList
+    Export { files: bool }
     Close
     Pin { on: bool }
     Mark { on: bool }
@@ -39,7 +42,7 @@ pub enum ChatAct {
 }
 
 /// Whether the phone or others could notice it. The rest happens only in this window.
-pub fn ChatAct.changes(x: ChatAct) -> bool { !(x is .Info | .Search | .Select | .Close || x == .Ask { step: .Menu }) }
+pub fn ChatAct.changes(x: ChatAct) -> bool { !(x is .Info | .Search | .Select | .Close | .Export { .. } || x == .Ask { step: .Menu } || x == .Ask { step: .Export }) }
 
 /// What the menu offers for this chat, in its order. Only what the client is able to do, and only what is allowed in the group.
 pub fn State.chat_acts(s: State, id: str) -> Vec<ChatAct> {
@@ -57,6 +60,7 @@ pub fn State.chat_acts(s: State, id: str) -> Vec<ChatAct> {
     if can.mute { out.push(if c.is_muted(s.now_ms / 1000) { .Mute { seconds: 0 } } else { .Ask { step: .Mute } }) }
     if if c.group { room is .Some(r) && r.may_change } else { can.vanish } { out.push(.Ask { step: .Vanish }) }
     if can.lists { out.push(.Favourite { on: !s.is_favourite(c.id) }); out.push(.ToList) }
+    out.push(.Ask { step: .Export })
     if here { out.push(.Close) }
     if can.pin && !c.archived { out.push(.Pin { on: c.pinned == 0 }) }
     if can.mark { out.push(.Mark { on: c.unread == 0 && !c.marked }) }
@@ -71,10 +75,10 @@ pub fn State.chat_acts(s: State, id: str) -> Vec<ChatAct> {
 /// The parts of the menu, with a line between them.
 priv fn part_of(x: ChatAct) -> u64 {
     match x {
-        .AddMember | .Info | .Search | .Select | .Mute { .. } | .Vanish { .. } | .Favourite { .. } | .ToList | .Close => 0
+        .AddMember | .Info | .Search | .Select | .Mute { .. } | .Vanish { .. } | .Favourite { .. } | .ToList | .Export { .. } | .Close => 0
         .Pin { .. } | .Mark { .. } | .Archive { .. } => 1
         .Clear { .. } | .Block { .. } | .Leave | .Drop => 2
-        .Ask { step } => match step { .Menu | .Mute | .Vanish => 0, .Clear | .Block | .Drop => 2 }
+        .Ask { step } => match step { .Menu | .Mute | .Vanish | .Export => 0, .Clear | .Block | .Drop => 2 }
     }
 }
 
@@ -103,6 +107,7 @@ pub fn State.chat_do(mut s: State, id: str, what: ChatAct) {
         return
     }
     if what is .Close { if chat == s.model.current { s.close_chat() }; return }
+    if what is .Export { files } { s.export_start(chat, files); return }
     if what is .ToList { s.list_update(.Of { chat }); return }
     if what is .Favourite { on } { s.put_in(wb_model.FAVOURITES, chat, on); return }
     if what is .Vanish { seconds } { s.out.push(.SetVanish { chat, seconds }); return }
@@ -120,7 +125,7 @@ pub fn State.chat_do(mut s: State, id: str, what: ChatAct) {
         .Clear { stars } => .ClearChat { serial, chat, stars }
         .Block { on } => .Block { serial, person: chat, on }
         .Drop => .DropChat { serial, chat }
-        .AddMember | .Info | .Search | .Select | .Vanish { .. } | .Favourite { .. } | .ToList | .Close | .Leave | .Ask { .. } => return
+        .AddMember | .Info | .Search | .Select | .Vanish { .. } | .Favourite { .. } | .ToList | .Export { .. } | .Close | .Leave | .Ask { .. } => return
     })
 }
 
@@ -168,6 +173,7 @@ priv fn face_of_act(what: ChatAct, group: bool) -> (Icon, str) {
         .Vanish { .. } => (.Clock, words.VANISH)
         .Favourite { on } => (.Star, if on { words.TO_FAVOURITES } else { words.FROM_FAVOURITES })
         .ToList => (.Forward, words.ADD_TO_LIST)
+        .Export { .. } => (.Save, words.EXPORT)
         .Close => (.Close, words.CLOSE_CHAT)
         .Pin { on } => (.Pin, if on { words.PIN } else { words.UNPIN })
         .Mute { .. } => (.Bell, words.UNMUTE)
@@ -178,7 +184,7 @@ priv fn face_of_act(what: ChatAct, group: bool) -> (Icon, str) {
         .Clear { .. } => (.Trash, words.CLEAR_CHAT)
         .Drop => (.Trash, words.DROP_CHAT)
         .Ask { step } => match step {
-            .Menu => (.Dots, words.CHAT_MENU), .Mute => (.Muted, words.MUTE), .Vanish => (.Clock, words.VANISH)
+            .Menu => (.Dots, words.CHAT_MENU), .Mute => (.Muted, words.MUTE), .Vanish => (.Clock, words.VANISH), .Export => (.Save, words.EXPORT)
             .Clear => (.Trash, words.CLEAR_CHAT), .Block => (.Stop, words.BLOCK), .Drop => (.Trash, words.DROP_CHAT)
         }
     }
@@ -209,6 +215,10 @@ pub fn chat_panel(a: Scenery, id: str, step: ChatStep, t: Theme, mut v: ui.View<
         .Vanish => question(mut v, t, words.VANISH, words.VANISH_MORE) { mut v =>
             let now = if a.state.model.chat_at(id) is .Some(i) { a.state.model.chats[i].vanish } else { 0 }
             for k in 0..LIVES.len { word_button(mut v, "l${k}", words.life(LIVES[k]), LIVES[k] == now, t, .ChatDo { id: id.clone(), what: .Vanish { seconds: LIVES[k] } }) }
+        }
+        .Export => question(mut v, t, words.EXPORT_ASK, words.EXPORT_MORE) { mut v =>
+            word_button(mut v, "files", words.EXPORT_FILES, true, t, .ChatDo { id: id.clone(), what: .Export { files: true } })
+            word_button(mut v, "text", words.EXPORT_TEXT, false, t, .ChatDo { id: id.clone(), what: .Export { files: false } })
         }
         .Block => question(mut v, t, words.block_ask(if a.state.model.chat_at(id) is .Some(i) { wb_model.one_line(a.state.model.chats[i].name) } else { "" }), words.BLOCK_MORE) { mut v =>
             word_button(mut v, "block", words.BLOCK, true, t, .ChatDo { id: id.clone(), what: .Block { on: true } })

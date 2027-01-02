@@ -282,6 +282,33 @@ pub const VANISH: str = "Disappearing messages"
 pub const VANISH_MORE: str = "New messages in this chat go away by themselves after this time, for everybody in it."
 pub const TO_FAVOURITES: str = "Add to favourites"
 pub const FROM_FAVOURITES: str = "Remove from favourites"
+pub const STOP: str = "Stop"
+pub const EXPORT: str = "Export chat"
+pub const EXPORT_ASK: str = "Export this chat?"
+pub const EXPORT_MORE: str = "Everybody who gets the file can read it, as it is not protected. Disappearing messages and those to view once are left out."
+pub const EXPORT_FILES: str = "With its files"
+pub const EXPORT_TEXT: str = "Only the text"
+pub const EXPORT_ONE: str = "Another chat is being exported. One after the other, please."
+pub const EXPORT_BROKE: str = "The chat could not be read, so nothing was exported."
+pub const EXPORT_CHANGED: str = "This chat was deleted or joined with another one, so nothing was exported."
+pub const FILES_OF: str = "files"
+pub const A_PHOTO: str = "Photo"
+pub const A_STICKER: str = "Sticker"
+pub const A_VIDEO: str = "Video"
+pub const A_GIF: str = "GIF"
+pub const A_VOICE: str = "Voice message"
+pub const AN_AUDIO: str = "Audio"
+pub const A_FILE: str = "File"
+pub const IS_EDITED: str = "(edited)"
+pub const IS_UNSENT: str = "(not sent)"
+pub const IS_NOT_HERE: str = ", not on this computer"
+pub fn chat_with(name: str) -> str { "Chat with ${name}" }
+pub fn exporting(name: str) -> str { "Exporting ${name}" }
+pub fn exported(name: str) -> str { "Exported ${name}" }
+pub fn messages(n: u64) -> str { if n == 1 { "1 message." } else { "${n} messages." } }
+pub fn export_head(name: str, at: str) -> str { "${chat_with(name)}, exported by Whatsblood on ${at}. Disappearing messages and those to view once are left out." }
+pub fn export_foot(n: u64) -> str { "The end of the chat: ${messages(n)}" }
+pub fn export_missing(n: u64) -> str { if n == 1 { "One file was no longer there." } else { "${n} files were no longer there." } }
 pub const CLOSE_CHAT: str = "Close chat"
 pub const BLOCK: str = "Block"
 pub const UNBLOCK: str = "Unblock"

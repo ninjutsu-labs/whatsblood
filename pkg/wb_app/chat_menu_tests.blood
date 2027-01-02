@@ -179,9 +179,9 @@ test "the menu of a person and of a group hold everything in its order" {
     provide { std.sys.Host, ui.WindowHost } {
         let b = bench()?
         let person = [r.label.clone() for r in b.d.a.state.chat_rows("dentist")]
-        assert person == ["Chat info", "Search in this chat", "Select messages", "Mute notifications", "Disappearing messages", "Add to favourites", "Add to list", "Pin chat", "Mark as unread", "Archive chat", "Clear chat", "Block", "Delete chat"]
+        assert person == ["Chat info", "Search in this chat", "Select messages", "Mute notifications", "Disappearing messages", "Add to favourites", "Add to list", "Export chat", "Pin chat", "Mark as unread", "Archive chat", "Clear chat", "Block", "Delete chat"]
         let group = [r.label.clone() for r in b.d.a.state.chat_rows("owls")]
-        assert group == ["Add members", "Group info", "Search in this chat", "Select messages", "Mute notifications", "Disappearing messages", "Remove from favourites", "Add to list", "Close chat", "Pin chat", "Mark as unread", "Archive chat", "Clear chat", "Leave group"]
+        assert group == ["Add members", "Group info", "Search in this chat", "Select messages", "Mute notifications", "Disappearing messages", "Remove from favourites", "Add to list", "Export chat", "Close chat", "Pin chat", "Mark as unread", "Archive chat", "Clear chat", "Leave group"]
         assert [r.label.clone() for r in b.d.a.state.chat_rows("owls") if r.rule] == ["Pin chat", "Clear chat"]
     }
 }
@@ -193,11 +193,11 @@ test "what happens in this window alone is there for a client that only reads, a
     for reads in [true, false] {
         s.reads = reads
         // The client has not said what it can do.
-        assert s.chat_acts("a") == [ChatAct.Info, .Search, .Select, .Close]
+        assert s.chat_acts("a") == [ChatAct.Info, .Search, .Select, .Ask { step: .Export }, .Close]
     }
     s.reads = true
     s.take(.Able { can: wb_model.CAN_ALL })
-    assert s.chat_acts("a") == [ChatAct.Info, .Search, .Select, .Close]
+    assert s.chat_acts("a") == [ChatAct.Info, .Search, .Select, .Ask { step: .Export }, .Close]
     s.out.clear()
     for what in [ChatAct.Pin { on: true }, .Block { on: true }, .Drop, .Favourite { on: true }, .Vanish { seconds: 86_400 }, .Ask { step: .Drop }] { s.update(.ChatDo { id: "a", what }) }
     assert s.out.is_empty() && s.over is .None

@@ -342,6 +342,7 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
         }
     }
     g.need(proof_of(s.draft, g.on), 15.0, mut out)
+    if s.export is .Some(e) { g.need(words.exported(e.name), 14.0, mut out); g.need(words.exporting(e.name), 14.0, mut out) }
     if s.blocked_here() { g.need(s.closed_words(), 14.0, mut out) }
     if s.calling is .Some(c) { for id in c.rows { if s.member_name(id) is .Some(name) { g.need(name, 14.5, mut out) } } }
     if s.page_open || s.over is .Stars {

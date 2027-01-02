@@ -197,6 +197,13 @@ pub fn one_line(text: str) -> str {
     out
 }
 
+/// The same for a line that may be as long as it is.
+pub fn bare(text: str) -> str {
+    let out = ""
+    let _ = push_line(mut out, text, std.u64.MAX)
+    out
+}
+
 /// The same without the short limit, for what has to stay whole. Even so nobody needs more than `FLAT_BYTES`.
 pub fn flat(text: str) -> str {
     let out = ""

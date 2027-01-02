@@ -262,6 +262,7 @@ priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             v.col("trouble", ui.Box { style: st_warn, w: .Fill, h: .Hug }, |mut v| { v.text("text", s.model.trouble, st_text) })
             if s.file_broken { word_button(mut v, "forget", words.DELETE_HERE, false, t, .Link { it: .AskUnlink }) }
         }
+        export_bar(a, t, mut v)
         cut_line(s, t, mut v)
         halt_card(s, t, mut v)
         // One question at a time. The one about the open chat stands there.
