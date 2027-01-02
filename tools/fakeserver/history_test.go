@@ -280,6 +280,27 @@ func TestOurClientSavesTheHistoryWithoutAConnection(t *testing.T) {
 	}
 }
 
+// The phone may call a part the last one while another one waits. 100 means that
+// nothing is left.
+func TestOurClientIsNotDoneBeforeTheLastPart(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	linkProbe(t, s, file, "--read-only").kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	past := Past{Count: 200, Chats: 5, Start: 1_700_000_000}
+	for k := range 2 {
+		if err := s.SendHistory(past.Part(waHistorySync.HistorySync_FULL, uint32(k), 100, 100*k, 100*k+100), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := startProbe(t, s, file, "--read-only")
+	p.wait("past 99")
+	p.wait("past 100")
+	p.quit()
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	checkPast(t, file, past)
+}
+
 // Half a file is no file. Without a connection there is no other, so the client
 // stops, and fetches it when it is back.
 func TestOurClientWaitsWithHalfAFile(t *testing.T) {
