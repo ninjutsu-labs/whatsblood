@@ -1,0 +1,79 @@
+/// Arabic letters join with their neighbours and look different at the start, in the middle and at the end of a
+/// word. Where the library shapes a line from left to right, or with another script's rules, we choose the shape
+/// ourselves: Unicode has every one of them as a letter of its own.
+namespace wb_app
+
+/// The shape that stands alone, and whether the letter joins on both sides. The shapes follow each other: alone,
+/// at the end, at the start, in the middle. Letters that join on one side only have the first two.
+priv fn shape_of(c: u32) -> Option<(u32, bool)> {
+    match c {
+        0x0622 => .Some((0xfe81, false)), 0x0623 => .Some((0xfe83, false)), 0x0624 => .Some((0xfe85, false)), 0x0625 => .Some((0xfe87, false))
+        0x0626 => .Some((0xfe89, true)), 0x0627 => .Some((0xfe8d, false)), 0x0628 => .Some((0xfe8f, true)), 0x0629 => .Some((0xfe93, false))
+        0x062a => .Some((0xfe95, true)), 0x062b => .Some((0xfe99, true)), 0x062c => .Some((0xfe9d, true)), 0x062d => .Some((0xfea1, true))
+        0x062e => .Some((0xfea5, true)), 0x062f => .Some((0xfea9, false)), 0x0630 => .Some((0xfeab, false)), 0x0631 => .Some((0xfead, false))
+        0x0632 => .Some((0xfeaf, false)), 0x0633 => .Some((0xfeb1, true)), 0x0634 => .Some((0xfeb5, true)), 0x0635 => .Some((0xfeb9, true))
+        0x0636 => .Some((0xfebd, true)), 0x0637 => .Some((0xfec1, true)), 0x0638 => .Some((0xfec5, true)), 0x0639 => .Some((0xfec9, true))
+        0x063a => .Some((0xfecd, true)), 0x0641 => .Some((0xfed1, true)), 0x0642 => .Some((0xfed5, true)), 0x0643 => .Some((0xfed9, true))
+        0x0644 => .Some((0xfedd, true)), 0x0645 => .Some((0xfee1, true)), 0x0646 => .Some((0xfee5, true)), 0x0647 => .Some((0xfee9, true))
+        0x0648 => .Some((0xfeed, false)), 0x0649 => .Some((0xfeef, false)), 0x064a => .Some((0xfef1, true))
+        // Persian and Urdu.
+        0x067e => .Some((0xfb56, true)), 0x0686 => .Some((0xfb7a, true)), 0x0698 => .Some((0xfb8a, false)), 0x06a9 => .Some((0xfb8e, true))
+        0x06af => .Some((0xfb92, true)), 0x06cc => .Some((0xfbfc, true))
+        _ => .None
+    }
+}
+
+/// Lam and alef are always written as one sign.
+priv fn lam_alef(alef: u32) -> Option<u32> {
+    match alef { 0x0622 => .Some(0xfef5), 0x0623 => .Some(0xfef7), 0x0625 => .Some(0xfef9), 0x0627 => .Some(0xfefb), _ => .None }
+}
+
+/// Small signs above and below letters. They do not part two letters.
+priv fn is_mark(c: u32) -> bool { (c >= 0x064b && c <= 0x065f) || c == 0x0670 }
+
+priv const STRETCH: u32 = 0x0640
+
+/// Whether the letter before reaches out to the next one, and the other way round.
+priv fn joins_on(c: u32) -> bool { c == STRETCH || (shape_of(c) is .Some((_, both)) && both) }
+priv fn joins_back(c: u32) -> bool { c == STRETCH || shape_of(c) is .Some(_) }
+
+pub fn has_arabic(text: str) -> bool {
+    let at: u64 = 0
+    while at < text.len() {
+        // These letters start with the bytes 0xd8 to 0xdb.
+        let b = text.byte(at)
+        if b >= 0xd8u8 && b <= 0xdbu8 { return true }
+        at += 1
+    }
+    false
+}
+
+/// The same words, in the order they are written, with every letter in its shape.
+pub fn joined_letters(text: str) -> str {
+    if !has_arabic(text) { return text.clone() }
+    let all: Vec<u32> = []
+    let at: u64 = 0
+    while at < text.len() { let c = std.text.decode_char(text, at); let code: u32 = c.c; all.push(code); at += c.len }
+    let out = ""
+    let before: u32 = 0
+    let i: u64 = 0
+    while i < all.len() {
+        let c = all[i]
+        i += 1
+        if is_mark(c) { std.text.push_scalar(mut out, c); continue }
+        let next = i
+        while next < all.len() && is_mark(all[next]) { next += 1 }
+        let back = joins_back(c) && joins_on(before)
+        if c == 0x0644 && i < all.len() && lam_alef(all[i]) is .Some(both) {
+            std.text.push_scalar(mut out, if back { both + 1 } else { both })
+            before = all[i]
+            i += 1
+            continue
+        }
+        before = c
+        let .Some((alone, two)) = shape_of(c) else { std.text.push_scalar(mut out, c); continue }
+        let on = two && next < all.len() && joins_back(all[next])
+        std.text.push_scalar(mut out, alone + (if on { if back { 3 } else { 2 } } else if back { 1 } else { 0 }))
+    }
+    out
+}

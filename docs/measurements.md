@@ -66,6 +66,9 @@ After 30 seconds idle at 1280x800 with a chat open and 2 million messages: **147
 
 - A real driver comes on top of the rest. **On a Windows computer with a graphics card the Task Manager shows 113.9 MB** (version
   0.1.0, demo, 0 % processor at rest), so the goal is missed there too. What these are is not looked at yet.
+- **On GitHub's Windows computer, which has no graphics card, it is 206 MB** (demo at rest, "private memory", 2 January 2027; 204 MB the
+  day before). Windows draws everything by itself there, in the memory of the program. It is measured at every build, so a change that
+  makes it grow is seen; it says little about a computer with a card.
 - **The history costs next to nothing:** the heap is 42 MB with 2 million messages and 39 MB in a demo chat without any message.
 - The app keeps at most 860 messages of one chat in memory.
 
@@ -108,7 +111,7 @@ keeps no checksum of the content.
 
 ## Tests
 
-352 tests of all packages, among them a power cut at every single write while saving, and a full disk:
+355 tests of all packages, among them a power cut at every single write while saving, and a full disk:
 
 | `blood test --all-reaching` | |
 |---|---|

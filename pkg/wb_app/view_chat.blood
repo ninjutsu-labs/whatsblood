@@ -108,8 +108,8 @@ priv fn body(a: Scenery, m: wb_model.Message, mine: bool, t: Theme, mut v: ui.Vi
     }
     let cut = caption.len() > LONG && !a.state.expanded.contains(m.id)
     let visible = if cut { start_of(caption, LONG) } else { caption.clone() }
-    if std.os.target_os() == 0u8 && has_rtl(visible) {
-        visible = reorder(visible, TEXT_W - 2.0) { line => v.measure_text(line, font(15.0, ui.FACE_REGULAR)) }
+    if has_rtl(visible) {
+        visible = reorder(visible, layout_here(), TEXT_W - 2.0) { line => v.measure_text(line, font(15.0, ui.FACE_REGULAR)) }
     }
     if runs_left(caption) { st_text = v.style(ui.Style { font: ui.Font { align: .Right, ..font(15.0, ui.FACE_REGULAR) }, color: .Some(t.text) }) }
     if !words_box(a, mut v, "textbox", visible, TEXT_W - 4.0, 15.0, t.text) {

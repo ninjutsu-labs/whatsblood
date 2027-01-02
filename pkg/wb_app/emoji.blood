@@ -174,7 +174,12 @@ priv fn words_box(a: Scenery, mut v: ui.View<Msg>, key: str, text: str, width: f
 
 /// One line of text in a box of this height, with emoji in colour. `room` is how wide it can be at most.
 priv fn words_line(a: Scenery, mut v: ui.View<Msg>, key: str, text: str, w: ui.Sizing, room: f32, h: f32, size: f32, color: ui.Color, bold: bool) {
-    if !a.glyphs.wanted(text) { v.text_box(key, shown(text), w, .Fixed(h), ink(mut v, size, color, bold)); return }
+    if !a.glyphs.wanted(text) {
+        let face = font(size, if bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+        let text = fitting(text, room) { part => v.measure_text(part, face) }
+        v.text_box(key, shown(text), w, .Fixed(h), ink(mut v, size, color, bold))
+        return
+    }
     let line = wrap(text, 1.0e9, 0.0, 0.0) { _ => 0.0 }
     v.row(key, ui.Box { w, h: .Fixed(h), align: .Center }, |mut v| { if !line.is_empty() { draw_line(a, mut v, line[0].view_of(), room, size, color, bold) } })
     v.describe_label(text)
