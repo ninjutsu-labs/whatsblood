@@ -80,9 +80,11 @@ struct Stating {
     priv failed: Map<str, bool>
     /// The phone was asked for these keys.
     priv wanted: Map<str, bool>
+    /// There was news of these after we had asked, so the answer may be without it.
+    priv late: Map<str, bool>
 }
 
-fn Stating.new() -> Stating { Stating { failed: Map.new(), wanted: Map.new() } }
+fn Stating.new() -> Stating { Stating { failed: Map.new(), wanted: Map.new(), late: Map.new() } }
 
 priv enum StateFault {
     /// We do not have this key yet.
@@ -148,6 +150,7 @@ fn Client.on_state_notice(mut c: Client, n: Node) needs { Vault } fails { VaultE
         let name = x.text("name") ?? continue
         if !is_collection(name) { continue }
         c.put(news_key(name), .Some([1u8]))
+        let _ = c.stating.late.insert(name.clone(), true)
         // It may go well this time.
         let _ = c.stating.failed.remove(name)
     }
@@ -169,6 +172,7 @@ fn Client.pump_state(mut c: Client) needs { Vault } fails { VaultError } {
         c.question += 1
         let id = "$STATE_QUESTION${c.question}"
         c.stating.open = .Some((id.clone(), name.clone()))
+        let _ = c.stating.late.remove(name)
         let attrs: Vec<Attr> = [attr("name", name), attr("return_snapshot", if version == 0 { "true" } else { "false" })]
         if version > 0 { attrs.push(attr("version", "$version")) }
         c.out.push(Node {
@@ -225,7 +229,9 @@ fn Client.on_state_answer(mut c: Client, n: Node) needs { Vault, std.sys.Random 
     }
 }
 
-priv fn Client.state_failed(mut c: Client, name: str) { let _ = c.stating.failed.insert(name.clone(), true) }
+priv fn Client.state_failed(mut c: Client, name: str) { if !c.stating.late.contains(name) { let _ = c.stating.failed.insert(name.clone(), true) } }
+/// Unless there is more by now. Then it is asked for next.
+priv fn Client.news_is_read(mut c: Client, name: str) { if !c.stating.late.contains(name) { c.put(news_key(name), .None) } }
 
 priv fn read_answer(n: Node, name: str) -> Option<Brought> {
     if n.text("type") != .Some("result") { return .None }
@@ -285,7 +291,7 @@ priv fn Client.take_state(mut c: Client) needs { Vault, std.sys.Random } fails {
             c.put(again_state_key(b.name), .None)
             // More that is nothing new would go on for ever.
             if !b.more || d.version == b.version {
-                c.put(news_key(b.name), .None)
+                c.news_is_read(b.name)
                 if c.entry(had_key(b.name))? is .Some(data) {
                     c.put(had_key(b.name), .None)
                     let had = version_in(data)
@@ -319,7 +325,7 @@ priv fn Client.read_anew(mut c: Client, name: str) needs { Vault } fails { Vault
     c.put(collection_key(name), .None)
     if c.entry(again_state_key(name))? is .Some(_) {
         c.put(again_state_key(name), .None)
-        c.put(news_key(name), .None)
+        c.news_is_read(name)
         c.events.push(.StateWrong)
     } else { c.put(again_state_key(name), .Some([1u8])) }
 }

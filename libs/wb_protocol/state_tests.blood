@@ -136,6 +136,36 @@ test "a file that comes too late says nothing about what is read now" {
     }
 }
 
+test "news that comes while a file is on its way is asked for afterwards, however the file turns out" {
+    provide { std.sys.Host } {
+        for (inside, again) in [(Option<Vec<u8>>.Some([]), false), (.Some([1u8, 2]), true), (.None, false)] { for news in [false, true] {
+            let a = new_app()?
+            let file = state_at(1)?
+            a.c.ready = true
+            provide { Disk(a.disk) } {
+                a.c.put(state_key([7u8]), .Some([1u8]))
+                a.c.put(news_key("regular"), .Some([1u8]))
+                // So it is the second time that it does not add up.
+                if again { a.c.put(again_state_key("regular"), .Some([1u8])) }
+            }
+            a.keep(a.c.finish())
+            let b = Brought { name: "regular", version: 0, hash: [0; 128], files: Map.new() }
+            if again { b.whole = .Some(file.clone()) } else { b.parts.push(.Some(file.clone())) }
+            a.c.stating.brought = .Some(move b)
+            if news {
+                let what = Node { tag: "collection", attrs: [attr("name", "regular")] }
+                provide { Disk(a.disk) } { a.c.on_state_notice(Node { tag: "notification", content: .Nodes([what]) })? }
+                let step = a.c.finish()
+                assert step.nodes.is_empty()
+                a.keep(step)
+            }
+            let step = provide { Disk(a.disk) } { a.c.state_file(file, inside)? }
+            assert [n.tag.clone() for n in step.nodes] == if news { ["iq"] } else { [] }
+            a.keep(step)
+        } }
+    }
+}
+
 test "the address book may know the LID before we do" {
     provide { std.sys.Host } {
         let a = new_app()?
