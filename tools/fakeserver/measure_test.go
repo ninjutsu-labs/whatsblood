@@ -223,3 +223,30 @@ func TestMeasureGroup(t *testing.T) {
 	t.Logf("%d messages in %v, highest memory %s", count, time.Since(begin).Round(time.Millisecond), memory(t, p.cmd.Process.Pid))
 	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
 }
+
+// WB_MEASURE_CROWDS=300: so many groups with 200 people each, told at the first
+// login. A message that is sent right behind them waits until they are saved.
+func TestMeasureCrowds(t *testing.T) {
+	count, err := strconv.Atoi(os.Getenv("WB_MEASURE_CROWDS"))
+	if err != nil {
+		t.Skip("only when asked for")
+	}
+	s := startServer(t, NoFault)
+	s.AddCrowds(count, 200)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	begin := time.Now()
+	p := linkProbe(t, s, file)
+	t.Logf("the chats are there after %v", time.Since(begin).Round(time.Millisecond))
+	waitFor(t, s, "the question about groups", func(st State) bool { return st.GroupsTold == 1 })
+	if err = s.SendText("behind them"); err != nil {
+		t.Fatal(err)
+	}
+	p.waitLong("message", time.Minute)
+	t.Logf("%d groups are saved after %v, highest memory %s", count, time.Since(begin).Round(time.Millisecond), memory(t, p.cmd.Process.Pid))
+	p.kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	begin = time.Now()
+	p = startProbe(t, s, file)
+	p.wait("link Link.Connected")
+	t.Logf("the next start takes %v, highest memory %s", time.Since(begin).Round(time.Millisecond), memory(t, p.cmd.Process.Pid))
+}

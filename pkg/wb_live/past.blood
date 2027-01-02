@@ -326,7 +326,7 @@ fn Live.chats_of(l: Live, all: [wb_protocol.PastChat]) -> Vec<wb_model.Chat> nee
             if c.name.is_empty() && old.name != id { c.name = old.name.clone() }
         }
         // Else the store would take the name of the first who wrote.
-        if c.name.is_empty() { c.name = if group { "Group" } else if p.chat.server == wb_protocol.USER_SERVER { "+${p.chat.user}" } else { "" } }
+        if c.name.is_empty() { c.name = if group { l.title_of_group(p.chat)? } else if p.chat.server == wb_protocol.USER_SERVER { "+${p.chat.user}" } else { "" } }
         out.push(c)
     }
     out

@@ -91,6 +91,10 @@ pub enum Event {
     PartBroken { lost: bool }
     /// Messages of ours have reached this person, or were read. Believe it only for messages that are really ours.
     Receipt { chat: Jid, who: Jid, ids: Vec<str>, how: Reached, at: i64 }
+    /// The server describes these groups, because we have asked or because one is new.
+    Groups(Vec<GroupInfo>)
+    /// Something has happened in a group. `name` is what the one who did it calls themselves.
+    GroupNews { id: str, chat: Jid, by: Option<Jid>, name: str, at: i64, what: GroupNews }
     /// The person has read these on the phone or another device, and with them everything before.
     ReadHere { chat: Jid, ids: Vec<str> }
     /// The server or the phone does not want us, or we do not trust its answer.
@@ -132,6 +136,7 @@ pub struct Client {
     /// Something may be on the list of `ask_wanted`.
     priv wanting: bool = true
     priv desk: Desk
+    asking: Asking
     priv events: Vec<Event>
     priv out: Vec<Node>
 }
@@ -149,6 +154,7 @@ pub fn Client.new(move device: Device) -> Client {
         low: false,
         spare: .None,
         desk: Desk.new(),
+        asking: Asking.new(),
         events: [],
         out: [],
     }
@@ -223,6 +229,8 @@ fn is_harmless(n: Node) -> bool {
     match n.text("xmlns") ?? "" {
         // Our own keys, that we are there, where files are, and a sign of life.
         "encrypt" | "passive" | "w:m" | "w:p" => true,
+        // Who is in our groups. Everything else there would change one.
+        "w:g2" => kind == "get",
         // The person has asked to end the link.
         "md" => n.child("remove-companion-device") is .Some(_),
         _ => false,
@@ -302,6 +310,7 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
         }
         c.ready = false
         c.low = false
+        c.asking = Asking.new()
         if n.address("lid") is .Some(lid) {
             c.device.lid = .Some(lid)
             c.put(DEVICE_KEY, .Some(c.device.save()))
@@ -342,6 +351,12 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
     } else if n.tag == "notification" && n.text("type") == .Some("devices") {
         c.acknowledge(n)
         c.on_device_change(n)?
+    } else if n.tag == "notification" && n.text("type") == .Some("w:gp2") {
+        c.acknowledge(n)
+        c.on_group_notice(n)?
+    } else if n.tag == "notification" && n.text("type") == .Some("picture") {
+        c.acknowledge(n)
+        c.on_picture_notice(n)?
     } else if n.tag == "receipt" && n.text("type") == .Some("retry") {
         c.acknowledge(n)
         c.on_repeat(n)?
@@ -375,6 +390,8 @@ priv fn Client.on_iq(mut c: Client, n: Node) needs { Vault, std.sys.Random } fai
         c.on_linked(n, success)
     } else if (n.text("id") ?? "").starts_with(MEDIA_QUESTION) {
         c.events.push(.MediaHosts(media_hosts(n)))
+    } else if (n.text("id") ?? "").starts_with(GROUP_QUESTION) {
+        c.on_group_answer(n)?
     } else if (kind == "result" || kind == "error") && c.on_answer(n)? {
         ()
     } else if kind == "result" && n.text("id") == .Some("wb-${c.question}") {
@@ -433,6 +450,7 @@ priv fn Client.on_result(mut c: Client, n: Node) needs { Vault, std.sys.Random }
             c.events.push(.Ready)
             if c.low { c.upload_prekeys() }
             c.ask_wanted()?
+            c.ask_groups()?
             c.pump()?
         },
         .Leaving => c.forget()?,

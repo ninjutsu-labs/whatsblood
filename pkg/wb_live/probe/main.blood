@@ -66,7 +66,7 @@ priv fn Box.text(b: Box) -> str {
 }
 
 priv fn line_of(m: wb_model.Message) -> str {
-    let body = match m.body { .Text { text } => text.clone(), _ => "<unsupported>" }
+    let body = match m.body { .Text { text } => text.clone(), .Notice { text } => "<$text>", _ => "<unsupported>" }
     if m.quote is .Some(q) { body.push(" (to ${q.id} of ${q.name}: ${q.text})") }
     "message ${m.chat} ${m.from} ${m.id} ${m.ticks} $body"
 }
@@ -113,6 +113,7 @@ priv fn event_line(e: wb_model.Event) -> str {
         .Codes { codes } => "codes ${if codes.len() > 0 { codes[0].text.clone() } else { "" }}",
         .Ticked { id, ticks, .. } => "ticked $id $ticks",
         .Unread { chat, count } => "unread $chat $count",
+        .Renamed { chat, name } => "renamed $chat $name",
         .Edited { id, text, .. } => "edited $id $text",
         .Deleted { id, .. } => "deleted $id",
         .Reacted { id, from, emoji, .. } => "reacted $id $from $emoji",

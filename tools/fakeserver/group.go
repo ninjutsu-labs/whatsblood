@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -22,6 +23,7 @@ var groupJID = types.JID{User: "120363000000000001", Server: types.GroupServer}
 // group is a group with the linked device in it. Each other member has a phone
 // and a laptop, and each of these has a key of its own for the group.
 type group struct {
+	name    string
 	members []*contact        // phone and laptop of the first person, then of the next
 	told    map[*contact]bool // the client was sent the key of this device
 	written map[string]groupMessage
@@ -38,7 +40,7 @@ func memberLID(person int) types.JID {
 
 // StartGroup makes a group of so many people and the client's own person.
 func (s *Server) StartGroup(people int) error {
-	g := &group{told: map[*contact]bool{}, written: map[string]groupMessage{}}
+	g := &group{name: "The Crew", told: map[*contact]bool{}, written: map[string]groupMessage{}}
 	for i := range people {
 		account := keys.NewKeyPair()
 		pn := types.JID{User: fmt.Sprintf("15550200%03d", i), Server: types.DefaultUserServer}
@@ -184,4 +186,81 @@ func (s *Server) groupAgain(ctx context.Context, id string, who any) error {
 		return err
 	}
 	return s.toGroup(ctx, id, m.from, parts)
+}
+
+// node describes the group as the server does. Every second number is hidden.
+// It needs the lock.
+func (g *group) node(me *contact) waBinary.Node {
+	people := []waBinary.Node{{Tag: "participant", Attrs: waBinary.Attrs{"jid": me.lid.ToNonAD(), "phone_number": me.pn.ToNonAD()}}}
+	for i := 0; i < len(g.members); i += 2 {
+		attrs := waBinary.Attrs{"jid": g.members[i].lid}
+		if i%4 == 0 {
+			attrs["phone_number"] = g.members[i].pn
+		}
+		if i == 0 {
+			attrs["type"] = "superadmin"
+		}
+		people = append(people, waBinary.Node{Tag: "participant", Attrs: attrs})
+	}
+	return waBinary.Node{Tag: "group", Attrs: waBinary.Attrs{"id": groupJID.User, "subject": g.name, "addressing_mode": "lid",
+		"creation": time.Now().Unix(), "size": len(people)}, Content: people}
+}
+
+// AddCrowds makes so many groups of so many people.
+func (s *Server) AddCrowds(count, people int) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	for i := range count {
+		var members []waBinary.Node
+		for k := range people {
+			n := i*people + k
+			members = append(members, waBinary.Node{Tag: "participant", Attrs: waBinary.Attrs{
+				"jid":          types.JID{User: fmt.Sprintf("30000%09d", n), Server: types.HiddenUserServer},
+				"phone_number": types.JID{User: fmt.Sprintf("1555%07d", n), Server: types.DefaultUserServer}}})
+		}
+		s.crowds = append(s.crowds, waBinary.Node{Tag: "group", Attrs: waBinary.Attrs{"id": fmt.Sprintf("12036399%010d", i),
+			"subject": fmt.Sprintf("Crowd %d", i), "addressing_mode": "lid"}, Content: members})
+	}
+}
+
+// aboutGroups answers who is in all groups, or in one.
+func (s *Server) aboutGroups(id string, question *waBinary.Node) waBinary.Node {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if _, all := question.GetOptionalChildByTag("participating"); all {
+		all := slices.Clone(s.crowds)
+		if s.group != nil {
+			all = append(all, s.group.node(s.me))
+		}
+		return result(id, waBinary.Node{Tag: "groups", Content: all})
+	}
+	if s.group == nil || question.Attrs["to"] != groupJID {
+		return waBinary.Node{Tag: "iq", Attrs: waBinary.Attrs{"id": id, "type": "error", "from": question.Attrs["to"]},
+			Content: []waBinary.Node{{Tag: "error", Attrs: waBinary.Attrs{"code": "404", "text": "item-not-found"}}}}
+	}
+	return result(id, s.group.node(s.me))
+}
+
+// ChangeGroup has the first member do something to the group, and everybody in
+// it hears of that.
+func (s *Server) ChangeGroup(what waBinary.Node) error {
+	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
+	defer cancel()
+	id := s.newID()
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.group == nil {
+		return errors.New("there is no group")
+	}
+	if name, ok := what.Attrs["subject"].(string); ok {
+		s.group.name = name
+	}
+	first := s.group.members[0]
+	node := waBinary.Node{Tag: "notification", Attrs: waBinary.Attrs{"from": groupJID, "type": "w:gp2", "id": id, "participant": first.lid,
+		"participant_pn": first.pn, "notify": first.name, "t": time.Now().Unix()}, Content: []waBinary.Node{what}}
+	s.wait(node)
+	if s.online == nil || s.state.Phase != "ready" {
+		return nil
+	}
+	return s.online.WriteNode(ctx, node)
 }

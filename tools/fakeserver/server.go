@@ -63,20 +63,21 @@ type Options struct {
 
 // State is what the server knows about the client.
 type State struct {
-	Phase     string   `json:"phase"` // waiting, qr, scanned, linked, ready or closed
-	PreKeys   int      `json:"prekeys"`
-	Sent      []string `json:"sent"`      // ids of the messages sent
-	Delivered []string `json:"delivered"` // ids the client confirmed
-	Retried   []string `json:"retried"`   // ids the client could not read and asked for again
-	Received  []string `json:"received"`  // texts the client wrote to the contact
-	Reached   []string `json:"reached"`   // each device and what it read
-	Unread    []string `json:"unread"`    // each device and the id it could not read
-	Twice     []string `json:"twice"`     // each device and the id that came again
-	Asked     int      `json:"asked"`     // questions for the devices of somebody
-	Parts     []string `json:"parts"`     // ids of the parts of the history that the client has taken note of
-	Fetched   int      `json:"fetched"`   // downloads of files
-	Kinds     []string `json:"kinds"`     // each kind of thing that the client has ever said, once
-	LastError string   `json:"last_error"`
+	Phase      string   `json:"phase"` // waiting, qr, scanned, linked, ready or closed
+	PreKeys    int      `json:"prekeys"`
+	Sent       []string `json:"sent"`        // ids of the messages sent
+	Delivered  []string `json:"delivered"`   // ids the client confirmed
+	Retried    []string `json:"retried"`     // ids the client could not read and asked for again
+	Received   []string `json:"received"`    // texts the client wrote to the contact
+	Reached    []string `json:"reached"`     // each device and what it read
+	Unread     []string `json:"unread"`      // each device and the id it could not read
+	Twice      []string `json:"twice"`       // each device and the id that came again
+	Asked      int      `json:"asked"`       // questions for the devices of somebody
+	Parts      []string `json:"parts"`       // ids of the parts of the history that the client has taken note of
+	Fetched    int      `json:"fetched"`     // downloads of files
+	Kinds      []string `json:"kinds"`       // each kind of thing that the client has ever said, once
+	GroupsTold int      `json:"groups_told"` // answers about who is in a group
+	LastError  string   `json:"last_error"`
 }
 
 // Server plays WhatsApp's server, one phone and one contact.
@@ -113,6 +114,7 @@ type Server struct {
 	refuse      int                     // the error for the next message
 	loseAnswers int
 	group       *group
+	crowds      []waBinary.Node           // more groups, in which nothing ever happens
 	again       map[string]*waE2E.Message // what Mina's new phone sends once more, by id
 }
 
@@ -541,6 +543,11 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 			return s.startSending(ctx, conn)
 		case space == "w:m" && kind == "set":
 			return conn.WriteNode(ctx, result(id, s.mediaHosts()))
+		case space == "w:g2" && kind == "get":
+			if err := conn.WriteNode(ctx, s.aboutGroups(id, node)); err != nil {
+				return err
+			}
+			s.update(func(st *State) { st.GroupsTold++ })
 		case space == "md" && kind == "set":
 			return s.logOut(ctx, conn, node)
 		default:

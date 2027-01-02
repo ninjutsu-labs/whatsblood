@@ -7,7 +7,7 @@ fn self_named(name: str) -> str { if name.is_empty() { "" } else { "~$name" } }
 
 /// What the window shows for an event, if anything.
 /// `same` and `before` are what this step has found out and the store does not know yet.
-fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson], before: [wb_model.Event]) -> Option<wb_model.Event> needs { Keep } fails { wb_protocol.VaultError } {
+fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: [wb_model.Event]) -> Option<wb_model.Event> needs { Keep } fails { wb_protocol.VaultError } {
     match e {
         .Message { id, chat, from, mine, name, at, said } => {
             // Status updates are no chat.
@@ -36,6 +36,11 @@ fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson], before: [wb_
                 },
             }
             .Some(.Arrived { message: m })
+        },
+        .GroupNews { id, chat, by, name, at, what } => {
+            let text = l.sentence(by, name, what)?
+            let from = match by { .Some(j) => if l.client.is_me(j) { wb_model.ME.clone() } else { name_now(j, same) }, .None => "" }
+            .Some(.Arrived { message: wb_model.Message { id: "notice/$id", chat: chat.chat(), from, name: if name.is_empty() { "" } else { self_named(name) }, at, body: .Notice { text } } })
         },
         // Something was written here, and it will not come any more.
         .Unreadable { id, chat, from, mine, name, at, more: false, .. } => .Some(.Arrived { message: wb_model.Message {
@@ -68,10 +73,20 @@ fn wrote(who: str, chat: str, id: str, same: [SamePerson], before: [wb_model.Eve
     false
 }
 
+/// The chats in our list that have another name now.
+fn renamed(titles: Map<str, str>) -> Vec<wb_model.Event> needs { Keep } fails { wb_protocol.VaultError } {
+    let out: Vec<wb_model.Event> = []
+    for c in Keep.chats()? {
+        if (try titles.get(c.id)) is .Ok(name) { if c.name != name { out.push(.Renamed { chat: c.id.clone(), name: name.clone() }) } }
+    }
+    out
+}
+
 /// The row in the list of chats for a group that writes to us for the first time. Without it the store would take it for
 /// a chat with the one who wrote.
-fn Live.new_group(mut l: Live, e: wb_protocol.Event) -> Option<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
-    let .Message { chat, .. } = e else { return .None }
+/// `titles` has the names that this step has brought.
+fn Live.new_group(mut l: Live, e: wb_protocol.Event, titles: Map<str, str>) -> Option<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
+    let chat = match e { .Message { chat, .. } | .GroupNews { chat, .. } => chat.clone(), _ => return .None }
     if chat.server != wb_protocol.GROUP_SERVER { return .None }
     let known = match std.mem.replace(mut l.groups, .None) {
         .Some(all) => all,
@@ -85,7 +100,9 @@ fn Live.new_group(mut l: Live, e: wb_protocol.Event) -> Option<wb_model.Chat> ne
     let new = !known.contains(id)
     if new { let _ = known.insert(id.clone(), true) }
     l.groups = .Some(known)
-    if new { .Some(wb_model.Chat { id, name: "Group", group: true }) } else { .None }
+    if !new { return .None }
+    let name = if (try titles.get(id)) is .Ok(now) { now.clone() } else { l.title_of_group(chat)? }
+    .Some(wb_model.Chat { id, name, group: true })
 }
 
 /// How many messages are still unread when these were read, with what this step brings. `.None` when nobody knows.
@@ -95,7 +112,7 @@ fn unread_after(chat: str, ids: [str], same: [SamePerson], before: [wb_model.Eve
         if before[before.len() - 1 - i] is .Arrived { message } {
             if message.chat != chat { continue }
             if among(ids, message.id) { return .Some(fresh) }
-            if message.ticks == .Incoming { fresh += 1 }
+            if message.ticks == .Incoming && !(message.body is .Notice { .. }) { fresh += 1 }
         }
     }
     if Keep.unread_after(chat, ids)? is .Some(n) { return .Some(n + fresh) }
@@ -114,7 +131,7 @@ pub fn others_after(all: [wb_model.Message], ids: [str]) -> Option<u64> {
     for i in 0..all.len() {
         let m = all[all.len() - 1 - i]
         if among(ids, m.id) { return .Some(count) }
-        if m.ticks == .Incoming { count += 1 }
+        if m.ticks == .Incoming && !(m.body is .Notice { .. }) { count += 1 }
     }
     .None
 }
@@ -198,3 +215,77 @@ fn Live.tell_new_keys(mut l: Live, w: Wire) needs { Keep } fails { wb_protocol.V
     l.doubts = !all.is_empty()
     for (who, waiting) in all { w.tell(.NewKey { person: who.chat(), name: l.title_of(who)?, waiting }) }
 }
+
+/// What the server calls this group.
+fn Live.title_of_group(l: Live, group: wb_protocol.Jid) -> str needs { Keep } fails { wb_protocol.VaultError } {
+    let known = provide { KeepVault } { l.client.group(group)? }
+    let name = if known is .Some(g) { neat(g.name) } else { "" }
+    if name.is_empty() { "Group" } else { name }
+}
+
+/// More names than this do not fit on a line.
+priv const MAX_NAMED: u64 = 3
+
+/// "Ada", "Ada and Ben", "Ada, Ben, Cleo and 12 others".
+priv fn Live.people(mut l: Live, all: [wb_protocol.GroupMember]) -> str needs { Keep } fails { wb_protocol.VaultError } {
+    let names: Vec<str> = []
+    for m in all {
+        if names.len() == MAX_NAMED { break }
+        names.push(l.member(m)?)
+    }
+    let more = all.len() - names.len()
+    if more > 0 { names.push(if more == 1 { "1 other" } else { "$more others" }) }
+    let out = ""
+    for i in 0..names.len() {
+        if i > 0 { out.push(if i + 1 == names.len() { " and " } else { ", " }) }
+        out.push(names[i])
+    }
+    out
+}
+
+/// A member as a person knows them. A hidden number helps nobody, so then it is "somebody".
+priv fn Live.member(mut l: Live, m: wb_protocol.GroupMember) -> str needs { Keep } fails { wb_protocol.VaultError } {
+    if l.client.is_me(m.jid) { return "you" }
+    let both: Vec<wb_protocol.Jid> = [m.jid.clone()]
+    if m.number is .Some(number) { both.push(number.clone()) }
+    for j in both {
+        let name = neat(l.title_of(j)?)
+        if !name.is_empty() && name != j.user { return name }
+    }
+    if m.number is .Some(j) { "+${j.user}" } else { "somebody" }
+}
+
+/// What has happened in a group, as a sentence.
+fn Live.sentence(mut l: Live, by: Option<wb_protocol.Jid>, name: str, what: wb_protocol.GroupNews) -> str needs { Keep } fails { wb_protocol.VaultError } {
+    let who = match by {
+        .None => "Somebody",
+        .Some(j) => if l.client.is_me(j) { "You" } else {
+            let known = l.member(wb_protocol.GroupMember { jid: j.clone() })?
+            if known != "somebody" { known } else if name.is_empty() { "Somebody" } else { neat(self_named(name)) }
+        },
+    }
+    match what {
+        .Made => "$who made the group",
+        .Ended => "$who ended the group",
+        .Joined => "$who joined",
+        .Left => "$who left",
+        .Added(all) => "$who added ${l.people(all)?}",
+        .Removed(all) => "$who removed ${l.people(all)?}",
+        .Promoted(all) => "$who made ${l.people(all)?} admin",
+        .Demoted(all) => "$who took the admin role from ${l.people(all)?}",
+        .Named(title) => "$who named the group “${neat(title)}”",
+        .About(text) => if text.is_empty() { "$who removed the description" } else { "$who changed the description" },
+        .OnlyAdminsWrite(on) => if on { "Only admins can write now" } else { "Everybody can write now" },
+        .OnlyAdminsChange(on) => if on { "Only admins can change the group now" } else { "Everybody can change the group now" },
+        .Expires(seconds) => if seconds == 0 { "New messages stay" } else { "New messages disappear after ${span_of(seconds)}" },
+        .Picture(on) => if on { "$who changed the picture" } else { "$who removed the picture" },
+    }
+}
+
+priv fn span_of(seconds: u64) -> str {
+    let (n, word) = if seconds >= 86_400 { (seconds / 86_400, "day") } else { (std.num.max(seconds / 3600, 1), "hour") }
+    if n == 1 { "1 $word" } else { "$n ${word}s" }
+}
+
+/// A name from outside on one line, without signs that turn the direction of writing.
+fn neat(name: str) -> str { wb_model.one_line(name).trim().clone() }

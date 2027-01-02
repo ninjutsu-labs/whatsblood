@@ -61,11 +61,14 @@ Before anybody tries the client: without it, what comes from a contact with a ne
 
 Files: `libs/wb_protocol/groups.blood`; fake server: answers to `w:g2`, and the notices of changes.
 
-- [ ] After linking one question for all groups (`participating`), later only for a group that is new or has changed.
-- [ ] Name, description, members with their role, who may write, the time after which messages go. LID and number of each member are learnt.
-- [ ] Notices: made, renamed, joined, added, left, removed, new role, new picture, new settings. Each is a message in the chat, once.
-- [ ] Communities: their groups appear as normal groups.
-- [ ] Measured: 300 groups with 200 members each. The list of chats is there before the answer comes.
+- [x] After linking one question for all groups (`participating`), later only for a group that is new or has changed.
+- [x] Name, description, members with their role, who may write, the time after which messages go. LID and number of each member are kept with
+      the group. They join no chats: only a message that proves genuine does that.
+- [x] Notices: made, renamed, joined, added, left, removed, new role, new picture, new settings. Each is a message in the chat, once.
+- [x] Communities: their groups appear as normal groups.
+- [x] Measured: 300 groups with 200 members each. The list of chats is there before the answer comes. All are saved 0.1 s after the
+      login, with 69 MB at most; the next start needs 12 MB.
+- [x] An answer that is too large cannot break the line for ever: after three logins without one, each group is asked for alone.
 
 ### 3. Get files
 

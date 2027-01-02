@@ -88,12 +88,15 @@ priv fn frame_from(mut ws: http.WsConn, mut frames: wb_protocol.Frames, deadline
     }
 }
 
+/// A whole frame of the protocol with its length. What Blood allows by itself is less, and then a large answer ends the line.
+priv const LARGEST: u64 = wb_protocol.MAX_FRAME + 3
+
 /// Everything up to the first node: dial, shake hands, check the server.
 fn Line.open(t: Target, device: wb_protocol.Device) -> Line
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } fails { LineFault } {
     let who = try { device.payload()? } catch { _ => fail LineFault.NotLinked }
     let local = t.is_local()
-    let config = http.WsDialConfig { allow_insecure: local, allow_private_ips: local }
+    let config = http.WsDialConfig { allow_insecure: local, allow_private_ips: local, client: http.WsClientConfig { max_frame_bytes: LARGEST, max_message_bytes: LARGEST } }
     let ws = try { http.WsConn.connect(t.url, [("Origin", "https://web.whatsapp.com")], .None, config)? } catch { e => fail LineFault.Socket(e) }
     let frames = wb_protocol.Frames.new()
     let secure = try { greet(mut ws, mut frames, t, device, who)? } catch {

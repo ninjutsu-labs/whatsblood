@@ -592,6 +592,16 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
     let same: Vec<SamePerson> = []
     // First of all who is who: an earlier message of this step may still name the number.
     for e in step.events { if e is .Person { lid, number } { same.push(SamePerson { lid: lid.chat(), number: number.chat() }) } }
+    let titles: Map<str, str> = Map.new()
+    for e in step.events {
+        let all: Vec<(str, str)> = match e {
+            .Groups(groups) => [(g.jid.chat(), g.name.clone()) for g in groups],
+            .GroupNews { chat, what: .Named(name), .. } => [(chat.chat(), name.clone())],
+            _ => [],
+        }
+        for (id, name) in all { if !name.is_empty() { let _ = titles.insert(id.clone(), neat(name)) } }
+    }
+    if titles.len() > 0 { events.append_cloned(try { renamed(titles)? } catch { why => return .Some(.Disk(why)) }) }
     for e in step.events {
         if Fact.event(e) is .Some(f) { w.note(f) }
         match e {
@@ -650,7 +660,7 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
                 if left is .Some(count) { events.push(.Unread { chat: name_now(chat, same), count }) }
             },
             _ => {
-                if try { l.new_group(e)? } catch { why => return .Some(.Disk(why)) } is .Some(chat) { events.push(.Chats { chats: [chat] }) }
+                if try { l.new_group(e, titles)? } catch { why => return .Some(.Disk(why)) } is .Some(chat) { events.push(.Chats { chats: [chat] }) }
                 let shown = try { l.event_of(e, same, events)? } catch { why => return .Some(.Disk(why)) }
                 if shown is .Some(it) { events.push(it) }
                 if e is .Stopped { .. } { end = .Some(.Stopped) }

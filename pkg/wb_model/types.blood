@@ -55,6 +55,8 @@ pub enum Body {
     Deleted
     /// Something version 1 cannot show: "Open this on your phone".
     Unsupported
+    /// What has happened in a group, as a finished sentence: "Ada added Ben". Never unread, without reactions, answers or ticks.
+    Notice { text: str }
 }
 
 /// The message a reply points at, copied so it still shows when the original is not loaded.
@@ -153,6 +155,8 @@ pub enum Event {
     /// An empty `name` means that nobody is writing any more.
     Typing { chat: str, name: str }
     Unread { chat: str, count: u64 }
+    /// The chat is called like this now, and everything else about it stays.
+    Renamed { chat: str, name: str }
     /// Chat `was` and chat `chat` are the same: it goes on as `chat`, and so does the person `was`
     /// wherever they wrote or reacted. Comes before other events with the new id.
     Joined { chat: str, was: str }

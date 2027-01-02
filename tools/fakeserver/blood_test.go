@@ -408,7 +408,7 @@ func TestOurClientOnlyReads(t *testing.T) {
 	p.wait("message")
 	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
 	got := slices.Sorted(slices.Values(s.State().Kinds))
-	want := []string{"ack encrypt", "iq get encrypt", "iq set encrypt", "iq set passive", "iq set w:m", "receipt hist_sync", "receipt inactive",
+	want := []string{"ack encrypt", "iq get encrypt", "iq get w:g2", "iq set encrypt", "iq set passive", "iq set w:m", "receipt hist_sync", "receipt inactive",
 		"receipt peer_msg", "receipt sender", "receipt server-error"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the client has said %q", got)
@@ -648,9 +648,14 @@ func TestOurClientWritesToAllDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.say("send " + minaLID.String() + " THREE is it you?")
-	p.wait("trouble " + minaLID.User + " has a new security key")
+	p.wait("new key " + minaLID.String() + " " + minaLID.User + " 1")
 	if got := s.State().Received; len(got) != 2 {
 		t.Errorf("the new phone has read %q", got)
+	}
+	p.say("trust " + minaLID.String())
+	p.wait("ticked THREE Ticks.Sent")
+	if got := s.State().Received; len(got) != 3 || got[2] != "is it you?" {
+		t.Errorf("after the yes the new phone has read %q", got)
 	}
 }
 
