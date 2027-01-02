@@ -37,6 +37,7 @@ cannot change it yet) · ⬜ not yet · ❌ not planned
 | Pin, mute, archive, mark as unread | ✅ | ✅ | ⬜ | 🧪 reads |
 | Clear and delete a chat | ✅ | ✅ | ⬜ | 🧪 reads |
 | Page about a chat: media, files, links, members | ✅ | ✅ | ⬜ | 🧪 |
+| Page about a person: about, groups in common | ⬜ | ⬜ | ⬜ | ⬜ |
 | Favourites and own lists | ⬜ | ⬜ | ⬜ | ⬜ |
 | Block somebody | ⬜ | ⬜ | ⬜ | ⬜ |
 | Export a chat | ⬜ | ⬜ | ⬜ | ⬜ |
