@@ -1,6 +1,7 @@
 /// The page about a chat and the starred messages, by real clicks.
 namespace wb_app
 
+priv fn page_in() -> ui.Id { ui.key("window").child("parts").child("page").child("in") }
 priv fn linked(k: u64, chat: str) -> wb_model.Message {
     wb_model.Message { id: "l${k}", chat: chat.clone(), from: "mina", name: "Mina", at: 1000 - k.to_i64(), body: .Text { text: "see https://example.com/${k} there" }, starred: true }
 }
@@ -20,19 +21,19 @@ priv fn owls_open() -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFoun
 test "a click on the name opens the page, with its people in order and its first shelf asked for" {
     provide { std.sys.Host, ui.WindowHost } {
         let b = owls_open()?
-        assert b.d.a.state.over is .Info && b.d.a.state.page.info is .Some(i) && i.members.len() == 5 && i.about.contains("midnight")
+        assert b.d.a.state.page_open && b.d.a.state.page.info is .Some(i) && i.members.len() == 5 && i.about.contains("midnight")
         assert asked(b) == [.AskShelf { serial: 1, chat: "owls", shelf: .Media, before: "" }]
-        b.click(over_panel().child("tabs").child("t3"))
-        assert b.d.scene.rect_of(over_panel().child("list").index(4)) is .Some(_)
+        b.click(page_in().child("tabs").child("t3"))
+        assert b.d.scene.rect_of(page_in().child("list").index(4)) is .Some(_)
         b.put(.Key { key: .Escape })
-        assert b.d.a.state.over is .None
+        assert !b.d.a.state.page_open
     }
 }
 
 test "an entry leads to its message, more can be asked for, and an answer that came too late is left out" {
     provide { std.sys.Host, ui.WindowHost } {
         let b = owls_open()?
-        b.click(over_panel().child("tabs").child("t2"))
+        b.click(page_in().child("tabs").child("t2"))
         // The first question was for the other shelf.
         b.d.a.state.take(.ShelfPage { serial: 1, chat: "owls", shelf: .Media, messages: [linked(9, "owls")], more: false })
         assert b.d.a.state.page.messages.is_empty() && b.d.a.state.page.due
@@ -40,17 +41,17 @@ test "an entry leads to its message, more can be asked for, and an answer that c
         b.d.scene.invalidate()
         b.settle()
         b.d.jobs = []
-        b.click(over_panel().child("list").child("more"))
-        b.click(over_panel().child("list").child("more"))
+        b.click(page_in().child("list").child("more"))
+        b.click(page_in().child("list").child("more"))
         assert asked(b) == [.AskShelf { serial: 3, chat: "owls", shelf: .Links, before: "l2" }]
         b.d.a.state.take(.Gone { chat: "owls", id: "l1" })
         b.d.a.state.take(.ShelfPage { serial: 3, chat: "owls", shelf: .Links, messages: [linked(3, "owls")], more: false })
         b.d.scene.invalidate()
         b.settle()
-        assert b.d.a.state.page.messages.len() == 2 && b.d.scene.rect_of(over_panel().child("list").child("more")) is .None
+        assert b.d.a.state.page.messages.len() == 2 && b.d.scene.rect_of(page_in().child("list").child("more")) is .None
         assert b.d.a.state.entry(b.d.a.state.page.messages[0]).0 == "https://example.com/2"
         b.d.a.state.take(.Arrived { message: linked(2, "owls") })
-        b.click(over_panel().child("list").index(0))
+        b.click(page_in().child("list").index(0))
         assert b.d.a.state.over is .None && b.d.a.state.model.current == "owls"
     }
 }
@@ -58,14 +59,14 @@ test "an entry leads to its message, more can be asked for, and an answer that c
 test "how long messages live is chosen on the page, but only by those who may" {
     provide { std.sys.Host, ui.WindowHost } {
         let b = owls_open()?
-        let days = over_panel().child("lives").child("l2")
+        let days = page_in().child("lives").child("l2")
         b.click(days)
         b.settle()
         assert b.d.a.state.model.chats[b.d.a.state.model.chat_at("owls") ?? 0].vanish == 604_800
         b.d.a.state.take(.Info { info: wb_model.Info { chat: "owls", may_change: false } })
         b.d.scene.invalidate()
         b.settle()
-        b.click(over_panel().child("lives").child("l0"))
+        b.click(page_in().child("lives").child("l0"))
         b.settle()
         assert b.d.a.state.model.chats[b.d.a.state.model.chat_at("owls") ?? 0].vanish == 604_800
     }
@@ -152,7 +153,7 @@ test "Ctrl+I opens the page, but not over something that is being written" {
         assert b.d.a.state.over is .Poll
         b.put(.Key { key: .Escape })
         b.put(.Key { key: letter('i'), mods: press })
-        assert b.d.a.state.over is .Info
+        assert b.d.a.state.page_open
     }
 }
 
@@ -190,4 +191,64 @@ test "a photo that was deleted meanwhile does not open, nor one after the person
     s.update(.Back)
     s.take(.Around { chat: "a", messages: [old], more: true, newer: true })
     assert s.over is .None
+}
+
+test "the page stands beside the chat, which goes on working, and covers it in a narrow window" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = owls_open()?
+        let .Some(page) = b.d.scene.rect_of(ui.key("window").child("parts").child("page")) else { assert false; return }
+        let .Some(field) = b.d.scene.rect_of(editor_id()) else { assert false; return }
+        assert b.d.a.state.wide && field.x + field.w <= page.x && page.x + page.w == 1280.0
+        let count = b.d.a.state.model.messages.len()
+        b.write("still here")
+        b.put(.Key { key: .Enter })
+        assert b.d.a.state.model.messages.len() == count + 1 && b.d.a.state.page_open
+        // Another chat takes its page away.
+        b.d.a.state.update(.OpenChat { id: "bank" })
+        assert !b.d.a.state.page_open
+
+        let small = bench()?
+        small.d.scene = ui.Scene.open<Msg>(1024, 900.0, 800.0)
+        small.settle()
+        small.d.a.state.update(.Page { it: .Open })
+        small.d.scene.invalidate()
+        small.settle()
+        let .Some(over) = small.d.scene.rect_of(ui.key("window").child("page")) else { assert false; return }
+        assert !small.d.a.state.wide && over.w == 900.0
+        // Nothing is sent from behind it, and Escape takes it away before anything else.
+        small.d.a.state.draft = "hidden"
+        small.d.a.state.update(.Send)
+        assert small.d.a.state.draft == "hidden"
+        small.put(.Key { key: .Escape })
+        assert !small.d.a.state.page_open
+    }
+}
+
+test "a photo and long words stay inside their bubble, however narrow the chat is" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let sizes: [(f32, bool); 4] = [(1280.0, true), (RAIL_W + SIDE_W + CHAT_LEAST, false), (RAIL_W + SIDE_W + CHAT_LEAST + PAGE_W, true), (1000.0, false)]
+        for (width, page) in sizes {
+            let b = bench()?
+            b.d.scene = ui.Scene.open<Msg>(1024, width, 800.0)
+            let file = wb_model.File { name: "x.jpg", mime: "image/jpeg", path: "", state: .Remote, width: 960, height: 640 }
+            let photo = wb_model.Message { id: "p", chat: "owls", from: "mina", name: "Mina", at: START / 1000, body: .Photo { file, caption: std.text.repeat("long words 🦇 ", 20) } }
+            b.d.a.state.take(.Arrived { message: photo.clone() })
+            b.d.a.state.take(.Arrived { message: wb_model.Message { id: "q", from: wb_model.ME.clone(), at: START / 1000 + 1, body: .Text { text: std.text.repeat("שלום garlic ", 30) }, ..photo } })
+            b.settle()
+            if page { b.d.a.state.update(.Page { it: .Open }) }
+            b.d.a.state.update(.Newest)
+            b.d.scene.invalidate()
+            b.settle()
+            assert !page || b.d.a.state.wide
+            let .Some(talk) = b.d.scene.rect_of(editor_id()) else { assert false; return }
+            let n = b.d.a.state.model.messages.len()
+            for (row, part) in [(n - 2, "photo"), (n - 1, "textbox")] {
+                let id = row_bubble(row)
+                let .Some(around) = b.d.scene.rect_of(id) else { assert false; return }
+                let .Some(inside) = b.d.scene.rect_of(id.child(part)) else { assert false; return }
+                assert inside.x >= around.x && inside.x + inside.w <= around.x + around.w + 0.5
+                assert around.x >= RAIL_W + SIDE_W && around.x + around.w <= talk.x + talk.w + 80.0
+            }
+        }
+    }
 }

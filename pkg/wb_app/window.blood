@@ -182,6 +182,13 @@ pub fn Desk.step(mut d: Desk, mut sh: ui.Window) -> ui.engine.FrameKind needs { 
         let again = settle(d.scene, rows_id(), mut d.a.state.rows)
         if again && d.a.state.stick { d.a.state.to_end() }
         if settle(d.scene, chats_id(), mut d.a.state.chats) { again = true }
+        if d.scene.rect_of(ui.key("window")) is .Some(r) && r.w > 0.0 {
+            let words_were = d.a.text_w()
+            d.a.glyphs.width = r.w
+            if d.a.text_w() != words_were { again = true }
+            let wide = fits_beside(r.w)
+            if wide != d.a.state.wide { d.a.state.wide = wide; again = d.a.state.page_open || again }
+        }
         if std.mem.replace(mut d.a.state.board, .None) is .Some(open) {
             let b = move open
             if settle(d.scene, grid_id(), mut b.list) { again = true }

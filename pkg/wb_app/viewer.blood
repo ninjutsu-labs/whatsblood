@@ -100,8 +100,9 @@ pub fn Desk.viewer_photos(mut d: Desk, mut sh: ui.Window) needs { ui.WindowHost 
     let want = match d.a.state.over { .Photo { id } => id.clone(), _ => "" }
     let near = if want.is_empty() { d.a.state.page_photos() } else { d.a.state.photos_near(want, STRIP) }
     let beside = if want.is_empty() { [] } else { d.a.state.photos_near(want, 1) }
+    let page = d.a.state.page_photos()
     for (id, _) in d.a.fulls.entries() { if !beside.contains(id) { let_go(mut sh, d.a.fulls.remove(id)) } }
-    for (id, _) in d.a.strip.entries() { if !near.contains(id) { let_go(mut sh, d.a.strip.remove(id)) } }
+    for (id, _) in d.a.strip.entries() { if !near.contains(id) && !page.contains(id) { let_go(mut sh, d.a.strip.remove(id)) } }
     if want.is_empty() {
         for id in near { if !d.a.strip.contains(id) && d.path_of(id) is .Some(path) { d.decode(id, path, .Strip) } }
         return

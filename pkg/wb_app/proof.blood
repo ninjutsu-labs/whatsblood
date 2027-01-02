@@ -42,11 +42,11 @@ priv fn has_plain(text: str) -> bool {
 priv fn proof_line(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     let text = proof_of(a.state.draft, a.glyphs.on)
     if text.is_empty() { return }
-    if has_rtl(text) { text = reorder(text, layout_here(), TEXT_W - 2.0) { line => v.measure_text(line, font(15.0, ui.FACE_REGULAR)) } }
+    if has_rtl(text) { text = reorder(text, layout_here(), a.text_w() - 2.0) { line => v.measure_text(line, font(15.0, ui.FACE_REGULAR)) } }
     v.row("proof", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.xy(12.0, 0.0), align: .Center }, |mut v| {
         v.text("about", words.WILL_LOOK, ink(mut v, 12.5, t.muted, false))
-        if !words_box(a, mut v, "t", text, TEXT_W - 4.0, 15.0, t.text) {
-            v.col("t", ui.Box { w: .Hug, h: .Hug, max_w: TEXT_W }, |mut v| { v.text("t", text, ink(mut v, 15.0, t.text, false)) })
+        if !words_box(a, mut v, "t", text, a.text_w() - 4.0, 15.0, t.text) {
+            v.col("t", ui.Box { w: .Hug, h: .Hug, max_w: a.text_w() }, |mut v| { v.text("t", text, ink(mut v, 15.0, t.text, false)) })
         }
     })
 }

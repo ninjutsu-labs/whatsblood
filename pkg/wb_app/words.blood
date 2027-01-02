@@ -8,8 +8,8 @@ pub const APP_ID: str = "wb-desktop"
 
 pub const SEARCH: str = "Search chats and messages"
 pub const FIND: str = "Search in this chat"
-pub const FIND_OLDER: str = "An older one"
-pub const FIND_NEWER: str = "A newer one"
+pub const FIND_OLDER: str = "Older result"
+pub const FIND_NEWER: str = "Newer result"
 pub const TYPE_HERE: str = "Type a message"
 pub const NO_CHAT: str = "Choose a chat on the left"
 pub const NO_CHAT_MORE: str = "Unofficial. Not connected to WhatsApp LLC or Meta."
@@ -23,9 +23,9 @@ pub const LOADING: str = "Loading…"
 pub const NO_LINK: str = "No connection. Trying again…"
 pub const REPLACED: str = "Whatsblood is open somewhere else with the same account."
 pub const LOGGED_OUT: str = "This computer was logged out from your phone."
-pub const WHO_READ: str = "Who has read it"
-pub const READ_BY: str = "Read"
-pub const GOT_BY: str = "Delivered, not read yet"
+pub const WHO_READ: str = "Message info"
+pub const READ_BY: str = "Read by"
+pub const GOT_BY: str = "Delivered to"
 pub const UNKNOWN_BY: str = "Not known"
 pub const ONLY_ADMINS: str = "Only admins can write here"
 pub const NOT_KNOWN_YET: str = "This group is still loading. Your words stay here, please send them in a moment."
@@ -45,17 +45,17 @@ pub const REPLY: str = "Reply"
 pub const REACT: str = "React"
 pub const MORE: str = "More"
 pub const FIND_EMOJI: str = "Search emoji"
-pub const LAST_USED: str = "Last used"
+pub const LAST_USED: str = "Recently used"
 pub const WILL_LOOK: str = "Will look like:"
-pub const SKIN: str = "Colour of the skin"
+pub const SKIN: str = "Skin tone"
 pub const OPEN_LINK: str = "Open link"
 pub const LEADS_TO: str = "This link leads to"
 pub const LEADS_WHY: str = "It looks as if it led somewhere else. Open it only if you know this name."
-pub const OPEN_ANYWAY: str = "Open it"
-pub const TRUST: str = "Accept the new key"
+pub const OPEN_ANYWAY: str = "Open anyway"
+pub const TRUST: str = "Accept the new code"
 pub fn new_key(waiting: u64) -> str {
     let wait = if waiting == 1 { "One message waits" } else { "${waiting} messages wait" }
-    "has a new security key. That is normal with a new phone or a new installation. If you are not sure, ask in another way first. ${wait} for your answer."
+    "has a new security code. That is normal with a new phone or a new installation. If you are not sure, ask in another way first. ${wait} for your answer."
 }
 pub const COPY: str = "Copy"
 pub const EDIT: str = "Edit"
@@ -79,8 +79,8 @@ pub fn delete_question(n: u64) -> str { if n == 1 { "Delete this message?" } els
 pub fn chosen(n: u64) -> str { "${n} selected" }
 pub fn of_most(n: u64, most: u64) -> str { if n == 0 { "" } else { "${n} of ${most}" } }
 pub const NO_WINDOW: str = "No window could be opened. Whatsblood needs a desktop and a graphics driver."
-pub const ABOUT_CHAT: str = "About this chat"
-pub const STARRED: str = "Messages with a star"
+pub const ABOUT_CHAT: str = "Chat info"
+pub const STARRED: str = "Starred messages"
 pub const MEDIA: str = "Media"
 pub const FILES: str = "Files"
 pub const LINKS: str = "Links"
@@ -93,41 +93,41 @@ pub fn life(seconds: u32) -> str {
     for (size, one, many) in [(86_400u32, "day", "days"), (3_600, "hour", "hours"), (60, "minute", "minutes")] {
         if seconds >= size { let n = seconds / size; return "${n} ${if n == 1 { one } else { many }}" }
     }
-    if seconds == 0 { "Never" } else { "${seconds} seconds" }
+    if seconds == 0 { "Off" } else { "${seconds} seconds" }
 }
-pub fn lives(seconds: u32) -> str { if seconds == 0 { "New messages go by themselves: never" } else { "New messages go by themselves after ${life(seconds)}" } }
-pub const PLACE: str = "Place"
+pub fn lives(seconds: u32) -> str { "Disappearing messages: ${life(seconds).lower()}" }
+pub const PLACE: str = "Location"
 pub fn was_here(clock: str) -> str { "Was here at ${clock}, shared live" }
-pub const NO_PLACE: str = "There is no such place"
+pub const NO_PLACE: str = "This location does not exist"
 pub const SHOW_MAP: str = "Show on openstreetmap.org"
 pub fn copy_number(number: str) -> str { "Copy ${number}" }
-pub const ADD: str = "Add files or a poll"
+pub const ADD: str = "Attach files or a poll"
 pub const NEW_POLL: str = "New poll"
 pub const QUESTION: str = "Ask a question"
-pub fn answer(n: u64) -> str { "Answer ${n}" }
-pub const MANY_ANSWERS: str = "More than one answer allowed"
-pub const POLL_NEEDS: str = "A question and two different answers"
-pub const CHOOSE_ONE: str = "Choose one"
-pub const CHOOSE_MORE: str = "Choose one or more"
+pub fn answer(n: u64) -> str { "Option ${n}" }
+pub const MANY_ANSWERS: str = "Allow multiple answers"
+pub const POLL_NEEDS: str = "A question and two different options"
+pub const CHOOSE_ONE: str = "Select one"
+pub const CHOOSE_MORE: str = "Select one or more"
 pub fn votes(n: u64) -> str { if n == 0 { "No votes yet" } else if n == 1 { "1 vote" } else { "${n} votes" } }
 pub fn and_more(n: u64) -> str { "and ${n} more" }
-pub const GOES: str = "Disappears by itself"
+pub const GOES: str = "Disappearing message"
 pub const ATTACH: str = "Attach files"
 pub const PICK: str = "Choose files to send"
 pub const NO_ROOM: str = "The picture could not be saved."
 pub const NO_LOOK: str = "The chosen theme could not be saved."
-pub const DROP_FILE: str = "Take this file out"
-pub const DROP_SHORT: str = "Take out"
+pub const DROP_FILE: str = "Remove this file"
+pub const DROP_SHORT: str = "Remove"
 pub const ADD_FILES: str = "Add more files"
 pub const WORDS_HERE: str = "Add a caption"
 pub const AS_FILE: str = "Send as a file"
-pub const AS_FILE_ON: str = "Goes as a file, unchanged"
-pub const EARLIER: str = "Move towards the front"
-pub const LATER: str = "Move towards the end"
-pub const PUT_AWAY: str = "Send none of these files"
-pub const KEEP_FILES: str = "Keep them"
-pub const THROW_AWAY: str = "Throw away"
-pub const LET_GO_MORE: str = "You can look at everything once more before it is sent."
+pub const AS_FILE_ON: str = "Sent as a file, in original quality"
+pub const EARLIER: str = "Move to the left"
+pub const LATER: str = "Move to the right"
+pub const PUT_AWAY: str = "Discard all files"
+pub const KEEP_FILES: str = "Keep"
+pub const THROW_AWAY: str = "Discard"
+pub const LET_GO_MORE: str = "You can check everything before it is sent."
 pub const LET_GO_NOWHERE: str = "Open a chat first"
 pub const IS_FOLDER: str = "This is a folder. Only files can be sent."
 pub const IS_EMPTY: str = "This file is empty."
@@ -150,8 +150,8 @@ pub const COPIED: str = "Copied."
 pub const NOT_COPIED: str = "The clipboard is in use by another program. Please try again."
 pub const PHOTO: str = "Photo"
 pub const BROKEN: str = "Broken"
-pub const PHOTO_BEFORE: str = "The photo before"
-pub const PHOTO_AFTER: str = "The next photo"
+pub const PHOTO_BEFORE: str = "Previous photo"
+pub const PHOTO_AFTER: str = "Next photo"
 pub const SAVE_AS: str = "Save as"
 pub const SHOW_IN_FOLDER: str = "Show in folder"
 pub const SAVED: str = "Saved."
@@ -167,7 +167,7 @@ pub const PLAY: str = "Play in your video player"
 pub const VIDEO: str = "Video"
 pub const FILM_PLAY: str = "Play"
 pub const FILM_REST: str = "Pause"
-pub const FILM_WAY: str = "Jump to another place"
+pub const FILM_WAY: str = "Jump to another position"
 pub const FILM_SILENT: str = "no sound"
 pub const FILM_BROKEN: str = "This video cannot be played here."
 
@@ -189,8 +189,8 @@ pub fn of_link(link: wb_model.Link) -> str {
 pub fn others_can_read(path: str) -> str { "Other users of this computer may be able to read ${path}: its rights could not be changed." }
 
 pub fn to_whom(files: u64, name: str) -> str { "${files} ${if files == 1 { "file" } else { "files" }} for ${name}" }
-pub fn let_go(name: str) -> str { "Let go to send to ${name}" }
-pub fn throw_all(files: u64) -> str { "Throw away ${files} files?" }
+pub fn let_go(name: str) -> str { "Drop to send to ${name}" }
+pub fn throw_all(files: u64) -> str { "Discard ${files} files?" }
 pub fn too_many(most: u64, left: u64) -> str { "At most ${most} files at once. ${left} ${if left == 1 { "was" } else { "were" }} left out." }
 pub fn cannot_send(files: u64) -> str { if files == 1 { "One file cannot be sent and is still here." } else { "${files} files cannot be sent and are still here." } }
 pub fn version(number: str) -> str { "Version ${number}" }

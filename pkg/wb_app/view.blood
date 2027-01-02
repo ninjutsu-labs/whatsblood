@@ -255,7 +255,7 @@ priv fn head(a: Scenery, c: wb_model.Chat, t: Theme, mut v: ui.View<Msg>) {
         avatar(mut v, c.id, c.name, 40.0)
         v.on_click(.Page { it: .Open })
         v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
-            words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, a.glyphs.width - RAIL_W - SIDE_W - 150.0, 20.0, 15.5, t.text, true)
+            words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, a.chat_w() - 150.0, 20.0, 15.5, t.text, true)
             if !c.typing.is_empty() { v.text("sub", shown(typing_line(c)), st_sub) }
             else if s.demo { v.text("sub", words.DEMO, st_sub) }
         })
@@ -292,7 +292,9 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
                     composer(a, t, mut v)
                 } else { nothing_open(t, mut v) }
             })
+            if a.state.page_open && a.state.wide { line(mut v, "l4", t, true); info_page(a, t, mut v) }
         })
+        if a.state.page_open && !a.state.wide { info_page(a, t, mut v) }
         overlay(a, t, mut v)
         if a.state.hanging { hanging(a, t, mut v) }
     })

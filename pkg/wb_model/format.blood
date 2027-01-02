@@ -239,6 +239,6 @@ pub fn preview(body: Body) -> str {
         .Notice { text } => one_line(text)
         .Poll { poll } => "📊 ${one_line(poll.question)}"
         .Contacts { contacts } => if contacts.len() == 1 { "👤 ${one_line(contacts[0].name)}" } else { "👤 ${contacts.len()} contacts" }
-        .Place { place } => "📍 ${if place.name.is_empty() { "Place" } else { one_line(place.name) }}"
+        .Place { place } => "📍 ${if place.name.is_empty() { "Location" } else { one_line(place.name) }}"
     }
 }
