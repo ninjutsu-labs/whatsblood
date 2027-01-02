@@ -232,6 +232,8 @@ pub enum Event {
     Starred { chat: str, id: str, on: bool }
     /// Takes the place of the earlier vote of the same person. With nothing chosen the vote is taken back.
     Voted { chat: str, id: str, vote: Vote }
+    /// When this message goes, in seconds. 0 when somebody kept it.
+    Until { chat: str, id: str, until: i64 }
     /// From now on new messages in this chat live so many seconds, 0 for ever.
     Vanishing { chat: str, seconds: u32 }
     /// The message goes without a trace: it was cancelled, deleted only here, or its time was over.

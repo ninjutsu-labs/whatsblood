@@ -63,10 +63,18 @@ priv fn take(mut db: bsqlite.Database, e: wb_model.Event) -> Option<wb_model.Eve
             .Known => return .None
         }
         .History { messages, .. } => { let _ = put_all(mut db, messages.view_of())? }
-        .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } | .Starred { .. } | .Voted { .. } => {
+        .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } | .Starred { .. } | .Until { .. } => {
             if wb_model.about(e) is .Some((chat, id)) && find(mut db, chat, id)? is .Some(row) {
                 let m = message_at(mut db, row)?
                 if m.change(e) { rewrite(mut db, m, row)? }
+            }
+        }
+        // Only this one vote is written, not the whole poll: a big group votes often.
+        .Voted { chat, id, vote } => if find(mut db, chat, id)? is .Some(row) {
+            let m = message_at(mut db, row)?
+            if m.change(e) && m.body is .Poll { poll } && poll.votes.find_index({ x => x.from == vote.from }) is .Some(i) {
+                let _ = db.exec_params("DELETE FROM vote WHERE msg = ? AND who = ?", [.Int(row), t(vote.from)])?
+                put_vote(mut db, row, poll.votes[i])?
             }
         }
         .Gone { chat, id } => if find(mut db, chat, id)? is .Some(row) { forget(mut db, chat, id, row)? }
@@ -105,7 +113,9 @@ priv fn unquote(mut db: bsqlite.Database, chat: str, id: str) needs { std.sys.Fs
 priv fn put_chat(mut db: bsqlite.Database, c: wb_model.Chat) needs { std.sys.Fs } fails { bsqlite.Error } {
     let _ = db.exec_params("INSERT OR IGNORE INTO chat(id, name) VALUES (?, ?)", [t(c.id), t(c.id)])?
     if !c.name.is_empty() { let _ = db.exec_params("UPDATE chat SET name = ? WHERE id = ?", [t(c.name), t(c.id)])? }
-    let _ = db.exec_params("UPDATE chat SET many = ?, unread = ?, vanish = ? WHERE id = ?", [n(if c.group { 1 } else { 0 }), n(c.unread), n(c.vanish.to_u64()), t(c.id)])?
+    let _ = db.exec_params("UPDATE chat SET many = ?, unread = ? WHERE id = ?", [n(if c.group { 1 } else { 0 }), n(c.unread), t(c.id)])?
+    // 0 says nothing here. Only `Vanishing` switches it off.
+    if c.vanish > 0 { let _ = db.exec_params("UPDATE chat SET vanish = ? WHERE id = ?", [n(c.vanish.to_u64()), t(c.id)])? }
     if !c.last.is_empty() {
         let _ = db.exec_params("UPDATE chat SET last = ?, last_at = ?, last_ticks = ? WHERE id = ? AND last_at <= ?",
             [t(c.last), .Int(c.last_at), n(tick_code(c.last_ticks)), t(c.id), .Int(c.last_at)])?

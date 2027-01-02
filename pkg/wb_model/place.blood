@@ -49,6 +49,7 @@ pub fn cards_text(contacts: Vec<Contact>) -> str {
 
 pub fn read_cards(text: str) -> Vec<Contact> {
     let out: Vec<Contact> = []
+    if text.is_empty() { return out }
     for line in text.split("\n") {
         let parts = line.split("\t")
         out.push(Contact { name: parts[0].clone(), phones: [parts[k].clone() for k in 1..parts.len()] })

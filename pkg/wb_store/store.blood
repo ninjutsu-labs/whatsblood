@@ -154,7 +154,7 @@ priv fn kind_of(body: wb_model.Body) -> u64 {
     match body { .Text { .. } => 0, .Photo { .. } => 1, .Video { .. } => 2, .Audio { .. } => 3, .Document { .. } => 4, .Deleted => 5, .Unsupported => 6, .Notice { .. } => 7, .Poll { .. } => 8, .Contacts { .. } => 9, .Place { .. } => 10 }
 }
 
-/// What the search looks through: the text, or the words below a file and the file's name.
+/// What the file keeps in one field: the text, or the words below a file.
 priv fn text_of(body: wb_model.Body) -> str {
     match body {
         .Text { text } | .Notice { text } => text.clone()
@@ -169,6 +169,23 @@ priv fn text_of(body: wb_model.Body) -> str {
             out
         }
     }
+}
+
+/// What the search looks through. Of a place not its numbers.
+priv fn sought(body: wb_model.Body) -> str {
+    if body is .Place { place } { "${wb_model.flat(place.name)} ${wb_model.flat(place.address)}" } else { text_of(body) }
+}
+
+/// The words of a hit, from the field of the file.
+priv fn hit_text(kind: i64, text: str) -> str {
+    if kind == 10 && wb_model.Place.read(text) is .Some(place) { return sought(.Place { place: place.clone() }) }
+    text.clone()
+}
+
+priv fn put_vote(mut db: bsqlite.Database, row: i64, v: wb_model.Vote) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let chosen = ""
+    for k in v.chosen { if !chosen.is_empty() { chosen.push(",") }; std.text.push_u64(mut chosen, k.to_u64()) }
+    let _ = db.exec_params("INSERT INTO vote VALUES (?, ?, ?, ?, ?)", [.Int(row), t(v.from), t(v.name), .Int(v.at), t(chosen)])?
 }
 
 priv fn tick_code(x: wb_model.Ticks) -> u64 { match x { .Incoming => 0, .Waiting => 1, .Sent => 2, .Delivered => 3, .Read => 4, .Failed => 5 } }
@@ -272,17 +289,13 @@ priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64, old: Optio
     values.push(.Int(m.until))
     values.push(n(if m.body is .Poll { poll } { poll.most.to_u64() } else { 0 }))
     let _ = db.exec_params("INSERT INTO msg VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values.view_of())?
-    let _ = db.exec_params("INSERT INTO words(rowid, text) VALUES (?, ?)", [.Int(row), t(marked(text, month_of(row), chat))])?
+    let _ = db.exec_params("INSERT INTO words(rowid, text) VALUES (?, ?)", [.Int(row), t(marked(sought(m.body), month_of(row), chat))])?
     let _ = db.exec_params("INSERT OR IGNORE INTO month VALUES (?)", [.Int(month_of(row))])?
     for r in m.reactions {
         let _ = db.exec_params("INSERT INTO reaction VALUES (?, ?, ?)", [.Int(row), t(r.from), t(r.emoji)])?
     }
     if m.body is .Poll { poll } {
-        for v in poll.votes {
-            let chosen = ""
-            for k in v.chosen { if !chosen.is_empty() { chosen.push(",") }; std.text.push_u64(mut chosen, k.to_u64()) }
-            let _ = db.exec_params("INSERT INTO vote VALUES (?, ?, ?, ?, ?)", [.Int(row), t(v.from), t(v.name), .Int(v.at), t(chosen)])?
-        }
+        for v in poll.votes { put_vote(mut db, row, v)? }
     }
 }
 
@@ -400,9 +413,10 @@ priv fn message_from(mut db: bsqlite.Database, rows: bsqlite.RowSet, r: u64) -> 
     if body is .Poll { poll } {
         let p = poll.clone()
         let votes = db.query_params("SELECT who, name, at, chosen FROM vote WHERE msg = ? ORDER BY rowid", [.Int(int(rows, r, 0))])?
-        p.votes = wb_model.one_vote([wb_model.Vote {
+        p.votes = [wb_model.Vote {
             from: person(mut db, word(votes, k, 0))?, name: word(votes, k, 1), at: int(votes, k, 2), chosen: numbers_of(word(votes, k, 3))
-        } for k in 0..votes.len()])
+        } for k in 0..votes.len()]
+        p.tidy()
         body = .Poll { poll: move p }
     }
     wb_model.Message {
@@ -487,6 +501,6 @@ pub fn Store.search_month(mut s: Store, chat: str, typed: str, below: i64, limit
     let q = question(typed, m, number)
     if q.is_empty() { return ([], .None) }
     let rows = s.db.query_params(
-        "SELECT m.chat, m.id, m.name, m.text, m.at FROM words JOIN msg m ON m.n = words.rowid WHERE words MATCH ? ORDER BY words.rowid DESC LIMIT ?", [t(q), n(limit)])?
-    ([wb_model.Hit { chat: word(rows, r, 0), chat_name: "", id: word(rows, r, 1), name: word(rows, r, 2), text: word(rows, r, 3), at: int(rows, r, 4) } for r in 0..rows.len()], .Some(m))
+        "SELECT m.chat, m.id, m.name, m.text, m.at, m.kind FROM words JOIN msg m ON m.n = words.rowid WHERE words MATCH ? ORDER BY words.rowid DESC LIMIT ?", [t(q), n(limit)])?
+    ([wb_model.Hit { chat: word(rows, r, 0), chat_name: "", id: word(rows, r, 1), name: word(rows, r, 2), text: hit_text(int(rows, r, 5), word(rows, r, 3)), at: int(rows, r, 4) } for r in 0..rows.len()], .Some(m))
 }

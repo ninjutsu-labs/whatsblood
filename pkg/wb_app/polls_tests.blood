@@ -98,3 +98,26 @@ test "in a chat whose messages go by themselves mine carries a clock and goes" {
         assert b.d.a.state.model.messages.is_empty()
     }
 }
+
+test "each chat has its own poll that is being written, and it goes only when the message is there" {
+    let s = State.new(.Blood, true)
+    s.model.open("a")
+    s.update(.Show { over: .Poll })
+    s.poll_update(.Question { text: "For a?" })
+    s.poll_update(.Option { at: 0, text: "x" })
+    s.poll_update(.Option { at: 1, text: "y" })
+    s.over = .None
+    s.model.open("b")
+    s.update(.Show { over: .Poll })
+    assert s.new_poll == NewPoll {}
+    s.over = .None
+    s.model.open("a")
+    s.update(.Show { over: .Poll })
+    assert s.new_poll.question == "For a?"
+    s.out = []
+    s.poll_update(.Send)
+    assert s.over is .None && s.out.len() == 1 && s.new_poll.question == "For a?"
+    let id = s.poll_sent.clone()
+    s.take(.Arrived { message: wb_model.Message { id, chat: "a", from: wb_model.ME.clone(), name: "You", at: 1, body: .Poll { poll: wb_model.Poll { question: "For a?", options: ["x", "y"] } } } })
+    assert s.new_poll == NewPoll {} && s.poll_sent.is_empty()
+}

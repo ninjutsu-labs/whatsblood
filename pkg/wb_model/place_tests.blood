@@ -17,6 +17,7 @@ test "places and cards come back from their text, whatever is in their names" {
     let cards: Vec<Contact> = [Contact { name: "Vlad", phones: ["+40 1", "+40 2"] }, Contact { name: "", phones: [] }, Contact { name: "Mina\n\t", phones: ["x\ty"] }]
     let back = read_cards(cards_text(cards))
     assert back.len() == 3 && back[0] == cards[0] && back[1] == cards[1] && back[2].phones.len() == 1
+    assert read_cards(cards_text([])).is_empty()
 }
 
 test "a live place moves until it ends, and then stays" {

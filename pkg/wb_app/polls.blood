@@ -41,6 +41,16 @@ pub fn cut_signs(text: str, most: u64) -> str {
     text.clone()
 }
 
+/// The names that are drawn below answer `k`.
+pub fn names_drawn(p: wb_model.Poll, k: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    for v in p.votes {
+        if out.len() == NAMES_MOST { break }
+        if v.chosen.contains(k) { out.push(if v.from == wb_model.ME { words.YOU.clone() } else { wb_model.one_line(v.name) }) }
+    }
+    out
+}
+
 /// The answers that are written, each once.
 pub fn NewPoll.answers(p: NewPoll) -> Vec<str> {
     let out: Vec<str> = []
@@ -50,7 +60,20 @@ pub fn NewPoll.answers(p: NewPoll) -> Vec<str> {
 
 pub fn NewPoll.ready(p: NewPoll) -> bool { !p.question.trim().is_empty() && p.answers().len() >= 2 }
 
+/// Each chat has its own poll that is being written.
+pub fn State.open_poll(mut s: State) {
+    let here = s.model.current.clone()
+    if s.poll_chat == here { return }
+    let was = std.mem.replace(mut s.new_poll, s.polls.get(here) catch { NotFound {} => NewPoll {} })
+    if !s.poll_chat.is_empty() { let _ = s.polls.insert(s.poll_chat.clone(), was) }
+    let _ = s.polls.remove(here)
+    s.poll_chat = here
+    s.poll_sent = ""
+}
+
 pub fn State.poll_update(mut s: State, m: PollMsg) {
+    // Whoever writes on wants to keep what is written.
+    if m is .Question { .. } || m is .Option { .. } || m is .Many { s.poll_sent = "" }
     match m {
         .Question { text } => s.new_poll.question = cut_signs(text, SIGNS_MOST)
         .Option { at, text } => {
@@ -63,8 +86,9 @@ pub fn State.poll_update(mut s: State, m: PollMsg) {
             if s.model.current.is_empty() || !s.new_poll.ready() { return }
             let poll = wb_model.Poll { question: wb_model.flat(s.new_poll.question).trim(), options: s.new_poll.answers(), most: if s.new_poll.many { 0 } else { 1 } }
             let id = s.new_id()
+            // What was written goes when the message is there, not before.
+            s.poll_sent = id.clone()
             s.out.push(.SendPoll { chat: s.model.current.clone(), id, poll })
-            s.new_poll = NewPoll {}
             s.over = .None
             s.stick = true
         }
@@ -100,7 +124,7 @@ priv fn poll_body(a: Scenery, m: wb_model.Message, poll: wb_model.Poll, mine: bo
                 })
             })
             v.on_click(.Poll { it: .Choose { id: m.id.clone(), option: k.to_u32() } })
-            v.describe_label(poll.options[k])
+            v.describe_label(cut_signs(poll.options[k], SIGNS_MOST))
         }
         v.row("who", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .Center }, |mut v| { v.text("t", words.votes(voters), ink(mut v, 13.5, if mine { t.text } else { t.accent_text }, true)) })
         if voters > 0 { v.on_click(.Show { over: .Votes { id: m.id.clone() } }) }
@@ -189,13 +213,9 @@ priv fn votes_panel(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
                         v.col("words", ui.Box { w: .Fill, h: .Hug }, |mut v| { poll_words(a, mut v, "t", cut_signs(poll.options[k], SIGNS_MOST), 300.0, 14.5, t.accent_text) })
                         v.text("n", "${counts[k]}", ink(mut v, 14.0, t.muted, false))
                     })
-                    let drawn: u64 = 0
-                    for w in poll.votes {
-                        if !w.chosen.contains(k.to_u32()) { continue }
-                        if drawn == NAMES_MOST { v.text("more", words.and_more(counts[k] - drawn), ink(mut v, 13.0, t.muted, false)); break }
-                        words_line(a, mut v, "v${drawn}", if w.from == wb_model.ME { words.YOU.clone() } else { wb_model.one_line(w.name) }, .Fill, 340.0, 21.0, 14.5, t.text, false)
-                        drawn += 1
-                    }
+                    let names = names_drawn(poll, k.to_u32())
+                    for i in 0..names.len() { words_line(a, mut v, "v${i}", names[i], .Fill, 340.0, 21.0, 14.5, t.text, false) }
+                    if counts[k] > names.len() { v.text("more", words.and_more(counts[k] - names.len()), ink(mut v, 13.0, t.muted, false)) }
                 })
             }
         })

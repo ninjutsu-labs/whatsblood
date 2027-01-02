@@ -159,7 +159,9 @@ priv fn Model.changed(mut m: Model, msg: Message) -> Changed {
     .Chats
 }
 
-priv fn Model.arrived(mut m: Model, move msg: Message) -> Changed {
+priv fn Model.arrived(mut m: Model, move given: Message) -> Changed {
+    let msg = move given
+    msg.tidy()
     let mine = msg.from == ME
     let here = msg.chat == m.current
     if here && m.known.contains(msg.id) { return m.changed(msg) }
@@ -196,7 +198,7 @@ priv fn Model.history(mut m: Model, chat: str, move older: Vec<Message>, more: b
     m.loading = false
     let fresh: Vec<Message> = []
     for msg in move older {
-        if m.known.insert(msg.id.clone()) { fresh.push(move msg) }
+        if m.known.insert(msg.id.clone()) { let x = move msg; x.tidy(); fresh.push(move x) }
     }
     let count = fresh.len()
     let first = m.messages.is_empty()
@@ -211,7 +213,7 @@ priv fn Model.later(mut m: Model, chat: str, move page: Vec<Message>, more: bool
     m.loading = false
     let count: u64 = 0
     for msg in move page {
-        if m.known.insert(msg.id.clone()) { m.messages.push(move msg); count += 1 }
+        if m.known.insert(msg.id.clone()) { let x = move msg; x.tidy(); m.messages.push(move x); count += 1 }
     }
     if count == 0 { .Chats } else { .Extended { count } }
 }
@@ -250,7 +252,7 @@ priv fn Message.react(mut m: Message, from: str, emoji: str) -> bool {
 pub fn about(e: Event) -> Option<(str, str)> {
     match e {
         .Ticked { chat, id, .. } | .Reacted { chat, id, .. } | .FileChanged { chat, id, .. } | .Edited { chat, id, .. } | .Deleted { chat, id } | .Starred { chat, id, .. }
-            | .Voted { chat, id, .. } | .Progress { chat, id, .. } | .Gone { chat, id } => .Some((chat.clone(), id.clone()))
+            | .Voted { chat, id, .. } | .Until { chat, id, .. } | .Progress { chat, id, .. } | .Gone { chat, id } => .Some((chat.clone(), id.clone()))
         _ => .None
     }
 }
@@ -302,6 +304,11 @@ pub fn Message.change(mut m: Message, e: Event) -> bool {
             true
         }
         .Voted { vote, .. } => m.vote(vote)
+        .Until { until, .. } => {
+            if m.until == until { return false }
+            m.until = until
+            true
+        }
         _ => false
     }
 }
@@ -336,12 +343,13 @@ pub fn Message.again(mut m: Message, other: Message) -> bool {
     if other.body is .Deleted { return m.change(.Deleted { chat: m.chat.clone(), id: m.id.clone() }) }
     let changed = false
     if rank(other.ticks) > rank(m.ticks) { m.ticks = other.ticks; changed = true }
-    // People can keep a message that was to go.
-    if m.until != other.until { m.until = other.until; changed = true }
     if m.body is .Unsupported && !(other.body is .Unsupported) {
         m.edited = other.edited
         m.body = other.body.clone()
         m.quote = other.quote.clone()
+        // Otherwise only `Until` changes it: a copy may come without its end.
+        if m.until == 0 { m.until = other.until }
+        m.tidy()
         changed = true
     } else if other.body is .Place { .. } && m.moves() {
         if m.body != other.body { m.body = other.body.clone(); changed = true }
@@ -525,7 +533,13 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
     match move e {
         .Chats { chats } => {
             for c in move chats {
-                if m.chat_at(c.id) is .Some(i) { m.chats[i] = move c } else { m.chats.push(move c) }
+                if m.chat_at(c.id) is .Some(i) {
+                    // The list does not say who is typing, and not always how long messages live.
+                    let (typing, vanish) = (m.chats[i].typing.clone(), m.chats[i].vanish)
+                    m.chats[i] = move c
+                    if m.chats[i].typing.is_empty() { m.chats[i].typing = typing }
+                    if m.chats[i].vanish == 0 { m.chats[i].vanish = vanish }
+                } else { m.chats.push(move c) }
             }
             m.sort_chats()
             .Chats
@@ -576,7 +590,7 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             else { m.new_keys.push(KeyQuestion { person: move person, name: move name, waiting }) }
             .Chats
         }
-        .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } | .Progress { .. } | .Gone { .. } | .Starred { .. } | .Voted { .. } => .Nothing
+        .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } | .Progress { .. } | .Gone { .. } | .Starred { .. } | .Until { .. } | .Voted { .. } => .Nothing
         .Vanishing { chat, seconds } => {
             let .Some(i) = m.chat_at(chat) else { return .Nothing }
             m.chats[i].vanish = seconds

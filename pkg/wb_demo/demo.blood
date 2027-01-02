@@ -238,7 +238,7 @@ priv fn Demo.remember(mut d: Demo, e: wb_model.Event) {
             if d.at(message.chat) is .Some(i) { d.chatters[i].messages.push(message.clone()) }
         }
         .Ticked { chat, id, .. } | .Reacted { chat, id, .. } | .FileChanged { chat, id, .. } | .Progress { chat, id, .. } | .Edited { chat, id, .. }
-            | .Starred { chat, id, .. } | .Voted { chat, id, .. } | .Deleted { chat, id } => {
+            | .Starred { chat, id, .. } | .Voted { chat, id, .. } | .Until { chat, id, .. } | .Deleted { chat, id } => {
             let .Some((c, m)) = d.find(chat, id) else { return }
             let _ = d.chatters[c].messages[m].change(e)
             if e is .Deleted { .. } { d.unquote(c, id) }
