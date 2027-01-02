@@ -45,6 +45,13 @@ pub fn Bench.click(mut b: Bench, id: ui.Id) needs { std.sys.Fs, ui.WindowHost } 
     b.put(.Up { x, y })
 }
 
+/// Chooses a line of the main menu.
+pub fn Bench.main_menu(mut b: Bench, label: str) needs { std.sys.Fs, ui.WindowHost } {
+    b.click(ui.key("window").child("parts").child("side").child("title").child("main"))
+    let .Some(k) = main_rows(b.d.a.state).find_index({ r => r.label == label }) else { assert false; return }
+    b.click(over_panel().index(k))
+}
+
 pub fn Bench.write(mut b: Bench, words: str) needs { std.sys.Fs, ui.WindowHost } {
     b.click(editor_id())
     b.put(.Commit { text: words.clone() })
@@ -194,7 +201,7 @@ test "whoever just starts to write, writes a message" {
         b.type_only("after sending ")
         assert b.d.a.state.draft == "after sending "
         // A panel opens and closes.
-        b.click(ui.key("window").child("parts").child("rail").child("keys"))
+        b.main_menu(words.KEYS)
         assert b.d.a.state.over is .Keys
         b.put(.Key { key: .Escape })
         assert b.d.a.state.over is .None
@@ -427,7 +434,7 @@ test "the page about the app opens, reads, copies and closes with real clicks, a
         let before = b.d.a.state.model.messages.len()
         for (w, h) in [(1280.0f32, 800.0f32), (820.0, 520.0)] {
             b.put(.Resize { width: w, height: h })
-            b.click(ui.key("window").child("parts").child("rail").child("about"))
+            b.main_menu(words.ABOUT)
             let page = front_id().child("over").child("about")
             assert b.d.scene.rect_of(page) is .Some(r) && r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= w && r.y + r.h <= h
             b.click(page.child("pages").index(1))

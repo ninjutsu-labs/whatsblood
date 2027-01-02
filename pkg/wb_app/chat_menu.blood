@@ -7,36 +7,75 @@ pub enum ChatStep {
     Menu
     /// For how long?
     Mute
+    /// How long do messages live?
+    Vanish
     /// Really take all messages away?
     Clear
+    Block
     Drop
 }
 
 @derive(Copy, Eq, Show)
 pub enum ChatAct {
-    Pin { on: bool }
+    AddMember
+    Info
+    Search
+    Select
     /// For so many seconds. 0: no longer, -1: without an end.
     Mute { seconds: i64 }
-    Archive { on: bool }
+    Vanish { seconds: u32 }
+    Favourite { on: bool }
+    ToList
+    Close
+    Pin { on: bool }
     Mark { on: bool }
+    Archive { on: bool }
     Clear { stars: bool }
+    Block { on: bool }
+    Leave
     Drop
     /// Opens the next question.
     Ask { step: ChatStep }
 }
 
-/// What the menu offers for this chat, in its order.
+/// Whether the phone or others could notice it. The rest happens only in this window.
+pub fn ChatAct.changes(x: ChatAct) -> bool { !(x is .Info | .Search | .Select | .Close || x == .Ask { step: .Menu }) }
+
+/// What the menu offers for this chat, in its order. Only what the client is able to do, and only what is allowed in the group.
 pub fn State.chat_acts(s: State, id: str) -> Vec<ChatAct> {
     let .Some(i) = s.model.chat_at(id) else { return [] }
     let c = s.model.chats[i]
+    let can = if s.reads { wb_model.Can {} } else { s.model.can }
+    // What is allowed in a group is only known of the open one.
+    let here = c.id == s.model.current
+    let room = if here && c.group && !s.reads { s.room.clone() } else { Option<wb_model.Info>.None }
     let out: Vec<ChatAct> = []
-    if !c.archived { out.push(.Pin { on: c.pinned == 0 }) }
-    out.push(if c.is_muted(s.now_ms / 1000) { .Mute { seconds: 0 } } else { .Ask { step: .Mute } })
-    out.push(.Mark { on: c.unread == 0 && !c.marked })
-    out.push(.Archive { on: !c.archived })
-    out.push(.Ask { step: .Clear })
-    if s.may_drop(c) { out.push(.Ask { step: .Drop }) }
+    if room is .Some(r) && r.may_add { out.push(.AddMember) }
+    out.push(.Info)
+    out.push(.Search)
+    out.push(.Select)
+    if can.mute { out.push(if c.is_muted(s.now_ms / 1000) { .Mute { seconds: 0 } } else { .Ask { step: .Mute } }) }
+    if if c.group { room is .Some(r) && r.may_change } else { can.vanish } { out.push(.Ask { step: .Vanish }) }
+    if can.lists { out.push(.Favourite { on: !s.is_favourite(c.id) }); out.push(.ToList) }
+    if here { out.push(.Close) }
+    if can.pin && !c.archived { out.push(.Pin { on: c.pinned == 0 }) }
+    if can.mark { out.push(.Mark { on: c.unread == 0 && !c.marked }) }
+    if can.archive { out.push(.Archive { on: !c.archived }) }
+    if can.clear { out.push(.Ask { step: .Clear }) }
+    if can.block && !c.group { out.push(if s.is_blocked(c.id) { .Block { on: false } } else { .Ask { step: .Block } }) }
+    if room is .Some(r) && r.members.find_index({ m => m.me }) is .Some(_) { out.push(.Leave) }
+    if can.drop && s.may_drop(c) { out.push(.Ask { step: .Drop }) }
     out
+}
+
+/// The parts of the menu, with a line between them.
+priv fn part_of(x: ChatAct) -> u64 {
+    match x {
+        .AddMember | .Info | .Search | .Select | .Mute { .. } | .Vanish { .. } | .Favourite { .. } | .ToList | .Close => 0
+        .Pin { .. } | .Mark { .. } | .Archive { .. } => 1
+        .Clear { .. } | .Block { .. } | .Leave | .Drop => 2
+        .Ask { step } => match step { .Menu | .Mute | .Vanish => 0, .Clear | .Block | .Drop => 2 }
+    }
 }
 
 /// A group is left first. Whether I am still in it is only known of the open one.
@@ -52,6 +91,21 @@ pub fn State.chat_do(mut s: State, id: str, what: ChatAct) {
     if what is .Ask { step } { s.lit = .None; s.over = .Chat { id: id.clone(), step }; return }
     s.over = .None
     let chat = id.clone()
+    if what is .AddMember | .Info | .Search | .Select | .Leave {
+        s.open(chat)
+        match what {
+            .Info => if !s.page_open { s.page_update(.Open) }
+            .Search => s.update(.OpenFind)
+            .Select => { if !s.covered() { s.chosen = ""; s.picked = .Some([]) } }
+            .AddMember => s.crowd_here(.Add)
+            _ => s.crowd_here(.Leave)
+        }
+        return
+    }
+    if what is .Close { if chat == s.model.current { s.close_chat() }; return }
+    if what is .ToList { s.list_update(.Of { chat }); return }
+    if what is .Favourite { on } { s.put_in(wb_model.FAVOURITES, chat, on); return }
+    if what is .Vanish { seconds } { s.out.push(.SetVanish { chat, seconds }); return }
     if what is .Pin { on } && on && pinned_among(s.model.chats) + s.pins_asked() >= wb_model.PINS_MOST { s.say(words.PINS_FULL); return }
     if what is .Mark { on } && !on && s.model.chats[i].unread > 0 {
         s.say_read(chat)
@@ -64,8 +118,9 @@ pub fn State.chat_do(mut s: State, id: str, what: ChatAct) {
         .Archive { on } => .Archive { serial, chat, on }
         .Mark { on } => .Mark { serial, chat, on }
         .Clear { stars } => .ClearChat { serial, chat, stars }
+        .Block { on } => .Block { serial, person: chat, on }
         .Drop => .DropChat { serial, chat }
-        .Ask { .. } => return
+        .AddMember | .Info | .Search | .Select | .Vanish { .. } | .Favourite { .. } | .ToList | .Close | .Leave | .Ask { .. } => return
     })
 }
 
@@ -104,37 +159,59 @@ fn State.chat_done(mut s: State, serial: u64, why: wb_model.Why) {
     if why != .Nothing { s.say(words.why_not(why)) }
 }
 
-/// Up and down in the menu, by key, and Enter on what is lit.
-pub fn State.light_chat(mut s: State, by: i64) {
-    let .Chat { id, .. } = s.over else { return }
-    let all = s.chat_acts(id)
-    if by != 0 { s.step_lit(all.len(), by); return }
-    let id = id.clone()
-    if s.lit is .Some(k) && k < all.len() { s.chat_do(id, all[k]) }
-}
-
-priv fn face_of_act(what: ChatAct) -> (Icon, str) {
+priv fn face_of_act(what: ChatAct, group: bool) -> (Icon, str) {
     match what {
+        .AddMember => (.Plus, words.ADD_PEOPLE)
+        .Info => (.Info, if group { words.ABOUT_GROUP } else { words.ABOUT_CHAT })
+        .Search => (.Search, words.FIND)
+        .Select => (.Select, words.SELECT_MANY)
+        .Vanish { .. } => (.Clock, words.VANISH)
+        .Favourite { on } => (.Star, if on { words.TO_FAVOURITES } else { words.FROM_FAVOURITES })
+        .ToList => (.Forward, words.ADD_TO_LIST)
+        .Close => (.Close, words.CLOSE_CHAT)
         .Pin { on } => (.Pin, if on { words.PIN } else { words.UNPIN })
         .Mute { .. } => (.Bell, words.UNMUTE)
         .Mark { on } => (.Chats, if on { words.MARK_UNREAD } else { words.MARK_READ })
         .Archive { on } => (.Archive, if on { words.ARCHIVE } else { words.UNARCHIVE })
-        .Ask { step } => match step { .Menu => (.Dots, words.CHAT_MENU), .Mute => (.Muted, words.MUTE), .Clear => (.Close, words.CLEAR_CHAT), .Drop => (.Trash, words.DROP_CHAT) }
-        .Clear { .. } => (.Close, words.CLEAR_CHAT)
+        .Block { .. } => (.Stop, words.UNBLOCK)
+        .Leave => (.Left, words.LEAVE)
+        .Clear { .. } => (.Trash, words.CLEAR_CHAT)
         .Drop => (.Trash, words.DROP_CHAT)
+        .Ask { step } => match step {
+            .Menu => (.Dots, words.CHAT_MENU), .Mute => (.Muted, words.MUTE), .Vanish => (.Clock, words.VANISH)
+            .Clear => (.Trash, words.CLEAR_CHAT), .Block => (.Stop, words.BLOCK), .Drop => (.Trash, words.DROP_CHAT)
+        }
     }
 }
 
-priv const ACT_H: f32 = 36.0
-priv const ACTS_W: f32 = 240.0
+/// The lines of the menu of this chat.
+pub fn State.chat_rows(s: State, id: str) -> Vec<MenuRow> {
+    let group = if s.model.chat_at(id) is .Some(i) { s.model.chats[i].group } else { false }
+    let out: Vec<MenuRow> = []
+    let part: u64 = 0
+    for what in s.chat_acts(id) {
+        let (which, label) = face_of_act(what, group)
+        let now = part_of(what)
+        out.push(MenuRow { icon: which, label: label.clone(), msg: .ChatDo { id: id.clone(), what }, hard: now == 2, rule: now != part })
+        part = now
+    }
+    out
+}
 
 pub fn chat_panel(a: Scenery, id: str, step: ChatStep, t: Theme, mut v: ui.View<Msg>) {
     match step {
-        .Menu => chat_menu(a, id, t, mut v)
+        .Menu => menu_panel(a, a.state.chat_rows(id), 260.0, t, mut v)
         .Mute => question(mut v, t, words.MUTE_HOW_LONG, if a.state.model.chat_at(id) is .Some(i) && a.state.model.chats[i].group { words.MUTE_GROUP_MORE } else { words.MUTE_MORE }) { mut v =>
             for (key, label, seconds) in [("day", words.MUTE_HOURS, 8i64 * 3600), ("week", words.MUTE_WEEK, 7i64 * 86_400), ("ever", words.MUTE_ALWAYS, -1i64)] {
                 word_button(mut v, key, label, true, t, .ChatDo { id: id.clone(), what: .Mute { seconds } })
             }
+        }
+        .Vanish => question(mut v, t, words.VANISH, words.VANISH_MORE) { mut v =>
+            let now = if a.state.model.chat_at(id) is .Some(i) { a.state.model.chats[i].vanish } else { 0 }
+            for k in 0..LIVES.len { word_button(mut v, "l${k}", words.life(LIVES[k]), LIVES[k] == now, t, .ChatDo { id: id.clone(), what: .Vanish { seconds: LIVES[k] } }) }
+        }
+        .Block => question(mut v, t, words.block_ask(if a.state.model.chat_at(id) is .Some(i) { wb_model.one_line(a.state.model.chats[i].name) } else { "" }), words.BLOCK_MORE) { mut v =>
+            word_button(mut v, "block", words.BLOCK, true, t, .ChatDo { id: id.clone(), what: .Block { on: true } })
         }
         .Clear => question(mut v, t, words.CLEAR_ASK, words.CLEAR_MORE) { mut v =>
             word_button(mut v, "all", words.CLEAR_ALL, true, t, .ChatDo { id: id.clone(), what: .Clear { stars: false } })
@@ -155,33 +232,6 @@ priv fn question(mut v: ui.View<Msg>, t: Theme, ask: str, more: str, answers: |m
             word_button(mut v, "keep", words.CANCEL, false, t, .Back)
         })
     }
-}
-
-priv fn chat_menu(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
-    let all = a.state.chat_acts(id)
-    let st = v.style(ui.Style { bg: .Some(t.side), radius: 14.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(5.0) })
-    let h = all.len().to_f32() * ACT_H + 10.0
-    let (x, y) = beside(a.spot, ui.Size.new(ACTS_W, h), v.vp())
-    v.rect("away", ui.Box { w: .Fill, h: .Fill })
-    v.on_click(.Back)
-    v.key(.Up, ui.Mods {}, .LightChat { by: -1 })
-    v.key(.Down, ui.Mods {}, .LightChat { by: 1 })
-    if a.state.lit is .Some(_) { v.key(.Enter, ui.Mods {}, .LightChat { by: 0 }) }
-    v.col("over", ui.Box { style: v.style(coming()), w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }, |mut v| {
-        v.col("panel", ui.Box { style: st, w: .Fixed(ACTS_W), h: .Fixed(h) }, |mut v| {
-            for k in 0..all.len() {
-                let (which, label) = face_of_act(all[k])
-                let hard = all[k] == .Ask { step: .Drop }
-                let st_item = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(12.0, 0.0), hover_bg: .Some(t.hover), bg: if a.state.lit == .Some(k) { .Some(t.hover) } else { .None } })
-                v.row_ix(k, ui.Box { style: st_item, w: .Fill, h: .Fixed(ACT_H), gap: 12.0, align: .Center }, |mut v| {
-                    icon(mut v, "i", which, 19.0, if hard { t.accent_text } else { t.muted })
-                    v.text("t", label, ink(mut v, 14.5, if hard { t.accent_text } else { t.text }, false))
-                })
-                v.on_click(.ChatDo { id: id.clone(), what: all[k] })
-                v.describe_label(label)
-            }
-        })
-    })
 }
 
 /// The way into the archive, above the chats, when there is one.

@@ -163,7 +163,8 @@ test "arrows and Enter work in the menu, and a no of the client is told" {
     provide { std.sys.Host, ui.WindowHost } {
         let b = bench()?
         b.click(main_part().child("head").child("menu"))
-        b.put(.Key { key: .Down })
+        let .Some(k) = b.d.a.state.chat_acts("owls").find_index({ x => x == .Pin { on: true } }) else { assert false; return }
+        for _ in 0..k + 1 { b.put(.Key { key: .Down }) }
         b.put(.Key { key: .Enter })
         assert the(b, "owls").pinned > 0 && b.d.a.state.over is .None
         b.d.a.state.doing = [(99, false)]
@@ -171,5 +172,113 @@ test "arrows and Enter work in the menu, and a no of the client is told" {
         assert b.d.a.state.notice.is_empty()
         b.d.a.state.take(.Done { serial: 99, why: .Offline })
         assert b.d.a.state.notice == words.why_not(.Offline) && b.d.a.state.doing.is_empty()
+    }
+}
+
+test "the menu of a person and of a group hold everything in its order" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let person = [r.label.clone() for r in b.d.a.state.chat_rows("dentist")]
+        assert person == ["Chat info", "Search in this chat", "Select messages", "Mute notifications", "Disappearing messages", "Add to favourites", "Add to list", "Pin chat", "Mark as unread", "Archive chat", "Clear chat", "Block", "Delete chat"]
+        let group = [r.label.clone() for r in b.d.a.state.chat_rows("owls")]
+        assert group == ["Add members", "Group info", "Search in this chat", "Select messages", "Mute notifications", "Disappearing messages", "Remove from favourites", "Add to list", "Close chat", "Pin chat", "Mark as unread", "Archive chat", "Clear chat", "Leave group"]
+        assert [r.label.clone() for r in b.d.a.state.chat_rows("owls") if r.rule] == ["Pin chat", "Clear chat"]
+    }
+}
+
+test "what happens in this window alone is there for a client that only reads, and nothing else" {
+    let s = State.new(.Blood, false)
+    s.take(.Chats { chats: [wb_model.Chat { id: "a", name: "A" }] })
+    s.open("a")
+    for reads in [true, false] {
+        s.reads = reads
+        // The client has not said what it can do.
+        assert s.chat_acts("a") == [ChatAct.Info, .Search, .Select, .Close]
+    }
+    s.reads = true
+    s.take(.Able { can: wb_model.CAN_ALL })
+    assert s.chat_acts("a") == [ChatAct.Info, .Search, .Select, .Close]
+    s.out.clear()
+    for what in [ChatAct.Pin { on: true }, .Block { on: true }, .Drop, .Favourite { on: true }, .Vanish { seconds: 86_400 }, .Ask { step: .Drop }] { s.update(.ChatDo { id: "a", what }) }
+    assert s.out.is_empty() && s.over is .None
+    s.update(.ChatMenu { id: "a", head: true })
+    assert s.over is .Chat { .. }
+}
+
+test "the first lines of the menu lead into the chat, also when another one is open" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.menu_of("dentist")
+        b.click(act_row(b, "dentist", .Info))
+        assert b.d.a.state.model.current == "dentist" && b.d.a.state.page_open && b.d.a.state.page.chat == "dentist"
+        b.menu_of("grandma")
+        b.click(act_row(b, "grandma", .Search))
+        assert b.d.a.state.model.current == "grandma" && b.d.a.state.finding is .Some(_) && !b.d.a.state.page_open
+        b.menu_of("grandma")
+        b.click(act_row(b, "grandma", .Select))
+        assert b.d.a.state.picked is .Some(none) && none.is_empty()
+        b.put(.Key { key: .Escape })
+        assert b.d.a.state.picked is .None && b.d.a.state.model.current == "grandma"
+    }
+}
+
+test "how long messages live, favourites and lists are set from the menu" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.menu_of("dentist")
+        b.click(act_row(b, "dentist", .Ask { step: .Vanish }))
+        b.click(over_panel().child("answers").child("l1"))
+        assert the(b, "dentist").vanish == 86_400 && b.d.a.state.over is .None
+        b.menu_of("dentist")
+        b.click(act_row(b, "dentist", .Favourite { on: true }))
+        assert b.d.a.state.is_favourite("dentist")
+        b.menu_of("dentist")
+        b.click(act_row(b, "dentist", .Favourite { on: false }))
+        assert !b.d.a.state.is_favourite("dentist")
+        b.menu_of("dentist")
+        b.click(act_row(b, "dentist", .ToList))
+        let .Some(at) = b.d.a.state.list_at("list-family") else { assert false; return }
+        b.click(over_panel().child("lists").index(at))
+        assert b.d.a.state.model.lists[at].chats.contains("dentist") && b.d.a.state.over is .Lists
+        b.click(over_panel().child("lists").index(at))
+        assert !b.d.a.state.model.lists[at].chats.contains("dentist")
+    }
+}
+
+test "a group is left and filled from its menu, without opening its page" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.click(main_part().child("head").child("menu"))
+        b.click(act_row(b, "owls", .AddMember))
+        assert b.d.a.state.over is .Crowd && b.d.a.state.crowd.step == .Add && b.d.a.state.crowd.chat == "owls" && !b.d.a.state.page_open
+        b.put(.Key { key: .Escape })
+        b.click(main_part().child("head").child("menu"))
+        b.click(act_row(b, "owls", .Leave))
+        b.click(over_panel().child("foot").child("go"))
+        b.d.a.state.now_ms += 1000
+        b.settle()
+        assert b.d.a.state.may_write() == .Some(false) || b.d.a.state.crowd.due > 0
+    }
+}
+
+test "a chat closes from its menu and by Escape, and what was written there is kept" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.write("half a word")
+        b.click(main_part().child("head").child("menu"))
+        b.click(act_row(b, "owls", .Close))
+        assert b.d.a.state.model.current.is_empty() && b.d.a.state.model.messages.is_empty() && b.d.scene.rect_of(main_part().child("head")) is .None
+        b.click(chat_row_id("owls"))
+        assert b.d.a.state.draft == "half a word"
+        // First what is open, then the chat.
+        b.d.a.state.update(.OpenFind)
+        b.settle()
+        b.put(.Key { key: .Escape })
+        assert b.d.a.state.finding is .None && b.d.a.state.model.current == "owls"
+        b.put(.Key { key: .Escape })
+        assert b.d.a.state.model.current.is_empty()
+        b.put(.Key { key: .Escape })
+        b.click(chat_row_id("owls"))
+        assert b.d.a.state.draft == "half a word"
     }
 }

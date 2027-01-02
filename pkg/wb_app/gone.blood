@@ -41,7 +41,7 @@ fn State.chat_goes(mut s: State, e: wb_model.Event) {
             s.draft = ""
             s.asks.push(.SetText { text: "" })
             // What is about the whole program stays open.
-            if !(s.over is .Prefs || s.over is .Stars || s.over is .Keys || s.over is .About || s.over is .Crowd || s.over is .Filters || s.over is .Lists) { s.over = .None }
+            if !(s.over is .Prefs || s.over is .Stars || s.over is .Keys || s.over is .About || s.over is .Crowd || s.over is .Filters || s.over is .Lists || s.over is .Main || s.over is .Blocked) { s.over = .None }
         }
         _ => {}
     }

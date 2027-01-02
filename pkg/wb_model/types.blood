@@ -294,9 +294,11 @@ pub struct Can {
     pub drop: bool = false
     pub block: bool = false
     pub lists: bool = false
+    /// How long messages live in a chat with one person. In a group `Info` says it.
+    pub vanish: bool = false
 }
 
-pub const CAN_ALL: Can = Can { pin: true, mute: true, archive: true, mark: true, clear: true, drop: true, block: true, lists: true }
+pub const CAN_ALL: Can = Can { pin: true, mute: true, archive: true, mark: true, clear: true, drop: true, block: true, lists: true, vanish: true }
 
 /// More chats than this cannot be pinned, as on the phone.
 pub const PINS_MOST: u64 = 3

@@ -230,6 +230,7 @@ priv fn Desk.find_spot(mut d: Desk) {
         if photos > 1 && tile_at(photos, i - first) is .Some((r, c)) { now = d.scene.rect_of(bubble.child("group").index(r).child("t${c}")) }
     }
     if d.a.state.over is .Filters { now = d.scene.rect_of(ui.key("window").child("parts").child("side").child("filters").child("more")) }
+    if d.a.state.over is .Main { now = d.scene.rect_of(ui.key("window").child("parts").child("side").child("title").child("main")) }
     if d.a.state.over is .Chat { id, .. } {
         let parts = ui.key("window").child("parts")
         let s = d.a.state

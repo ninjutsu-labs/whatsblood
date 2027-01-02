@@ -49,3 +49,15 @@ pub fn menu_panel(a: Scenery, rows: Vec<MenuRow>, w: f32, t: Theme, mut v: ui.Vi
         })
     })
 }
+
+/// The three dots beside the plus: what is about the whole program.
+pub fn main_rows(s: State) -> Vec<MenuRow> {
+    let out: Vec<MenuRow> = []
+    if !s.reads { out.push(MenuRow { icon: .People, label: words.NEW_GROUP.clone(), msg: .Crowd { it: .Start { step: .Group } } }) }
+    out.push(MenuRow { icon: .Star, label: words.STARRED.clone(), msg: .Page { it: .Stars } })
+    out.push(MenuRow { icon: .Gear, label: words.SETTINGS.clone(), msg: .Prefs { it: .Open } })
+    out.push(MenuRow { icon: .Keys, label: words.KEYS.clone(), msg: .Show { over: .Keys } })
+    out.push(MenuRow { icon: .Info, label: words.ABOUT.clone(), msg: .ReadPage { page: 0 } })
+    if !s.demo && s.can_unlink { out.push(MenuRow { icon: .Left, label: words.UNLINK.clone(), msg: .Link { it: .AskUnlink }, hard: true, rule: true }) }
+    out
+}

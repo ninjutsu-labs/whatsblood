@@ -412,6 +412,10 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, move
         "coming" => { d.a.state.linking.coming = .Past { percent: 34 } }
         // For looking at the cards that no test server plays.
         "pause" => d.a.state.hear(.Pause { until: d.a.state.now_ms + 170_000 })
+        "main menu" => d.a.state.update(.Show { over: .Main })
+        "group menu" => d.a.state.update(.ChatMenu { id: "owls", head: true })
+        "block" => d.a.state.update(.ChatDo { id: "grandma", what: .Ask { step: .Block } })
+        "blocked" => d.a.state.update(.ChatDo { id: "grandma", what: .Block { on: true } })
         "filters" => d.a.state.update(.Show { over: .Filters })
         "lists" => d.a.state.update(.Lists { it: .Start { step: .Edit, list: "" } })
         "list" => d.a.state.update(.Lists { it: .Start { step: .Chats, list: "list-night" } })

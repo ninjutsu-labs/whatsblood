@@ -274,7 +274,7 @@ pub fn State.pass_rows(s: State) -> Vec<u64> {
     let out: Vec<u64> = []
     for i in 0..s.model.chats.len() {
         if out.len() >= PASS_ROWS { break }
-        if s.model.chats[i].id == s.model.current && s.may_write() != .Some(true) { continue }
+        if s.model.chats[i].id == s.model.current && s.may_write() != .Some(true) || s.is_blocked(s.model.chats[i].id) { continue }
         if wanted.is_empty() || s.model.chats[i].name.lower().contains(wanted) { out.push(i) }
     }
     out

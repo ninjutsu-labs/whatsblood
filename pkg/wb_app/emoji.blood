@@ -342,6 +342,7 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
         }
     }
     g.need(proof_of(s.draft, g.on), 15.0, mut out)
+    if s.blocked_here() { g.need(s.closed_words(), 14.0, mut out) }
     if s.calling is .Some(c) { for id in c.rows { if s.member_name(id) is .Some(name) { g.need(name, 14.5, mut out) } } }
     if s.page_open || s.over is .Stars {
         if s.page.info is .Some(info) {
@@ -353,6 +354,8 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
     }
     match s.over {
         .Emoji | .EmojiFor { .. } => for e in s.board_needs() { g.need(e, SIGN, mut out) }
+        .Blocked => for name in s.blocked_names() { g.need(name, 14.5, mut out) }
+        .Chat { id, .. } => if s.model.chat_at(id) is .Some(i) { g.need(wb_model.one_line(s.model.chats[i].name), 16.0, mut out) }
         .Filters => for name in s.list_names() { g.need(name, 14.5, mut out) }
         .Lists => for name in s.list_names() { g.need(name, 14.5, mut out); g.need(name, 16.0, mut out) }
         .Crowd => for name in s.crowd_names() { g.need(name, if s.crowd.step == .Member { 16.0 } else { 14.5 }, mut out) }

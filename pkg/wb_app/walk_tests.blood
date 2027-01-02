@@ -19,11 +19,12 @@ priv fn Bench.told(b: Bench) -> str {
     let s = b.d.a.state
     let film = if s.film is .Some(f) { "${f.going} ${f.serial}" } else { "" }
     let find = if s.finding is .Some(f) { f.text.clone() } else { "-" }
-    "${s.over} ${s.page_open} ${s.page.tab} ${s.page_serial} ${s.look} ${s.prefs} ${s.model.current} ${s.filter} ${s.query} ${s.chosen} ${s.draft} ${s.reply.is_none()} ${s.editing.is_none()} ${s.picked.is_none()} ${s.crowd.step} ${s.crowd.picked} ${s.asked_serial} ${s.new_poll} ${s.passing.to} ${s.passing.query} ${find} ${film} ${s.habit.tone} ${s.reader.page} ${s.out.len()} ${s.asks.len()} ${s.expanded.len()} ${s.rows.offset()} ${s.zoom} ${s.linking.page} ${s.linking.coming} ${s.storage.asked} ${s.prefs_tab}"
+    "${s.over} ${s.page_open} ${s.page.tab} ${s.page_serial} ${s.look} ${s.prefs} ${s.model.current} ${s.filter} ${s.query} ${s.chosen} ${s.draft} ${s.reply.is_none()} ${s.editing.is_none()} ${s.listing.step} ${s.listing.picked} ${s.listing.text} ${s.picked.is_none()} ${s.crowd.step} ${s.crowd.picked} ${s.asked_serial} ${s.new_poll} ${s.passing.to} ${s.passing.query} ${find} ${film} ${s.habit.tone} ${s.reader.page} ${s.out.len()} ${s.asks.len()} ${s.expanded.len()} ${s.rows.offset()} ${s.zoom} ${s.linking.page} ${s.linking.coming} ${s.storage.asked} ${s.prefs_tab}"
 }
 
-pub const SCREENS: [str; 34] = [
-    "chat", "find", "info", "people", "narrow", "stars", "crowd", "group", "rename", "leave", "member", "poll", "add", "menu", "delete", "forward", "readers", "prefs", "about", "photo", "chat menu", "mute", "clear", "drop", "link", "unlink", "unlinked", "prefs notify", "prefs privacy", "prefs phone", "before", "record", "recorded", "stickers"
+pub const SCREENS: [str; 45] = [
+    "chat", "find", "info", "people", "narrow", "stars", "crowd", "group", "rename", "leave", "member", "poll", "add", "menu", "delete", "forward", "readers", "prefs", "about", "photo", "chat menu", "mute", "clear", "drop", "link", "unlink", "unlinked", "prefs notify", "prefs privacy", "prefs phone", "before", "record", "recorded", "stickers",
+    "filters", "main menu", "lists", "list name", "list chats", "list drop", "lists of", "row menu", "vanish", "block", "blocked"
 ]
 
 pub fn screen(name: str, still: bool = true, reads: bool = false) -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
@@ -73,6 +74,17 @@ pub fn screen(name: str, still: bool = true, reads: bool = false) -> Bench needs
         "prefs phone" => { b.d.a.state.update(.Prefs { it: .Open }); b.d.a.state.update(.Prefs { it: .Turn { tab: .Phone } }); b.d.a.state.storage.room = .Some(Room { files: 1000, count: 2 }) }
         "prefs" => { b.d.a.state.update(.Prefs { it: .Open }) }
         "chat menu" => b.d.a.state.update(.ChatMenu { id: "owls", head: true })
+        "filters" => b.d.a.state.update(.Show { over: .Filters })
+        "main menu" => b.d.a.state.update(.Show { over: .Main })
+        "lists" => b.d.a.state.update(.Lists { it: .Start { step: .Edit, list: "" } })
+        "list name" => b.d.a.state.update(.Lists { it: .Start { step: .Name, list: "list-family" } })
+        "list chats" => b.d.a.state.update(.Lists { it: .Start { step: .Chats, list: "list-family" } })
+        "list drop" => b.d.a.state.update(.Lists { it: .Start { step: .Drop, list: "list-family" } })
+        "lists of" => b.d.a.state.update(.Lists { it: .Of { chat: "owls" } })
+        "row menu" => b.d.a.state.update(.ChatMenu { id: "grandma", head: false })
+        "vanish" => b.d.a.state.update(.ChatDo { id: "owls", what: .Ask { step: .Vanish } })
+        "block" => b.d.a.state.update(.ChatDo { id: "grandma", what: .Ask { step: .Block } })
+        "blocked" => { b.d.a.state.take(.Blocked { people: ["grandma", "nobody"] }); b.d.a.state.update(.Show { over: .Blocked }) }
         "mute" => b.d.a.state.update(.ChatDo { id: "owls", what: .Ask { step: .Mute } })
         "clear" => b.d.a.state.update(.ChatDo { id: "owls", what: .Ask { step: .Clear } })
         "drop" => b.d.a.state.update(.ChatDo { id: "grandma", what: .Ask { step: .Drop } })
@@ -157,8 +169,8 @@ test "letters, Enter and Space do not reach what had the keys before a panel ope
                 if b.d.a.state.draft != "draft" || b.d.a.state.over != over { wrong.push("${name}: a letter or Space went through\n") }
                 b.put(.Key { key: .Enter })
                 if b.d.a.state.draft != "draft" || b.d.a.state.model.messages.len() != count || b.d.a.state.over is .Prefs != (over is .Prefs) { wrong.push("${name}: Enter went through\n") }
-                b.put(.Key { key: .Escape })
-                b.put(.Key { key: .Escape })
+                // Once more would close the chat.
+                for _ in 0..2 { if !(b.d.a.state.over is .None) { b.put(.Key { key: .Escape }) } }
                 if !(b.d.a.state.over is .None) { wrong.push("${name}: Escape does not close it\n"); continue }
                 b.put(.Commit { text: "y" })
                 if b.d.a.state.draft != "drafty" { wrong.push("${name}: the keys did not come back: ${b.d.a.state.draft}\n") }
