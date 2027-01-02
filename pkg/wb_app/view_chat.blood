@@ -84,6 +84,9 @@ priv fn body(a: Scenery, m: wb_model.Message, mine: bool, t: Theme, mut v: ui.Vi
         .Deleted => v.text("gone", words.DELETED, st_soft)
         .Unsupported => v.text("phone", words.UNSUPPORTED, st_soft)
         .Notice { text } => v.text("notice", text, st_soft)
+        .Contacts { contacts } => cards_body(a, contacts, mine, t, mut v)
+        .Place { place } => place_body(a, m.at, place, mine, t, mut v)
+        .Poll { poll } => poll_body(a, m, poll, mine, t, mut v)
     }
     if caption.is_empty() { return }
     let count = wb_model.emoji_count(caption)
@@ -156,6 +159,7 @@ priv fn bubble(a: Scenery, i: u64, photos: u64, m: wb_model.Message, group: bool
         if photos == 1 && m.unsent() { on_its_way(m, t, mut v) }
         v.row("foot", ui.Box { w: .Fill, h: .Fixed(15.0), gap: 4.0, align: .Center, justify: .End }, |mut v| {
             if m.starred { icon(mut v, "star", .Star, 13.0, quiet) }
+            if m.until > 0 { icon(mut v, "until", .Clock, 12.0, quiet); v.describe_label(words.GOES) }
             if m.edited { v.text("edited", words.EDITED, st_time) }
             let last = a.state.model.messages[i + photos - 1]
             v.text("time", wb_model.clock(last.at, a.state.zone), st_time)
@@ -335,7 +339,7 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         }
         proof_line(a, t, mut v)
         v.row("bar", ui.Box { style: st, w: .Fill, h: .Hug, gap: 4.0, align: .End }, |mut v| {
-            icon_button(mut v, "attach", words.ATTACH, .Plus, 36.0, t, t.muted, .Attach)
+            icon_button(mut v, "attach", words.ADD, .Plus, 36.0, t, t.muted, .Show { over: .Add })
             icon_button(mut v, "emoji", words.EMOJI, .Smile, 36.0, t, t.muted, .Show { over: .Emoji })
             v.stack("write", ui.Box { w: .Fill, h: .Hug, min_h: 36.0, max_h: 160.0 }, |mut v| {
                 v.editor("text", if s.tray.files.is_empty() { words.TYPE_HERE } else { words.WORDS_HERE }, a.doc, a.pane, ui.EditorSpec { style: st_text }) { move change => .Edit { change } }
@@ -418,6 +422,9 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         .Menu { id } => menu(a, id, t, mut v)
         .Delete { ids } => delete_question(a, ids.clone(), t, mut v)
         .Forward { .. } => pass_panel(a, t, mut v)
+        .Add => add_panel(t, mut v)
+        .Poll => new_poll_panel(a, t, mut v)
+        .Votes { id } => votes_panel(a, id, t, mut v)
         .Link { address } => link_question(address, t, mut v)
         .Keys => {
             let st_key = ink(mut v, 14.0, t.accent_text, true)

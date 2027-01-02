@@ -56,6 +56,20 @@ priv fn demo_file(name: str, kind: wb_model.Kind) -> wb_model.File {
 priv fn body_of(line: str) -> wb_model.Body {
     if line == "[gone]" { return .Deleted }
     if line == "[poll]" { return .Unsupported }
+    for head in ["[card ", "[place "] {
+        if !line.starts_with(head) { continue }
+        let inside = line[head.len()..line.len() - 1].clone()
+        let parts: Vec<str> = []
+        for p in inside.split("|") { parts.push(p.trim().clone()) }
+        if head == "[card " { return .Contacts { contacts: [wb_model.Contact { name: parts[0].clone(), phones: [parts[k].clone() for k in 1..parts.len()] }] } }
+        if wb_model.Place.read("${parts[0]}\n${parts[1]}\n${parts[2]} ${parts[3]} 0") is .Some(place) { return .Place { place: place.clone() } }
+    }
+    if line.starts_with("[ask ") {
+        let inside = line[5..line.len() - 1].clone()
+        let parts: Vec<str> = []
+        for p in inside.split("|") { parts.push(p.trim().clone()) }
+        return .Poll { poll: wb_model.Poll { question: parts[0].clone(), options: [parts[k].clone() for k in 1..parts.len()] } }
+    }
     if line.starts_with("[notice] ") { return .Notice { text: line[9..line.len()].clone() } }
     for (word, kind) in [("photo", wb_model.Kind.Photo), ("video", .Video), ("audio", .Audio), ("doc", .Document)] {
         let head = "[${word} "
@@ -123,6 +137,16 @@ priv fn chatter(move room: Room, now: i64) -> Chatter {
             id: "${room.id}-${n}", chat: room.id.clone(), from: s.from.clone(), name: s.name.clone(), at, body: body_of(s.text), quote, ticks
         })
     }
+    for m in mut out {
+        if m.body is .Poll { poll } {
+            let p = poll.clone()
+            for k in 0..room.people.len() {
+                let (from, name) = person(room.people, k)
+                p.votes.push(wb_model.Vote { from, name, chosen: [(mix(k + 1) % p.options.len()).to_u32()], at: m.at * 1000 })
+            }
+            m.body = .Poll { poll: move p }
+        }
+    }
     if room.id == "owls" {
         let at = room.older + 1
         for p in ["mina", "igor", "carm"] { out[at].reactions.push(wb_model.Reaction { from: p.clone(), emoji: "🩸" }) }
@@ -134,7 +158,7 @@ priv fn chatter(move room: Room, now: i64) -> Chatter {
 priv fn list_row(c: Chatter, now: i64) -> wb_model.Chat {
     let row = wb_model.Chat {
         id: c.room.id.clone(), name: c.room.name.clone(), group: c.room.group
-        last_at: now - c.room.ago * 60, unread: c.room.unread
+        last_at: now - c.room.ago * 60, unread: c.room.unread, vanish: c.room.vanish
     }
     if c.messages.is_empty() { return row }
     let m = c.messages[c.messages.len() - 1]
@@ -203,8 +227,7 @@ pub fn Demo.next_due(d: Demo) -> Option<i64> { if d.due.is_empty() { .None } els
 pub fn Demo.tick(mut d: Demo, now_ms: i64, mut out: Vec<wb_model.Event>) {
     while d.next_due() is .Some(at) && at <= now_ms {
         let next = d.due.pop() catch { NotFound {} => return }
-        d.remember(next.event)
-        out.push(move next.event)
+        d.emit(move next.event, mut out)
     }
 }
 
@@ -215,7 +238,7 @@ priv fn Demo.remember(mut d: Demo, e: wb_model.Event) {
             if d.at(message.chat) is .Some(i) { d.chatters[i].messages.push(message.clone()) }
         }
         .Ticked { chat, id, .. } | .Reacted { chat, id, .. } | .FileChanged { chat, id, .. } | .Progress { chat, id, .. } | .Edited { chat, id, .. }
-            | .Starred { chat, id, .. } | .Deleted { chat, id } => {
+            | .Starred { chat, id, .. } | .Voted { chat, id, .. } | .Until { chat, id, .. } | .Deleted { chat, id } => {
             let .Some((c, m)) = d.find(chat, id) else { return }
             let _ = d.chatters[c].messages[m].change(e)
             if e is .Deleted { .. } { d.unquote(c, id) }
@@ -223,6 +246,7 @@ priv fn Demo.remember(mut d: Demo, e: wb_model.Event) {
         .Gone { chat, id } => {
             if d.find(chat, id) is .Some((c, m)) { d.unquote(c, id); let _ = d.chatters[c].messages.remove(m) catch { NotFound {} => return } }
         }
+        .Vanishing { chat, seconds } => { if d.at(chat) is .Some(i) { d.chatters[i].room.vanish = seconds } }
         _ => {}
     }
 }
@@ -249,8 +273,24 @@ pub fn Demo.find(d: Demo, chat: str, id: str) -> Option<(u64, u64)> {
 }
 
 priv fn Demo.emit(mut d: Demo, move e: wb_model.Event, mut out: Vec<wb_model.Event>) {
-    d.remember(e)
-    out.push(move e)
+    let now = d.timed(move e)
+    d.remember(now)
+    out.push(move now)
+}
+
+/// In a chat whose messages go by themselves a new one gets its end, and the demo takes it away then.
+priv fn Demo.timed(mut d: Demo, move e: wb_model.Event) -> wb_model.Event {
+    match move e {
+        .Arrived { message } => {
+            let m = move message
+            if d.at(m.chat) is .Some(i) && d.chatters[i].room.vanish > 0 && !(m.body is .Notice { .. }) {
+                m.until = m.at + d.chatters[i].room.vanish.to_i64()
+                d.later(m.until * 1000, .Gone { chat: m.chat.clone(), id: m.id.clone() })
+            }
+            .Arrived { message: move m }
+        }
+        other => move other
+    }
 }
 
 priv fn Demo.page(d: Demo, c: u64, end: u64, mut out: Vec<wb_model.Event>) {
@@ -373,6 +413,29 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
                 body: was.body.clone(), ticks: .Waiting, forwarded: was.forwarded + 1
             } }, mut out)
             d.react_to_me(to, new_id, now_ms, true)
+        }
+        .SendPoll { chat, id, poll } => {
+            let .Some(c) = d.at(chat) else { return }
+            d.emit(.Arrived { message: wb_model.Message {
+                id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: now_ms / 1000, body: .Poll { poll: poll.clone() }, ticks: .Waiting
+            } }, mut out)
+            d.react_to_me(chat, id, now_ms, false)
+            // One after the other they vote.
+            for k in 0..d.chatters[c].room.people.len() {
+                let (from, name) = person(d.chatters[c].room.people, k)
+                let at = now_ms + 2600 + k.to_i64() * 900
+                let chosen: Vec<u32> = [(mix(k + now_ms.to_u64()) % std.num.max<u64>(poll.options.len(), 1)).to_u32()]
+                d.later(at, .Voted { chat: chat.clone(), id: id.clone(), vote: wb_model.Vote { from, name, chosen, at } })
+            }
+        }
+        .Vote { chat, id, chosen } => {
+            if d.find(chat, id) is .None { return }
+            let vote = wb_model.Vote { from: wb_model.ME.clone(), name: "You", chosen: chosen.clone(), at: now_ms }
+            d.emit(.Voted { chat: chat.clone(), id: id.clone(), vote }, mut out)
+        }
+        .SetVanish { chat, seconds } => {
+            if d.at(chat) is .None { return }
+            d.emit(.Vanishing { chat: chat.clone(), seconds }, mut out)
         }
         .MarkRead { chat } => {
             let .Some(i) = d.at(chat) else { return }

@@ -317,6 +317,15 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
         if m.quote is .Some(q) { g.need("${q.name} ${q.text}", 13.0, mut out) }
         for r in m.reactions { g.need(r.emoji, 13.0, mut out) }
         match m.body {
+            .Contacts { contacts } => for i in 0..std.num.min<u64>(contacts.len(), CARDS_MOST) {
+                g.need(wb_model.one_line(contacts[i].name), 15.0, mut out)
+                for k in 0..std.num.min<u64>(contacts[i].phones.len(), PHONES_MOST) { g.need(wb_model.one_line(contacts[i].phones[k]), 13.5, mut out) }
+            }
+            .Place { place } => { g.need(wb_model.one_line(place.name), 15.0, mut out); g.need(wb_model.one_line(place.address), 13.5, mut out) }
+            .Poll { poll } => {
+                g.need(cut_signs(poll.question, SIGNS_MOST), 15.5, mut out)
+                for k in 0..std.num.min<u64>(poll.options.len(), OPTIONS_MOST) { g.need(cut_signs(poll.options[k], SIGNS_MOST), 15.0, mut out) }
+            }
             .Text { text } => g.need(text, if wb_model.emoji_count(text) > 0 { 44.0 } else { 15.0 }, mut out)
             .Photo { caption, .. } | .Video { caption, .. } | .Document { caption, .. } => g.need(caption, 15.0, mut out)
             _ => {}
@@ -325,6 +334,13 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
     g.need(proof_of(s.draft, g.on), 15.0, mut out)
     match s.over {
         .Emoji | .EmojiFor { .. } => for e in s.board_needs() { g.need(e, SIGN, mut out) }
+        .Votes { id } => if s.known(id) is .Some(m) && m.body is .Poll { poll } {
+            g.need(cut_signs(poll.question, SIGNS_MOST), 16.0, mut out)
+            for k in 0..std.num.min<u64>(poll.options.len(), OPTIONS_MOST) {
+                g.need(cut_signs(poll.options[k], SIGNS_MOST), 14.5, mut out)
+                for name in names_drawn(poll, k.to_u32()) { g.need(name, 14.5, mut out) }
+            }
+        }
         .React { .. } | .Menu { .. } => for e in QUICK { g.need(e, 28.8, mut out) }
         _ => {}
     }

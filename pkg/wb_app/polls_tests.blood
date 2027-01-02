@@ -1,0 +1,132 @@
+/// Polls in the window, by real clicks.
+namespace wb_app
+
+priv fn poll_at(b: Bench) -> u64 { b.d.a.state.model.messages.find_index({ m => m.body is .Poll { .. } }) ?? 0 }
+priv fn poll_of(b: Bench, i: u64) -> wb_model.Poll { if b.d.a.state.model.messages[i].body is .Poll { poll } { poll.clone() } else { wb_model.Poll { question: "", options: [] } } }
+priv fn bubble_poll(i: u64) -> ui.Id { rows_id().index(i).child("line").child("bubble").child("poll") }
+
+priv fn howling() -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+    let b = bench()?
+    b.d.a.state.update(.OpenChat { id: "werewolves" })
+    b.wait(50)
+    b
+}
+
+test "a click on an answer votes, one more takes it back, and the votes show who chose what" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = howling()?
+        let i = poll_at(b)
+        assert poll_of(b, i).voters() == 3
+        for k in [0u64, 2] { b.click(bubble_poll(i).index(k)); b.wait(20) }
+        assert poll_of(b, i).chosen_by(wb_model.ME) == [0, 2]
+        b.click(bubble_poll(i).index(0))
+        b.wait(20)
+        assert poll_of(b, i).chosen_by(wb_model.ME) == [2] && poll_of(b, i).voters() == 4
+        b.click(bubble_poll(i).child("who"))
+        assert b.d.a.state.over is .Votes { .. } && b.d.scene.rect_of(over_panel().child("votes").index(2)) is .Some(_)
+        b.click(over_panel().child("foot").child("keep"))
+        assert b.d.a.state.over is .None
+    }
+}
+
+test "a new poll: the plus, the question, a new empty answer whenever the last is filled, send" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = howling()?
+        b.click(main_part().child("compose").child("bar").child("attach"))
+        b.click(over_panel().index(1))
+        assert b.d.a.state.over is .Poll && b.d.scene.focused() == over_panel().child("question")
+        b.put(.Commit { text: "Who is hungry?" })
+        // Enter does nothing while something is missing.
+        b.put(.Key { key: .Enter })
+        assert b.d.a.state.over is .Poll && b.d.scene.rect_of(over_panel().child("foot").child("go")) is .None
+        for (k, word) in [(0u64, "me"), (1, "me too"), (2, "me")] {
+            b.click(over_panel().child("options").index(k).child("f"))
+            b.put(.Commit { text: word.clone() })
+        }
+        assert b.d.a.state.new_poll.options.len() == 4
+        b.click(over_panel().child("many"))
+        // Closing it does not lose it.
+        b.click(over_panel().child("foot").child("keep"))
+        b.d.a.state.update(.Show { over: .Poll })
+        b.settle()
+        b.click(over_panel().child("foot").child("go"))
+        b.wait(20)
+        assert b.d.a.state.over is .None && b.d.a.state.new_poll == NewPoll {}
+        let last = b.d.a.state.model.messages.len() - 1
+        assert poll_of(b, last) == wb_model.Poll { question: "Who is hungry?", options: ["me", "me too"], most: 1 }
+        b.wait(6000)
+        assert poll_of(b, last).voters() == 3
+    }
+}
+
+test "the plus still attaches files" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = howling()?
+        b.click(main_part().child("compose").child("bar").child("attach"))
+        b.d.errands = []
+        b.click(over_panel().index(0))
+        assert b.d.a.state.over is .None && b.d.errands.len() == 1 && b.d.errands[0] is .Pick
+    }
+}
+
+test "a poll of a stranger with far too much in it is drawn cut, and every vote still counts" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = howling()?
+        let long = ""
+        for _ in 0..3000 { long.push("x") }
+        let p = wb_model.Poll { question: long.clone(), options: [long.clone() for _ in 0..300], votes: [wb_model.Vote { from: "z", name: long.clone(), chosen: [299], at: 1 }] }
+        b.d.a.state.take(.Arrived { message: wb_model.Message { id: "big", chat: "werewolves", from: "z", name: "Z", at: b.d.a.state.now_ms / 1000, body: .Poll { poll: p } } })
+        b.d.scene.invalidate()
+        b.settle()
+        let i = b.d.a.state.model.messages.len() - 1
+        assert b.d.scene.rect_of(bubble_poll(i).index(OPTIONS_MOST - 1)) is .Some(_) && b.d.scene.rect_of(bubble_poll(i).index(OPTIONS_MOST)) is .None
+        assert poll_of(b, i).voters() == 1
+    }
+}
+
+test "in a chat whose messages go by themselves mine carries a clock and goes" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.update(.OpenChat { id: "neighbour" })
+        b.wait(50)
+        b.write("hello?")
+        b.put(.Key { key: .Enter })
+        b.wait(50)
+        let clock = rows_id().index(0).child("line").child("bubble").child("foot").child("until")
+        assert b.d.a.state.model.messages[0].until > 0 && b.d.scene.rect_of(clock) is .Some(_)
+        b.wait(120_000)
+        assert b.d.a.state.model.messages.is_empty()
+    }
+}
+
+test "each chat has its own poll that is being written, and it goes only when the message is there" {
+    let s = State.new(.Blood, true)
+    s.model.open("a")
+    s.update(.Show { over: .Poll })
+    s.poll_update(.Question { text: "For a?" })
+    s.poll_update(.Option { at: 0, text: "x" })
+    s.poll_update(.Option { at: 1, text: "y" })
+    s.over = .None
+    s.model.open("b")
+    s.update(.Show { over: .Poll })
+    assert s.new_poll == NewPoll {}
+    s.over = .None
+    s.model.open("a")
+    s.update(.Show { over: .Poll })
+    assert s.new_poll.question == "For a?"
+    s.out = []
+    s.poll_update(.Send)
+    assert s.over is .None && s.out.len() == 1 && s.new_poll.question == "For a?"
+    let id = s.new_poll.sent.clone()
+    // Meanwhile another chat is open, and a poll is begun there.
+    s.over = .None
+    s.model.open("b")
+    s.update(.Show { over: .Poll })
+    s.poll_update(.Question { text: "For b?" })
+    s.take(.Arrived { message: wb_model.Message { id, chat: "a", from: wb_model.ME.clone(), name: "You", at: 1, body: .Poll { poll: wb_model.Poll { question: "For a?", options: ["x", "y"] } } } })
+    assert s.new_poll.question == "For b?"
+    s.over = .None
+    s.model.open("a")
+    s.update(.Show { over: .Poll })
+    assert s.new_poll == NewPoll {}
+}

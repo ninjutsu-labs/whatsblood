@@ -1,0 +1,140 @@
+/// Polls and messages with an end, in the file.
+namespace wb_store
+
+priv fn plain(id: str, at: i64, until: i64) -> wb_model.Message {
+    wb_model.Message { id: id.clone(), chat: "a", from: "x", name: "X", at, body: .Text { text: "word ${id}" }, until }
+}
+
+priv fn poll_in(m: wb_model.Message) -> wb_model.Poll { if m.body is .Poll { poll } { poll.clone() } else { wb_model.Poll { question: "", options: [] } } }
+
+test "a poll comes back with its question, answers and votes, also from people with a new address" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let poll = wb_model.Poll { question: "When?", options: ["now", "", "later\nor never"], most: 1, votes: [
+            wb_model.Vote { from: "x", name: "X", chosen: [2], at: 7000 }, wb_model.Vote { from: wb_model.ME.clone(), name: "You", chosen: [], at: 8000 }
+        ] }
+        let m = wb_model.Message { id: "p", chat: "a", from: "x", name: "X", at: 5, body: .Poll { poll } }
+        s.save([m.clone()])?
+        let (back, _) = s.page("a", "", 10)?
+        assert back.len() == 1
+        let got = poll_in(back[0])
+        // A line break in an answer becomes a space, so the places stay right.
+        assert got.options == ["now", "", "later or never"] && got.most == 1 && got.chosen_by("x") == [2] && got.votes.len() == 2
+        let _ = s.commit([], [.Voted { chat: "a", id: "p", vote: wb_model.Vote { from: "y", name: "Y", chosen: [0], at: 9000 } }, .Joined { chat: "z", was: "x" }])?
+        let (now, _) = s.page("a", "", 10)?
+        let after = poll_in(now[0])
+        assert after.counts() == [1, 0, 1] && after.chosen_by("z") == [2]
+    }
+}
+
+test "a long question and a long answer stay whole" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let long = ""
+        for k in 0..200 { long.push("ü${k}") }
+        let poll = wb_model.Poll { question: long.clone(), options: [long.clone(), "${long}!"] }
+        s.save([wb_model.Message { body: .Poll { poll: poll.clone() }, ..plain("p", 5, 0) }])?
+        let (back, _) = s.page("a", "", 10)?
+        assert poll_in(back[0]) == poll
+    }
+}
+
+test "messages go when their time is over, without a trace, and the chat shows the one before" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([plain("one", 10, 0), plain("two", 20, 50), plain("three", 30, 40), wb_model.Message { chat: "b", ..plain("other", 35, 0) }])?
+        assert s.next_over()? == .Some(40) && s.over(39)?.is_empty()
+        let heard = s.over(40)?
+        assert heard[0] == .Gone { chat: "a", id: "three" }
+        assert heard[heard.len() - 1] is .Chats { chats } && chats.len() == 1 && chats[0].last == "word two"
+        assert s.next_over()? == .Some(50)
+        let _ = s.over(1000)?
+        let (left, _) = s.page("a", "", 10)?
+        assert left.len() == 1 && left[0].id == "one" && s.next_over()? is .None
+        // One that comes once more goes once more.
+        s.save([plain("two", 20, 50)])?
+        assert s.next_over()? == .Some(50) && s.over(1000)?[0] == .Gone { chat: "a", id: "two" } && s.next_over()? is .None
+    }
+}
+
+test "how long messages live in a chat is kept" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([plain("one", 10, 0)])?
+        let _ = s.commit([], [.Vanishing { chat: "a", seconds: 86_400 }])?
+        assert s.chats()?[0].vanish == 86_400
+        // A list that does not know it changes nothing.
+        let _ = s.commit([], [.Chats { chats: [wb_model.Chat { id: "a", name: "A" }] }])?
+        assert s.chats()?[0].vanish == 86_400
+        let _ = s.commit([], [.Vanishing { chat: "a", seconds: 0 }])?
+        assert s.chats()?[0].vanish == 0
+    }
+}
+
+test "cards and places come back from the file" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let cards = wb_model.Body.Contacts { contacts: [wb_model.Contact { name: "Vlad", phones: ["+40 1"] }] }
+        let place = wb_model.Body.Place { place: wb_model.Place { name: "Castle", lat: 45_515_000, lon: 25_367_000, live: true } }
+        s.save([wb_model.Message { body: cards.clone(), ..plain("one", 10, 0) }, wb_model.Message { body: place.clone(), ..plain("two", 20, 0) }])?
+        let (back, _) = s.page("a", "", 10)?
+        assert back[0].body == cards && back[1].body == place
+        assert s.chats()?[0].last == "📍 Castle"
+    }
+}
+
+test "more than one step of messages goes in several steps" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let many = [plain("m${k}", 10 + k.to_i64(), 50) for k in 0..OVER_MOST + 1]
+        s.save(many.view_of())?
+        let _ = s.over(50)?
+        assert s.next_over()? == .Some(50) && s.page("a", "", 500)?.0.len() == 1
+        let _ = s.over(50)?
+        assert s.next_over()? is .None && s.page("a", "", 500)?.0.is_empty()
+    }
+}
+
+test "a message that is kept stays" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([plain("one", 10, 50)])?
+        let _ = s.commit([], [.Until { chat: "a", id: "one", until: 0 }])?
+        assert s.over(1000)?.is_empty() && s.page("a", "", 10)?.0.len() == 1
+    }
+}
+
+test "one vote after the other, and odd votes, are right in the file" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let odd: Vec<wb_model.Vote> = [wb_model.Vote { from: "x", name: "X", chosen: [0, 0, 7], at: 1 }, wb_model.Vote { from: "x", name: "X", chosen: [1], at: 2 }]
+        s.save([wb_model.Message { body: .Poll { poll: wb_model.Poll { question: "?", options: ["a", "b"], votes: odd } }, ..plain("p", 5, 0) }])?
+        assert poll_in(s.page("a", "", 10)?.0[0]).counts() == [0, 1]
+        for (who, k, at) in [("y", 0u32, 3i64), ("y", 1, 4), ("y", 0, 2), ("z", 0, 5), ("x", 9, 6)] {
+            let _ = s.commit([], [.Voted { chat: "a", id: "p", vote: wb_model.Vote { from: who.clone(), name: who.clone(), chosen: [k], at } }])?
+        }
+        let p = poll_in(s.page("a", "", 10)?.0[0])
+        assert p.counts() == [1, 1] && p.votes.len() == 3 && p.chosen_by("y") == [1]
+        assert s.db.query_params("SELECT who FROM vote", [])?.len() == 3
+    }
+}
+
+test "the search finds a place by its name and not by its numbers" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let place = wb_model.Body.Place { place: wb_model.Place { name: "Castle", address: "Hill", lat: 45_515_000, lon: 25_367_000, live: true } }
+        s.save([wb_model.Message { body: place, ..plain("one", 1_700_000_000, 0) }])?
+        let (hits, _) = s.search_month("", "castle", std.i64.MAX, 10)?
+        assert hits.len() == 1 && hits[0].text == "Castle Hill"
+        for typed in ["45515000", "1"] { assert s.search_month("", typed, std.i64.MAX, 10)?.0.is_empty() }
+    }
+}

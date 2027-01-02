@@ -88,7 +88,7 @@ pub fn file_of(body: Body) -> Option<view File> from { body } {
         .Video { file, .. } => .Some(file)
         .Audio { file } => .Some(file)
         .Document { file, .. } => .Some(file)
-        .Text { .. } | .Deleted | .Unsupported | .Notice { .. } => .None
+        .Text { .. } | .Deleted | .Unsupported | .Notice { .. } | .Poll { .. } | .Contacts { .. } | .Place { .. } => .None
     }
 }
 
@@ -159,7 +159,9 @@ priv fn Model.changed(mut m: Model, msg: Message) -> Changed {
     .Chats
 }
 
-priv fn Model.arrived(mut m: Model, move msg: Message) -> Changed {
+priv fn Model.arrived(mut m: Model, move given: Message) -> Changed {
+    let msg = move given
+    msg.tidy()
     let mine = msg.from == ME
     let here = msg.chat == m.current
     if here && m.known.contains(msg.id) { return m.changed(msg) }
@@ -196,7 +198,7 @@ priv fn Model.history(mut m: Model, chat: str, move older: Vec<Message>, more: b
     m.loading = false
     let fresh: Vec<Message> = []
     for msg in move older {
-        if m.known.insert(msg.id.clone()) { fresh.push(move msg) }
+        if m.known.insert(msg.id.clone()) { let x = move msg; x.tidy(); fresh.push(move x) }
     }
     let count = fresh.len()
     let first = m.messages.is_empty()
@@ -211,7 +213,7 @@ priv fn Model.later(mut m: Model, chat: str, move page: Vec<Message>, more: bool
     m.loading = false
     let count: u64 = 0
     for msg in move page {
-        if m.known.insert(msg.id.clone()) { m.messages.push(move msg); count += 1 }
+        if m.known.insert(msg.id.clone()) { let x = move msg; x.tidy(); m.messages.push(move x); count += 1 }
     }
     if count == 0 { .Chats } else { .Extended { count } }
 }
@@ -250,7 +252,7 @@ priv fn Message.react(mut m: Message, from: str, emoji: str) -> bool {
 pub fn about(e: Event) -> Option<(str, str)> {
     match e {
         .Ticked { chat, id, .. } | .Reacted { chat, id, .. } | .FileChanged { chat, id, .. } | .Edited { chat, id, .. } | .Deleted { chat, id } | .Starred { chat, id, .. }
-            | .Progress { chat, id, .. } | .Gone { chat, id } => .Some((chat.clone(), id.clone()))
+            | .Voted { chat, id, .. } | .Until { chat, id, .. } | .Progress { chat, id, .. } | .Gone { chat, id } => .Some((chat.clone(), id.clone()))
         _ => .None
     }
 }
@@ -301,6 +303,12 @@ pub fn Message.change(mut m: Message, e: Event) -> bool {
             m.starred = on
             true
         }
+        .Voted { vote, .. } => m.vote(vote)
+        .Until { until, .. } => {
+            if m.until == until { return false }
+            m.until = until
+            true
+        }
         _ => false
     }
 }
@@ -323,7 +331,10 @@ pub fn Message.may_edit(m: Message, now: i64) -> bool {
 pub fn Message.may_take_back(m: Message, now: i64) -> bool { m.is_out() && !(m.body is .Deleted) && now - m.at <= TAKE_BACK_FOR }
 
 /// Whether there is something in it that can go to another chat.
-pub fn Message.may_forward(m: Message) -> bool { !(m.body is .Deleted || m.body is .Unsupported || m.body is .Notice { .. }) && !(m.from == ME && !m.is_out()) }
+pub fn Message.may_forward(m: Message) -> bool { !(m.body is .Deleted || m.body is .Unsupported || m.body is .Notice { .. } || m.body is .Poll { .. }) && !(m.from == ME && !m.is_out()) }
+
+/// A live place that has not ended.
+priv fn Message.moves(m: Message) -> bool { if m.body is .Place { place } { place.live } else { false } }
 
 /// The same message came once more. What happened to it since then stays. It can only bring more: later
 /// ticks, the content of one that could not be read, an edit, or that it was deleted.
@@ -336,7 +347,14 @@ pub fn Message.again(mut m: Message, other: Message) -> bool {
         m.edited = other.edited
         m.body = other.body.clone()
         m.quote = other.quote.clone()
+        // Otherwise only `Until` changes it: a copy may come without its end.
+        if m.until == 0 { m.until = other.until }
+        m.tidy()
         changed = true
+    } else if other.body is .Place { .. } && m.moves() {
+        if m.body != other.body { m.body = other.body.clone(); changed = true }
+    } else if other.body is .Poll { poll } {
+        for v in poll.votes { if m.vote(v) { changed = true } }
     } else if other.edited && !m.edited && words_of(other.body) is .Some(text) {
         // Only the words: a file that is here already stays here.
         changed = m.change(.Edited { chat: m.chat.clone(), id: m.id.clone(), text }) || changed
@@ -349,7 +367,7 @@ pub fn words_of(body: Body) -> Option<str> {
     match body {
         .Text { text } => .Some(text.clone())
         .Photo { caption, .. } | .Video { caption, .. } | .Document { caption, .. } => .Some(caption.clone())
-        .Audio { .. } | .Unsupported | .Deleted | .Notice { .. } => .None
+        .Audio { .. } | .Unsupported | .Deleted | .Notice { .. } | .Poll { .. } | .Contacts { .. } | .Place { .. } => .None
     }
 }
 
@@ -363,6 +381,9 @@ priv fn with_text(move body: Body, text: str) -> Body {
         .Text { .. } | .Unsupported => .Text { text: text.clone() }
         .Deleted => .Deleted
         .Notice { text: said } => .Notice { text: said }
+        .Poll { poll } => .Poll { poll }
+        .Contacts { contacts } => .Contacts { contacts }
+        .Place { place } => .Place { place }
     }
 }
 
@@ -418,6 +439,9 @@ priv fn with_done(move body: Body, done: u64) -> Body {
         .Deleted => .Deleted
         .Unsupported => .Unsupported
         .Notice { text } => .Notice { text }
+        .Poll { poll } => .Poll { poll }
+        .Contacts { contacts } => .Contacts { contacts }
+        .Place { place } => .Place { place }
     }
 }
 
@@ -432,6 +456,9 @@ pub fn with_file(move body: Body, path: str, state: FileState) -> Body {
         .Deleted => .Deleted
         .Unsupported => .Unsupported
         .Notice { text } => .Notice { text }
+        .Poll { poll } => .Poll { poll }
+        .Contacts { contacts } => .Contacts { contacts }
+        .Place { place } => .Place { place }
     }
 }
 
@@ -469,6 +496,7 @@ priv fn Model.joined(mut m: Model, chat: str, was: str) -> Changed {
         if x.from == was { x.from = chat.clone() }
         for r in mut x.reactions { if r.from == was { r.from = chat.clone() } }
         x.reactions = one_each(x.reactions.clone())
+        x.body = with_voter(std.mem.replace(mut x.body, .Deleted), was, chat)
     }
     let .Some(old) = m.chat_at(was) else { return .Nothing }
     let both = false
@@ -505,7 +533,13 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
     match move e {
         .Chats { chats } => {
             for c in move chats {
-                if m.chat_at(c.id) is .Some(i) { m.chats[i] = move c } else { m.chats.push(move c) }
+                if m.chat_at(c.id) is .Some(i) {
+                    // The list does not say who is typing, and not always how long messages live.
+                    let (typing, vanish) = (m.chats[i].typing.clone(), m.chats[i].vanish)
+                    m.chats[i] = move c
+                    if m.chats[i].typing.is_empty() { m.chats[i].typing = typing }
+                    if m.chats[i].vanish == 0 { m.chats[i].vanish = vanish }
+                } else { m.chats.push(move c) }
             }
             m.sort_chats()
             .Chats
@@ -556,6 +590,11 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             else { m.new_keys.push(KeyQuestion { person: move person, name: move name, waiting }) }
             .Chats
         }
-        .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } | .Progress { .. } | .Gone { .. } | .Starred { .. } => .Nothing
+        .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } | .Progress { .. } | .Gone { .. } | .Starred { .. } | .Until { .. } | .Voted { .. } => .Nothing
+        .Vanishing { chat, seconds } => {
+            let .Some(i) = m.chat_at(chat) else { return .Nothing }
+            m.chats[i].vanish = seconds
+            .Chats
+        }
     }
 }

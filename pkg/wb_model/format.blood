@@ -192,6 +192,14 @@ pub fn one_line(text: str) -> str {
     out
 }
 
+/// The same without the short limit, for what has to stay whole. Even so nobody needs more than `FLAT_BYTES`.
+pub fn flat(text: str) -> str {
+    let out = ""
+    let _ = push_line(mut out, text, FLAT_BYTES)
+    out
+}
+pub const FLAT_BYTES: u64 = 8000
+
 /// As what a file with this name is sent when nobody says otherwise.
 pub fn kind_of(name: str) -> Kind {
     let low = std.text.ascii_lower_str(name)
@@ -229,5 +237,8 @@ pub fn preview(body: Body) -> str {
         .Deleted => "This message was deleted"
         .Unsupported => "Open this on your phone"
         .Notice { text } => one_line(text)
+        .Poll { poll } => "📊 ${one_line(poll.question)}"
+        .Contacts { contacts } => if contacts.len() == 1 { "👤 ${one_line(contacts[0].name)}" } else { "👤 ${contacts.len()} contacts" }
+        .Place { place } => "📍 ${if place.name.is_empty() { "Place" } else { one_line(place.name) }}"
     }
 }

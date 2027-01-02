@@ -1,0 +1,29 @@
+/// Places and cards.
+namespace wb_model
+
+test "a place has its numbers, a page for the map, and nonsense has neither" {
+    let p = Place { name: "Castle", address: "Hill 1", lat: 45_515_000, lon: -25_367_003 }
+    assert p.spot() == "45.515000, -25.367003"
+    assert p.page() == "https://www.openstreetmap.org/?mlat=45.515000&mlon=-25.367003#map=16/45.515000/-25.367003"
+    assert Place { lat: -5, lon: 0 }.spot() == "-0.000005, 0.000000"
+    for bad in [Place { lat: 90_000_001, lon: 0 }, Place { lat: 0, lon: -180_000_001 }, Place { lat: std.i64.MIN, lon: std.i64.MAX }] { assert bad.page() == "" && bad.spot() == "" }
+}
+
+test "places and cards come back from their text, whatever is in their names" {
+    for p in [Place { lat: 1, lon: -2, live: true }, Place { name: "a\nb\t", address: "1 2 3", lat: std.i64.MIN, lon: std.i64.MAX }] {
+        assert Place.read(p.text()) is .Some(_) && Place.read(p.text()) == Place.read(Place { name: flat(p.name), address: flat(p.address), ..p.clone() }.text())
+    }
+    for bad in ["", "a", "a\nb\nc", "a\nb\n1 2", "a\nb\nx 2 1", "a\nb\n1 2 0\n"] { assert Place.read(bad) is .None }
+    let cards: Vec<Contact> = [Contact { name: "Vlad", phones: ["+40 1", "+40 2"] }, Contact { name: "", phones: [] }, Contact { name: "Mina\n\t", phones: ["x\ty"] }]
+    let back = read_cards(cards_text(cards))
+    assert back.len() == 3 && back[0] == cards[0] && back[1] == cards[1] && back[2].phones.len() == 1
+    assert read_cards(cards_text([])).is_empty()
+}
+
+test "a live place moves until it ends, and then stays" {
+    let m = Message { id: "p", chat: "a", from: "x", name: "X", at: 1, body: .Place { place: Place { lat: 1, lon: 1, live: true } } }
+    assert m.again(Message { body: .Place { place: Place { lat: 2, lon: 1, live: true } }, ..m.clone() })
+    assert m.again(Message { body: .Place { place: Place { lat: 3, lon: 1 } }, ..m.clone() })
+    assert !m.again(Message { body: .Place { place: Place { lat: 2, lon: 1, live: true } }, ..m.clone() })
+    assert m.body == .Place { place: Place { lat: 3, lon: 1 } }
+}

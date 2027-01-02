@@ -57,6 +57,48 @@ pub enum Body {
     Unsupported
     /// What has happened in a group, as a finished sentence: "Ada added Ben". Never unread, without reactions, answers or ticks.
     Notice { text: str }
+    Poll { poll: Poll }
+    Contacts { contacts: Vec<Contact> }
+    Place { place: Place }
+}
+
+/// Somebody's card. The numbers are as they were written, for people to read.
+@derive(Eq, Show)
+pub struct Contact {
+    pub name: str
+    pub phones: Vec<str> = []
+}
+
+/// A point on the earth, in millionths of a degree. A live one was true when it was sent, and may have moved since.
+@derive(Eq, Show)
+pub struct Place {
+    pub name: str = ""
+    pub address: str = ""
+    pub lat: i64
+    pub lon: i64
+    pub live: bool = false
+}
+
+/// A question with answers to choose from.
+@derive(Eq, Show)
+pub struct Poll {
+    pub question: str
+    pub options: Vec<str>
+    /// So many answers one person may choose. 0 means as many as they like.
+    pub most: u32 = 0
+    pub votes: Vec<Vote> = []
+}
+
+/// What one person chose. Who took their vote back stays here with nothing chosen, so that an older vote that comes
+/// late does not count again.
+@derive(Eq, Show)
+pub struct Vote {
+    pub from: str
+    pub name: str
+    /// Places in `Poll.options`.
+    pub chosen: Vec<u32>
+    /// In milliseconds, because people change their mind within a second. At the same time the one that comes later counts.
+    pub at: i64
 }
 
 /// The message a reply points at, copied so it still shows when the original is not loaded.
@@ -92,6 +134,8 @@ pub struct Message {
     pub starred: bool = false
     /// How many times it was passed on before it came here. 0 when it was written here.
     pub forwarded: u32 = 0
+    /// When it goes by itself, in seconds as `at`. 0 means that it stays.
+    pub until: i64 = 0
 }
 
 /// One row of the chat list. `last` is the preview line, already made by `preview`.
@@ -106,6 +150,8 @@ pub struct Chat {
     pub unread: u64 = 0
     /// Who is writing right now, empty when nobody is.
     pub typing: str = ""
+    /// So many seconds a new message lives in this chat. 0 means for ever.
+    pub vanish: u32 = 0
 }
 
 /// The id every backend uses for messages of this account.
@@ -184,6 +230,12 @@ pub enum Event {
     Edited { chat: str, id: str, text: str }
     Deleted { chat: str, id: str }
     Starred { chat: str, id: str, on: bool }
+    /// Takes the place of the earlier vote of the same person. With nothing chosen the vote is taken back.
+    Voted { chat: str, id: str, vote: Vote }
+    /// When this message goes, in seconds. 0 when somebody kept it.
+    Until { chat: str, id: str, until: i64 }
+    /// From now on new messages in this chat live so many seconds, 0 for ever.
+    Vanishing { chat: str, seconds: u32 }
     /// The message goes without a trace: it was cancelled, deleted only here, or its time was over.
     Gone { chat: str, id: str }
 }
@@ -211,6 +263,12 @@ pub enum Command {
     /// The answer is `Deleted` for all, see `Message.may_take_back`, and `Gone` for me alone.
     Delete { chat: str, id: str, for_all: bool }
     Star { chat: str, id: str, on: bool }
+    /// `id` is made by the window, as for a text. The votes in it are empty.
+    SendPoll { chat: str, id: str, poll: Poll }
+    /// Everything that I choose now, nothing takes my vote back. The answer is `Voted` from `ME`.
+    Vote { chat: str, id: str, chosen: Vec<u32> }
+    /// The answer is `Vanishing`.
+    SetVanish { chat: str, seconds: u32 }
     /// Sends a copy of message `id` of `chat` to the chat `to`, where it has the id `new_id`, which the window makes.
     Forward { chat: str, id: str, to: str, new_id: str }
     MarkRead { chat: str }

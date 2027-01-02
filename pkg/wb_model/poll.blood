@@ -1,0 +1,91 @@
+/// Counting votes.
+namespace wb_model
+
+/// How many people chose each answer.
+pub fn Poll.counts(p: Poll) -> Vec<u64> {
+    let out: Vec<u64> = [0 for _ in p.options]
+    for v in p.votes { for k in v.chosen { if k.to_u64() < out.len() { out[k.to_u64()] += 1 } } }
+    out
+}
+
+/// How many people have voted.
+pub fn Poll.voters(p: Poll) -> u64 {
+    let n: u64 = 0
+    for v in p.votes { if !v.chosen.is_empty() { n += 1 } }
+    n
+}
+
+/// What this person chose.
+pub fn Poll.chosen_by(p: Poll, who: str) -> Vec<u32> {
+    for v in p.votes { if v.from == who { return v.chosen.clone() } }
+    []
+}
+
+/// My choice after a click on answer `k`: it changes sides, and where only one answer is allowed it takes the place of the other.
+pub fn Poll.click(p: Poll, k: u32) -> Vec<u32> {
+    let now = p.chosen_by(ME)
+    if now.contains(k) { return [x for x in now if x != k] }
+    if p.most == 1 { return [k] }
+    if p.most > 0 && now.len() >= p.most.to_u64() { return now }
+    now.push(k)
+    now.sort()
+    now
+}
+
+/// Of these answers only those that exist, each once, and no more than are allowed.
+priv fn Poll.allowed(p: Poll, wanted: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for k in wanted {
+        if k.to_u64() < p.options.len() && !out.contains(k) && (p.most == 0 || out.len() < p.most.to_u64()) { out.push(k) }
+    }
+    out.sort()
+    out
+}
+
+/// Takes a vote in.
+fn Message.vote(mut m: Message, v: Vote) -> bool {
+    let .Poll { poll: now } = m.body else { return false }
+    let poll = now.clone()
+    let vote = Vote { from: v.from.clone(), name: v.name.clone(), chosen: poll.allowed(v.chosen), at: v.at }
+    if poll.votes.find_index({ x => x.from == vote.from }) is .Some(i) {
+        if poll.votes[i].at > vote.at || (poll.votes[i].at == vote.at && poll.votes[i].chosen == vote.chosen) { return false }
+        poll.votes[i] = vote
+    } else { poll.votes.push(vote) }
+    m.body = .Poll { poll }
+    true
+}
+
+/// One vote for each person, the latest, and in it only what is allowed. For votes that did not come one by one.
+pub fn Poll.tidy(mut p: Poll) {
+    let places: Map<str, u64> = Map.new<str, u64>()
+    let out: Vec<Vote> = []
+    for v in std.mem.replace(mut p.votes, []) {
+        let vote = Vote { from: v.from.clone(), name: v.name.clone(), chosen: p.allowed(v.chosen), at: v.at }
+        let i = places.get(v.from) catch { NotFound {} => out.len() }
+        if i == out.len() {
+            let _ = places.insert(v.from.clone(), i)
+            out.push(vote)
+        } else if vote.at >= out[i].at { out[i] = vote }
+    }
+    p.votes = out
+}
+
+/// A message as it came from outside, with its votes in order.
+fn Message.tidy(mut m: Message) {
+    let .Poll { poll: now } = m.body else { return }
+    let poll = now.clone()
+    poll.tidy()
+    m.body = .Poll { poll }
+}
+
+fn with_voter(move body: Body, was: str, now: str) -> Body {
+    match move body {
+        .Poll { poll } => {
+            let p = move poll
+            for v in mut p.votes { if v.from == was { v.from = now.clone() } }
+            p.tidy()
+            .Poll { poll: move p }
+        }
+        other => move other
+    }
+}
