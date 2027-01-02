@@ -28,7 +28,7 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
                 // Only who wrote a message may change it. The others get no answer, and nothing happens.
                 .Edit { of, text } => {
                     if !wrote(who, place, of, same, before)? { return .None }
-                    return .Some(.Edited { chat: place, id: of.clone(), text: text.clone() })
+                    return .Some(.Edited { chat: place, id: of.clone(), text: text.clone(), mentions: [] })
                 },
                 .Delete { of } => {
                     if !wrote(who, place, of, same, before)? { return .None }
@@ -158,7 +158,7 @@ fn Live.quote_of(l: Live, q: wb_protocol.Quoted, from: wb_protocol.Jid, name: st
 /// The message that this command writes.
 fn my_message(c: wb_model.Command) -> Option<wb_model.Message> needs { std.sys.Clock } {
     match c {
-        .SendText { chat, id, text, reply } => .Some(wb_model.Message {
+        .SendText { chat, id, text, reply, .. } => .Some(wb_model.Message {
             id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: std.time.wall_ns() / 1_000_000_000
             body: .Text { text: text.clone() }, quote: reply.clone(), ticks: .Waiting
         }),
@@ -170,7 +170,7 @@ fn my_message(c: wb_model.Command) -> Option<wb_model.Message> needs { std.sys.C
 fn Live.order(mut l: Live, c: wb_model.Command) -> Result<(wb_protocol.Step, Vec<wb_model.Event>), wb_protocol.VaultError> needs { Keep, std.sys.Clock, std.sys.Random } {
     let nothing = wb_protocol.Step { changes: [], events: [], nodes: [] }
     match c {
-        .SendText { chat, id, text, reply } => {
+        .SendText { chat, id, text, reply, .. } => {
             let mine = my_message(c) ?? return .Ok((nothing, []))
             let to = wb_protocol.Jid.from_chat(chat) ?? return .Ok((nothing, []))
             let what = wb_protocol.Outgoing { text: text.clone() }

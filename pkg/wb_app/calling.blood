@@ -1,0 +1,101 @@
+/// Naming somebody: after an "@" the members of the group that fit stand above the message field.
+namespace wb_app
+
+pub struct Calling {
+    /// Where the "@" and the caret stand in the draft.
+    pub at: u64
+    pub caret: u64
+    /// Those who fit, by their place among the members.
+    pub rows: Vec<u64>
+    pub lit: u64 = 0
+}
+
+/// Somebody who was chosen. Whether they are named is seen from the text: who deletes a letter of the name takes it back.
+pub struct Named { pub chat: str, pub person: str, pub name: str }
+
+priv const CALL_ROWS: u64 = 5
+/// Names are looked for up to this length.
+priv const CALL_MOST: u64 = 40
+
+/// Looks whether a name is being written at the caret.
+pub fn State.look_for_call(mut s: State, caret: u64) {
+    let old = std.mem.replace(mut s.calling, .None)
+    // The words below a file cannot name anybody yet.
+    if !s.in_group() || !s.tray.files.is_empty() || caret > s.draft.len() { return }
+    let .Some(info) = s.room else { return }
+    let at = caret
+    while at > 0 && caret - at < CALL_MOST && s.draft.byte(at - 1) != '\n' { at -= 1; if s.draft.byte(at) == '@' { break } }
+    if at == caret || s.draft.byte(at) != '@' || !wb_model.begins_word(s.draft, at) || s.call_shut == .Some(at) { return }
+    s.call_shut = .None
+    let wanted = s.draft[at + 1..caret].lower()
+    if wanted.starts_with(" ") { return }
+    let rows: Vec<u64> = []
+    for i in 0..info.members.len() {
+        if rows.len() == CALL_ROWS { break }
+        let name = call_name(info.members[i]).lower()
+        if !info.members[i].me && (name.starts_with(wanted) || name.contains(" ${wanted}")) { rows.push(i) }
+    }
+    if rows.is_empty() { return }
+    let lit = if old is .Some(o) && o.rows == rows { o.lit } else { 0 }
+    s.calling = .Some(Calling { at, caret, rows, lit })
+}
+
+priv fn call_name(m: wb_model.Member) -> str { wb_model.one_line(m.name).trim().clone() }
+
+pub fn State.call_by(mut s: State, by: i64) {
+    let .Some(c) = std.mem.replace(mut s.calling, .None) else { return }
+    let n = c.rows.len().to_i64()
+    s.calling = .Some(Calling { lit: ((c.lit.to_i64() + by + n) % n).to_u64(), ..c })
+}
+
+/// Escape. The same "@" does not ask again.
+pub fn State.call_close(mut s: State) { if std.mem.replace(mut s.calling, .None) is .Some(c) { s.call_shut = .Some(c.at) } }
+
+pub fn State.call_take(mut s: State, row: Option<u64>) {
+    let .Some(c) = std.mem.replace(mut s.calling, .None) else { return }
+    let .Some(info) = s.room else { return }
+    let k = row ?? c.lit
+    if k >= c.rows.len() || c.rows[k] >= info.members.len() { return }
+    let m = info.members[c.rows[k]]
+    let name = call_name(m)
+    let person = m.id.clone()
+    s.call(person, name)
+    s.asks.push(.Replace { from: c.at, to: c.caret, text: "@${name} " })
+    s.asks.push(.FocusText)
+}
+
+fn State.call(mut s: State, person: str, name: str) {
+    let chat = s.model.current.clone()
+    if s.named.find_index({ n => n.chat == chat && n.person == person && n.name == name }) is .None { s.named.push(Named { chat, person: person.clone(), name: name.clone() }) }
+}
+
+/// Who is named in what I am sending.
+pub fn State.mentions_in(s: State, text: str) -> Vec<wb_model.Mention> {
+    if !s.in_group() { return [] }
+    wb_model.find_mentions(text, [(n.person.clone(), n.name.clone()) for n in s.named if n.chat == s.model.current])
+}
+
+/// The names of a message that is being changed stay names.
+fn State.call_again(mut s: State, m: wb_model.Message, text: str) {
+    for x in wb_model.sound_mentions(text, m.mentions) { s.call(x.person, text[x.start + 1..x.end].clone()) }
+}
+
+fn call_rows(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let .Some(c) = s.calling else { return }
+    let .Some(info) = s.room else { return }
+    let st = v.style(ui.Style { bg: .Some(t.side), radius: 12.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(6.0) })
+    v.col("call", ui.Box { style: st, w: .Fixed(300.0), h: .Hug }, |mut v| {
+        for k in 0..c.rows.len() {
+            if c.rows[k] >= info.members.len() { continue }
+            let m = info.members[c.rows[k]]
+            let st_row = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(8.0, 0.0), bg: if k == c.lit { Option<ui.Color>.Some(t.hover) } else { .None }, hover_bg: .Some(t.hover) })
+            v.row_ix(k, ui.Box { style: st_row, w: .Fill, h: .Fixed(38.0), gap: 10.0, align: .Center }, |mut v| {
+                avatar(mut v, m.id, m.name, 28.0)
+                words_line(a, mut v, "name", call_name(m), .Fill, 220.0, 20.0, 14.5, t.text, false)
+            })
+            v.on_click(.CallTake { row: .Some(k) })
+            v.describe_label(m.name)
+        }
+    })
+}

@@ -225,6 +225,8 @@ pub struct Message {
     pub forwarded: u32 = 0
     /// When it goes by itself, in seconds as `at`. 0 means that it stays.
     pub until: i64 = 0
+    /// Who is named in the text, or in the words below a file. Read them with `sound_mentions`.
+    pub mentions: Vec<Mention> = []
 }
 
 /// One row of the chat list. `last` is the preview line, already made by `preview`.
@@ -316,7 +318,7 @@ pub enum Event {
     FileChanged { chat: str, id: str, path: str, state: FileState }
     /// So many bytes of the file are through. Comes often, and is only for the eye.
     Progress { chat: str, id: str, done: u64 }
-    Edited { chat: str, id: str, text: str }
+    Edited { chat: str, id: str, text: str, mentions: Vec<Mention> }
     Deleted { chat: str, id: str }
     Starred { chat: str, id: str, on: bool }
     /// Takes the place of the earlier vote of the same person. With nothing chosen the vote is taken back.
@@ -376,7 +378,7 @@ pub enum Command {
     /// Open the chat in the middle, at this message.
     OpenAt { chat: str, id: str }
     /// `id` is made by the window, so the message can show at once as `Waiting`.
-    SendText { chat: str, id: str, text: str, reply: Option<Quote> }
+    SendText { chat: str, id: str, text: str, reply: Option<Quote>, mentions: Vec<Mention> }
     /// Each file becomes a message of its own, in this order. One that fails does not stop the others.
     /// `reply` belongs to the first.
     SendFiles { chat: str, files: Vec<Outgoing>, reply: Option<Quote> }
@@ -386,7 +388,7 @@ pub enum Command {
     Retry { chat: str, id: str }
     React { chat: str, id: str, emoji: str }
     /// Other words for a message of mine, see `Message.may_edit`. The answer is `Edited`.
-    Edit { chat: str, id: str, text: str }
+    Edit { chat: str, id: str, text: str, mentions: Vec<Mention> }
     /// The answer is `Deleted` for all, see `Message.may_take_back`, and `Gone` for me alone.
     Delete { chat: str, id: str, for_all: bool }
     Star { chat: str, id: str, on: bool }

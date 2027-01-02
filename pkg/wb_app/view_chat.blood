@@ -121,7 +121,10 @@ priv fn body(a: Scenery, m: wb_model.Message, mine: bool, t: Theme, mut v: ui.Vi
         visible = reorder(visible, layout_here(), a.text_w() - 2.0) { line => v.measure_text(line, font(15.0, ui.FACE_REGULAR)) }
     }
     if runs_left(caption) { st_text = v.style(ui.Style { font: ui.Font { align: .Right, ..font(15.0, ui.FACE_REGULAR) }, color: .Some(t.text) }) }
-    if !words_box(a, mut v, "textbox", visible, a.text_w() - 4.0, 15.0, t.text) {
+    // A name that is cut is none.
+    let end = if cut { visible.len() - "…".len() } else { visible.len() }
+    let names = [x.clone() for x in m.mentions if x.end <= end]
+    if !named_box(a, mut v, "textbox", visible, names, a.text_w() - 4.0, 15.0, t.text, if mine { t.text } else { t.accent_text }) {
         v.col("textbox", ui.Box { w: .Hug, h: .Hug, max_w: a.text_w() }, |mut v| { v.text("text", visible, st_text) })
     }
     if cut {
@@ -340,6 +343,7 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                 icon_button(mut v, "drop", words.CANCEL, .Close, 30.0, t, t.muted, .Back)
             })
         }
+        call_rows(a, t, mut v)
         if s.reply is .Some(q) {
             v.row("replying", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
                 quoted(a, q, false, t, mut v)
@@ -365,7 +369,11 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                 v.on_key(.Enter, ui.Mods {}, if by_key && !s.chosen.is_empty() { .OpenMenu } else { .Send })
                 // With words in it, this key goes to the end of the text as everywhere.
                 if s.draft.is_empty() { v.on_key(.End, ui.Mods { cmd: true }, .Newest) }
-                if s.over is .Menu { .. } {
+                if s.calling is .Some(_) {
+                    v.on_key(.Up, ui.Mods {}, .CallBy { by: -1 })
+                    v.on_key(.Down, ui.Mods {}, .CallBy { by: 1 })
+                    v.on_key(.Tab, ui.Mods {}, .CallTake { row: .None })
+                } else if s.over is .Menu { .. } {
                     v.on_key(.Up, ui.Mods {}, .Light { by: -1 })
                     v.on_key(.Down, ui.Mods {}, .Light { by: 1 })
                 } else if by_key {

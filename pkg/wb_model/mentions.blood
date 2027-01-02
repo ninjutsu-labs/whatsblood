@@ -1,0 +1,67 @@
+/// People named in a text with "@".
+namespace wb_model
+
+/// `text[start..end]` is "@" and the name, in bytes. The name is what stands there, so the text reads the same everywhere.
+@derive(Eq, Show)
+pub struct Mention {
+    pub start: u64
+    pub end: u64
+    /// Their id, or `ME`.
+    pub person: str
+}
+
+/// More names than this in one text stay plain words.
+pub const MENTIONS_MOST: u64 = 200
+
+priv fn letter_begins(text: str, at: u64) -> bool { at == text.len() || (at < text.len() && text.byte(at) & 0xc0u8 != 0x80u8) }
+
+/// The places that fit this text, in order. They come from others, and one that is wrong is left out.
+pub fn sound_mentions(text: str, all: Vec<Mention>) -> Vec<Mention> {
+    let sorted = [m.clone() for m in all if m.start < m.end && m.end <= text.len() && text.byte(m.start) == '@' && letter_begins(text, m.end)]
+    sorted.sort_by({ a, b => a.start.cmp(b.start) })
+    let out: Vec<Mention> = []
+    let free: u64 = 0
+    for m in sorted {
+        if m.start < free || out.len() == MENTIONS_MOST { continue }
+        free = m.end
+        out.push(m.clone())
+    }
+    out
+}
+
+/// Where the names of these people, as (id, name), stand in the text behind an "@". The longest name that fits counts. Of
+/// two with the same name the first one stands first.
+pub fn find_mentions(text: str, people: Vec<(str, str)>) -> Vec<Mention> {
+    let out: Vec<Mention> = []
+    if people.is_empty() { return out }
+    let i: u64 = 0
+    while i < text.len() && out.len() < MENTIONS_MOST {
+        if text.byte(i) != '@' || !begins_word(text, i) { i += 1; continue }
+        let best: Option<u64> = .None
+        for k in 0..people.len() {
+            let name = people[k].1
+            let end = i + 1 + name.len()
+            if name.is_empty() || !text[i + 1..text.len()].starts_with(name) { continue }
+            if end < text.len() && std.text.is_alphanumeric(std.text.decode_char(text, end).c) { continue }
+            if best is .Some(b) {
+                if people[b].1.len() > name.len() { continue }
+                let used = out.find_index({ m => m.person == people[b].0 }) is .Some(_)
+                if people[b].1.len() == name.len() && !used { continue }
+            }
+            best = .Some(k)
+        }
+        let .Some(k) = best else { i += 1; continue }
+        let end = i + 1 + people[k].1.len()
+        out.push(Mention { start: i, end, person: people[k].0.clone() })
+        i = end
+    }
+    out
+}
+
+/// Nothing that belongs to a word stands before this place, so that mail addresses name nobody.
+pub fn begins_word(text: str, at: u64) -> bool {
+    if at == 0 { return true }
+    let from = at - 1
+    while from > 0 && !letter_begins(text, from) { from -= 1 }
+    !std.text.is_alphanumeric(std.text.decode_char(text, from).c)
+}

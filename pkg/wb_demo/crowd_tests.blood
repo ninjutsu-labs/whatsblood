@@ -33,7 +33,7 @@ test "a new group has those who came, and says who did not" {
     assert [m.id.clone() for m in info.members] == ["mina", "me"] && info.may_manage && info.members[1].admin
     let _ = told(mut d, .RemoveMember { serial: 2, chat: chat.clone(), person: "mina" })
     // Nobody is left to answer.
-    let _ = told(mut d, .SendText { chat: chat.clone(), id: "x", text: "Hello?", reply: .None })
+    let _ = told(mut d, .SendText { chat: chat.clone(), id: "x", text: "Hello?", reply: .None, mentions: [] })
     assert room_in(d, chat).members.len() == 1
 }
 

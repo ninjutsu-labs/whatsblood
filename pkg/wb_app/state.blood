@@ -73,6 +73,8 @@ pub enum Ask {
     SetText { text: str }
     /// Put text at the caret of the composer.
     Insert { text: str }
+    /// Put text in the place of what stands there.
+    Replace { from: u64, to: u64, text: str }
 }
 
 pub enum Msg {
@@ -113,6 +115,9 @@ pub enum Msg {
     Board { it: BoardMsg }
     Poll { it: PollMsg }
     Crowd { it: CrowdMsg }
+    /// The choice above the message field after an "@", see `State.calling`. Without a row the lit one is taken.
+    CallBy { by: i64 }
+    CallTake { row: Option<u64> }
     OpenLink { address: str }
     /// Yes to `Over.Link`.
     OpenLinkNow
@@ -200,6 +205,10 @@ pub struct State {
     /// The composer's text as last seen. The editor itself belongs to the window.
     pub draft: str = ""
     pub drafts: Map<str, str> = Map.new<str, str>()
+    pub calling: Option<Calling> = .None
+    /// The "@" that the person closed the choice at.
+    pub call_shut: Option<u64> = .None
+    pub named: Vec<Named> = []
     pub reply: Option<wb_model.Quote> = .None
     pub over: Over = .None
     /// The line of the menu that the keys are at.
@@ -510,6 +519,8 @@ fn State.open(mut s: State, id: str) {
     s.expanded = Set.new<str>()
     s.out.push(.Open { chat: id.clone() })
     s.room = .None
+    s.calling = .None
+    s.call_shut = .None
     s.page_open = false
     if s.in_group() { s.out.push(.AskInfo { chat: id.clone() }) }
     s.asks.push(.FocusText)
@@ -581,6 +592,7 @@ pub fn State.covered(s: State) -> bool { s.page_open && !s.wide }
 
 priv fn State.send(mut s: State) {
     if s.covered() { return }
+    if s.calling is .Some(_) { s.call_take(.None); return }
     // Enter is no answer to "throw all away?".
     if s.over is .Discard { s.over = .None; return }
     if s.over is .Menu { .. } { s.take_lit(); return }
@@ -595,9 +607,12 @@ priv fn State.send(mut s: State) {
     s.stop_typing()
     let id = s.new_id()
     s.out.push(.SendText {
-        chat: s.model.current.clone(), id, text: move text
+        chat: s.model.current.clone(), id, mentions: s.mentions_in(text), text: move text
         reply: std.mem.replace(mut s.reply, .None)
     })
+    let here = s.model.current.clone()
+    s.named.retain({ n => n.chat != here })
+    s.call_shut = .None
     s.draft = ""
     s.asks.push(.SetText { text: "" })
     s.over = .None
@@ -739,6 +754,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             if !(s.over is .None) { s.over = .None; s.reader = Reader {} }
             else if s.page_open && !s.wide { s.page_open = false }
             else if s.picked is .Some(_) { s.picked = .None; s.chosen = "" }
+            else if s.calling is .Some(_) { s.call_close() }
             else if s.editing is .Some(_) { s.stop_edit() }
             else if !s.chosen.is_empty() { s.chosen = "" }
             else if s.tray.files.len() > 1 { s.over = .Discard }
@@ -752,6 +768,8 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Board { it } => s.board_update(it)
         .Poll { it } => s.poll_update(it)
         .Crowd { it } => s.crowd_update(it)
+        .CallBy { by } => s.call_by(by)
+        .CallTake { row } => s.call_take(row)
         .Page { it } => s.page_update(it)
         .React { id, emoji } => {
             let .Some(i) = s.model.message_at(id) else { return }

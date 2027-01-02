@@ -73,6 +73,7 @@ pub fn on(mut a: Scenery, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
         let _ = a.doc.apply_change(change)
         a.state.draft = a.doc.text().to_owned()
         a.state.update(.Typed)
+        a.call_look()
     }
     if a.state.asks.contains(.FocusSearch) {
         a.state.asks.retain({ x => !(x is .FocusSearch) })
@@ -80,6 +81,22 @@ pub fn on(mut a: Scenery, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     } else if a.state.asks.contains(.FocusText) { cmds.focus(editor_id()) }
     a.state.asks.retain({ x => !(x is .FocusText) })
     cmds
+}
+
+/// Whether a name is being written where the caret stands now.
+priv fn Scenery.call_look(mut a: Scenery) {
+    let .Some(p) = a.doc.session(a.pane) else { a.state.calling = .None; return }
+    if p.selection.start() != p.selection.end() { a.state.calling = .None; return }
+    a.state.look_for_call(p.selection.caret)
+}
+
+/// Puts text in the place of these bytes of the composer.
+priv fn Desk.put_over(mut d: Desk, from: u64, to: u64, text: str) {
+    let n = d.a.doc.len()
+    if from > to || to > n { return }
+    let _ = d.a.doc.position(d.a.pane, d.a.doc.rev(), ui.doc.Selection { anchor: from, caret: to }, 0.0)
+    d.write(text, false)
+    d.a.state.update(.Typed)
 }
 
 /// Puts text into the composer: over everything, or at the caret.
@@ -351,6 +368,7 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
         match ask {
             .SetText { text } => d.write(text, true)
             .Insert { text } => d.write(text, false)
+            .Replace { from, to, text } => d.put_over(from, to, text)
             .PickFiles => d.errands.push(.Pick)
             .PasteFiles => d.errands.push(.Paste { into: d.files.clone(), stamp: d.a.state.now_ms })
             .Look { id, path } => d.glances.push(.Check { id, path: path.clone() })

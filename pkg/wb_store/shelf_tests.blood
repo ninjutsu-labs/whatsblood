@@ -29,7 +29,7 @@ test "what is deleted, edited, taken back or moved to another chat leaves its sh
         s.save([photo("p1", 1), photo("p2", 2), words("w", 3, "http://example.com"), words("v", 4, "no link")])?
         for id in ["p2", "p1", "w", "v"] { let _ = s.commit([], [.Starred { chat: "a", id: id.clone(), on: true }])? }
         assert ids_in(s.starred("", "", 2)?.0) == ["v", "w"] && ids_in(s.starred("a", "w", 2)?.0) == ["p2", "p1"]
-        let _ = s.commit([], [.Edited { chat: "a", id: "w", text: "no more" }, .Edited { chat: "a", id: "v", text: "now https://example.com" }])?
+        let _ = s.commit([], [.Edited { chat: "a", id: "w", text: "no more", mentions: [] }, .Edited { chat: "a", id: "v", text: "now https://example.com", mentions: [] }])?
         assert ids_in(s.shelf("a", .Links, "", 9)?.0) == ["v"]
         let _ = s.commit([], [.Starred { chat: "a", id: "v", on: false }, .Gone { chat: "a", id: "p1" }, .Deleted { chat: "a", id: "p2" }])?
         assert ids_in(s.starred("", "", 9)?.0) == ["w"] && s.shelf("a", .Media, "", 9)?.0.is_empty()

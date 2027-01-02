@@ -129,6 +129,7 @@ priv fn State.start_edit(mut s: State, m: wb_model.Message) {
     s.reply = .None
     s.chosen = ""
     s.draft = was.clone()
+    s.call_again(m, was)
     s.asks.push(.SetText { text: was })
     s.asks.push(.FocusText)
 }
@@ -151,7 +152,7 @@ fn State.finish_edit(mut s: State) {
     // Words below a file may go, but a text without words is none.
     if text.is_empty() && m.body is .Text { .. } { return }
     s.stop_typing()
-    s.out.push(.Edit { chat: m.chat.clone(), id, text })
+    s.out.push(.Edit { chat: m.chat.clone(), id, mentions: s.mentions_in(text), text })
     s.stop_edit()
 }
 

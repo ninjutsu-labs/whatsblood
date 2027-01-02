@@ -212,7 +212,7 @@ priv fn costs(count: u64) -> Vec<(str, u64)> needs { std.sys.Fs } fails { bsqlit
     let chat = "big"
     let changes: Vec<(str, wb_model.Event)> = [
         ("arrived", .Arrived { message: wb_model.Message { chat: chat.clone(), ..msg("new", count.to_i64() * hour, "the bat is new") } }), ("ticked", .Ticked { chat: chat.clone(), id: mid.clone(), ticks: .Read })
-        ("edited", .Edited { chat: chat.clone(), id: mid.clone(), text: "the other bat" }), ("deleted", .Deleted { chat: chat.clone(), id: mid.clone() })
+        ("edited", .Edited { chat: chat.clone(), id: mid.clone(), text: "the other bat", mentions: [] }), ("deleted", .Deleted { chat: chat.clone(), id: mid.clone() })
     ]
     for (name, change) in move changes {
         let total = std.sync.Shared.new_mutex<u64>(0)

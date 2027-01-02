@@ -117,6 +117,14 @@ priv fn small_talk(room: Room, roll: u64) -> Said {
     Said { from, name, text: SMALL_TALK[roll % 16].clone() }
 }
 
+/// The people that a line names, with "@You" for me.
+priv fn named_in(room: Room, text: str) -> Vec<wb_model.Mention> {
+    if !room.group || !text.contains("@") || text.starts_with("[") { return [] }
+    let all: Vec<(str, str)> = [(wb_model.ME.clone(), "You")]
+    for k in 0..room.people.len() { all.push(person(room.people, k)) }
+    wb_model.find_mentions(text, all)
+}
+
 priv fn chatter(move room: Room, now: i64) -> Chatter {
     let out: Vec<wb_model.Message> = []
     let total = room.older + room.lines.len()
@@ -137,7 +145,7 @@ priv fn chatter(move room: Room, now: i64) -> Chatter {
         }
         let ticks = if s.from == wb_model.ME { wb_model.Ticks.Read } else { wb_model.Ticks.Incoming }
         out.push(wb_model.Message {
-            id: "${room.id}-${n}", chat: room.id.clone(), from: s.from.clone(), name: s.name.clone(), at, body: body_of(s.text), quote, ticks
+            id: "${room.id}-${n}", chat: room.id.clone(), from: s.from.clone(), name: s.name.clone(), at, body: body_of(s.text), quote, ticks, mentions: named_in(room, s.text)
         })
     }
     for m in mut out {
@@ -217,7 +225,7 @@ priv fn Demo.say(mut d: Demo, chat: str, at: i64, write_ms: i64) {
     let (from, name) = person(d.chatters[i].room.people, mix(n + 5))
     d.made += 1
     let message = wb_model.Message {
-        id: "demo-${d.made}", chat: chat.clone(), from, name: name.clone(), at: (at + write_ms) / 1000, body: body_of(text)
+        id: "demo-${d.made}", chat: chat.clone(), from, name: name.clone(), at: (at + write_ms) / 1000, body: body_of(text), mentions: named_in(d.chatters[i].room, text)
     }
     d.later(at, .Typing { chat: chat.clone(), name })
     d.later(at + write_ms, .Arrived { message })
@@ -390,11 +398,11 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
             let end = d.chatters[i].messages.len()
             out.push(.Around { chat: chat.clone(), messages: [d.chatters[i].messages[k].clone() for k in from..end], more: from > 0, newer: false })
         }
-        .SendText { chat, id, text, reply } => {
+        .SendText { chat, id, text, reply, mentions } => {
             if d.at(chat) is .None { return }
             d.emit(.Arrived { message: wb_model.Message {
                 id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: now_ms / 1000
-                body: .Text { text: text.clone() }, quote: reply.clone(), ticks: .Waiting
+                body: .Text { text: text.clone() }, quote: reply.clone(), ticks: .Waiting, mentions: mentions.clone()
             } }, mut out)
             d.react_to_me(chat, id, now_ms, true)
         }
@@ -416,9 +424,9 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
             if d.find(chat, id) is .None { return }
             d.emit(.Reacted { chat: chat.clone(), id: id.clone(), from: wb_model.ME.clone(), emoji: emoji.clone() }, mut out)
         }
-        .Edit { chat, id, text } => {
+        .Edit { chat, id, text, mentions } => {
             let .Some((c, m)) = d.find(chat, id) else { return }
-            if d.chatters[c].messages[m].may_edit(now_ms / 1000) { d.emit(.Edited { chat: chat.clone(), id: id.clone(), text: text.clone() }, mut out) }
+            if d.chatters[c].messages[m].may_edit(now_ms / 1000) { d.emit(.Edited { chat: chat.clone(), id: id.clone(), text: text.clone(), mentions: mentions.clone() }, mut out) }
         }
         .Delete { chat, id, for_all } => {
             let .Some((c, m)) = d.find(chat, id) else { return }

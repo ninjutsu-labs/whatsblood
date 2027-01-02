@@ -1,0 +1,21 @@
+namespace wb_model
+
+priv fn put(text: str, people: Vec<(str, str)>) -> Vec<str> { ["${m.person}=${text[m.start..m.end]}" for m in find_mentions(text, people)] }
+
+priv fn spot(start: u64, end: u64) -> Mention { Mention { start, end, person: "p" } }
+
+test "names are found behind an @, the longest first, and not inside a word" {
+    let all: Vec<(str, str)> = [("a", "Ann"), ("b", "Ann Lee"), ("c", "Ünal")]
+    assert put("@Ann, @Ann Lee and @Ünal!", all) == ["a=@Ann", "b=@Ann Lee", "c=@Ünal"]
+    assert put("x@Ann @Anna Ann @ann @", all).is_empty()
+    let same: Vec<(str, str)> = [("x", "Mina"), ("y", "Mina")]
+    assert put("@Mina @Mina", same) == ["x=@Mina", "y=@Mina"]
+}
+
+test "places of others that do not fit the text are left out" {
+    let text = "a @Ünal b @Bo"
+    assert sound_mentions(text, [spot(11, 14), spot(2, 8)]) == [spot(2, 8), spot(11, 14)]
+    // Not at an "@", in the middle of a letter, over the end, backwards, empty, over another.
+    for (start, end) in [(0u64, 3u64), (2, 4), (11, 15), (8, 2), (2, 2), (11, 18446744073709551615)] { assert sound_mentions(text, [spot(start, end)]).is_empty() }
+    assert sound_mentions(text, [spot(2, 8), spot(2, 14)]).len() == 1
+}
