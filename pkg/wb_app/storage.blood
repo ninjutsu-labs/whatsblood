@@ -65,6 +65,7 @@ pub fn State.needed_files(s: State) -> Vec<str> {
     let out: Vec<str> = []
     for f in s.tray.files { out.push(f.path.clone()) }
     for (_, tray) in s.trays.entries() { for f in tray.files { out.push(f.path.clone()) } }
+    for x in s.stickers { out.push(x.path.clone()) }
     for (_, r) in s.recordings.entries() { if !r.path.is_empty() { out.push(r.path.clone()) } }
     for m in s.model.messages { if m.unsent() && wb_model.file_of(m.body) is .Some(f) { out.push(f.path.clone()) } }
     out

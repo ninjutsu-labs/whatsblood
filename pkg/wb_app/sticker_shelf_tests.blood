@@ -1,0 +1,96 @@
+namespace wb_app
+
+priv fn shelf_part(name: str) -> ui.Id { ui.key("window").child("front").child("over").child("panel").child(name) }
+priv fn cell_id(k: u64) -> ui.Id { shelf_part("grid").index(k / 4).index(k % 4) }
+priv fn test_sticker(name: str) -> Sticker { Sticker { path: "/files/${name}.webp", w: 300, h: 300, bytes: 9000 } }
+
+/// The panel, opened by mouse, with three stickers.
+priv fn shelf_bench() -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+    let b = bench()?
+    for n in ["a", "b", "c"] { b.d.a.state.got_sticker(test_sticker(n), false) }
+    b.click(main_part().child("compose").child("bar").child("emoji"))
+    b.click(shelf_part("tabs").child("stickers"))
+    assert b.d.a.state.sticker_tab && b.d.a.state.over is .Emoji
+    b
+}
+
+test "a click on a sticker sends it, as an answer if one was begun, and closes the panel" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = shelf_bench()?
+        // The newest is the first.
+        b.click(cell_id(2))
+        let m = b.last()
+        assert m.body is .Photo { file, .. } && file.form is .Sticker && file.path == "/files/a.webp" && file.width == 300
+        assert b.d.a.state.over is .None && b.d.a.state.stickers[0].path == "/files/a.webp" && b.d.a.state.stickers.len() == 3
+    }
+}
+
+test "what one does not want on the shelf goes by mouse, and nothing is sent then" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = shelf_bench()?
+        let n = b.d.a.state.model.messages.len()
+        b.click(shelf_part("below").child("remove"))
+        b.click(cell_id(0))
+        assert [x.path.clone() for x in b.d.a.state.stickers] == ["/files/b.webp", "/files/a.webp"] && b.d.a.state.model.messages.len() == n
+        b.click(cell_id(0))
+        b.click(cell_id(0))
+        // With none left there is nothing to remove, and the way to make one is still there.
+        assert b.d.a.state.stickers.is_empty() && !b.d.a.state.removing
+        b.d.errands = []
+        b.click(shelf_part("below").child("make"))
+        assert b.d.errands.len() == 1 && b.d.errands[0] is .MakeSticker { .. }
+    }
+}
+
+test "back at the emoji the search has the keys, and letters typed at the stickers go into the message" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = shelf_bench()?
+        b.put(.Commit { text: "x" })
+        assert b.d.a.state.draft == "x"
+        b.click(shelf_part("tabs").child("emoji"))
+        assert !b.d.a.state.sticker_tab && b.d.scene.focused() == shelf_part("search")
+    }
+}
+
+test "the shelf keeps the newest, and one that is seen again does not move" {
+    let s = State.new(.Blood, false)
+    for k in 0..STICKERS_MOST + 5 { s.got_sticker(test_sticker("s${k}"), false) }
+    assert s.stickers.len() == STICKERS_MOST && s.stickers[0].path == "/files/s44.webp"
+    s.asks = []
+    s.got_sticker(test_sticker("s20"), false)
+    assert s.stickers[0].path == "/files/s44.webp" && s.asks.is_empty()
+    s.got_sticker(test_sticker("s20"), true)
+    assert s.stickers[0].path == "/files/s20.webp" && s.stickers.len() == STICKERS_MOST
+    // They are not swept away with the downloads.
+    assert s.needed_files().contains("/files/s20.webp")
+}
+
+test "the list of stickers comes back as it was written, and nonsense in it is left out" {
+    let all: Vec<Sticker> = [test_sticker("a"), Sticker { path: "/my files/a  b.webp", w: 1, h: 2, bytes: 3 }]
+    assert read_stickers(stickers_text(all)) == all
+    assert read_stickers("").is_empty() && read_stickers("1 2 3\nx y z /a\n1 2 3 \n99999 1 1 /a\n-1 2 3 /a").is_empty()
+}
+
+test "a photo becomes a square that is small enough, whatever is in it" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        // Noise is the worst there is for its size.
+        let (w, h) = (900u64, 500u64)
+        let x: u64 = 12_345
+        let pixels: Vec<u8> = []
+        for i in 0..w * h * 4 { x = (x * 1_103_515_245 + 12_345) % 2_147_483_648; pixels.push(if i % 4 == 3 { 255 } else { (x >> 16 & 255).to_u8() }) }
+        let path = std.path.join(home.path(), "noise.png")
+        std.sys.Fs.write(path, image.png_encode(image.Image { w: 900, h: 500, pixels })?)?
+        let .Sticker { it } = make_sticker(path, home.path(), 7) else { assert false; return }
+        assert it.bytes <= STICKER_BYTES && it.w == it.h && it.w >= 128 && it.path.ends_with("sticker-7.webp")
+        let back = image.decode(std.sys.Fs.read(it.path)?.view_of(), CAPS)?
+        // Above and below the picture one sees through.
+        assert back.w == it.w && back.pixels[3] == 0 && back.pixels[((back.h / 2 * back.w + back.w / 2) * 4 + 3).to_u64()] == 255
+        // A drawing stays as sharp as it can be.
+        std.sys.Fs.write(path, wb_demo.build_file("castle.jpg")?)?
+        assert make_sticker(path, home.path(), 8) is .Sticker { it } && it.w >= 320
+        std.sys.Fs.write(path, std.bytes.of_str("no picture"))?
+        assert make_sticker(path, home.path(), 9) is .Sorry { .. }
+    }
+}

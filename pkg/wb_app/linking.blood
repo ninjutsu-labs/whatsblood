@@ -135,7 +135,12 @@ pub fn State.link_update(mut s: State, m: LinkMsg) {
             if !(s.over is .Unlink) { return }
             s.over = .None
             // Nothing is deleted in the demo. It shows how it would end.
-            if s.demo { s.unlinked(true) } else { s.asks.push(.Unlink) }
+            if s.demo { s.unlinked(true) } else {
+                // They lie in the folder that is deleted.
+                s.stickers = []
+                s.asks.push(.SaveStickers { text: "" })
+                s.asks.push(.Unlink)
+            }
         }
     }
 }

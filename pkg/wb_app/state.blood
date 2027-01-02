@@ -72,6 +72,8 @@ pub enum Ask {
     FocusPass
     /// The emoji last used and the colour of the skin.
     SaveHabit { text: str }
+    SaveStickers { text: str }
+    MakeSticker
     SavePrefs { text: str }
     /// Shows something outside the window.
     Notify { sign: Sign }
@@ -140,6 +142,7 @@ pub enum Msg {
     Crowd { it: CrowdMsg }
     Prefs { it: PrefsMsg }
     Voice { it: VoiceMsg }
+    Stickers { it: StickerMsg }
     Link { it: LinkMsg }
     /// The choice above the message field after an "@", see `State.calling`. Without a row the lit one is taken.
     CallBy { by: i64 }
@@ -301,6 +304,11 @@ pub struct State {
     pub polls: Map<str, NewPoll> = Map.new<str, NewPoll>()
     /// The panel with the emoji, while it is open.
     pub board: Option<Board> = .None
+    pub stickers: Vec<Sticker> = []
+    /// The panel shows the stickers, not the emoji.
+    pub sticker_tab: bool = false
+    /// A click on a sticker takes it off the shelf.
+    pub removing: bool = false
     /// Of the open photo.
     pub zoom: Zoom = Zoom {}
     pub hold: Option<Hold> = .None
@@ -887,6 +895,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Poll { it } => s.poll_update(it)
         .Crowd { it } => s.crowd_update(it)
         .Voice { it } => s.voice_update(it)
+        .Stickers { it } => s.sticker_update(it)
         .Prefs { it } => s.prefs_update(it)
         .Link { it } => s.link_update(it)
         .CallBy { by } => s.call_by(by)

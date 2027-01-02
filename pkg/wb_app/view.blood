@@ -20,6 +20,8 @@ pub struct Scenery {
     pub strip: Map<str, Picture> = Map.new<str, Picture>()
     /// The small pictures that came inside the messages on screen.
     pub insides: Map<str, Picture> = Map.new<str, Picture>()
+    /// By path, while their panel is open.
+    pub stickers: Map<str, Picture> = Map.new<str, Picture>()
     /// The newest picture of the film that plays.
     pub film: Option<Picture> = .None
     /// The code to link a phone with.
