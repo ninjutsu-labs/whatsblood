@@ -24,35 +24,44 @@
 
 ## What works today?
 
-With your real WhatsApp: nothing, ha ha. But the demo mode already does a lot.
+With your real WhatsApp: nothing, ha ha. But the demo, with made-up chats that write back, already does almost everything
+you do in a day.
 
-| | Demo with made-up chats | With WhatsApp |
+| In the demo | Windows | Linux |
 |---|:---:|:---:|
-| Chats and groups | ✅ | 🚧 |
-| Pin, mute, archive, mark as unread, clear and delete a chat | ✅ | 🚧 |
-| Text and emoji | ✅ | 🚧 |
-| Reply, react, edit, forward, star and delete | ✅ | 🚧 |
-| Polls, contacts, places, disappearing messages | ✅ | 🚧 |
-| New chats and groups, members, who has read it | ✅ | 🚧 |
-| Name people in a group with @ | ✅ | 🚧 |
-| Settings: theme, size, Enter key, privacy, storage | ✅ | 🚧 |
-| Page about a chat: media, files, links, members | ✅ | 🚧 |
-| Starred messages, filters for the chat list | ✅ | 🚧 |
-| Look at photos, videos and files | ✅ | 🚧 |
-| Search | ✅ | 🚧 |
-| Themes: Blood, Dark, Light | ✅ | 🚧 |
-| Send photos, videos and files | ✅ | 🚧 |
-| Link your phone by QR code | – | 🚧 |
-| End-to-end encryption | – | 🚧 |
-| Notifications, start with the computer | ✅ | 🚧 |
-| Windows and macOS | 🔜 | 🔜 |
-| Look at stickers and GIFs, hear voice notes (inside the app on Windows) | ✅ | 🚧 |
-| Record voice notes (on Windows), send stickers, make one from a picture | ✅ | 🔜 |
-| Soft animations, which can be reduced or turned off | ✅ | 🔜 |
-| Status | later | later |
-| Calls | not planned yet | not planned yet |
+| **Chats** | | |
+| Direct chats and groups, filters for unread and groups | ✅ | ✅ |
+| Pin, mute, archive, mark as unread, clear, delete | ✅ | ✅ |
+| Start a new chat or group, add and remove members, make admins | ✅ | ✅ |
+| Page about a chat: media, files, links, members | ✅ | ✅ |
+| **Messages** | | |
+| Text, links, every emoji | ✅ | ✅ |
+| Reply, react, edit, forward, star, delete, select several | ✅ | ✅ |
+| Name people with @, see who has read a message | ✅ | ✅ |
+| Polls, contact cards, places, disappearing messages | ✅ | ✅ |
+| **Photos, videos, files** | | |
+| Send one or many, with a look and a caption first | ✅ | ✅ |
+| Paste from the clipboard | ✅ | ✅ |
+| Drag and drop | ✅ | 🔜 |
+| Look at photos full size, with the others of the chat below | ✅ | ✅ |
+| Watch videos | ✅ | in your video player |
+| **Voice notes, stickers, GIFs** | | |
+| Hear voice notes | ✅ | in your audio player |
+| Record voice notes | ✅ | 🔜 |
+| Send stickers, make your own from a picture | ✅ | ✅ |
+| Play GIFs | ✅ | in your video player |
+| **Around it** | | |
+| Search in all chats, or inside one | ✅ | ✅ |
+| Notifications, start with the computer | ✅ | ✅ |
+| Themes Blood, Dark and Light, five sizes, soft animations | ✅ | ✅ |
+| Settings for privacy, storage and the Enter key | ✅ | ✅ |
 
-✅ works · 🚧 being built · 🔜 planned for version 1
+✅ works · 🔜 planned
+
+**With WhatsApp: 🚧 being built.** Linking by QR code, encryption, receiving messages and loading the history work against our
+own test server. They are switched off in the app until we trust them. The first version that links will only read.
+
+**Later:** macOS, communities, status and channels. **Not planned yet:** calls.
 
 What comes when: [the roadmap](docs/roadmap.md).
 

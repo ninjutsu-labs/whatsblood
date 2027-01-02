@@ -95,6 +95,7 @@ type Server struct {
 	laptop   *contact // Mina's second device
 	me       *contact // the phone as a sender of messages
 	byNumber bool
+	answers  []waBinary.Node // to the next scans
 	listen   net.Listener
 	http     *http.Server
 	ctx      context.Context // ends when the server closes
@@ -137,7 +138,10 @@ type scan struct {
 	done chan error
 }
 
-type pairing struct{ scans chan scan }
+type pairing struct {
+	scans chan scan
+	says  chan waBinary.Node
+}
 
 // linkedDevice is the device the phone has allowed, and its public keys.
 type linkedDevice struct {
@@ -323,7 +327,7 @@ func (s *Server) pair(ctx context.Context, conn *noiseConn, data *waWa6.ClientPa
 	}
 	device.noise = noise
 
-	me := &pairing{scans: make(chan scan)}
+	me := &pairing{scans: make(chan scan), says: make(chan waBinary.Node)}
 	refs := make([]string, qrRefs)
 	children := make([]waBinary.Node, qrRefs)
 	for i := range refs {
@@ -381,6 +385,10 @@ func (s *Server) pair(ctx context.Context, conn *noiseConn, data *waWa6.ClientPa
 			return finish(fmt.Errorf("while linking: %w", err))
 		case <-timeout:
 			return finish(errors.New("the client did not answer pair-success"))
+		case node := <-me.says:
+			if err = conn.WriteNode(ctx, node); err != nil {
+				return finish(err)
+			}
 		case request := <-me.scans:
 			if waiting != nil {
 				request.done <- errors.New("this QR code was already scanned")
@@ -391,6 +399,13 @@ func (s *Server) pair(ctx context.Context, conn *noiseConn, data *waWa6.ClientPa
 				continue
 			} else if request.qr.noise != noise || request.qr.identity != device.identity {
 				request.done <- errors.New("the QR code holds other keys than the client that shows it")
+				continue
+			}
+			if node, other := s.otherAnswer(); other {
+				request.done <- nil
+				if err = conn.WriteNode(ctx, node); err != nil {
+					return finish(err)
+				}
 				continue
 			}
 			var signed []byte
@@ -486,6 +501,41 @@ func (s *Server) Scan(text string) error {
 	select {
 	case target.scans <- request:
 		return <-request.done
+	case <-time.After(stepTimeout):
+		return errors.New("the client went away")
+	}
+}
+
+// AnswerScans says what the client hears about the next scans, one for each,
+// instead of being linked.
+func (s *Server) AnswerScans(nodes ...waBinary.Node) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.answers = append(s.answers, nodes...)
+}
+
+func (s *Server) otherAnswer() (waBinary.Node, bool) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if len(s.answers) == 0 {
+		return waBinary.Node{}, false
+	}
+	node := s.answers[0]
+	s.answers = s.answers[1:]
+	return node, true
+}
+
+// SayWhileLinking sends this to the client that shows its QR codes.
+func (s *Server) SayWhileLinking(node waBinary.Node) error {
+	s.lock.Lock()
+	target := s.pairing
+	s.lock.Unlock()
+	if target == nil {
+		return errors.New("no client is waiting to be linked")
+	}
+	select {
+	case target.says <- node:
+		return nil
 	case <-time.After(stepTimeout):
 		return errors.New("the client went away")
 	}

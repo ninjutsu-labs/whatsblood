@@ -65,6 +65,10 @@ func controlHandler(s *Server) http.Handler {
 		}
 		return s.Scan(text)
 	})
+	// The next scan does not link.
+	post("/ask-passkey", func([]byte) error { s.AnswerScans(s.passkeyRequest()); return nil })
+	post("/phone-cannot-link", func([]byte) error { s.AnswerScans(phoneTooOld()); return nil })
+	post("/new-codes", func([]byte) error { return s.SayWhileLinking(s.newCodesRequest()) })
 	post("/unlink", func([]byte) error { return s.Unlink() })
 	post("/use-prekeys", func(body []byte) error {
 		left, err := strconv.Atoi(string(bytes.TrimSpace(body)))
