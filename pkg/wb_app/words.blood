@@ -123,6 +123,7 @@ pub const NEW_CHAT: str = "New chat"
 pub const NEW_GROUP: str = "New group"
 pub const NAME_OR_NUMBER: str = "Name or phone number"
 pub fn write_to(number: str) -> str { "Message ${number}" }
+pub const NO_COUNTRY: str = "Begin with the country, for example +43"
 pub const NO_NUMBER: str = "The phone number of this person is not known"
 pub const MORE_PEOPLE: str = "There are more. Type a name to find them."
 pub const GROUP_NAME: str = "Group name"

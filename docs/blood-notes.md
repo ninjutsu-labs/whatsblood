@@ -137,6 +137,15 @@ needs only random numbers, take `seed: u64` and make them yourself. It runs nati
 - A database must be closed on every path, also after an error. The compiler insists, which found two places here.
 - `bsqlite.Database.open_rw` reads the whole file; `open_rw_trusted` does not. Only for our own file, with a check beside it.
 
+## Found while making things move
+
+- **`fade_enter` works only for what is new inside something old.** When a box and its parent come together, only the style of the parent
+  counts. So keep an empty layer where panels appear.
+- **`View.shared` needs the mark in the picture before.** Mark the small one always, and take the mark away when the large one has it.
+- **`Style.rotation` of a plain box is not drawn** in the pictures we take without a window. We draw the turned shape instead.
+- `View.spring` begins at its goal, so nothing new can pop up with it. We count the time ourselves, see `pkg/wb_app/motion.blood`.
+- The library does not know that the system asks for less motion. We ask Windows and the desktop ourselves.
+
 ## Found while repairing clicks and emoji
 
 - **What is fully transparent takes no clicks**, and `hover_opacity` does nothing on a plain box: only what can be clicked or
