@@ -1,0 +1,35 @@
+namespace wb_demo
+
+priv fn demo() -> Demo {
+    let out: Vec<wb_model.Event> = []
+    Demo.quiet(1_800_000_000_000, mut out)
+}
+priv fn heard(mut d: Demo, c: wb_model.Command) -> Vec<wb_model.Event> {
+    let out: Vec<wb_model.Event> = []
+    d.command(c, 1_800_000_000_000, mut out)
+    out
+}
+
+test "the demo pins, mutes, archives and marks a chat, and each answer holds everything about it" {
+    let d = demo()
+    assert heard(mut d, .Pin { serial: 7, chat: "grandma", on: true }) == [wb_model.Event.ChatState { chat: "grandma", pinned: 1_800_000_000, muted: 0, archived: false, marked: false }, .Done { serial: 7, why: .Nothing }]
+    assert heard(mut d, .Mute { serial: 7, chat: "grandma", until: wb_model.FOREVER }) == [wb_model.Event.ChatState { chat: "grandma", pinned: 1_800_000_000, muted: wb_model.FOREVER, archived: false, marked: false }, .Done { serial: 7, why: .Nothing }]
+    // As on the phone, what goes into the archive is no longer pinned.
+    assert heard(mut d, .Archive { serial: 7, chat: "grandma", on: true }) == [wb_model.Event.ChatState { chat: "grandma", pinned: 0, muted: wb_model.FOREVER, archived: true, marked: false }, .Done { serial: 7, why: .Nothing }]
+    assert heard(mut d, .Mark { serial: 7, chat: "grandma", on: true }) == [wb_model.Event.ChatState { chat: "grandma", pinned: 0, muted: wb_model.FOREVER, archived: true, marked: true }, .Done { serial: 7, why: .Nothing }]
+    assert heard(mut d, .Pin { serial: 7, chat: "nobody", on: true }) == [wb_model.Event.Done { serial: 7, why: .Other }]
+}
+
+test "a cleared chat is empty when it is opened again, and a deleted one is gone" {
+    let d = demo()
+    let gone = heard(mut d, .ClearChat { serial: 7, chat: "grandma", stars: false })
+    assert gone.len() == 3 && gone[0] is .Cleared { chat, stars, .. } && chat == "grandma" && !stars
+    assert heard(mut d, .Open { chat: "grandma" }).find_index({ e => if e is .History { messages, .. } { !messages.is_empty() } else { false } }) is .None
+    let gone = heard(mut d, .DropChat { serial: 7, chat: "grandma" })
+    assert gone.len() == 3 && gone[0] is .Cleared { .. } && gone[1] is .ChatGone { chat } && chat == "grandma" && d.at("grandma") is .None
+}
+
+test "a group can be deleted only after I left it" {
+    let d = demo()
+    assert heard(mut d, .DropChat { serial: 7, chat: "owls" }) == [wb_model.Event.Done { serial: 7, why: .NotAllowed }] && d.at("owls") is .Some(_)
+}
