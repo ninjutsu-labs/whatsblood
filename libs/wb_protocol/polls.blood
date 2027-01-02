@@ -90,7 +90,7 @@ fn Client.both_names(c: Client, who: Jid) -> Vec<Jid> needs { Vault } fails { Va
     out
 }
 
-priv fn Client.my_names(c: Client) -> Vec<Jid> {
+fn Client.my_names(c: Client) -> Vec<Jid> {
     let out: Vec<Jid> = []
     if c.device.lid is .Some(j) { out.push(without_device(j)) }
     if c.device.jid is .Some(j) { out.push(without_device(j)) }
@@ -108,6 +108,66 @@ fn Client.vote(c: Client, chat: Jid, s: Source, u: schema.PollUpdateMessage, at:
         if c.vote_in(poll, id, s, u, sealed, at)? is .Some(it) { return .Some(it) }
     }
     .None
+}
+
+/// So many votes wait for their poll, and so many in one chat.
+priv const MAX_EARLY: u64 = 1000
+priv const MAX_EARLY_HERE: u64 = 200
+/// Twelve answers need less than this.
+priv const MAX_EARLY_VOTE: u64 = 2000
+
+/// This vote cannot be opened now. Its poll may still come: perhaps it could not be read and was asked for again. Of each voter the
+/// newest counts.
+fn Client.keep_vote(mut c: Client, chat: Jid, s: Source, id: str, name: str, u: schema.PollUpdateMessage, at: i64) needs { Vault } fails { VaultError } {
+    let of = (u.pollCreationMessageKey ?? return).ID ?? return
+    let data = u.encode()
+    if of.is_empty() || data.len() > MAX_EARLY_VOTE { return }
+    let key = kept_as("vote", chat, of, if s.mine { .None } else { .Some(without_device(s.from)) })
+    if c.entry(key)? is .Some(old) {
+        if early_vote(old) is .Some((_, before)) { if (before.senderTimestampMS ?? 0) > (u.senderTimestampMS ?? 0) { return } }
+    } else {
+        // First in the chat, so that nobody takes the room of the others.
+        c.make_room("vote/${chat.chat()} ", MAX_EARLY_HERE)?
+        c.make_room("vote/", MAX_EARLY)?
+    }
+    c.put(key, .Some((Node { tag: "vote", attrs: [attr("id", id), attr("t", "$at"), attr("name", name)], content: .Bytes(data) }).encode()))
+}
+
+/// When there are so many votes, the older half goes. Their polls do not come any more.
+priv fn Client.make_room(mut c: Client, start: str, most: u64) needs { Vault } fails { VaultError } {
+    let all = c.names(start)?
+    if all.len() < most { return }
+    let old: Vec<(i64, str)> = []
+    for key in all {
+        // One that cannot be read goes first.
+        let at = if early_vote(c.entry(key)? ?? continue) is .Some((n, _)) { std.text.parse_i64(n.text("t") ?? "") ?? 0 } else { -1 }
+        old.push((at, key.clone()))
+    }
+    old.sort_by({ a, b => a.0.cmp(b.0) })
+    for i in 0..old.len() / 2 { c.put(old[i].1, .None) }
+}
+
+/// `.None` when it is damaged. A vote is not worth stopping for.
+priv fn early_vote(data: Vec<u8>) -> Option<(Node, schema.PollUpdateMessage)> {
+    let .Ok(n) = try Node.decode(data) else { return .None }
+    let .Bytes(inside) = n.content else { return .None }
+    let .Ok(u) = try schema.PollUpdateMessage.decode(inside, proto.Options {}) else { return .None }
+    .Some((n, u))
+}
+
+/// A poll is here. The votes that came before it follow.
+fn Client.open_early(mut c: Client, chat: Jid, id: str) needs { Vault } fails { VaultError } {
+    for key in c.kept_for("vote", chat, id)? {
+        let .Some((n, u)) = early_vote(c.entry(key)? ?? continue) else { c.put(key, .None); continue }
+        let by = key[(key.rfind(" ") ?? continue) + 1..].clone()
+        let mine = by == "me"
+        let from = if mine { c.address() ?? continue } else { c.canonical(Jid.from_chat(by) ?? fail VaultError.Damaged)? }
+        let at = std.text.parse_i64(n.text("t") ?? "") ?? 0
+        // Perhaps somebody else has asked with the same id, and the right poll is still to come.
+        let said = c.vote(chat, Source { chat: chat.clone(), from: from.clone(), mine }, u, at)? ?? continue
+        c.put(key, .None)
+        c.events.push(.Message { id: n.text("id") ?? "", chat: chat.clone(), from, mine, name: n.text("name") ?? "", at, said })
+    }
 }
 
 priv fn Client.vote_in(c: Client, poll: schema.SavedPoll, id: str, s: Source, u: schema.PollUpdateMessage, sealed: schema.PollEncValue, at: i64) -> Option<Said> needs { Vault } fails { VaultError } {

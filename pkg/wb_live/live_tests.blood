@@ -230,7 +230,7 @@ test "what belongs together in one step is understood together" {
         provide { ShelfKeep(shared) } {
             // The number comes first, then the LID, and then both messages go.
             let text: wb_protocol.Said = .Text { text: "x", quote: .None }
-            let all = step([.Behind(3), said("A", number, text), .Person { lid: lid.clone(), number: number.clone() }, said("B", lid, text), said("C", lid, .Delete { of: "A" }), said("D", wb_protocol.Jid { user: "2", server: "lid" }, .Delete { of: "B" }), .CaughtUp])
+            let all = step([.Behind(3), said("A", number, text), .Person { lid: lid.clone(), number: number.clone() }, said("B", lid, text), said("C", lid, .Delete { of: "A", by: .Sender }), said("D", wb_protocol.Jid { user: "2", server: "lid" }, .Delete { of: "B", by: .Sender }), .CaughtUp])
             l.done = 3
             let more: Vec<wb_model.Event> = []
             assert l.save(w, all, mut more) is .None
@@ -328,7 +328,7 @@ test "the log has our own words only" {
     let secret = "15550101234 Mina hello"
     let told = ""
     let all: Vec<wb_protocol.Event> = [
-        .Codes(["code one"]), .Behind(7), .Impostor { id: secret.clone(), from: who.clone() }, .LostVote { id: secret.clone() }, .Taken { id: secret.clone() }, .Unproven { id: secret.clone(), from: who.clone() }, .NotSigned { device: who.clone() },
+        .Codes(["code one"]), .Behind(7), .Impostor { id: secret.clone(), from: who.clone() }, .LostVote { id: secret.clone() }, .Taken { id: secret.clone() }, .NoAdmin { id: secret.clone() }, .Unproven { id: secret.clone(), from: who.clone() }, .NotSigned { device: who.clone() },
         .Unreadable { id: secret.clone(), chat: who.clone(), from: who.clone(), mine: false, name: secret.clone(), at: 1, why: .BadMac, more: true }, .Untrusted { id: secret.clone(), from: who.clone() },
         .Moved { number: who.clone(), lid: who.clone() }, .NotSent { id: secret.clone(), chat: who.clone(), why: .Refused(secret.clone()) }, .NotSent { id: secret.clone(), chat: who.clone(), why: .Refused("463") },
         .WrongName { id: secret.clone(), from: who.clone(), owner: secret.clone() }, .Repeated(secret.clone()), .MediaHosts([secret.clone()]), .Names([(who.clone(), secret.clone())]),
@@ -336,7 +336,7 @@ test "the log has our own words only" {
         .Message { id: secret.clone(), chat: who.clone(), from: who.clone(), mine: false, name: secret.clone(), at: 1, said: .Text { text: secret.clone(), quote: .None } },
     ]
     for e in all { if Fact.event(e) is .Some(f) { told.push("${f.line()}; ") } }
-    assert told == "1 codes; 7 waiting; an impostor; a vote that cannot be read; a message with the id of somebody else's, left out; a device without a proof; a device that is not signed; unreadable, bad mac, asked again; a new identity key; a number has moved to another person; not sent, refused with ?; not sent, refused with 463; a wrong name; a message came twice; 1 hosts for files; history, 1 names; refused, ?; refused, ?; stopped, ?, for 60 s; stopped, 402, for 60 s; "
+    assert told == "1 codes; 7 waiting; an impostor; a vote that cannot be read; a message with the id of somebody else's, left out; no admin, and wanted to delete a message of somebody else; a device without a proof; a device that is not signed; unreadable, bad mac, asked again; a new identity key; a number has moved to another person; not sent, refused with ?; not sent, refused with 463; a wrong name; a message came twice; 1 hosts for files; history, 1 names; refused, ?; refused, ?; stopped, ?, for 60 s; stopped, 402, for 60 s; "
     let kinds: Vec<wb_protocol.Kind> = []
     for i in 0..3 {
         let n = wb_protocol.Node { tag: if i == 2 { secret.clone() } else { "message" }, attrs: [
@@ -590,8 +590,11 @@ test "who names a message means the one of its writer, and not another with the 
             let (lid, before) = (who_is("50"), wb_protocol.Jid { user: "500", server: "s.whatsapp.net" })
             assert l.save(w, step([said("X", before, text), said("Y", before, text)]), mut none) is .None
             let _ = heard(w)
-            assert l.save(w, step([.Person { lid: lid.clone(), number: before.clone() }, said("Z", lid, .Delete { of: "X" }), .Message { id: "Q", chat: lid.clone(), from: ben.clone(), mine: false, name: "", at: 1, said: .Delete { of: "Y" } }]), mut none) is .None
+            assert l.save(w, step([.Person { lid: lid.clone(), number: before.clone() }, said("Z", lid, .Delete { of: "X", by: .Sender }), .Message { id: "Q", chat: lid.clone(), from: ben.clone(), mine: false, name: "", at: 1, said: .Delete { of: "Y", by: .Sender } }]), mut none) is .None
             assert heard(w).contains("50@lid X deleted, ") && Keep.author("50@lid", "Y")? == .Some("50@lid")
+            // An admin deletes what Mina wrote in the group, and names her. What I wrote under another id stays.
+            let by_admin: Vec<(str, wb_protocol.Writer, bool)> = [("M", .Other(mina.clone()), false), ("A", .Sender, false), ("A", .Other(mina.clone()), true), ("M", .Other(me.clone()), true)]
+            for (id, by, goes) in by_admin { assert (l.event_of(in_team("R", ben, .Delete { of: id.clone(), by: by.clone() }), [], [])? is .Some(.Deleted { .. })) == goes }
             // Known in this step only: the number is the person.
             assert l.means(.Other(number.clone()), "30@lid", "7@g.us", "A", [SamePerson { lid: "20@lid", number: number.chat() }], [])?
             assert !l.means(.Other(number.clone()), "30@lid", "7@g.us", "A", [SamePerson { lid: "30@lid", number: number.chat() }], [])?

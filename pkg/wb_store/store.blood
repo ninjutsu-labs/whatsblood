@@ -19,7 +19,7 @@ priv const PER_SECOND: i64 = 1024
 /// How a file goes from one version to the next: step 1 makes version 1, and so on. A step that was ever
 /// released is never changed; something new gets a new step at the end. The number is the file's
 /// `user_version`. Files from before there were numbers have 0 and already hold what step 1 makes.
-priv const STEPS: [str; 11] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6, STEP_7, STEP_8, STEP_9, STEP_10, STEP_11]
+priv const STEPS: [str; 12] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6, STEP_7, STEP_8, STEP_9, STEP_10, STEP_11, STEP_12]
 
 /// What the page about a chat collects: 1 media, 2 files, 3 links, each under the number of its chat, and 4 stars of all
 /// chats under the number 0. So nothing has to be looked through for it.
@@ -113,6 +113,14 @@ priv const STEP_10: str = "
 /// The account that the chats belong to: one row, or none.
 priv const STEP_11: str = "
     CREATE TABLE owner (one INTEGER PRIMARY KEY CHECK (one = 1), who TEXT NOT NULL)
+"
+
+/// A note about a message that is gone can name who wrote it, when another one with the same id stays. Empty means all of them.
+priv const STEP_12: str = "
+    CREATE TABLE gone_by (chat TEXT NOT NULL, id TEXT NOT NULL, who TEXT NOT NULL, path TEXT NOT NULL, stuck INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (chat, id, who)) WITHOUT ROWID;
+    INSERT INTO gone_by SELECT chat, id, '', path, stuck FROM gone;
+    DROP TABLE gone;
+    ALTER TABLE gone_by RENAME TO gone
 "
 
 /// Brings a file up to the newest version, each step wholly or not at all. `settings` is set every time.

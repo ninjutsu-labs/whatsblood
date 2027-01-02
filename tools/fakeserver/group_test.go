@@ -9,7 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"go.mau.fi/whatsmeow"
 	waBinary "go.mau.fi/whatsmeow/binary"
+	"go.mau.fi/whatsmeow/store"
+	waLog "go.mau.fi/whatsmeow/util/log"
 )
 
 // Five people with two devices each write in a group. The client reads all of
@@ -211,4 +214,36 @@ func TestOurClientAnswersTheWindow(t *testing.T) {
 	for line := ""; !strings.HasSuffix(line, " got  unknown "); {
 		line = x.p.wait("receipts " + id)
 	}
+}
+
+// Member 0 is an admin, and the others are not. The original code makes the
+// order to delete what somebody else wrote.
+func TestOurClientLetsOnlyAdminsDelete(t *testing.T) {
+	s := startServer(t, NoFault)
+	if err := s.StartGroup(3); err != nil {
+		t.Fatal(err)
+	}
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep.db"), "--read-only")
+	deletes := func(who int, id string) {
+		t.Helper()
+		pn, lid := s.group.members[who*2].pn, s.group.members[who*2].lid
+		original := whatsmeow.NewClient(&store.Device{ID: &pn, LID: lid}, waLog.Noop)
+		if err := s.WriteToGroup(who, false, original.BuildRevoke(groupJID, memberLID(1), id), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, text := range []string{"first", "second"} {
+		if err := s.SendToGroup(1, false, text, false); err != nil {
+			t.Fatal(err)
+		}
+		p.wait("message")
+	}
+	sent := s.State().Sent
+	first, second := sent[len(sent)-2], sent[len(sent)-1]
+	deletes(2, first)
+	deletes(0, second)
+	if line := p.wait("deleted"); line != "deleted "+second {
+		t.Errorf("after both orders came %q", line)
+	}
+	p.quit()
 }

@@ -16,13 +16,13 @@ fn Live.tidy(mut l: Live, mut f: Files, w: Wire) -> Option<End> needs { Keep, st
     let step = try {
         let all = Keep.gone(std.sys.Clock.now() >= f.tidy_after)? ?? return .None
         let (done, stuck): (Vec<wb_store.Gone>, Vec<wb_store.Gone>) = ([], [])
-        let keys: Vec<(wb_protocol.Jid, str)> = []
+        let keys: Vec<(wb_protocol.Jid, str, wb_protocol.Writer)> = []
         for g in all {
-            // The message is not here any more, so nobody can say who wrote it.
-            let places: Vec<wb_protocol.Place> = match wb_protocol.Jid.from_chat(g.chat) { .Some(chat) => provide { KeepVault } { l.client.files_of(chat, g.id)? }, .None => [] }
-            f.wishes.retain({ x => x.running || x.chat != g.chat || x.id != g.id })
+            let whose = writer_named(g.who)
+            let places = if g.keeps_key { [] } else { l.left_by(g, whose)? }
+            f.wishes.retain({ x => x.running || x.chat != g.chat || x.id != g.id || (!g.who.is_empty() && places.find_index({ p => p.plain == x.place.plain && p.from == x.place.from }) is .None) })
             if !f.let_go(g, places)? { stuck.push(g.clone()); continue }
-            if wb_protocol.Jid.from_chat(g.chat) is .Some(chat) { keys.push((chat, g.id.clone())) }
+            if !g.keeps_key && wb_protocol.Jid.from_chat(g.chat) is .Some(chat) { keys.push((chat, g.id.clone(), whose)) }
             done.push(g.clone())
         }
         if !stuck.is_empty() { f.tidy_after = std.sys.Clock.now() + TIDY_AGAIN }
@@ -36,10 +36,26 @@ fn Live.tidy(mut l: Live, mut f: Files, w: Wire) -> Option<End> needs { Keep, st
     .None
 }
 
+priv fn writer_named(who: str) -> wb_protocol.Writer {
+    if who == wb_model.ME { return .Sender }
+    match wb_protocol.Jid.from_chat(who) { .Some(j) => .Other(j), .None => .Unsaid }
+}
+
+/// The files that go with this note. When it names nobody, the message is not here any more, and nobody can say who wrote it.
+priv fn Live.left_by(l: Live, g: wb_store.Gone, whose: wb_protocol.Writer) -> Vec<wb_protocol.Place> needs { Keep } fails { wb_protocol.VaultError } {
+    let chat = wb_protocol.Jid.from_chat(g.chat) ?? return []
+    let one = match whose {
+        .Unsaid => return provide { KeepVault } { l.client.files_of(chat, g.id)? },
+        .Sender => provide { KeepVault } { l.client.file_of(chat, g.id, .None)? },
+        .Other(j) => provide { KeepVault } { l.client.file_of(chat, g.id, .Some(j.clone()))? },
+    }
+    match one { .Some(p) => [p], .None => [] }
+}
+
 /// Deletes the file of this message, whole or half, unless another one shows it. False when that has to wait.
 fn Files.let_go(f: Files, g: wb_store.Gone, places: [wb_protocol.Place]) -> bool needs { Keep, std.sys.Fs } fails { wb_protocol.VaultError } {
     let paths: Vec<str> = []
-    if !g.path.is_empty() && plain_folder(std.path.parent(g.path) ?? "") == f.dir { paths.push(g.path.clone()) }
+    if !g.path.is_empty() && plain_folder(folder_of(g.path)) == plain_folder(f.dir) { paths.push(g.path.clone()) }
     for p in places {
         // A helper works on it. When it is through, this comes again.
         if f.wishes.find_index({ x => x.running && x.place.plain == p.plain }) is .Some(_) { return false }

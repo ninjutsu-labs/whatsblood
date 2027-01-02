@@ -110,6 +110,8 @@ priv fn kept_photo(from: str, mark: u8) -> Vec<u8> {
     let out: Vec<u8> = [8, 1]
     let parts: Vec<(u8, Vec<u8>)> = [(2, std.bytes.of_str("/v/a").clone()), (3, [mark; 32].to_vec()), (4, [mark; 32].to_vec()), (5, [mark; 32].to_vec()), (7, std.bytes.of_str(from).clone())]
     for (number, data) in parts {
+        // Without a name it is mine.
+        if data.is_empty() { out.append_cloned([48u8, 1]); continue }
         out.push(number * 8 + 2)
         out.push(data.len().to_u8())
         out.append_cloned(data)
@@ -166,6 +168,40 @@ test "a file that comes late goes into the message it is for, or away" {
             let _ = Keep.commit([wb_protocol.Change { key: "lid/500", value: .Some(std.bytes.of_str("50").clone()) }], [], [.Arrived { message }], [])?
             let f = Files { dir: "", wishes: [Wish { chat: "500@s.whatsapp.net", id: "B", by_hand: true, place: theirs.clone() }] }
             assert l.settle(mut f, w, 0, "/moved.jpg", .Ready) is .None && Keep.shows("/moved.jpg")?
+        }
+    } }
+}
+
+priv fn photo_in(chat: str, from: str) -> wb_model.Event {
+    .Arrived { message: wb_model.Message { id: "A", chat: chat.clone(), from: from.clone(), name: "", at: 5, body: .Photo { file: wb_model.File { name: "", mime: "image/jpeg" }, caption: "" } } }
+}
+
+test "the key of a file goes with its message, and the one of somebody else's with the same id stays" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let one = OneStore.new(move wb_store.Store.memory()?)
+        defer OneStore.close(move one)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        provide { StoreKeep(one) } {
+            // Two chats with one person, and something with the same id in both: theirs, and mine.
+            let keys = [wb_protocol.Change { key: key.clone(), value: .Some(kept_photo(who, mark)) } for (key, who, mark) in [("file/500@s.whatsapp.net A 500@s.whatsapp.net", "500@s.whatsapp.net", 1u8), ("file/50@lid A me", "", 2)]]
+            keys.push(wb_protocol.Change { key: "lid/500", value: .Some(std.bytes.of_str("50").clone()) })
+            keys.push(wb_protocol.Change { key: "number/50", value: .Some(std.bytes.of_str("500").clone()) })
+            let _ = Keep.commit(keys, [], [photo_in("500@s.whatsapp.net", "500@s.whatsapp.net"), photo_in("50@lid", wb_model.ME)], [])?
+            let _ = Keep.commit([], [], [.Joined { chat: "50@lid", was: "500@s.whatsapp.net" }], [])?
+            // Both are still to be fetched.
+            let (me, mina) = (wb_protocol.Writer.Sender, wb_protocol.Writer.Other(who_is("50")))
+            let f = Files { dir: "/h" }
+            for by in [me, mina] {
+                let from: Option<wb_protocol.Jid> = match by { .Other(j) => .Some(j.clone()), _ => .None }
+                let .Some(place) = provide { KeepVault } { l.client.file_of(who_is("50"), "A", from)? } else { assert false; return }
+                f.wishes.push(Wish { chat: "50@lid", id: "A", by_hand: true, place })
+            }
+            let steps: u64 = 0
+            while true { assert l.tidy(mut f, w) is .None; steps += 1; assert steps < 20; if !l.untidy { break } }
+            assert provide { KeepVault } { l.client.files_of(who_is("50"), "A")? }.len() == 1 && l.place_of("50@lid", "A")? is .Some(_)
+            assert [x.place.plain[0] for x in f.wishes] == [2u8]
         }
     } }
 }

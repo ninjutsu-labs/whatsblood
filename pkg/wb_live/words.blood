@@ -34,8 +34,9 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
                     let (now, mentions) = l.with_names(text, beside.named)?
                     return .Some(.Edited { chat: place, id: of.clone(), text: now, mentions })
                 },
-                .Delete { of } => {
-                    if !wrote(who, place, of, same, before)? { return .None }
+                .Delete { of, by } => {
+                    // Also when it is an admin who deletes, they name the writer.
+                    if !(if by is .Sender { wrote(who, place, of, same, before)? } else { l.means(by, who, place, of, same, before)? }) { return .None }
                     return .Some(.Deleted { chat: place, id: of.clone() })
                 },
                 // For a group the server says it, and it knows who may do that.

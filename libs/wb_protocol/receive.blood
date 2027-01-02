@@ -233,11 +233,15 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str,
     if what is .Vote(v) {
         // In a group only what was sealed for the group counts, as with every other message.
         if chat.server != GROUP_SERVER || s.mine || here { vote = c.vote(chat, s, v, l.at)? }
-        if vote is .None { c.events.push(.LostVote { id: l.id.clone() }) }
+        if vote is .None {
+            c.events.push(.LostVote { id: l.id.clone() })
+            if chat.server != BROADCAST_SERVER && (chat.server != GROUP_SERVER || s.mine || here) { c.keep_vote(chat, s, l.id, l.name, v, l.at)? }
+        }
     }
     if what is .Said(it) {
         vote = .Some(match it {
             .React { to, by: .Other(j), emoji } => .React { to: to.clone(), by: .Other(c.canonical(j)?), emoji: emoji.clone() },
+            .Delete { of, by: .Other(j) } => .Delete { of: of.clone(), by: .Other(c.canonical(j)?) },
             .Keep { of, by: .Other(j) } => .Keep { of: of.clone(), by: .Other(c.canonical(j)?) },
             _ => it.clone(),
         })
@@ -245,7 +249,18 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str,
     if vote is .Some(it) {
         // Only the server says that this was written in a group, and it could be a private message.
         let moved = (chat.server == GROUP_SERVER || chat.server == BROADCAST_SERVER) && !s.mine && !here
-        if it is .Delete { of } { if !moved { c.forget_file(chat, of, if s.mine { .None } else { .Some(from.clone()) })? } }
+        if it is .Delete { of, by } { if !moved {
+            let writer: Option<Jid> = if s.mine { .None } else { .Some(from.clone()) }
+            if by is .Other(j) {
+                // The server does not see what is in a message, so nobody has checked this for us.
+                if !c.leads(chat, writer)? {
+                    c.events.push(.NoAdmin { id: l.id.clone() })
+                    return
+                }
+                writer = if c.is_me(j) { .None } else { .Some(j.clone()) }
+            }
+            c.forget_file(chat, of, writer)?
+        } }
         if it is .File(f) { if !moved && chat.server != BROADCAST_SERVER { c.remember_file(chat, l.id, if s.mine { .None } else { .Some(from.clone()) }, f)? } }
         if it is .Timer { .. } && !moved && chat.server != GROUP_SERVER { if !c.keep_timer(chat, l.at)? { return } }
         if it is .Poll(q) { if !moved && chat.server != BROADCAST_SERVER {
@@ -262,6 +277,7 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str,
         let more = beside(m)
         for n in mut more.named { n.who = c.canonical(n.who)? }
         c.events.push(.Message { id: l.id.clone(), chat: chat.clone(), from, mine: s.mine, name: l.name.clone(), at: l.at, said: if moved { .Unsupported { kind: "group" } } else { it.clone() }, beside: if moved { Beside {} } else { more } })
+        if it is .Poll(_) && !moved { c.open_early(chat, l.id)? }
         if fresh { c.wake_chat(chat)? }
     }
 }

@@ -46,7 +46,7 @@ test "an old message looks like a new one" {
             assert m.body == .Text { text: "yes" } && m.quote == .Some(wb_model.Quote { id: "Q", name: "3", text: "now?" })
             assert m.reactions == [wb_model.Reaction { from: wb_model.ME, emoji: "👍" }, wb_model.Reaction { from: "3@lid", emoji: "❤" }]
             old.mine = true
-            old.said = .Delete { of: "A" }
+            old.said = .Delete { of: "A", by: .Sender }
             let mine = l.past_of(at("2@lid"), old)?
             assert mine.from == wb_model.ME && mine.ticks is .Read && mine.body is .Deleted && mine.chat == "2@lid"
         }

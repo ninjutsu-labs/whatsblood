@@ -348,6 +348,20 @@ priv fn older_file(path: str, steps: u64) needs { std.sys.Fs } fails { bsqlite.E
     done?
 }
 
+test "what was still to be tidied up is not forgotten on the way up" {
+    provide { std.sys.MemFs } {
+        let db = bsqlite.Database.open_rw_trusted("/old.db")?
+        let done = try { raise(mut db, "", STEPS[0..11])?; let _ = db.exec("INSERT INTO gone VALUES ('', '', '', 0), ('a', '1', '/p.jpg', 2)")? }
+        bsqlite.Database.close(move db)
+        done?
+        let s = Store.open("/old.db")?
+        defer s.close()
+        assert s.gone(true)? == .Some([Gone { chat: "a", id: "1", path: "/p.jpg" }])
+        // It could not be deleted before, so it still waits.
+        assert s.gone(false)? == .Some([])
+    }
+}
+
 test "a file of version 3 or 4 keeps everything on the way up, and can do what is new" {
     for steps in [3u64, 4] { provide { std.sys.MemFs } {
         older_file("/old.db", steps)?

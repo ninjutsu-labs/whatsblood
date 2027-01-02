@@ -459,7 +459,7 @@ priv fn is_good(part: str, p: wb_protocol.Place) -> bool needs { std.sys.Fs } fa
 /// Decrypts `part` into `new`, and gives it its name when it is what the message has promised.
 priv fn decrypt_file(part: str, new: str, path: str, p: wb_protocol.Place) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let good = write_plain(part, new, p)?
-    if good { std.sys.Fs.rename(new, path)?; keep_names(std.path.parent(path) ?? ".") } else { std.sys.Fs.remove(new)? }
+    if good { std.sys.Fs.rename(new, path)?; keep_names(folder_of(path)) } else { std.sys.Fs.remove(new)? }
     good
 }
 

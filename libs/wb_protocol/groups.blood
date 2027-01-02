@@ -99,6 +99,16 @@ pub fn Client.group(c: Client, group: Jid) -> Option<GroupInfo> needs { Vault } 
     GroupInfo.read(try { Node.decode(data)? } catch { _ => fail VaultError.Damaged })
 }
 
+/// Whether the server has told us that this person is an admin of the group. `.None` means us.
+fn Client.leads(c: Client, group: Jid, who: Option<Jid>) -> bool needs { Vault } fails { VaultError } {
+    let g = c.group(group)? ?? return false
+    let names = match who { .Some(j) => c.both_names(j)?, .None => c.my_names() }
+    for m in g.members {
+        if m.role != .Member && (names.contains(without_device(m.jid)) || (m.number is .Some(n) && names.contains(without_device(n)))) { return true }
+    }
+    false
+}
+
 fn Client.keep_crowd(mut c: Client, g: GroupInfo) { c.put(crowd_key(g.jid), .Some(g.node().encode())) }
 
 /// After each login, until the server has answered once.
