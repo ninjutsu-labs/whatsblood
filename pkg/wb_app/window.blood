@@ -366,8 +366,8 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
     d.a.state.keep_board()
     for ask in std.mem.replace(mut d.a.state.asks, []) {
         match ask {
-            .SetText { text } => d.write(text, true)
-            .Insert { text } => d.write(text, false)
+            .SetText { text } => { d.write(text, true); d.a.call_look() }
+            .Insert { text } => { d.write(text, false); d.a.call_look() }
             .Replace { from, to, text } => d.put_over(from, to, text)
             .PickFiles => d.errands.push(.Pick)
             .PasteFiles => d.errands.push(.Paste { into: d.files.clone(), stamp: d.a.state.now_ms })

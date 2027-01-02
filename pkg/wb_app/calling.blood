@@ -40,7 +40,7 @@ pub fn State.look_for_call(mut s: State, caret: u64) {
     s.calling = .Some(Calling { at, caret, rows, lit })
 }
 
-priv fn call_name(m: wb_model.Member) -> str { wb_model.one_line(m.name).trim().clone() }
+fn call_name(m: wb_model.Member) -> str { wb_model.one_line(m.name).trim().clone() }
 
 pub fn State.call_by(mut s: State, by: i64) {
     let .Some(c) = std.mem.replace(mut s.calling, .None) else { return }

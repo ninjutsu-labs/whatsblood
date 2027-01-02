@@ -341,6 +341,7 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
         }
     }
     g.need(proof_of(s.draft, g.on), 15.0, mut out)
+    if s.calling is .Some(c) && s.room is .Some(i) { for k in c.rows { if k < i.members.len() { g.need(call_name(i.members[k]), 14.5, mut out) } } }
     if s.page_open || s.over is .Stars {
         if s.page.info is .Some(info) {
             g.need(cut_signs(info.about, SIGNS_MOST), 14.0, mut out)

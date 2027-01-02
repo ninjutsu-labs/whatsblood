@@ -1,0 +1,103 @@
+/// Naming somebody in a group, by real keys and clicks.
+namespace wb_app
+
+priv fn call_row(k: u64) -> ui.Id { ui.key("window").child("parts").child("main").child("compose").child("call").index(k) }
+priv fn names_of(b: Bench) -> Vec<str> { if b.d.a.state.calling is .Some(c) && b.d.a.state.room is .Some(i) { [i.members[k].id.clone() for k in c.rows] } else { [] } }
+
+test "an @ offers the members, Enter and a click write the name, and who is named goes along" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.write("Hi @")
+        assert names_of(b).len() == 4 && !names_of(b).contains("me")
+        b.put(.Commit { text: "MI" })
+        assert names_of(b) == ["mina"]
+        // Enter writes the name and does not send.
+        let count = b.d.a.state.model.messages.len()
+        b.put(.Key { key: .Enter })
+        b.settle()
+        assert b.d.a.state.draft == "Hi @Mina " && b.d.a.state.calling is .None && b.d.a.state.model.messages.len() == count
+        b.put(.Commit { text: "and @" })
+        b.settle()
+        // The second row by key, then the first by a click.
+        let second = names_of(b)[1].clone()
+        b.put(.Key { key: .Down })
+        b.put(.Key { key: .Tab })
+        b.settle()
+        b.put(.Commit { text: "@" })
+        b.settle()
+        let first = names_of(b)[0].clone()
+        b.click(call_row(0))
+        b.settle()
+        b.put(.Key { key: .Enter })
+        let m = b.last()
+        let .Some(text) = wb_model.words_of(m.body) else { assert false; return }
+        assert [x.person.clone() for x in m.mentions] == ["mina", second, first]
+        assert text[m.mentions[0].start..m.mentions[0].end] == "@Mina" && b.d.a.state.draft.is_empty() && b.d.a.state.named.is_empty()
+    }
+}
+
+test "Escape closes the choice and it stays away, and a mail address or a chat with one person offers nobody" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.write("@m")
+        b.put(.Key { key: .Escape })
+        b.put(.Commit { text: "i" })
+        assert b.d.a.state.calling is .None && b.d.a.state.draft == "@mi"
+        b.put(.Commit { text: " a@m" })
+        assert b.d.a.state.calling is .None
+        b.put(.Commit { text: " @m" })
+        assert names_of(b) == ["mina"]
+        b.d.a.state.update(.OpenChat { id: "grandma" })
+        b.settle()
+        b.write("@g")
+        assert b.d.a.state.calling is .None
+    }
+}
+
+test "a name that is changed by hand names nobody, and a changed message keeps its names" {
+    let s = State.new(.Blood, true)
+    s.take(.Chats { chats: [wb_model.Chat { id: "g", name: "G", group: true }] })
+    s.update(.OpenChat { id: "g" })
+    let pair = [wb_model.Member { id: "a", name: "Ann Lee" }, wb_model.Member { id: "b", name: "*Bo*" }]
+    s.take(.Info { info: wb_model.Info { chat: "g", may_write: true, members: [pair[0].clone(), pair[1].clone()] } })
+    s.draft = "@lee"
+    s.look_for_call(4)
+    s.call_take(.None)
+    assert s.asks.contains(.Replace { from: 0, to: 4, text: "@Ann Lee " })
+    assert s.mentions_in("@Ann Lee!").len() == 1 && s.mentions_in("@Ann Le").is_empty()
+    let m = wb_model.Message { id: "m", chat: "g", from: wb_model.ME.clone(), name: "You", at: s.now_ms / 1000, body: .Text { text: "x @*Bo*" }, ticks: .Sent, mentions: [wb_model.Mention { start: 2, end: 7, person: "b" }] }
+    s.take(.Arrived { message: m })
+    s.act("m", .Edit)
+    s.draft = "now @*Bo*"
+    s.out = []
+    s.update(.Send)
+    assert s.out.contains(.Edit { chat: "g", id: "m", text: "now @*Bo*", mentions: [wb_model.Mention { start: 4, end: 9, person: "b" }] })
+}
+
+priv fn told_with(text: str, all: Vec<wb_model.Mention>) -> Vec<str> { ["${if r.form.bold { "b" } else { "" }}${r.person}:${r.text}" for r in runs_with(text, all)] }
+priv fn names_at(start: u64, end: u64) -> wb_model.Mention { wb_model.Mention { start, end, person: "p" } }
+
+test "a name is a run of its own, a form goes on over it, and signs in it mean nothing" {
+    assert told_with("hi @Bo!", [names_at(3, 6)]) == [":hi ", "p:@Bo", ":!"]
+    assert told_with("*a @B b* c", [names_at(3, 5)]) == ["b:a ", "bp:@B", "b: b", ": c"]
+    assert told_with("@*B* x", [names_at(0, 4)]) == ["p:@*B*", ": x"]
+    // In code and in an address it is no name.
+    assert told_with("`a @B`", [names_at(3, 5)]) == [":a @B"]
+    assert told_with("https://example.com/@B", [names_at(20, 22)]) == [":https://example.com/@B"]
+    // A text that has such signs already is left alone, and so is one without names.
+    assert told_with("\u{e000} @B", [names_at(4, 6)]) == [":\u{e000} @B"]
+    assert told_with("plain", []) == [":plain"]
+}
+
+test "a click on a name opens the chat with them" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let m = wb_model.Message { id: "n", chat: "owls", from: "mina", name: "Mina", at: START / 1000, body: .Text { text: "Ask @Grandma" }, mentions: [wb_model.Mention { start: 4, end: 12, person: "grandma" }] }
+        b.d.a.state.take(.Arrived { message: m })
+        b.d.a.state.update(.Newest)
+        b.d.scene.invalidate()
+        b.settle()
+        b.click(row_bubble(b.d.a.state.model.messages.len() - 1).child("textbox").index(0).child("w1"))
+        assert b.d.a.state.model.current == "grandma"
+    }
+}
