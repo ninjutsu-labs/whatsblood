@@ -145,7 +145,7 @@ footer strong{color:#fff}
         <button type="button" aria-pressed="false" data-t="dark">Dark</button>
         <button type="button" aria-pressed="false" data-t="light">Light</button>
         <button type="button" class="end" hidden>Close the demo</button>
-        <span>The real program in its demo mode. Everybody in it is made up.</span>
+        <span>The real program in its demo mode. Everybody in it is made up.<span class="esc" hidden> Escape leads out.</span></span>
       </div>
       <div class="stage">
       <img id="shot" src="screenshots/blood.png" width="1600" height="1000" alt="The Whatsblood window in the Blood theme: chats on the left, a group chat on the right">
@@ -306,16 +306,18 @@ themes.forEach(b=>b.onclick=()=>{
 });
 
 // The real program, in Blood and WebAssembly. It is fetched after a click, and the picture stays until it has drawn.
-const start=document.querySelector('.try'),jump=document.querySelector('button.go'),end=document.querySelector('.end'),box=document.getElementById('demo');
+const start=document.querySelector('.try'),jump=document.querySelector('button.go'),end=document.querySelector('.end'),box=document.getElementById('demo'),esc=document.querySelector('.esc');
 let demo=null;
-function swap(on){box.hidden=!on;end.hidden=!on;img.hidden=start.hidden=jump.hidden=on;themes.forEach(b=>b.hidden=on)}
+function swap(on){box.hidden=end.hidden=esc.hidden=!on;img.hidden=start.hidden=jump.hidden=on;themes.forEach(b=>b.hidden=on)}
 function stop(){demo?.close();demo=null;box.replaceChildren();swap(false);start.disabled=false;start.textContent='Try it here'}
 start.onclick=async()=>{
   start.disabled=true;start.textContent='One moment…';
   try{
     const {loadDemo,openDemo}=await import('./demo/window.js'),program=await loadDemo('demo/demo.wasm');
     swap(true);
-    demo=await openDemo(box,program,{calm,leave:()=>end.focus(),broke:stop});
+    const now=await openDemo(box,program,{calm,leave:()=>end.focus(),broke:stop});
+    if(box.hidden){now.close();return}
+    demo=now;
     box.focus({preventScroll:true});box.scrollIntoView({block:'center',behavior:calm?'auto':'smooth'});
   }catch(x){stop();start.textContent='That did not work. Once more?';console.warn(x)}
 };

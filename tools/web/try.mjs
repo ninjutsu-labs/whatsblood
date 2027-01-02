@@ -75,6 +75,11 @@ async function page(width, height, phone, story) {
       const same = { key, code: key, windowsVirtualKeyCode: code, modifiers }
       await say('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...same }); await say('Input.dispatchKeyEvent', { type: 'keyUp', ...same })
     },
+    /** A real key with a letter on it. */
+    letter: async key => {
+      const same = { key, code: `Key${key.toUpperCase()}`, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }
+      await say('Input.dispatchKeyEvent', { type: 'keyDown', text: key, ...same }); await say('Input.dispatchKeyEvent', { type: 'keyUp', ...same })
+    },
     // As a keyboard with any letters does it, or a paste.
     write: text => say('Input.insertText', { text }),
     compose: text => say('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length }),
@@ -100,7 +105,7 @@ const starts = async ({ ask, until }) => {
 }
 const TOP = `document.querySelector('#demo').scrollIntoView()`
 
-async function computer({ ask, until, click, key, write, compose, place, shot }) {
+async function computer({ ask, until, click, key, letter, write, compose, place, shot }) {
   await starts({ ask, until })
   await until('the list of chats', shows('Night Owls'))
   await click(...await place('Night Owls'))
@@ -133,6 +138,23 @@ async function computer({ ask, until, click, key, write, compose, place, shot })
   await until('Escape leads out', `document.activeElement.textContent === 'Close the demo'`)
   await ask('document.activeElement.click()')
   await until('the picture is back', `!document.querySelector('#shot').hidden && !document.querySelector('#demo canvas')`)
+
+  // Once more: nothing of the first one may still listen.
+  await ask(`document.querySelector('.try').click()`)
+  await starts({ ask, until })
+  await key('k', 75, 2)
+  await until('the search has the keyboard once more', `document.activeElement.ariaLabel?.startsWith('Search')`)
+  await letter('o'); await letter('w')
+  await until('letters of a real keyboard', `${FIELD} === 'ow'`)
+  await key('Escape', 27)
+  await until('Escape empties the search', `${FIELD} === '' || document.querySelector('#demo textarea').hidden || !document.activeElement.ariaLabel?.startsWith('Search')`)
+  if (!await ask(`document.querySelector('#demo').contains(document.activeElement)`)) throw Error('Escape led out although the search was open')
+
+  // Closed while it starts.
+  await ask(`document.querySelector('.end').click()`)
+  await ask(`(async () => { document.querySelector('.try').click(); while (document.querySelector('.end').hidden) await new Promise(go => setTimeout(go)); document.querySelector('.end').click() })()`)
+  await sleep(500)
+  if (await ask(`document.querySelectorAll('#demo *').length || document.querySelector('#shot').hidden`)) throw Error('a demo runs on although it was closed')
 }
 
 /** The program is not there. */

@@ -26,8 +26,11 @@ const light = c => Math.round(255 * Math.min(1, c <= 0.0031308 ? 12.92 * Math.ma
 export async function loadDemo(address) {
   const program = body => WebAssembly.compileStreaming(new Response(body, { headers: { 'content-type': 'application/wasm' } }))
   if (self.DecompressionStream) {
-    const packed = await fetch(`${address}.gz`)
-    if (packed.ok) return program(packed.body.pipeThrough(new DecompressionStream('gzip')))
+    // A server may unpack it on the way by itself. Then this fails, and the plain one is there.
+    try {
+      const packed = await fetch(`${address}.gz`)
+      if (packed.ok) return await program(packed.body.pipeThrough(new DecompressionStream('gzip')))
+    } catch {}
   }
   const plain = await fetch(address)
   if (!plain.ok) throw Error(`${address}: ${plain.status}`)
@@ -50,6 +53,8 @@ export async function openDemo(place, module, { calm = false, leave = () => {}, 
   field.setAttribute('autocapitalize', 'sentences')
   field.hidden = true
 
+  // `place` and the page stay when the demo is closed, so what listens to them has to end.
+  const off = new AbortController(), until = { signal: off.signal }
   let e, demo = 0n, size = [0, 0], scale = 1, drew = false, ended = false
   const events = [], images = new Map(), nodes = new Map(), widths = new Map(), colours = new Map(), metrics = new Map()
   // The names of the fields, and which one has the focus.
@@ -362,7 +367,9 @@ export async function openDemo(place, module, { calm = false, leave = () => {}, 
     },
   }
   const host = {}
-  for (const { name } of WebAssembly.Module.imports(module)) host[name] = asked[name] ?? (() => 0n)
+  // What only a window of the system has. Anything else that is asked for is a mistake, and is said at once.
+  for (const name of ['clipboard_read', 'ime_commit', 'ime_preedit', 'gpu_fence', 'set_overlay_hits', 'toggle_fullscreen', 'poll_live', 'field_offsets', 'set_ime_cursor']) host[`blood_ui_${name}`] = () => 0n
+  Object.assign(host, asked)
   e = (await WebAssembly.instantiate(module, { env: host })).exports
 
   // ---- the clock ----
@@ -393,6 +400,8 @@ export async function openDemo(place, module, { calm = false, leave = () => {}, 
   const lettersTo = (bytes, n) => new TextDecoder().decode(bytes.subarray(0, n)).length
 
   /** Brings the field of the page to where the demo has its own, with the same words in it. */
+  /** The text in the field, as the demo has it. */
+  const held = n => room(n, at => e.text_of_demo(demo, at, n) ? new Uint8Array(mem(), at, n).slice() : new Uint8Array())
   function follow() {
     bound = room(32, at => e.field_of_demo(demo, at, 8) ? [...new Float32Array(mem(), at, 8)] : null)
     const here = place.contains(document.activeElement)
@@ -402,7 +411,7 @@ export async function openDemo(place, module, { calm = false, leave = () => {}, 
       return
     }
     const [, anchor, caret, n, x, y, w, t] = bound
-    const bytes = room(n, at => { e.text_of_demo(demo, at, n); return new Uint8Array(mem(), at, n).slice() })
+    const bytes = held(n)
     const text = new TextDecoder().decode(bytes)
     field.hidden = false
     Object.assign(field.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: t + 'px' })
@@ -428,7 +437,7 @@ export async function openDemo(place, module, { calm = false, leave = () => {}, 
   /** Whatever way the text changed, the demo gets the part that is different. */
   function take() {
     if (!bound) return
-    const n = bound[3], was = room(n, at => { e.text_of_demo(demo, at, n); return new TextDecoder().decode(new Uint8Array(mem(), at, n).slice()) })
+    const was = new TextDecoder().decode(held(bound[3]))
     const is = field.value
     let a = 0, z = 0
     while (a < was.length && a < is.length && was[a] === is[a]) a++
@@ -439,7 +448,7 @@ export async function openDemo(place, module, { calm = false, leave = () => {}, 
     if (was !== is) write(bytesTo(was, a), bytesTo(was, was.length - z), is.slice(a, is.length - z), false)
     turn()
   }
-  document.addEventListener('selectionchange', chosen)
+  document.addEventListener('selectionchange', chosen, until)
   function chosen() {
     if (ended || !bound || writing || document.activeElement !== field) return
     const back = field.selectionDirection === 'backward', from = bytesTo(field.value, field.selectionStart), to = bytesTo(field.value, field.selectionEnd)
@@ -462,14 +471,14 @@ export async function openDemo(place, module, { calm = false, leave = () => {}, 
     const over = ev.key === 'Escape' && e.rests_demo(demo)
     send(EV.key, mods, code); turn()
     if (over) leave()
-  })
+  }, until)
   // The keyboard of a phone does not always say which key it was.
   field.addEventListener('beforeinput', ev => {
     if (writing || !['insertLineBreak', 'insertParagraph'].includes(ev.inputType)) return
     ev.preventDefault(); send(EV.key, 0, 13); turn()
   })
-  place.addEventListener('focusin', () => { send(EV.focus); turn() })
-  place.addEventListener('focusout', ev => { if (!place.contains(ev.relatedTarget)) { send(EV.blur); turn() } })
+  place.addEventListener('focusin', () => { send(EV.focus); turn() }, until)
+  place.addEventListener('focusout', ev => { if (!place.contains(ev.relatedTarget)) { send(EV.blur); turn() } }, until)
 
   // ---- mouse and finger ----
   const spot = ev => { const r = canvas.getBoundingClientRect(); return [(ev.clientX - r.left) * 16, (ev.clientY - r.top) * 16] }
@@ -550,7 +559,7 @@ export async function openDemo(place, module, { calm = false, leave = () => {}, 
   function close() {
     if (ended) return
     ended = true; rest(); cancelAnimationFrame(slide); sizes.disconnect(); watch.disconnect()
-    document.removeEventListener('selectionchange', chosen); document.removeEventListener('visibilitychange', wake)
+    off.abort(); place.removeAttribute('tabindex'); place.removeAttribute('aria-activedescendant')
     place.replaceChildren()
   }
 
@@ -559,6 +568,6 @@ export async function openDemo(place, module, { calm = false, leave = () => {}, 
   demo = e.open_demo(size[0], size[1], Date.now(), calm)
   if (!demo) throw Error('The demo does not open')
   fit(); turn()
-  sizes.observe(place); watch.observe(place); document.addEventListener('visibilitychange', wake)
+  sizes.observe(place); watch.observe(place); document.addEventListener('visibilitychange', wake, until)
   return { close, turn, events: () => events.length }
 }
