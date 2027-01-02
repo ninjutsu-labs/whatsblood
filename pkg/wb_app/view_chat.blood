@@ -333,6 +333,7 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             let st_say = ink(mut v, 13.0, t.on_warn, false)
             v.row("notice", ui.Box { style: st_warn, w: .Hug, h: .Hug }, |mut v| { v.text("text", s.notice, st_say) })
         }
+        proof_line(a, t, mut v)
         v.row("bar", ui.Box { style: st, w: .Fill, h: .Hug, gap: 4.0, align: .End }, |mut v| {
             icon_button(mut v, "attach", words.ATTACH, .Plus, 36.0, t, t.muted, .Attach)
             icon_button(mut v, "emoji", words.EMOJI, .Smile, 36.0, t, t.muted, .Show { over: .Emoji })

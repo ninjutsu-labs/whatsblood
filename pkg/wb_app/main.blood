@@ -178,6 +178,7 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
             for e in ["🦇", "🧄", "🩸", "🏰", "🌙"] { d.a.state.habit.used(e) }
             d.a.state.update(.Show { over: .Emoji })
         }
+        "proof" => d.a.state.asks.push(.Insert { text: "Come at *midnight*, _quietly_ 🦇 שלום עולם" })
         "flags" => {
             d.a.state.update(.Show { over: .Emoji })
             for _ in 0..3 { let _ = d.turn(mut sh, line) }

@@ -322,6 +322,7 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
             _ => {}
         }
     }
+    g.need(proof_of(s.draft, g.on), 15.0, mut out)
     match s.over {
         .Emoji | .EmojiFor { .. } => for e in s.board_needs() { g.need(e, SIGN, mut out) }
         .React { .. } | .Menu { .. } => for e in QUICK { g.need(e, 28.8, mut out) }
