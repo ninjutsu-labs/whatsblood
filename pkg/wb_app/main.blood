@@ -135,7 +135,7 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
         let habit: Option<str> = try std.sys.Fs.read_text(habit_file)
         if habit is .Some(text) { state.habit = EmojiHabit.read(text) }
     }
-    let sticker_file = if shot.is_empty() { std.path.join(settings, "stickers") } else { "" }
+    let sticker_file = if shot.is_empty() { shelf_file(option(args, "--store"), settings) } else { "" }
     if !sticker_file.is_empty() {
         let kept: Option<str> = try std.sys.Fs.read_text(sticker_file)
         if kept is .Some(text) { state.stickers = read_stickers(text) }

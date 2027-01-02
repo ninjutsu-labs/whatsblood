@@ -73,13 +73,18 @@ priv fn last_part(path: str) -> str {
 
 priv fn name_alone(path: str) -> str { (std.path.file_name(path) ?? path.clone()).lower() }
 
+/// The list of the stickers one has. That of a store lies with its files, so each has its own, and it goes when they go.
+pub fn shelf_file(store: str, settings: str) -> str { std.path.join(if store.is_empty() { settings.clone() } else { files_folder(store, "") }, SHELF) }
+
+priv const SHELF: str = "stickers"
+
 /// Removes the files that came here, but none of `keep`. The name alone decides, because a path can be written in many ways. So rather
 /// one too many stays. Gives back whether all of it worked.
 pub fn sweep_files(folder: str, keep: [str]) -> bool needs { std.sys.Fs } {
     let good = true
     let names: Vec<str> = [name_alone(k) for k in keep]
     for (path, _) in whole_files(folder) {
-        if names.contains(name_alone(path)) { continue }
+        if names.contains(name_alone(path)) || name_alone(path) == SHELF { continue }
         std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => good = false }
     }
     good
