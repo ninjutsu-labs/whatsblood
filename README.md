@@ -24,44 +24,92 @@
 
 ## What works today?
 
-With your real WhatsApp: nothing, ha ha. But the demo, with made-up chats that write back, already does almost everything
-you do in a day.
+With your real WhatsApp: nothing yet, ha ha. But the demo, with made-up chats that write back, already does almost everything
+you do in a day. This is the whole list, and we tick it off as we go.
 
-| In the demo | Windows | Linux |
-|---|:---:|:---:|
-| **Chats** | | |
-| Direct chats and groups, filters for unread and groups | ✅ | ✅ |
-| Pin, mute, archive, mark as unread, clear, delete | ✅ | ✅ |
-| Start a new chat or group, add and remove members, make admins | ✅ | ✅ |
-| Page about a chat: media, files, links, members | ✅ | ✅ |
-| **Messages** | | |
-| Text, links, every emoji | ✅ | ✅ |
-| Reply, react, edit, forward, star, delete, select several | ✅ | ✅ |
-| Name people with @, see who has read a message | ✅ | ✅ |
-| Polls, contact cards, places, disappearing messages | ✅ | ✅ |
-| **Photos, videos, files** | | |
-| Send one or many, with a look and a caption first | ✅ | ✅ |
-| Paste from the clipboard | ✅ | ✅ |
-| Drag and drop | ✅ | 🔜 |
-| Look at photos full size, with the others of the chat below | ✅ | ✅ |
-| Watch videos | ✅ | in your video player |
-| **Voice notes, stickers, GIFs** | | |
-| Hear voice notes | ✅ | in your audio player |
-| Record voice notes | ✅ | 🔜 |
-| Send stickers, make your own from a picture | ✅ | ✅ |
-| Play GIFs | ✅ | in your video player |
-| **Around it** | | |
-| Search in all chats, or inside one | ✅ | ✅ |
-| Notifications, start with the computer | ✅ | ✅ |
-| Themes Blood, Dark and Light, five sizes, soft animations | ✅ | ✅ |
-| Settings for privacy, storage and the Enter key | ✅ | ✅ |
+✅ works in the demo · 🟡 opens in your own player · 🧪 works with our own test server, but is not switched on yet (**reads**: shows it,
+cannot change it yet) · ⬜ not yet · ❌ not planned
 
-✅ works · 🔜 planned
+| **Chats** | Windows | Linux | macOS | Real WhatsApp |
+|---|:---:|:---:|:---:|:---:|
+| Direct chats and groups | ✅ | ✅ | ⬜ | 🧪 |
+| Filters for unread and groups | ✅ | ✅ | ⬜ | 🧪 |
+| Pin, mute, archive, mark as unread | ✅ | ✅ | ⬜ | 🧪 reads |
+| Clear and delete a chat | ✅ | ✅ | ⬜ | 🧪 reads |
+| Page about a chat: media, files, links, members | ✅ | ✅ | ⬜ | 🧪 |
+| Favourites and own lists | ⬜ | ⬜ | ⬜ | ⬜ |
+| Block somebody | ⬜ | ⬜ | ⬜ | ⬜ |
+| Export a chat | ⬜ | ⬜ | ⬜ | ⬜ |
+| Locked chats | ⬜ | ⬜ | ⬜ | ⬜ |
+| Communities | ⬜ | ⬜ | ⬜ | ⬜ |
 
-**With WhatsApp: 🚧 being built.** Linking by QR code, encryption, receiving messages and loading the history work against our
-own test server. They are switched off in the app until we trust them. The first version that links will only read.
+| **Groups** | Windows | Linux | macOS | Real WhatsApp |
+|---|:---:|:---:|:---:|:---:|
+| Make a group, change its name and description, leave it | ✅ | ✅ | ⬜ | 🧪 |
+| Add and remove members, make admins | ✅ | ✅ | ⬜ | 🧪 |
+| Change the picture of a group | ⬜ | ⬜ | ⬜ | ⬜ |
+| Invite by link | ⬜ | ⬜ | ⬜ | ⬜ |
 
-**Later:** macOS, communities, status and channels. **Not planned yet:** calls.
+| **Messages** | Windows | Linux | macOS | Real WhatsApp |
+|---|:---:|:---:|:---:|:---:|
+| Text, links, every emoji, **bold** and _italic_ | ✅ | ✅ | ⬜ | 🧪 |
+| Reply | ✅ | ✅ | ⬜ | 🧪 |
+| React, edit, delete, star | ✅ | ✅ | ⬜ | 🧪 reads |
+| Forward, select several | ✅ | ✅ | ⬜ | ⬜ |
+| Name people with @ | ✅ | ✅ | ⬜ | 🧪 reads |
+| Polls | ✅ | ✅ | ⬜ | 🧪 reads |
+| Disappearing messages | ✅ | ✅ | ⬜ | 🧪 reads |
+| See contact cards and places | ✅ | ✅ | ⬜ | 🧪 |
+| Send contact cards and places | ⬜ | ⬜ | ⬜ | ⬜ |
+| Ticks, and who has read it | ✅ | ✅ | ⬜ | 🧪 |
+| "Typing", online and last seen | ✅ | ✅ | ⬜ | ⬜ |
+| Messages to view once | ⬜ | ⬜ | ⬜ | ⬜ |
+| Previews of links | ⬜ | ⬜ | ⬜ | ⬜ |
+
+| **Photos, videos and files** | Windows | Linux | macOS | Real WhatsApp |
+|---|:---:|:---:|:---:|:---:|
+| See photos and files, full size, zoom, save | ✅ | ✅ | ⬜ | 🧪 |
+| Send one or many, with a caption | ✅ | ✅ | ⬜ | ⬜ |
+| Paste from the clipboard | ✅ | ✅ | ⬜ | ⬜ |
+| Drag and drop | ✅ | ⬜ | ⬜ | ⬜ |
+| Watch videos | ✅ | 🟡 | ⬜ | 🧪 |
+| Crop or draw on a photo | ⬜ | ⬜ | ⬜ | ⬜ |
+
+| **Voice notes, stickers and GIFs** | Windows | Linux | macOS | Real WhatsApp |
+|---|:---:|:---:|:---:|:---:|
+| Hear voice notes | ✅ | 🟡 | ⬜ | 🧪 |
+| Record voice notes | ✅ | ⬜ | ⬜ | ⬜ |
+| See stickers | ✅ | ✅ | ⬜ | 🧪 |
+| Send stickers, make your own from a picture | ✅ | ✅ | ⬜ | ⬜ |
+| Play GIFs | ✅ | 🟡 | ⬜ | 🧪 |
+| Send GIFs | ⬜ | ⬜ | ⬜ | ⬜ |
+
+| **The app** | Windows | Linux | macOS | Real WhatsApp |
+|---|:---:|:---:|:---:|:---:|
+| Search in all chats, or inside one | ✅ | ✅ | ⬜ | 🧪 |
+| Notifications, start with the computer | ✅ | ✅ | ⬜ | ⬜ |
+| Three themes, text size, soft animations | ✅ | ✅ | ⬜ | – |
+| Settings for privacy, storage and the Enter key | ✅ | ✅ | ⬜ | – |
+| Own backgrounds and colours | ⬜ | ⬜ | ⬜ | – |
+| Own profile: picture, name, about | ⬜ | ⬜ | ⬜ | ⬜ |
+| Icon beside the clock, several accounts, updates by itself | ⬜ | ⬜ | ⬜ | – |
+
+| **Your account** | Windows | Linux | macOS | Real WhatsApp |
+|---|:---:|:---:|:---:|:---:|
+| Link your phone by QR code | – | – | – | 🧪 |
+| End-to-end encryption | – | – | – | 🧪 |
+| Load the history, catch up after a break | – | – | – | 🧪 |
+| Unlink and delete everything | – | – | – | 🧪 |
+| Import an old backup | – | – | – | ⬜ |
+
+| **The rest** | Windows | Linux | macOS | Real WhatsApp |
+|---|:---:|:---:|:---:|:---:|
+| Status | ⬜ | ⬜ | ⬜ | ⬜ |
+| Channels | ⬜ | ⬜ | ⬜ | ⬜ |
+| Calls | ❌ | ❌ | ❌ | ❌ |
+| Payments, Meta AI | ❌ | ❌ | ❌ | ❌ |
+
+There is no version for macOS yet. The first version that links a real phone will only read: it shows your chats and sends nothing.
 
 What comes when: [the roadmap](docs/roadmap.md).
 
