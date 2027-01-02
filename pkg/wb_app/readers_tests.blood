@@ -1,0 +1,30 @@
+/// Who has read a message of mine, by real clicks.
+namespace wb_app
+
+test "the menu of my message shows who has read it, and a late answer about another one is left out" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = mine("garlic")?
+        let id = b.last().id.clone()
+        b.choose(.Readers)
+        b.settle()
+        assert b.d.a.state.over is .Readers { id: shown } && shown == id
+        assert b.d.a.state.reach is .Some(r) && r.id == id && reach_names(r).len() == 4
+        b.d.a.state.take(.Receipts { reach: wb_model.Reach { chat: "owls", id: "other", unknown: ["Nobody"] } })
+        assert b.d.a.state.reach is .Some(r) && r.id == id
+        b.d.a.state.take(.Receipts { reach: wb_model.Reach { chat: "owls", id, read: [wb_model.Receipt { person: "mina", name: "Mina" }] } })
+        assert b.d.a.state.reach is .Some(r) && reach_names(r) == ["Mina"]
+        b.d.scene.invalidate()
+        b.settle()
+        b.click(over_panel().child("foot").child("keep"))
+        assert b.d.a.state.over is .None
+    }
+}
+
+test "only my own messages offer it" {
+    let s = State.new(.Blood, true)
+    s.take(.Chats { chats: [wb_model.Chat { id: "a", name: "A" }] })
+    s.update(.OpenChat { id: "a" })
+    let hers = wb_model.Message { id: "1", chat: "a", from: "a", name: "A", at: 5, body: .Text { text: "x" } }
+    s.take(.History { chat: "a", messages: [hers.clone(), wb_model.Message { id: "2", from: wb_model.ME.clone(), ticks: .Read, ..hers }], more: false })
+    assert !s.actions("1").contains(.Readers) && s.actions("2").contains(.Readers)
+}

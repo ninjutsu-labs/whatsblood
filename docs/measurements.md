@@ -47,6 +47,8 @@ before these lists takes about 4 seconds, once.
 
 On 2 January 2027, with the computer busy with other work (load about 40), the start took up to 0.19 s, and in one of five runs one
 frame while scrolling took 37 ms. The slowest frame of the other four was 9 ms. The table has the numbers without that load.
+Six more runs on the same day under a load of 50 to 70, 3600 frames in all, did not bring that frame back: the slowest took 7.4 ms.
+What caused it is not known.
 
 The two searches were that slow in the one run that also brought the file to a new version. In the run after it they took 36 ms and
 34 ms.

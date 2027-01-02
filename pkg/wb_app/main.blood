@@ -96,15 +96,17 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     std.sys.Fs.make_dir_all(files) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the cache folder; files will not open.") }
 
     let mode = if shot.is_empty() { ui.SurfaceMode.Standard {} } else { ui.SurfaceMode.Headless { scale: .Retina2x } }
-    let sh = ui.Window.open(WIDTH, HEIGHT, words.APP, look.base(), mode)
+    // For pictures of a narrow window.
+    let width = if args.contains("--narrow") { RAIL_W + SIDE_W + CHAT_LEAST } else { WIDTH }
+    let sh = ui.Window.open(width, HEIGHT, words.APP, look.base(), mode)
     a.glyphs.find_italics(mut sh)
     if !sh.is_open() {
         cannot_start(words.NO_WINDOW)
         return 1
     }
     defer sh.close()
-    let _ = sh.set_min_size(820.0, 520.0)
-    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, WIDTH, HEIGHT), demo: move demo, files, look_file, habit_file, stored, owed: if stored { 1 } else { 0 } }
+    let _ = sh.set_min_size(RAIL_W + SIDE_W + CHAT_LEAST, 520.0)
+    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, width, HEIGHT), demo: move demo, files, look_file, habit_file, stored, owed: if stored { 1 } else { 0 } }
     if stored { d.first_chat(chat, line) }
     d.a.logo = logo(mut sh)
     d.a.glyphs.on = std.os.target() is .Windows
@@ -183,7 +185,14 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
             let n = d.a.state.model.messages.len()
             for i in 0..n { if d.a.state.model.messages[i].body is .Poll { .. } { d.a.state.over = .Votes { id: d.a.state.model.messages[i].id.clone() } } }
         }
+        "readers" => {
+            let id = ""
+            for m in d.a.state.model.messages { if m.from == wb_model.ME { id = m.id.clone() } }
+            d.a.state.act(id, .Readers)
+        }
         "info" => d.a.state.update(.Page { it: .Open })
+        "people" => { d.a.state.update(.Page { it: .Open }); d.a.state.update(.Page { it: .Turn { tab: .People } }) }
+        "crowd" => d.a.state.update(.Crowd { it: .Start { step: .Chat } })
         "stars" => d.a.state.update(.Page { it: .Stars })
         "add" => d.a.state.update(.Show { over: .Add })
         "ask" => {

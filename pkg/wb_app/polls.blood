@@ -92,7 +92,7 @@ pub fn State.poll_update(mut s: State, m: PollMsg) {
         }
         .Many => s.new_poll.many = !s.new_poll.many
         .Send => {
-            if s.model.current.is_empty() || !s.new_poll.ready() { return }
+            if s.model.current.is_empty() || !s.new_poll.ready() || !s.write_open() { return }
             let poll = wb_model.Poll { question: wb_model.flat(s.new_poll.question).trim(), options: s.new_poll.answers(), most: if s.new_poll.many { 0 } else { 1 } }
             let id = s.new_id()
             // What was written goes when the message is there, not before.
