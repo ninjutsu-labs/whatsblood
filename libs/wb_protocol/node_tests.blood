@@ -114,3 +114,9 @@ test "addresses inside of messages can name a device, in two ways" {
     assert read("15550100002-1500000000@g.us") == "15550100002-1500000000 0 g.us"
     for bad in ["", "x", "@lid", "x@", "x:@lid", "x:y@lid", ":4@lid", "x:70000@lid", "x:1:2@lid"] { assert read(bad) == "no" }
 }
+
+test "what the log may say about a node has no number of a person and no foreign word" {
+    assert "${(Node { tag: "receipt", attrs: [attr("id", "ABCD"), attr("type", "read")] }).kind()}" == "receipt read"
+    assert "${(Node { tag: "ack", attrs: [attr("error", "479"), attr("class", "message")] }).kind()}" == "ack 479 message"
+    for secret in ["15550100002", "55501", "Mina", ""] { assert "${(Node { tag: "ack", attrs: [attr("error", secret)] }).kind()}" == "ack ?" }
+}

@@ -41,6 +41,8 @@ pub struct PastChat {
     pub chat: Jid
     /// As in the contacts of the phone, or the subject of a group. Often empty.
     pub name: str
+    /// The name is not from there: this person has chosen it, and anybody can choose any name.
+    pub self_named: bool = false
     pub unread: u32
     /// The other address of the same person, when the phone knows it.
     pub other: Option<Jid>

@@ -167,5 +167,6 @@ priv fn line_word(e: LineFault) -> str {
         .Closed => "closed by the server",
         .Slow => "the server does not answer",
         .NotLinked => "no address",
+        .KeyUnsure => "a change of the key has failed in the middle",
     }
 }

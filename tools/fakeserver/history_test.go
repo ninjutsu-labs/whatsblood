@@ -96,7 +96,7 @@ func checkPast(t *testing.T, file string, p Past) {
 	if err = rows.Err(); err != nil || i != p.Count {
 		t.Errorf("%d of %d old messages are there, %v", i, p.Count, err)
 	}
-	for n, want := range map[int]string{0: "Person 0", 4: "Group 4"} {
+	for n, want := range map[int]string{0: "~Person 0", 4: "Group 4"} {
 		var name string
 		var many, unread int
 		if err = db.QueryRow("SELECT name, many, unread FROM chat WHERE id = ?", p.jid(n).String()).Scan(&name, &many, &unread); err != nil {

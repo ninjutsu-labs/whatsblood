@@ -1,6 +1,10 @@
 /// Between the words of the protocol and the words of the window.
 namespace wb_live
 
+/// A name that people have given themselves. The mark tells it from a name of the phone's address book: anybody can
+/// call themselves like a friend of ours or a bank. WhatsApp marks it in the same way.
+fn self_named(name: str) -> str { if name.is_empty() { "" } else { "~$name" } }
+
 /// What the window shows for an event, if anything.
 /// `same` and `before` are what this step has found out and the store does not know yet.
 fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson], before: [wb_model.Event]) -> Option<wb_model.Event> needs { Keep } fails { wb_protocol.VaultError } {
@@ -11,13 +15,13 @@ fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson], before: [wb_
             let place = name_now(chat, same)
             let who = if mine { wb_model.ME.clone() } else { name_now(from, same) }
             let m = wb_model.Message {
-                id: id.clone(), chat: place.clone(), from: who.clone(), name: if mine { "You" } else { name.clone() }, at, body: .Unsupported
+                id: id.clone(), chat: place.clone(), from: who.clone(), name: if mine { "You" } else { self_named(name) }, at, body: .Unsupported
                 ticks: if mine { .Sent } else { .Incoming }
             }
             match said {
                 .Text { text, quote } => {
                     m.body = .Text { text: text.clone() }
-                    if quote is .Some(q) { m.quote = .Some(l.quote_of(q, from, name)) }
+                    if quote is .Some(q) { m.quote = .Some(l.quote_of(q, from, m.name)) }
                 },
                 .Unsupported { .. } => (),
                 .React { to, emoji } => return .Some(.Reacted { chat: place, id: to.clone(), from: who, emoji: emoji.clone() }),
@@ -35,7 +39,7 @@ fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson], before: [wb_
         },
         // Something was written here, and it will not come any more.
         .Unreadable { id, chat, from, mine, name, at, more: false, .. } => .Some(.Arrived { message: wb_model.Message {
-            id: id.clone(), chat: name_now(chat, same), from: if mine { wb_model.ME.clone() } else { name_now(from, same) }, name: name.clone(), at, body: .Unsupported
+            id: id.clone(), chat: name_now(chat, same), from: if mine { wb_model.ME.clone() } else { name_now(from, same) }, name: if mine { "You" } else { self_named(name) }, at, body: .Unsupported
         } }),
         .Untrusted { from, .. } => .Some(.Trouble { text: "${from.user} has a new security key, so messages from and to this contact wait. Is it a new phone?" }),
         .Impostor { from, .. } => .Some(.Trouble {

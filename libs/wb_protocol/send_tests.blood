@@ -571,6 +571,10 @@ test "a client that only reads sends nothing that a person could see" {
         let _ = a.log_in(50)?
         // Not even a question for the devices of somebody.
         assert a.c.desk.inquiry is .None && a.count("outbox/") == 1
+        // Whatever part of the client wants to send something, the last door is closed.
+        a.c.out.push(typed("presence", "available"))
+        a.c.out.push(typed("receipt", "inactive"))
+        assert a.c.finish().nodes == [typed("receipt", "inactive")]
         // Somebody wants one of our messages again. That waits too.
         let again = a.on(wants_again(laptop(), "BEFORE", 1, []))?
         assert w.serve(mut a, again)? == ""

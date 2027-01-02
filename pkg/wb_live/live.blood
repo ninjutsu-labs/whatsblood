@@ -471,7 +471,7 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
         if l.leaving > 0 { wake = l.leaving } else {
             match l.change_key(w, d) {
                 .Ok(next) => wake = std.num.min(wake, next),
-                .Err(why) => return .Disk(why),
+                .Err(why) => return .Broken(why),
             }
         }
         // Before waiting, so that a crash loses nothing of it.
@@ -510,7 +510,7 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
 }
 
 /// Changes the key for the saved keys once a day, when nothing is going on. Gives the moment at which to look again.
-priv fn Live.change_key(mut l: Live, w: Wire, d: Digest) -> Result<u64, wb_protocol.VaultError> needs { Locksmith, std.sys.Clock } {
+priv fn Live.change_key(mut l: Live, w: Wire, d: Digest) -> Result<u64, LineFault> needs { Locksmith, std.sys.Clock } {
     let now = std.sys.Clock.now()
     let left = Locksmith.left(now_seconds())
     if left > 0 { return .Ok(now + left.to_u64() * SECOND) }
@@ -519,7 +519,7 @@ priv fn Live.change_key(mut l: Live, w: Wire, d: Digest) -> Result<u64, wb_proto
         if !l.shown || l.digests(d) { return .Ok(now + CALM) }
         if now < l.heard_at + CALM { return .Ok(l.heard_at + CALM) }
     }
-    let changed = try { Locksmith.change(now_seconds())? } catch { _ => return .Err(.Unreadable) }
+    let changed = try { Locksmith.change(now_seconds())? } catch { _ => return .Err(.KeyUnsure) }
     w.note(Fact.key(changed, (std.sys.Clock.now() - now) / 1_000_000))
     .Ok(now + CALM)
 }

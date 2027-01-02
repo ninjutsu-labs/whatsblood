@@ -105,7 +105,7 @@ priv fn Client.met(mut c: Client, o: Outline) needs { Vault } fails { VaultError
     for p in o.chats {
         if !shown(p.chat) { continue }
         let now = PastChat { chat: c.canonical(p.chat)?, name: p.name.clone(), unread: p.unread, other: .None, messages: p.messages, complete: p.complete }
-        if now.name == "" { if c.entry(name_key(now.chat))? is .Some(name) { now.name = (std.bytes.to_str(name) ?? "").clone() } }
+        if now.name == "" { if c.entry(name_key(now.chat))? is .Some(name) { now.name = (std.bytes.to_str(name) ?? "").clone(); now.self_named = true } }
         chats.push(now)
     }
     if !chats.is_empty() { c.events.push(.PastChats(chats)) }

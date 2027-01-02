@@ -25,7 +25,7 @@ test "an old list of chats does not overwrite what is here" {
             assert out == "1@lid Mina 0, 2@lid Anna 1, 3@lid  5, $TEAM Group 2 group, 155@s.whatsapp.net +155 0, "
             let named = ""
             for c in l.named([(at("1@lid"), "Other"), (at("2@lid"), "Anna"), (at("9@lid"), "Nobody")])? { named.push(row(c)) }
-            assert named == "2@lid Anna 1, "
+            assert named == "2@lid ~Anna 1, "
         }
     }
 }
@@ -49,6 +49,18 @@ test "an old message looks like a new one" {
             old.said = .Delete { of: "A" }
             let mine = l.past_of(at("2@lid"), old)?
             assert mine.from == wb_model.ME && mine.ticks is .Read && mine.body is .Deleted && mine.chat == "2@lid"
+        }
+    }
+}
+
+test "old messages wait until all new ones are here, and until nobody wants to unlink" {
+    provide { std.sys.Host } {
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        for (ready, shown, leaving) in [(true, true, 0u64), (false, true, 0), (true, false, 0), (true, true, 5)] {
+            l.ready = ready
+            l.shown = shown
+            l.leaving = leaving
+            assert l.has_time() == (ready && shown && leaving == 0)
         }
     }
 }

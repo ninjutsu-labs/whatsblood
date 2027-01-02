@@ -291,6 +291,9 @@ test "a tick counts only for my own message, and reading on the phone leaves wha
             // Read up to B, while D comes in the same moment.
             assert l.save(w, step([said("A", lid, text), said("B", lid, text), said("C", lid, text)]), mut none) is .None
             let _ = heard(w)
+            // What I write myself is not unread.
+            assert l.save(w, step([.Message { id: "MINE2", chat: lid.clone(), from: lid.clone(), mine: true, name: "", at: 1, said: text.clone() }]), mut none) is .None
+            let _ = heard(w)
             assert l.save(w, step([said("D", lid, text), .ReadHere { chat: lid.clone(), ids: ["A", "B"] }]), mut none) is .None
             assert heard(w) == "1@lid D Ticks.Incoming, 1@lid unread 2, "
             assert l.save(w, step([said("E", lid, text), .ReadHere { chat: lid.clone(), ids: ["E"] }, .ReadHere { chat: lid, ids: ["NOWHERE"] }]), mut none) is .None

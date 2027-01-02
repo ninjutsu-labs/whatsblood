@@ -24,6 +24,8 @@ enum LineFault {
     Slow
     NoRandom
     NotLinked
+    /// A change of the key has failed in the middle. The next connection finds out which key counts.
+    KeyUnsure
 }
 
 impl std.Show for LineFault {
@@ -36,6 +38,7 @@ impl std.Show for LineFault {
             .Slow => s.push("the server does not answer"),
             .NoRandom => s.push("the system gives no random numbers"),
             .NotLinked => s.push("the saved device has no address"),
+            .KeyUnsure => s.push("the key for the keys has to be looked up"),
         }
     }
 }

@@ -147,8 +147,6 @@ pub fn SafeKey.open(dir: str, now: i64) -> SafeKey needs { Keep, std.sys.Fs, std
     renew(k, dir, now)?
 }
 
-/// Seals everything again under a new key. Until the one transaction is through, the old key counts, and
-/// after it the new one: the entry `safe` is part of it.
 /// Seconds until the key is to be changed. Negative when it should have been changed long ago.
 priv fn SafeKey.left(k: SafeKey, now: i64) -> i64 {
     let age = now - k.made
@@ -166,6 +164,8 @@ priv fn renew(k: SafeKey, dir: str, now: i64) -> SafeKey needs { Keep, std.sys.F
     }
 }
 
+/// Seals everything again under a new key. Until the one transaction is through, the old key counts, and
+/// after it the new one: the entry `safe` is part of it.
 priv fn change(old: SafeKey, dir: str, now: i64) -> SafeKey needs { Keep, std.sys.Fs, std.sys.Random } fails { SafeFault } {
     let new = make(dir, old.number + 1, now)?
     let all: Vec<wb_protocol.Change> = [mark(new)?]
@@ -190,7 +190,6 @@ pub fn start_over(dir: str) needs { Keep, std.sys.Fs } fails { SafeFault } {
     std.sys.Fs.remove(std.path.join(dir, PART)) ?? ()
 }
 
-/// Puts the seal between the client and the place where things are kept.
 /// The key that counts now. The client works with it, and changes it once a day.
 pub struct KeyRing {
     priv key: SafeKey
@@ -241,6 +240,7 @@ layer KeySmith(ring: std.sync.Shared<std.sync.Mutex<KeyRing>>, dir: str): Locksm
     }
 }
 
+/// Puts the seal between the client and the place where things are kept.
 pub layer SealedKeep(ring: std.sync.Shared<std.sync.Mutex<KeyRing>>): Keep needs { Keep, std.sys.Random } {
     fn secret(key: str) -> Option<Vec<u8>> fails { wb_protocol.VaultError } {
         let sealed = Keep.secret(key)? ?? return .None
