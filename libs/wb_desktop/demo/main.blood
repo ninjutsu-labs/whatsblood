@@ -1,4 +1,4 @@
-/// `pick`, `notify TITLE TEXT` (shows it, then "TEXT!" in its place, waits 3 s for a click and takes it away), `open FILE` or `paste`. Prints what came back.
+/// `pick`, `notify TITLE TEXT` (shows it, then "TEXT!" in its place, waits 3 s for a click, takes it away and shows "again"), `open FILE` or `paste`. Prints what came back.
 namespace wb_desktop.demo
 
 pub fn main() -> u8 {
@@ -40,7 +40,9 @@ priv fn notify(title: str, body: str) needs { std.sys.Env, std.sys.Unix, std.sys
         let _ = notes.try_send(wb_desktop.Note { title: title.clone(), body: body.clone(), loud: true })
         let _ = notes.try_send(wb_desktop.Note { title: title.clone(), body: "${body}!" })
         std.sys.Stdio.eprintln(if clicks.recv_timeout(3_000_000_000) is .Ok(_) { "clicked" } else { "no click" })
-        // What is shown goes away with the program.
+        // Taken away, then another one, which goes away with the program.
+        let _ = notes.try_send(wb_desktop.Note {})
+        let _ = notes.try_send(wb_desktop.Note { title: title.clone(), body: "again" })
         std.sync.Channel.close(notes)
         let _ = std.tasks.Task.join(move shows)
     }

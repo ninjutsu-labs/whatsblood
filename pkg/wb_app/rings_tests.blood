@@ -83,3 +83,21 @@ test "a flood is one sign with the newest lines, and signs that turn the writing
     let more = signs(mut s, 3_000)
     assert more[0].title == "251 new messages" && more[0].body.ends_with("Owls: Vlad: ab")
 }
+
+test "a click opens the chat that wrote last, and nothing covers it" {
+    let s = away()
+    s.update(.Page { it: .Open })
+    s.wide = false
+    comes(mut s, "1", "p", "Mina", "hi")
+    assert signs(mut s, 300).len() == 1 && s.covered()
+    s.update(.Show { over: .Keys })
+    s.ring_clicked()
+    assert s.model.current == "p" && !s.covered() && s.over is .None
+    comes(mut s, "2", "g", "Vlad", "boo")
+    s.ring_clicked()
+    assert s.model.current == "g" && signs(mut s, 9_000) == [Sign {}]
+    // Nothing is there any more, so nothing happens.
+    s.update(.OpenChat { id: "p" })
+    s.ring_clicked()
+    assert s.model.current == "p"
+}

@@ -48,6 +48,8 @@ class Portal(dbus.service.Object):
 
 
 class Notes(dbus.service.Object):
+    number = 6
+
     @dbus.service.signal("org.freedesktop.Notifications", signature="us")
     def ActionInvoked(self, number, action):
         pass
@@ -68,12 +70,16 @@ class Notes(dbus.service.Object):
             intruder.flush()
             GLib.timeout_add(50, lambda: self.ActionInvoked(8, "default"))
             GLib.timeout_add(600, lambda: (clicked.append(GLib.get_monotonic_time()), self.ActionInvoked(7, "default")) and False)
-        return dbus.UInt32(7)
+        Notes.number = int(replaces) or Notes.number + 1
+        return dbus.UInt32(Notes.number)
 
     @dbus.service.method("org.freedesktop.Notifications", in_signature="u", out_signature="")
     def CloseNotification(self, number):
         # Before the real click nobody may have reacted.
         notes.append(("closed", int(number), bool(clicked)))
+        if number == 7:
+            # As the rules allow when it is gone already.
+            raise dbus.DBusException("gone", name="org.freedesktop.DBus.Error.Failed")
 
 
 loop = GLib.MainLoop()
@@ -122,6 +128,7 @@ def steps():
         safe = "&lt;b&gt;hi&lt;/b&gt; &amp; 🦇"
         press = ["default", "Open"]
         want = [("Demo", 0, "Anna", safe, press, True, -1), ("Demo", 7, "Anna", safe + "!", press, False, -1), ("closed", 7, True)]
+        want += [("Demo", 0, "Anna", "again", press, False, -1), ("closed", 8, True)]
         check("a notification is shown, changed, clicked and taken away", code == 0 and notes == want and text.split() == ["clicked"], (notes, text))
         loop.quit()
 

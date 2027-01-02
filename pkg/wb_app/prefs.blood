@@ -131,7 +131,7 @@ pub fn prefs_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                 choice(mut v, "c1", words.ENTER_LINE, !s.prefs.enter_sends, true, t, .Prefs { it: .Enter { sends: false } })
             }
             setting(mut v, "notify", words.NOTIFY, if s.prefs.notify == .Plain { words.NOTIFY_PLAIN_MORE } else { "" }, t) { mut v =>
-                for (k, how, label) in [(0u64, Notify.Words, words.NOTIFY_WORDS), (1, .Plain, words.NOTIFY_PLAIN), (2, .Off, words.NOTIFY_OFF)] { choice(mut v, "c${k}", label, s.prefs.notify == how, true, t, .Prefs { it: .Notify { how } }) }
+                for (k, how, label) in [(0u64, Notify.Words, words.NOTIFY_WORDS), (1, .Plain, words.NOTIFY_PLAIN), (2, .Off, words.OFF)] { choice(mut v, "c${k}", label, s.prefs.notify == how, true, t, .Prefs { it: .Notify { how } }) }
             }
             if s.prefs.notify != .Off {
                 setting(mut v, "sound", words.RING_SOUND, "", t) { mut v =>
