@@ -5,8 +5,11 @@ namespace wb_app
 priv const REEL: u64 = 60
 priv const PICTURE_NS: u64 = 16_666_667
 
+/// Goes on by one picture's time.
+pub fn Desk.tick(mut d: Desk) { d.scene.input_with(mut d.a, .Tick { now_ns: d.scene.now_ns + PICTURE_NS }, draw, on) }
+
 /// What begins to move. False when there is no such movement, or nothing it could happen to.
-priv fn Desk.begins(mut d: Desk, what: str) -> bool {
+pub fn Desk.begins(mut d: Desk, what: str) -> bool {
     let n = d.a.state.model.messages.len()
     if n == 0 { return false }
     let last = d.a.state.model.messages[n - 1].id.clone()
@@ -39,7 +42,7 @@ pub fn Desk.reel(mut d: Desk, mut sh: ui.Window, what: str, path: str) -> bool n
     if !d.begins(what) { return false }
     let stem = if path.ends_with(".png") { path[0..path.len() - 4].clone() } else { path.clone() }
     for k in 0..REEL {
-        d.scene.input_with(mut d.a, .Tick { now_ns: d.scene.now_ns + PICTURE_NS }, draw, on)
+        d.tick()
         d.a.state.now_ms += 16
         d.serve()
         d.talk()
