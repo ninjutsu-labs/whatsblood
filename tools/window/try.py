@@ -148,9 +148,10 @@ class Story:
             self.wrong(f"{what} does not rest")
 
     def memory(self):
-        """In MB: all, and of that what the program has for itself."""
+        """In MB: all, and of that what the program has for itself. What the computer has moved to its disk for lack of room counts too."""
         kb = {line.split(":")[0]: int(line.split()[1]) for line in Path(f"/proc/{self.w.pid}/smaps_rollup").read_text().splitlines()[1:]}
-        return f"{kb['Pss'] // 1024} MB, its own {kb['Pss_Anon'] // 1024}"
+        away = kb.get("SwapPss", 0)
+        return f"{(kb['Pss'] + away) // 1024} MB, its own {(kb['Pss_Anon'] + away) // 1024}"
 
     def end(self):
         for p in reversed(self.running):
@@ -197,19 +198,20 @@ def refused(reason, **more):
 
 
 def unclear(s):
-    """The server lets it in and ends the line at once, without a word. After ten times it stops and says that it does not know why.
+    """Each line ends before the login, without a word. After ten times it stops and says that it does not know why.
     The pauses grow to minutes and a click would set the count back, so this takes about 12 minutes and is played by name only."""
     s.link()
-    s.must("/refuse-login", json.dumps([{}] * 10).encode())
-    before = s.state()["dials"]
+    way = s.ready["ws"]
+    port = int(way.split("//127.0.0.1:")[1].split("/")[0])
+    cutter = Cutter(port, 10, early=True)
+    s.ready["ws"] = way.replace(f":{port}/", f":{cutter.port}/")
     s.window()
-    s.until("it came ten times", lambda: s.state()["dials"] == before + 10, 1500)
+    s.until("it came ten times", lambda: cutter.left == 0, 1500)
     time.sleep(4)
     s.picture("card")
     s.rest("stopped")
-    time.sleep(6)
-    if s.state()["dials"] != before + 10:
-        s.wrong("it has tried again by itself")
+    if s.state()["phase"] == "ready" or "that counts as unclear" not in s.log():
+        s.wrong("it has tried again by itself, or for another reason")
     s.click(*AGAIN)
     s.until("there again after the click", lambda: s.state()["phase"] == "ready")
 
@@ -359,9 +361,10 @@ def kills(s):
 
 
 class Cutter:
-    """Stands between the window and the server, and cuts each line after a moment."""
+    """Stands between the window and the server, and cuts each line after a moment, or `early`: after the first answer, before any login."""
 
-    def __init__(self, to, cuts):
+    def __init__(self, to, cuts, early=False):
+        self.early = early
         self.to, self.left, self.chance = to, cuts, random.Random(6)
         self.door = socket.create_server(("127.0.0.1", 0))
         self.port = self.door.getsockname()[1]
@@ -371,10 +374,13 @@ class Cutter:
         while True:
             a, _ = self.door.accept()
             b = socket.create_connection(("127.0.0.1", self.to))
-            for x, y in ((a, b), (b, a)):
-                threading.Thread(target=self.pipe, args=(x, y), daemon=True).start()
+            early = self.early and self.left > 0
+            for x, y, once in ((a, b, False), (b, a, early)):
+                threading.Thread(target=self.pipe, args=(x, y, once), daemon=True).start()
             if self.left > 0:
                 self.left -= 1
+                if self.early:
+                    continue
                 threading.Timer(self.chance.uniform(0.1, 0.8), self.cut, args=(a, b)).start()
 
     def cut(self, *ends):
@@ -384,10 +390,12 @@ class Cutter:
             except OSError:
                 pass
 
-    def pipe(self, a, b):
+    def pipe(self, a, b, once):
         try:
             while data := a.recv(4096):
                 b.sendall(data)
+                if once:
+                    break
         except OSError:
             pass
         self.cut(a, b)
