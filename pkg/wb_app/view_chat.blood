@@ -106,7 +106,7 @@ priv fn body(a: Scenery, m: wb_model.Message, mine: bool, t: Theme, mut v: ui.Vi
         }
         .Deleted => v.text("gone", words.DELETED, st_soft)
         .Unsupported => v.text("phone", words.UNSUPPORTED, st_soft)
-        .Notice { text } => v.text("notice", text, st_soft)
+        .Notice { text, .. } => v.text("notice", text, st_soft)
         .Contacts { contacts } => cards_body(a, contacts, mine, t, mut v)
         .Place { place } => place_body(a, m.at, place, mine, t, mut v)
         .Poll { poll } => poll_body(a, m, poll, mine, t, mut v)
@@ -254,7 +254,7 @@ priv fn message(a: Scenery, i: u64, group: bool, t: Theme, mut v: ui.View<Msg>) 
         v.col_ix(i, ui.Box { w: .Fill, h: .Fixed(0.0) }, |mut v| { let _ = v.vp() })
         return
     }
-    if m.body is .Notice { text } { notice(a, i, text, t, mut v); return }
+    if m.body is .Notice { text, .. } { notice(a, i, text, t, mut v); return }
     let (_, photos) = a.state.group(i)
     let near = v.hover_within(rows_id().index(i)) || a.state.over == .React { id: m.id.clone() } || a.state.over == .Menu { id: m.id.clone() }
     // While the list glides, that alone moves it.

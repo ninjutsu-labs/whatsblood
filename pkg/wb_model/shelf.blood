@@ -8,6 +8,7 @@ pub fn Message.shelf(m: Message) -> Option<Shelf> {
         .Video { .. } => .Some(.Media)
         .Audio { .. } | .Document { .. } => .Some(.Files)
         .Text { text } => if text.contains("https://") || text.contains("http://") { .Some(.Links) } else { .None }
+        .Notice { about, .. } => if about is .Members { .Some(.Changes) } else { .None }
         _ => .None
     }
 }

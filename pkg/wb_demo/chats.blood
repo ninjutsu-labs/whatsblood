@@ -34,6 +34,8 @@ pub struct Room {
     pub about: str = ""
     /// New messages live so many seconds here, 0 for ever.
     pub vanish: u32 = 0
+    /// When I made this group myself, 0 when somebody else did.
+    pub made_at: i64 = 0
 }
 
 /// One message of 9,000 characters, for everybody who has such an aunt.

@@ -14,7 +14,7 @@ test "nobody can write a line that looks like one of somebody else" {
     // The name and a caption neither, and nothing turns the line round.
     let l = export_line(from_mina("1", .Photo { file: paper_at("", "a\nb.jpg"), caption: "one\ntwo\u{202E}" }, "Mi\nna\u{202E}"), false, 1, 0)
     assert l.text == "2027-01-15 08:00  Mi na: [Photo: a b.jpg] one\n    two\n"
-    assert export_line(from_mina("1", .Notice { text: "Ada added\nBen" }), false, 1, 0).text == "2027-01-15 08:00  * Ada added Ben\n"
+    assert export_line(from_mina("1", .Notice { text: "Ada added\nBen", about: .Members }), false, 1, 0).text == "2027-01-15 08:00  * Ada added Ben\n"
     let poll = wb_model.Poll { question: "When?\nx", options: ["Now", "La\nter"] }
     assert export_line(from_mina("1", .Poll { poll }, ""), false, 1, 0).text == "2027-01-15 08:00  You: 📊 When? x\n    - Now\n    - La ter\n"
 }

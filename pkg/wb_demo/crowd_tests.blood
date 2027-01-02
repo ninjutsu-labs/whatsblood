@@ -53,3 +53,26 @@ test "leaving a chat that is not there is answered too" {
     let out = told(mut d, .Leave { serial: 4, chat: "nope" })
     assert out.contains(.Done { serial: 4, why: .Other })
 }
+
+test "a link of a group says what is behind it, lets one in or asks an admin, and leads back to a group one is in" {
+    let d = quiet_one()
+    assert told(mut d, .AskInvite { serial: 1, code: "nonsense" }) == [.Invite { serial: 1, name: "", about: "", people: 0, chat: "", asks: false, why: .NotThere }]
+    assert told(mut d, .AskInvite { serial: 2, code: OPEN_CODE.clone() }).find_index({ e => e is .Invite { name, people: 3, asks: false, why: .Nothing, chat, .. } && name == "Garlic Lovers Anonymous" && chat == "" }) is .Some(_)
+    assert d.at("garlic") is .None
+    assert told(mut d, .JoinInvite { serial: 3, code: ASKING_CODE.clone() }) == [.Opened { serial: 3, chat: "", why: .Waiting }]
+    assert told(mut d, .JoinInvite { serial: 4, code: OPEN_CODE.clone() }).contains(.Opened { serial: 4, chat: "garlic", why: .Nothing })
+    assert room_in(d, "garlic").members.len() == 4
+    assert told(mut d, .AskInvite { serial: 5, code: OPEN_CODE.clone() }).find_index({ e => e is .Invite { chat, people: 4, .. } && chat == "garlic" }) is .Some(_)
+    assert told(mut d, .JoinInvite { serial: 6, code: OPEN_CODE.clone() }) == [.Opened { serial: 6, chat: "garlic", why: .Nothing }]
+}
+
+test "the demo knows which groups somebody is in with me, and who made a group" {
+    let d = quiet_one()
+    let (mine, his) = (0u64, 0u64)
+    assert told(mut d, .AskCommon { serial: 1, person: "mina" }).find_index({ e => e is .Common { chats, .. } && chats.contains("owls") }) is .Some(_)
+    for e in told(mut d, .AskInfo { chat: "owls" }) { if e is .Info { info } { his += 1; assert info.made_by == "Vlad" && info.made_at > 0 && info.members[0].phone.starts_with("+00") } }
+    let all = told(mut d, .NewGroup { serial: 2, name: "New", people: ["mina"] })
+    let .Some(k) = all.find_index({ e => e is .Opened { .. } }) else { assert false; return }
+    if all[k] is .Opened { chat, .. } { for e in told(mut d, .AskInfo { chat: chat.clone() }) { if e is .Info { info } { mine += 1; assert info.made_by == "You" && info.made_at == 1_800_000_000 } } }
+    assert mine == 1 && his == 1
+}

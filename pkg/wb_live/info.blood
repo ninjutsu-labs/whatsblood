@@ -6,11 +6,13 @@ namespace wb_live
 /// mine, which comes back as not sent. Without `_`, so that nobody forgets a new command.
 fn no_to(c: wb_model.Command, why: wb_model.Why) -> Option<wb_model.Event> {
     match c {
-        .NewChat { serial, .. } | .NewGroup { serial, .. } => .Some(.Opened { serial, chat: "", why }),
+        .NewChat { serial, .. } | .NewGroup { serial, .. } | .JoinInvite { serial, .. } => .Some(.Opened { serial, chat: "", why }),
         .AddMembers { serial, .. } | .RemoveMember { serial, .. } | .SetAdmin { serial, .. } | .Rename { serial, .. } | .SetAbout { serial, .. } | .Leave { serial, .. }
         | .Pin { serial, .. } | .Mute { serial, .. } | .Archive { serial, .. } | .Mark { serial, .. } | .ClearChat { serial, .. } | .DropChat { serial, .. }
         | .Block { serial, .. } | .NewList { serial, .. } | .RenameList { serial, .. } | .DropList { serial, .. } | .PutInList { serial, .. } => .Some(.Done { serial, why }),
         .Fetch { chat, id } => .Some(.FileChanged { chat: chat.clone(), id: id.clone(), path: "", state: .Failed }),
+        .AskCommon { serial, .. } => .Some(.Common { serial, chats: [] }),
+        .AskInvite { serial, .. } => .Some(.Invite { serial, name: "", about: "", people: 0, chat: "", asks: false, why }),
         .AskPeople { serial } => .Some(.People { serial, people: [] }),
         .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Edit { .. } | .Delete { .. } | .Star { .. } | .SendPoll { .. } | .Vote { .. } | .SetVanish { .. } | .Forward { .. } => .Some(.Sorry { why }),
         // The store answers these.

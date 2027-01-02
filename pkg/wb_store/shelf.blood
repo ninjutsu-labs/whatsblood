@@ -4,7 +4,7 @@ namespace wb_store
 /// So many come at once.
 const SHELF_PAGE: u64 = 60
 
-fn shelf_code(s: wb_model.Shelf) -> i64 { match s { .Media => 1, .Files => 2, .Links => 3 } }
+fn shelf_code(s: wb_model.Shelf) -> i64 { match s { .Media => 1, .Files => 2, .Links => 3, .Stars => 5, .Changes => 6 } }
 
 /// What lies on a shelf of a chat below message `before`, the newest first, and whether there is more.
 pub fn Store.shelf(mut s: Store, chat: str, shelf: wb_model.Shelf, before: str, limit: u64) -> (Vec<wb_model.Message>, bool) needs { std.sys.Fs } fails { bsqlite.Error } {

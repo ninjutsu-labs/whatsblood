@@ -22,7 +22,7 @@ priv const PER_SECOND: i64 = 1024
 /// How a file goes from one version to the next: step 1 makes version 1, and so on. A step that was ever
 /// released is never changed; something new gets a new step at the end. The number is the file's
 /// `user_version`. Files from before there were numbers have 0 and already hold what step 1 makes.
-priv const STEPS: [str; 13] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6, STEP_7, STEP_8, STEP_9, STEP_10, STEP_11, STEP_12, STEP_13]
+priv const STEPS: [str; 14] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6, STEP_7, STEP_8, STEP_9, STEP_10, STEP_11, STEP_12, STEP_13, STEP_14]
 
 /// What the page about a chat collects: 1 media, 2 files, 3 links, each under the number of its chat, and 4 stars of all
 /// chats under the number 0. So nothing has to be looked through for it.
@@ -133,6 +133,11 @@ priv const STEP_13: str = "
     CREATE TABLE blocked (at INTEGER PRIMARY KEY, who TEXT NOT NULL UNIQUE)
 "
 
+/// The messages with a star lie on a shelf of their chat too. Until now there was only one for all chats.
+priv const STEP_14: str = "
+    INSERT OR IGNORE INTO shelf SELECT c.rowid, 5, m.n FROM shelf s JOIN msg m ON m.n = s.msg JOIN chat c ON c.id = m.chat WHERE s.chat = 0 AND s.what = 4
+"
+
 /// Brings a file up to the newest version, each step wholly or not at all. `settings` is set every time.
 /// A file of a newer program is refused with `Unsupported`, before anything is written.
 pub fn raise(mut db: bsqlite.Database, settings: str, steps: [str]) needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -234,10 +239,12 @@ priv fn kind_of(body: wb_model.Body) -> u64 {
     match body { .Text { .. } => 0, .Photo { .. } => 1, .Video { .. } => 2, .Audio { .. } => 3, .Document { .. } => 4, .Deleted => 5, .Unsupported => 6, .Notice { .. } => 7, .Poll { .. } => 8, .Contacts { .. } => 9, .Place { .. } => 10 }
 }
 
+priv fn topic_code(t: wb_model.Topic) -> u64 { match t { .Other => 0, .Members => 1, .Security => 2 } }
+
 /// What the file keeps in one field: the text, or the words below a file.
 priv fn text_of(body: wb_model.Body) -> str {
     match body {
-        .Text { text } | .Notice { text } => text.clone()
+        .Text { text } | .Notice { text, .. } => text.clone()
         .Photo { caption, .. } | .Video { caption, .. } | .Document { caption, .. } => caption.clone()
         .Audio { .. } | .Deleted | .Unsupported => ""
         .Contacts { contacts } => wb_model.cards_text(contacts)
@@ -389,7 +396,7 @@ priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64, old: Optio
     values.push(n(if m.starred { 1 } else { 0 }))
     values.push(n(m.forwarded.to_u64()))
     values.push(.Int(m.until))
-    values.push(n(if m.body is .Poll { poll } { poll.most.to_u64() } else { 0 }))
+    values.push(n(match m.body { .Poll { poll } => poll.most.to_u64(), .Notice { about, .. } => topic_code(about), _ => 0 }))
     values.push(match wb_model.file_of(m.body) { .Some(f) => t(name_in(f.path)), .None => .Null })
     let _ = db.exec_params("INSERT INTO msg VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values.view_of())?
     let _ = db.exec_params("INSERT INTO words(rowid, text) VALUES (?, ?)", [.Int(row), t(marked(sought(m.body), month_of(row), chat))])?
@@ -400,7 +407,10 @@ priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64, old: Optio
         }
     }
     if m.shelf() is .Some(s) { let _ = db.exec_params("INSERT OR IGNORE INTO shelf VALUES (?, ?, ?)", [.Int(chat), .Int(shelf_code(s)), .Int(row)])? }
-    if m.starred { let _ = db.exec_params("INSERT OR IGNORE INTO shelf VALUES (0, 4, ?)", [.Int(row)])? }
+    if m.starred {
+        let _ = db.exec_params("INSERT OR IGNORE INTO shelf VALUES (0, 4, ?)", [.Int(row)])?
+        let _ = db.exec_params("INSERT OR IGNORE INTO shelf VALUES (?, ?, ?)", [.Int(chat), .Int(shelf_code(.Stars)), .Int(row)])?
+    }
     for x in m.mentions { let _ = db.exec_params("INSERT INTO named VALUES (?, ?, ?, ?)", [.Int(row), n(x.start), n(x.end), t(x.person)])? }
     for r in m.reactions {
         let _ = db.exec_params("INSERT INTO reaction VALUES (?, ?, ?)", [.Int(row), t(r.from), t(r.emoji)])?
@@ -468,7 +478,7 @@ priv fn body_from(mut db: bsqlite.Database, rows: bsqlite.RowSet, r: u64) -> wb_
         3 => .Audio { file }
         4 => .Document { file, caption: text }
         5 => .Deleted
-        7 => .Notice { text }
+        7 => .Notice { text, about: match int(rows, r, 25) { 1 => .Members, 2 => .Security, _ => .Other } }
         8 => {
             let lines = text.split("\n")
             .Poll { poll: wb_model.Poll { question: lines[0].clone(), options: [lines[k].clone() for k in 1..lines.len()], most: small(rows, r, 25) } }
@@ -619,7 +629,7 @@ pub fn Store.answer(mut s: Store, c: wb_model.Command) -> Option<wb_model.Event>
             let (messages, next) = s.export(chat, after, EXPORT_PAGE)?
             .Some(.ExportPage { serial, messages, next, whole: true })
         }
-        .Block { .. } | .NewList { .. } | .RenameList { .. } | .DropList { .. } | .PutInList { .. } => .None
+        .AskCommon { .. } | .AskInvite { .. } | .JoinInvite { .. } | .Block { .. } | .NewList { .. } | .RenameList { .. } | .DropList { .. } | .PutInList { .. } => .None
         .AskPeople { .. } | .NewChat { .. } | .NewGroup { .. } | .AddMembers { .. } | .RemoveMember { .. } | .SetAdmin { .. } | .Rename { .. } | .SetAbout { .. } | .Leave { .. } => .None
         .Pin { .. } | .Mute { .. } | .Archive { .. } | .Mark { .. } | .ClearChat { .. } | .DropChat { .. } => .None
         .Here { .. } | .AskInfo { .. } | .AskReceipts { .. } | .SendText { .. } | .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Edit { .. } | .Delete { .. } | .Star { .. } | .Forward { .. } | .Typing { .. } | .Receipts { .. } | .Visible { .. } | .Fetch { .. } | .Trust { .. } | .SendPoll { .. } | .Vote { .. } | .SetVanish { .. } => .None

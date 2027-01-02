@@ -44,7 +44,7 @@ test "what comes while nobody looks is shown together, and goes away when somebo
 test "my own messages and notices make no sign, and a message that comes twice is told once" {
     let s = away()
     comes(mut s, "1", "p", wb_model.ME, "from my phone")
-    s.take(.Arrived { message: wb_model.Message { id: "2", chat: "g", from: "v", name: "Vlad", at: START / 1000, body: .Notice { text: "Vlad left" }, ticks: .Incoming } })
+    s.take(.Arrived { message: wb_model.Message { id: "2", chat: "g", from: "v", name: "Vlad", at: START / 1000, body: .Notice { text: "Vlad left", about: .Members }, ticks: .Incoming } })
     assert signs(mut s, 1_000).is_empty()
     comes(mut s, "3", "p", "Mina", "hi")
     comes(mut s, "3", "p", "Mina", "hi")

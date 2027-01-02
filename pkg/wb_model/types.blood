@@ -70,10 +70,20 @@ pub enum Body {
     /// Something version 1 cannot show: "Open this on your phone".
     Unsupported
     /// What has happened in a group, as a finished sentence: "Ada added Ben". Never unread, without reactions, answers or ticks.
-    Notice { text: str }
+    Notice { text: str, about: Topic }
     Poll { poll: Poll }
     Contacts { contacts: Vec<Contact> }
     Place { place: Place }
+}
+
+/// What a notice is about. `Other` until somebody looked at it, and for everything from before there were topics.
+@derive(Copy, Eq, Show)
+pub enum Topic {
+    Other
+    /// Who came, went, or is an admin now.
+    Members
+    /// New keys.
+    Security
 }
 
 /// Somebody's card. The numbers are as they were written, for people to read.
@@ -85,7 +95,15 @@ pub struct Contact {
 
 /// What the page about a chat collects.
 @derive(Copy, Eq, Show)
-pub enum Shelf { Media, Files, Links }
+pub enum Shelf {
+    Media
+    Files
+    Links
+    /// The ones with a star.
+    Stars
+    /// Who came and went, in a group.
+    Changes
+}
 
 /// Somebody in a group.
 @derive(Eq, Show)
@@ -95,6 +113,8 @@ pub struct Member {
     /// The owner of a group is one too.
     pub admin: bool = false
     pub me: bool = false
+    /// As people read it. Empty when it is not known.
+    pub phone: str = ""
 }
 
 /// More about a chat than its row in the list says.
@@ -116,6 +136,11 @@ pub struct Info {
     /// In some groups only admins write, and nobody does after leaving. Like everything a role allows: no, unless the client
     /// says yes. A chat with one person is always open.
     pub may_write: bool = false
+    /// Who made the group, as people call them, and when, in seconds. Empty and 0 when it is not known.
+    pub made_by: str = ""
+    pub made_at: i64 = 0
+    /// So many groups this person and I are both in, as far as this computer knows. The groups themselves come with `AskCommon`.
+    pub common: u64 = 0
 }
 
 /// Somebody to write to, from the address book of the phone. Not everybody in it has WhatsApp.
@@ -296,9 +321,11 @@ pub struct Can {
     pub lists: bool = false
     /// How long messages live in a chat with one person. In a group `Info` says it.
     pub vanish: bool = false
+    /// Joining a group by its link.
+    pub join: bool = false
 }
 
-pub const CAN_ALL: Can = Can { pin: true, mute: true, archive: true, mark: true, clear: true, drop: true, block: true, lists: true, vanish: true }
+pub const CAN_ALL: Can = Can { pin: true, mute: true, archive: true, mark: true, clear: true, drop: true, block: true, lists: true, vanish: true, join: true }
 
 /// More chats than this cannot be pinned, as on the phone.
 pub const PINS_MOST: u64 = 3
@@ -443,6 +470,11 @@ pub enum Event {
     Blocked { people: Vec<str> }
     /// All lists, each time all of them, and the favourites when there are any.
     Lists { lists: Vec<List> }
+    /// The groups that this person and I are both in, by their ids.
+    Common { serial: u64, chats: Vec<str> }
+    /// What lies behind an invitation. `chat` is the group when I am in it already, and `asks` says that an admin has to agree.
+    /// `why` is `Nothing` when there is such a group.
+    Invite { serial: u64, name: str, about: str, people: u64, chat: str, asks: bool, why: Why }
     /// `next` is for the next `AskExport`, and 0 when this was the end. Without `whole` the file could not be read.
     ExportPage { serial: u64, messages: Vec<Message>, next: i64, whole: bool }
     /// When this message goes, in seconds. 0 when somebody kept it.
@@ -536,6 +568,12 @@ pub enum Command {
     DropList { serial: u64, list: str }
     PutInList { serial: u64, list: str, chat: str, on: bool }
     /// A piece of a chat to write it into a file, the oldest first. `after` is 0 for the beginning, and then what the answer said.
+    /// The answer is `Common`. Asked only when somebody opens the list.
+    AskCommon { serial: u64, person: str }
+    /// `code` is the last part of an invitation link. This asks the server, so only after a click. The answer is `Invite`.
+    AskInvite { serial: u64, code: str }
+    /// The answer is `Opened`, with `Waiting` and no chat when an admin has to agree first.
+    JoinInvite { serial: u64, code: str }
     /// The answer is `ExportPage`.
     AskExport { serial: u64, chat: str, after: i64 }
     Typing { chat: str, on: bool }

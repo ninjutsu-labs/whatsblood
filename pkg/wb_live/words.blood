@@ -61,7 +61,7 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
         .GroupNews { id, chat, by, name, at, what } => {
             let text = l.sentence(by, name, what)?
             let from = match by { .Some(j) => if l.client.is_me(j) { wb_model.ME.clone() } else { name_now(j, same) }, .None => "" }
-            .Some(.Arrived { message: wb_model.Message { id: "notice/$id", chat: chat.chat(), from, name: if by is .Some(j) { l.calls(j, name)? } else { self_named(name) }, at, body: .Notice { text } } })
+            .Some(.Arrived { message: wb_model.Message { id: "notice/$id", chat: chat.chat(), from, name: if by is .Some(j) { l.calls(j, name)? } else { self_named(name) }, at, body: .Notice { text, about: .Other } } })
         },
         // Something was written here, and it will not come any more.
         .Unreadable { id, chat, from, mine, name, at, more: false, .. } => .Some(.Arrived { message: wb_model.Message {

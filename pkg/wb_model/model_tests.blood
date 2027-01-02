@@ -355,7 +355,7 @@ test "what I may still do with a message depends on whose it is, its age and whe
 test "a notice in a group is never unread and has no writer, and a new name changes nothing else" {
     let m = Model.new()
     let _ = m.apply(.Chats { chats: [Chat { id: "g", name: "Old", group: true, unread: 2 }] })
-    let _ = m.apply(.Arrived { message: Message { id: "n", chat: "g", from: "ada", name: "Ada", at: 9, body: .Notice { text: "Ada added Ben" } } })
+    let _ = m.apply(.Arrived { message: Message { id: "n", chat: "g", from: "ada", name: "Ada", at: 9, body: .Notice { text: "Ada added Ben", about: .Members } } })
     assert m.chats[0].unread == 2 && m.chats[0].last == "Ada added Ben"
     assert m.apply(.Renamed { chat: "g", name: "New" }) is .Chats
     assert m.chats[0].name == "New" && m.chats[0].unread == 2 && m.chats[0].last == "Ada added Ben"

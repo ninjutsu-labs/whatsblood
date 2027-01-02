@@ -1,6 +1,18 @@
 /// New chats, and groups with their people.
 namespace wb_demo
 
+/// Two groups that one can join by a link: `GARLIC` lets everybody in, in `CASTLE` an admin has to agree.
+pub const OPEN_CODE: str = "GARLIC"
+pub const ASKING_CODE: str = "CASTLE"
+
+priv fn invited(code: str) -> Option<Room> {
+    if code == OPEN_CODE {
+        return .Some(Room { id: "garlic", name: "Garlic Lovers Anonymous", group: true, people: ["basil:Basil", "ren:Renfield", "lucy:Lucy"], about: "We can smell each other. That is enough.", ago: 0, lines: [], answers: ["Welcome! Please keep two metres away.", "Aioli night is on Friday."] })
+    }
+    if code == ASKING_CODE { return .Some(Room { id: "castle", name: "Castle Residents", group: true, closed: true, people: ["vlad:Vlad", "orlok:Count Orlok"], about: "Only for people who live here.", ago: 0, lines: [], answers: [] }) }
+    .None
+}
+
 /// In the address book without a chat. The last one only joins a group by invitation.
 priv const MORE_PEOPLE: [str; 3] = ["ren:Renfield", "lucy:Lucy", "orlok:Count Orlok"]
 priv const BY_INVITATION: str = "orlok"
@@ -38,7 +50,7 @@ pub fn info_of(r: Room) -> wb_model.Info {
     if r.group {
         for k in 0..r.people.len() {
             let (id, name) = person(r.people.view_of(), k)
-            members.push(wb_model.Member { id: id.clone(), name, admin: if r.admins.is_empty() { k == 0 } else { r.admins.contains(id) } })
+            members.push(wb_model.Member { id: id.clone(), name, phone: phone_of(id), admin: if r.admins.is_empty() { k == 0 } else { r.admins.contains(id) } })
         }
         if !r.left { members.push(wb_model.Member { id: wb_model.ME.clone(), name: "You", me: true, admin: mine }) }
     }
@@ -49,17 +61,38 @@ pub fn info_of(r: Room) -> wb_model.Info {
     }
 }
 
+/// The same with what only the other chats know.
+fn Demo.info_at(d: Demo, i: u64) -> wb_model.Info {
+    let r = d.chatters[i].room
+    let info = info_of(r)
+    if r.group {
+        info.made_by = if r.made_at > 0 || r.people.is_empty() { "You" } else { person(r.people.view_of(), 0).1 }
+        info.made_at = if r.made_at > 0 { r.made_at } else { 1_700_000_000 + i.to_i64() * 3_000_000 }
+    } else { info.common = d.common(r.id).len() }
+    info
+}
+
+/// The groups that somebody and I are both in.
+fn Demo.common(d: Demo, who: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in d.chatters {
+        if !c.room.group || c.room.left { continue }
+        for k in 0..c.room.people.len() { if person(c.room.people.view_of(), k).0 == who { out.push(c.room.id.clone()); break } }
+    }
+    out
+}
+
 priv fn Demo.name_of(d: Demo, id: str) -> str {
     for p in d.people() { if p.id == id { return p.name.clone() } }
     id.clone()
 }
 
 /// Something happened in a group: the sentence in the chat, and how the group is now.
-priv fn Demo.tell(mut d: Demo, i: u64, text: str, now_ms: i64, mut out: Vec<wb_model.Event>) {
+priv fn Demo.tell(mut d: Demo, i: u64, text: str, now_ms: i64, mut out: Vec<wb_model.Event>, about: wb_model.Topic = .Members) {
     d.made += 1
     let chat = d.chatters[i].room.id.clone()
-    d.emit(.Arrived { message: wb_model.Message { id: "demo-${d.made}", chat, from: "", name: "", at: now_ms / 1000, body: .Notice { text: text.clone() } } }, mut out)
-    out.push(.Info { info: info_of(d.chatters[i].room) })
+    d.emit(.Arrived { message: wb_model.Message { id: "demo-${d.made}", chat, from: "", name: "", at: now_ms / 1000, body: .Notice { text: text.clone(), about } } }, mut out)
+    out.push(.Info { info: d.info_at(i) })
 }
 
 /// Puts people into a group and says who did not come.
@@ -87,6 +120,21 @@ pub fn Demo.crowd(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<wb
     let soon = now_ms + THINKS
     match c {
         .AskPeople { serial } => out.push(.People { serial, people: d.people() })
+        .AskInvite { serial, code } => {
+            let .Some(r) = invited(code) else { d.later(soon, .Invite { serial, name: "", about: "", people: 0, chat: "", asks: false, why: .NotThere }); return }
+            let chat = if d.at(r.id) is .Some(i) && !d.chatters[i].room.left { r.id.clone() } else { "" }
+            d.later(soon, .Invite { serial, name: r.name.clone(), about: r.about.clone(), people: r.people.len() + if chat.is_empty() { 0 } else { 1 }, chat, asks: r.closed, why: .Nothing })
+        }
+        .JoinInvite { serial, code } => {
+            let .Some(r) = invited(code) else { d.later(soon, .Opened { serial, chat: "", why: .NotThere }); return }
+            if r.closed { d.later(soon, .Opened { serial, chat: "", why: .Waiting }); return }
+            let id = r.id.clone()
+            if d.at(id) is .None {
+                d.add_room(move r, now_ms / 1000, mut out)
+                d.tell(d.chatters.len() - 1, "You joined with the link of this group", now_ms, mut out)
+            }
+            d.later(soon, .Opened { serial, chat: id, why: .Nothing })
+        }
         .NewChat { serial, phone } => {
             let all = d.people()
             let .Some(k) = all.find_index({ p => digits(p.phone) == digits(phone) }) else { d.later(soon, .Opened { serial, chat: "", why: .NotThere }); return }
@@ -99,7 +147,7 @@ pub fn Demo.crowd(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<wb
         .NewGroup { serial, name, people } => {
             d.made += 1
             let id = "group-${d.made}"
-            d.add_room(Room { id: id.clone(), name: name.clone(), group: true, people: [], admins: [wb_model.ME.clone()], ago: 0, lines: [], answers: ["Who made this group?", "I have only come for the snacks."] }, now_ms / 1000, mut out)
+            d.add_room(Room { id: id.clone(), name: name.clone(), group: true, people: [], admins: [wb_model.ME.clone()], made_at: now_ms / 1000, ago: 0, lines: [], answers: ["Who made this group?", "I have only come for the snacks."] }, now_ms / 1000, mut out)
             let i = d.chatters.len() - 1
             let (_, refused) = d.let_in(i, people)
             d.tell(i, "You made this group", now_ms, mut out)
@@ -133,13 +181,13 @@ pub fn Demo.crowd(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<wb
             let .Some(i) = d.allowed(chat, { x => x.may_change }) else { d.later(soon, .Done { serial, why: .NotAllowed }); return }
             d.chatters[i].room.name = name.clone()
             out.push(.Renamed { chat: chat.clone(), name: name.clone() })
-            d.tell(i, "You changed the name to “${name}”", now_ms, mut out)
+            d.tell(i, "You changed the name to “${name}”", now_ms, mut out, .Other)
             d.later(soon, .Done { serial, why: .Nothing })
         }
         .SetAbout { serial, chat, about } => {
             let .Some(i) = d.allowed(chat, { x => x.may_change }) else { d.later(soon, .Done { serial, why: .NotAllowed }); return }
             d.chatters[i].room.about = about.clone()
-            d.tell(i, "You changed what this group is about", now_ms, mut out)
+            d.tell(i, "You changed what this group is about", now_ms, mut out, .Other)
             d.later(soon, .Done { serial, why: .Nothing })
         }
         .Leave { serial, chat } => {

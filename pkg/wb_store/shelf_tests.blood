@@ -41,8 +41,23 @@ test "what is deleted, edited, taken back or moved to another chat leaves its sh
         let _ = s.commit([], [.Joined { chat: "b", was: "c" }])?
         assert ids_in(s.shelf("b", .Media, "", 9)?.0) == ["p5", "p4"]
         let count = s.db.query_params("SELECT COUNT(*) FROM shelf", [])?
-        // Two photos, one link, one star.
-        assert int(count, 0, 0) == 4
+        // Two photos, one link, and one star on two shelves.
+        assert int(count, 0, 0) == 5
+    }
+}
+
+test "a chat has a shelf for its stars and one for who came and went" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let told = piece("came", 3, .Notice { text: "Ada added Ben", about: .Members })
+        s.save([words("w", 1, "one"), wb_model.Message { chat: "b", ..words("x", 2, "two") }, told.clone(), piece("name", 4, .Notice { text: "Ada changed the name", about: .Other }), piece("key", 5, .Notice { text: "A new key", about: .Security })])?
+        for (chat, id) in [("a", "w"), ("b", "x")] { let _ = s.commit([], [.Starred { chat: chat.clone(), id: id.clone(), on: true }])? }
+        assert ids_in(s.shelf("a", .Stars, "", 9)?.0) == ["w"] && ids_in(s.shelf("b", .Stars, "", 9)?.0) == ["x"] && ids_in(s.starred("", "", 9)?.0).len() == 2
+        assert s.shelf("a", .Changes, "", 9)?.0 == [told]
+        // Without its star it leaves both shelves.
+        let _ = s.commit([], [.Starred { chat: "a", id: "w", on: false }])?
+        assert s.shelf("a", .Stars, "", 9)?.0.is_empty() && ids_in(s.starred("", "", 9)?.0) == ["x"]
     }
 }
 
@@ -57,7 +72,7 @@ test "a file from before the shelves gets them filled" {
             }
             raise(mut db, "", STEPS)?
             let rows = db.query_params("SELECT what, msg FROM shelf ORDER BY what, msg", [])?
-            assert [(int(rows, r, 0), int(rows, r, 1)) for r in 0..rows.len()] == [(1i64, 1i64), (2, 2), (3, 3), (4, 2), (4, 4)]
+            assert [(int(rows, r, 0), int(rows, r, 1)) for r in 0..rows.len()] == [(1i64, 1i64), (2, 2), (3, 3), (4, 2), (4, 4), (5, 2), (5, 4)]
         }
         bsqlite.Database.close(move db)
         done?

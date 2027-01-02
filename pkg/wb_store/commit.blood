@@ -109,7 +109,7 @@ priv fn take(mut db: bsqlite.Database, e: wb_model.Event) -> Option<wb_model.Eve
         .Joined { chat, was } => join(mut db, chat, was)?
         .Lists { lists } => put_lists(mut db, lists)?
         .Blocked { people } => put_blocked(mut db, people)?
-        .Around { .. } | .Later { .. } | .Typing { .. } | .Linked { .. } | .Codes { .. } | .Trouble { .. } | .Halted { .. } | .NewKey { .. } | .Found { .. } | .FoundIn { .. } | .ShelfPage { .. } | .StarredPage { .. } | .Info { .. } | .Receipts { .. } | .Seen { .. } | .People { .. } | .Opened { .. } | .Done { .. } | .Sorry { .. } | .Refused { .. } | .Able { .. } | .ExportPage { .. } => {}
+        .Around { .. } | .Later { .. } | .Typing { .. } | .Linked { .. } | .Codes { .. } | .Trouble { .. } | .Halted { .. } | .NewKey { .. } | .Found { .. } | .FoundIn { .. } | .ShelfPage { .. } | .StarredPage { .. } | .Info { .. } | .Receipts { .. } | .Seen { .. } | .People { .. } | .Opened { .. } | .Done { .. } | .Sorry { .. } | .Refused { .. } | .Able { .. } | .ExportPage { .. } | .Common { .. } | .Invite { .. } => {}
     }
     .Some(e.clone())
 }

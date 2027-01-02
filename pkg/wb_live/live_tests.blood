@@ -666,7 +666,7 @@ test "a group has its name from the first moment, and a new name changes nothing
             let _ = w.news.drain(mut all)
             assert all.len() == 2 && all[0] is .Event(.Renamed { chat: "7@g.us", name: "Castle" })
             let told = match all[1] { .Event(.Arrived { message }) => message.clone(), _ => fail wb_protocol.VaultError.Damaged }
-            assert told.id == "notice/B/0" && told.body == .Notice { text: "~Ada named the group “Castle”" }
+            assert told.id == "notice/B/0" && told.body == .Notice { text: "~Ada named the group “Castle”", about: .Other }
             // A notice is no message that somebody has to read.
             let read = wb_model.Message { id: "B", chat: "7@g.us", from: "x", name: "", at: 1, body: .Deleted }
             assert unread_after("7@g.us", ["B"], [], [.Arrived { message: read.clone() }, .Arrived { message: told.clone() }])? == .Some(0)

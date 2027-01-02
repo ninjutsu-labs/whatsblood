@@ -391,7 +391,7 @@ priv fn with_text(move body: Body, text: str) -> Body {
         .Audio { file } => .Audio { file }
         .Text { .. } | .Unsupported => .Text { text: text.clone() }
         .Deleted => .Deleted
-        .Notice { text: said } => .Notice { text: said }
+        .Notice { text: said, about } => .Notice { text: said, about }
         .Poll { poll } => .Poll { poll }
         .Contacts { contacts } => .Contacts { contacts }
         .Place { place } => .Place { place }
@@ -449,7 +449,7 @@ priv fn with_done(move body: Body, done: u64) -> Body {
         .Text { text } => .Text { text }
         .Deleted => .Deleted
         .Unsupported => .Unsupported
-        .Notice { text } => .Notice { text }
+        .Notice { text, about } => .Notice { text, about }
         .Poll { poll } => .Poll { poll }
         .Contacts { contacts } => .Contacts { contacts }
         .Place { place } => .Place { place }
@@ -466,7 +466,7 @@ pub fn with_file(move body: Body, path: str, state: FileState) -> Body {
         .Text { text } => .Text { text }
         .Deleted => .Deleted
         .Unsupported => .Unsupported
-        .Notice { text } => .Notice { text }
+        .Notice { text, about } => .Notice { text, about }
         .Poll { poll } => .Poll { poll }
         .Contacts { contacts } => .Contacts { contacts }
         .Place { place } => .Place { place }
@@ -598,7 +598,7 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             .Results
         }
         // The window keeps these itself.
-        .FoundIn { .. } | .ShelfPage { .. } | .StarredPage { .. } | .Info { .. } | .Receipts { .. } | .Seen { .. } | .People { .. } | .Opened { .. } | .Done { .. } | .Sorry { .. } | .Refused { .. } | .Halted { .. } | .ExportPage { .. } => .Nothing
+        .FoundIn { .. } | .ShelfPage { .. } | .StarredPage { .. } | .Info { .. } | .Receipts { .. } | .Seen { .. } | .People { .. } | .Opened { .. } | .Done { .. } | .Sorry { .. } | .Refused { .. } | .Halted { .. } | .ExportPage { .. } | .Common { .. } | .Invite { .. } => .Nothing
         .Able { can } => { m.can = can; .Chats }
         .Blocked { people } => { m.blocked = move people; .Chats }
         .Lists { lists } => { m.lists = move lists; .Chats }

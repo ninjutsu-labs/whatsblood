@@ -78,7 +78,7 @@ priv fn body_of(line: str) -> wb_model.Body {
         for p in inside.split("|") { parts.push(p.trim().clone()) }
         return .Poll { poll: wb_model.Poll { question: parts[0].clone(), options: [parts[k].clone() for k in 1..parts.len()] } }
     }
-    if line.starts_with("[notice] ") { return .Notice { text: line[9..line.len()].clone() } }
+    if line.starts_with("[notice] ") { return .Notice { text: line[9..line.len()].clone(), about: .Members } }
     for (word, kind, form) in [("photo", wb_model.Kind.Photo, wb_model.Form.Plain), ("sticker", .Photo, .Sticker), ("video", .Video, .Plain), ("gif", .Video, .Gif), ("voice", .Audio, .Voice), ("audio", .Audio, .Plain), ("doc", .Document, .Plain)] {
         let head = "[${word} "
         if line.starts_with(head) {
@@ -511,10 +511,11 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
         }
         .AskInfo { chat } => {
             let .Some(i) = d.at(chat) else { return }
-            out.push(.Info { info: info_of(d.chatters[i].room) })
+            out.push(.Info { info: d.info_at(i) })
         }
+        .AskCommon { serial, person } => out.push(.Common { serial, chats: d.common(person) })
         .AskReceipts { chat, id } => { d.watched_chat = chat.clone(); d.watched = id.clone(); d.receipts(mut out) }
-        .AskPeople { .. } | .NewChat { .. } | .NewGroup { .. } | .AddMembers { .. } | .RemoveMember { .. } | .SetAdmin { .. } | .Rename { .. } | .SetAbout { .. } | .Leave { .. } => d.crowd(c, now_ms, mut out)
+        .AskInvite { .. } | .JoinInvite { .. } | .AskPeople { .. } | .NewChat { .. } | .NewGroup { .. } | .AddMembers { .. } | .RemoveMember { .. } | .SetAdmin { .. } | .Rename { .. } | .SetAbout { .. } | .Leave { .. } => d.crowd(c, now_ms, mut out)
         .Pin { .. } | .Mute { .. } | .Archive { .. } | .Mark { .. } | .ClearChat { .. } | .DropChat { .. } => d.chat_state(c, now_ms, mut out)
         // The host answers these: it has the disk and the search index.
         .Block { .. } | .NewList { .. } | .RenameList { .. } | .DropList { .. } | .PutInList { .. } => d.order_lists(c, mut out)
