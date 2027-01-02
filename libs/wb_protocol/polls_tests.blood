@@ -150,6 +150,11 @@ test "an old poll brings its votes, and new ones are read" {
     }
 }
 
+/// A vote as it waits for its poll since `t`.
+priv fn kept_at(m: schema.Message, t: u64) -> Vec<u8> {
+    (Node { tag: "vote", attrs: [attr("t", "$t")], content: .Bytes((m.pollUpdateMessage ?? schema.PollUpdateMessage {}).encode()) }).encode()
+}
+
 test "a vote that comes before its poll is counted when the poll is here" {
     provide { std.sys.Host } {
         let a = linked_app()?
@@ -175,9 +180,20 @@ test "a vote that comes before its poll is counted when the poll is here" {
         let _ = a.on(message("5", mina(), p.record.seal(4711, padded(long))?))?
         assert a.count("vote/") == 0
         let one = ballot("E", hers, hers, ["now"], 9)
-        for i in 0..1000 { let _ = a.disk.insert("vote/$hers ${i + 5000} $hers", (Node { tag: "vote", attrs: [attr("t", "${i + 1}")], content: .Bytes((one.pollUpdateMessage ?? schema.PollUpdateMessage {}).encode()) }).encode()) }
+        // In one chat at most 200, and the older half goes. What is damaged goes first and stops nothing.
+        for i in 0..200 { let _ = a.disk.insert("vote/$hers ${i + 5000} $hers", if i == 150 { [1u8].to_vec() } else { kept_at(one, i + 1) }) }
+        let _ = a.disk.insert("vote/5@lid A 5@lid", kept_at(one, 0))
         let _ = a.on(message("6", mina(), p.record.seal(4711, padded(one))?))?
-        assert a.count("vote/") == 501 && a.disk.contains("vote/$hers 5500 $hers") && !a.disk.contains("vote/$hers 5499 $hers")
+        assert a.count("vote/$hers ") == 101 && !a.disk.contains("vote/$hers 5150 $hers") && a.disk.contains("vote/$hers 5099 $hers") && !a.disk.contains("vote/$hers 5098 $hers")
+        // Nobody else has lost anything by that.
+        assert a.disk.contains("vote/5@lid A 5@lid")
+        // And 1000 in all.
+        for i in 0..1000 { let _ = a.disk.insert("vote/$i@lid A $i@lid", kept_at(one, i + 1000)) }
+        let _ = a.on(message("7", mina(), p.record.seal(4711, padded(ballot("F", hers, hers, ["now"], 9)))?))?
+        assert a.count("vote/") < 560 && a.disk.contains("vote/999@lid A 999@lid") && !a.disk.contains("vote/5@lid A 5@lid")
+        // A damaged one does not stop its poll.
+        let _ = a.disk.insert("vote/$hers Z $hers", [1u8].to_vec())
+        assert votes_told(a.on(message("Z", mina(), p.record.seal(4711, padded(asked()))?))?) == "100000000000002: poll When? now/later 1 to Q, " && !a.disk.contains("vote/$hers Z $hers")
     }
 }
 

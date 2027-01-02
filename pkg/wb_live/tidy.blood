@@ -20,7 +20,7 @@ fn Live.tidy(mut l: Live, mut f: Files, w: Wire) -> Option<End> needs { Keep, st
         for g in all {
             let whose = writer_named(g.who)
             let places = if g.keeps_key { [] } else { l.left_by(g, whose)? }
-            f.wishes.retain({ x => x.running || x.chat != g.chat || x.id != g.id || (!g.who.is_empty() && places.find_index({ p => p.plain == x.place.plain }) is .None) })
+            f.wishes.retain({ x => x.running || x.chat != g.chat || x.id != g.id || (!g.who.is_empty() && places.find_index({ p => p.plain == x.place.plain && p.from == x.place.from }) is .None) })
             if !f.let_go(g, places)? { stuck.push(g.clone()); continue }
             if !g.keeps_key && wb_protocol.Jid.from_chat(g.chat) is .Some(chat) { keys.push((chat, g.id.clone(), whose)) }
             done.push(g.clone())
