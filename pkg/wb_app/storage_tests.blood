@@ -166,3 +166,18 @@ test "the errand that removes files knows what waits to be sent, however its pat
         let _ = try std.sys.Fs.remove_tree(folder)
     }
 }
+
+test "each store has its own shelf of stickers, which stays when files are removed" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let store = std.path.join(home.path(), "one.db")
+        let shelf = shelf_file(store, "/settings")
+        assert shelf != shelf_file(std.path.join(home.path(), "two.db"), "/settings") && shelf_file("", "/settings") == std.path.join("/settings", "stickers")
+        let folder = files_folder(store, "")
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write(shelf, [1u8])?
+        std.sys.Fs.write(std.path.join(folder, "photo.jpg"), [1u8])?
+        assert sweep_files(folder, []) && std.sys.Fs.exists(shelf)? && !std.sys.Fs.exists(std.path.join(folder, "photo.jpg"))?
+    }
+}
