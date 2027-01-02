@@ -13,10 +13,13 @@ pub struct Room {
     pub unread: u64 = 0
     /// Oldest first. `>` in front is mine, `Name: ` in front picks the writer of a group.
     /// `[photo x.jpg] words`, `[video ..]`, `[audio ..]`, `[doc ..]` are files, `[poll]` is unsupported, `[gone]` deleted.
+    /// `[ask What? | this | that]` is a poll in which everybody has voted.
     pub lines: Vec<str>
     pub answers: Vec<str>
     /// So many older filler messages stand in front.
     pub older: u64 = 0
+    /// New messages live so many seconds here, 0 for ever.
+    pub vanish: u32 = 0
 }
 
 /// One message of 9,000 characters, for everybody who has such an aunt.
@@ -108,6 +111,7 @@ pub fn rooms() -> Vec<Room> {
                 "Wolfgang: Walk on Friday? It is a full moon."
                 "Luna: It is always a full moon with you"
                 "Rex: 🦴"
+                "Luna: [ask Where do we howl? 🌕 | On the hill | In the car park | At Rex's place 🦴]"
                 "Wolfgang: [video howling.avi] Best moment of last month"
             ]
             answers: ["AWOOOOO", "Sorry, that was a typo. AWOOOOOO", "Who buried my phone?"]
@@ -152,7 +156,7 @@ pub fn rooms() -> Vec<Room> {
             ]
             answers: ["We tried to deliver at noon. Nobody opened."]
         }
-        Room { id: "neighbour", name: "New Neighbour", people: ["neighbour:New Neighbour"], ago: 20000, lines: [], answers: ["Oh, hello! Is it you who plays the organ?"] }
+        Room { id: "neighbour", name: "New Neighbour", people: ["neighbour:New Neighbour"], ago: 20000, vanish: 60, lines: [], answers: ["Oh, hello! Is it you who plays the organ?"] }
         Room {
             id: "mirror", name: "Mirror Repair", people: ["mirror:Mirror Repair"], ago: 26000
             lines: [">The mirror is broken, I cannot see myself", "We checked. The mirror is fine.", "😐"]

@@ -1,0 +1,61 @@
+/// Votes.
+namespace wb_model
+
+priv fn asked(most: u32) -> Message {
+    Message { id: "p", chat: "a", from: "x", name: "X", at: 10, body: .Poll { poll: Poll { question: "When?", options: ["now", "later", "never"], most } } }
+}
+priv fn voted(from: str, move chosen: Vec<u32>, at: i64) -> Event { .Voted { chat: "a", id: "p", vote: Vote { from: from.clone(), name: from.clone(), chosen, at } } }
+priv fn poll_in(m: Message) -> Poll { if m.body is .Poll { poll } { poll.clone() } else { Poll { question: "", options: [] } } }
+
+test "a later vote takes the place of the earlier one, an older one that comes late does not" {
+    let m = asked(0)
+    assert m.change(voted("x", [0], 1000)) && m.change(voted("y", [0, 1], 1000))
+    assert poll_in(m).counts() == [2, 1, 0] && poll_in(m).voters() == 2
+    assert m.change(voted("x", [2], 1001)) && !m.change(voted("x", [0], 1000))
+    assert poll_in(m).counts() == [1, 1, 1]
+    // Twice the same changes nothing. At the same time the one that comes later counts.
+    assert !m.change(voted("x", [2], 1001)) && m.change(voted("x", [1], 1001)) && poll_in(m).chosen_by("x") == [1]
+    // Taken back, and an older vote does not bring it again.
+    assert m.change(voted("x", [], 1002)) && !m.change(voted("x", [1], 1001)) && poll_in(m).voters() == 1
+}
+
+test "only answers that exist count, each once, and no more than allowed" {
+    let m = asked(1)
+    assert m.change(voted("x", [9, 1, 1, 2], 5))
+    assert poll_in(m).chosen_by("x") == [1]
+    let other = Message { body: .Text { text: "no poll" }, ..asked(0) }
+    assert !other.change(voted("x", [0], 5))
+}
+
+test "a click chooses, one more takes back, and with one answer allowed it changes over" {
+    let m = asked(0)
+    let _ = m.change(voted(ME, [1], 1))
+    assert poll_in(m).click(0) == [0, 1] && poll_in(m).click(1).is_empty()
+    let one = asked(1)
+    let _ = one.change(voted(ME, [1], 1))
+    assert poll_in(one).click(0) == [0] && poll_in(one).click(1).is_empty()
+    let two = asked(2)
+    let _ = two.change(voted(ME, [0, 1], 1))
+    assert poll_in(two).click(2) == [0, 1]
+}
+
+test "the same poll once more brings its votes, and whether it was kept" {
+    let m = Message { until: 99, ..asked(0) }
+    let _ = m.change(voted("x", [0], 1))
+    let other = asked(0)
+    let _ = other.change(voted("y", [1], 1))
+    assert m.again(other) && poll_in(m).voters() == 2 && m.until == 0
+    assert !m.again(other)
+}
+
+test "one person with two addresses has one vote" {
+    let m = Model.new()
+    let _ = m.apply(.Chats { chats: [Chat { id: "a", name: "A", group: true }, Chat { id: "old", name: "X" }] })
+    m.open("a")
+    let p = asked(0)
+    let _ = p.change(voted("old", [0], 5))
+    let _ = p.change(voted("new", [1], 3))
+    let _ = m.apply(.History { chat: "a", messages: [p], more: false })
+    let _ = m.apply(.Joined { chat: "new", was: "old" })
+    assert poll_in(m.messages[0]).voters() == 1 && poll_in(m.messages[0]).chosen_by("new") == [0]
+}

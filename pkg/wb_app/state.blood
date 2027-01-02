@@ -17,6 +17,12 @@ pub enum Over {
     Delete { ids: Vec<str> }
     /// Choosing the chats that these messages go to.
     Forward { ids: Vec<str> }
+    /// What can be added to a message: files, a poll.
+    Add
+    /// Writing a poll.
+    Poll
+    /// Who chose what in this poll.
+    Votes { id: str }
     /// This address looks as if it led somewhere else. Really open it?
     Link { address: str }
     Keys
@@ -98,6 +104,7 @@ pub enum Msg {
     /// Yes to the new security key of this person.
     Trust { person: str }
     Board { it: BoardMsg }
+    Poll { it: PollMsg }
     OpenLink { address: str }
     /// Yes to `Over.Link`.
     OpenLinkNow
@@ -187,6 +194,7 @@ pub struct State {
     pub editing: Option<Editing> = .None
     pub passing: Passing = Passing {}
     pub habit: EmojiHabit = EmojiHabit {}
+    pub new_poll: NewPoll = NewPoll {}
     /// The panel with the emoji, while it is open.
     pub board: Option<Board> = .None
     /// Of the open photo.
@@ -244,6 +252,7 @@ pub fn guess(m: wb_model.Message) -> f32 {
         .Text { text } => 42.0 + 20.0 * (std.num.min<u64>(text.len(), LONG) / 70).to_f32()
         .Photo { .. } | .Video { .. } => 260.0
         .Audio { .. } | .Document { .. } => 84.0
+        .Poll { poll } => 130.0 + 44.0 * std.num.min<u64>(poll.options.len(), OPTIONS_MOST).to_f32()
         .Deleted | .Unsupported | .Notice { .. } => 42.0
     }
 }
@@ -639,7 +648,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             let _ = s.rows.scroll_to(s.rows.rows.top(i))
             s.stick = false
         }
-        .Show { over } => { s.lit = .None; s.over = if s.over == over { .None } else { move over } }
+        .Show { over } => { s.lit = .None; s.over = if s.over == over { .None } else { move over }; if s.over is .Poll { s.asks.push(.FocusPass) } }
         .Back => {
             if !(s.over is .None) { s.over = .None; s.reader = Reader {} }
             else if s.picked is .Some(_) { s.picked = .None; s.chosen = "" }
@@ -653,6 +662,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.asks.push(.FocusText)
         }
         .Board { it } => s.board_update(it)
+        .Poll { it } => s.poll_update(it)
         .React { id, emoji } => {
             let .Some(i) = s.model.message_at(id) else { return }
             let next = if my_reaction(s.model.messages[i]) == emoji { "" } else { move emoji }
@@ -697,7 +707,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             for k in first..first + count { if s.model.messages[k].unsent() { s.out.push(.Cancel { chat: s.model.current.clone(), id: s.model.messages[k].id.clone() }) } }
         }
         .Retry { id } => s.out.push(.Retry { chat: s.model.current.clone(), id })
-        .Attach => { if !s.model.current.is_empty() { s.asks.push(.PickFiles) } }
+        .Attach => { if s.over is .Add { s.over = .None }; if !s.model.current.is_empty() { s.asks.push(.PickFiles) } }
         .Paste => { if !s.model.current.is_empty() { s.asks.push(.PasteFiles) } }
         .Chosen { paths } => { if !s.model.current.is_empty() && !paths.is_empty() { s.stop_edit(); s.picked = .None }; s.add_files(move paths) }
         .DropFile { index } => s.drop_file(index)

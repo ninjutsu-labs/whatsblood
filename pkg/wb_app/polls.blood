@@ -1,0 +1,204 @@
+/// Polls: in the bubble, who chose what, and writing a new one.
+namespace wb_app
+
+/// A poll that is being written. It stays when the panel is closed, until it is sent.
+@derive(Eq, Show)
+pub struct NewPoll {
+    pub question: str = ""
+    /// The last one is always empty, until there are `OPTIONS_MOST`.
+    pub options: Vec<str> = ["", ""]
+    /// Each person may choose more than one.
+    pub many: bool = true
+}
+
+@derive(Eq, Show)
+pub enum PollMsg {
+    Question { text: str }
+    Option { at: u64, text: str }
+    Many
+    Send
+    /// A click on an answer of this message.
+    Choose { id: str, option: u32 }
+}
+
+/// So many answers are offered for a new poll and drawn of one that came. Every vote counts all the same.
+pub const OPTIONS_MOST: u64 = 12
+/// So many signs of a question or an answer.
+pub const SIGNS_MOST: u64 = 255
+priv const POLL_W: f32 = 300.0
+/// The names of so many voters are drawn for one answer.
+priv const NAMES_MOST: u64 = 50
+
+/// Not more than `most` signs, and never half of one.
+pub fn cut_signs(text: str, most: u64) -> str {
+    let at: u64 = 0
+    let n: u64 = 0
+    while at < text.len() {
+        if n == most { return text[0..at].clone() }
+        at = std.text.next_grapheme(text, at)
+        n += 1
+    }
+    text.clone()
+}
+
+/// The answers that are written, each once.
+pub fn NewPoll.answers(p: NewPoll) -> Vec<str> {
+    let out: Vec<str> = []
+    for o in p.options { let bare = wb_model.one_line(o).trim(); if !bare.is_empty() && !out.contains(bare) { out.push(bare.clone()) } }
+    out
+}
+
+pub fn NewPoll.ready(p: NewPoll) -> bool { !p.question.trim().is_empty() && p.answers().len() >= 2 }
+
+pub fn State.poll_update(mut s: State, m: PollMsg) {
+    match m {
+        .Question { text } => s.new_poll.question = cut_signs(text, SIGNS_MOST)
+        .Option { at, text } => {
+            if at >= s.new_poll.options.len() { return }
+            s.new_poll.options[at] = cut_signs(text, SIGNS_MOST)
+            if at + 1 == s.new_poll.options.len() && !text.is_empty() && s.new_poll.options.len() < OPTIONS_MOST { s.new_poll.options.push("") }
+        }
+        .Many => s.new_poll.many = !s.new_poll.many
+        .Send => {
+            if s.model.current.is_empty() || !s.new_poll.ready() { return }
+            let poll = wb_model.Poll { question: wb_model.one_line(s.new_poll.question).trim(), options: s.new_poll.answers(), most: if s.new_poll.many { 0 } else { 1 } }
+            let id = s.new_id()
+            s.out.push(.SendPoll { chat: s.model.current.clone(), id, poll })
+            s.new_poll = NewPoll {}
+            s.over = .None
+            s.stick = true
+        }
+        .Choose { id, option } => {
+            let .Some(m) = s.known(id) else { return }
+            let .Poll { poll } = m.body else { return }
+            s.out.push(.Vote { chat: m.chat.clone(), id: id.clone(), chosen: poll.click(option) })
+        }
+    }
+}
+
+/// The poll in its bubble. A click on an answer chooses it, one more takes it back.
+priv fn poll_body(a: Scenery, m: wb_model.Message, poll: wb_model.Poll, mine: bool, t: Theme, mut v: ui.View<Msg>) {
+    let quiet = if mine { t.mine_muted } else { t.muted }
+    let st_quiet = ink(mut v, 12.5, quiet, false)
+    let counts = poll.counts()
+    let voters = poll.voters()
+    let own = poll.chosen_by(wb_model.ME)
+    v.col("poll", ui.Box { w: .Fixed(POLL_W), h: .Hug, gap: 8.0 }, |mut v| {
+        poll_words(a, mut v, "question", cut_signs(poll.question, SIGNS_MOST), POLL_W, 15.5, t.text)
+        v.text("how", if poll.most == 1 { words.CHOOSE_ONE } else { words.CHOOSE_MORE }, st_quiet)
+        for k in 0..std.num.min<u64>(poll.options.len(), OPTIONS_MOST) {
+            let chosen = own.contains(k.to_u32())
+            let st = v.style(ui.Style { radius: 8.0, hover_bg: .Some(ui.Color.from_rgb(if mine { 0xffffff } else { 0x808080 }, 0.12)), pad: ui.Insets.xy(4.0, 4.0) })
+            v.row_ix(k, ui.Box { style: st, w: .Fill, h: .Hug, gap: 9.0, align: .Center }, |mut v| {
+                check_mark(mut v, chosen, t)
+                v.col("o", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
+                    v.row("line", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }, |mut v| {
+                        v.col("words", ui.Box { w: .Fill, h: .Hug }, |mut v| { poll_words(a, mut v, "t", cut_signs(poll.options[k], SIGNS_MOST), POLL_W - 75.0, 15.0, t.text) })
+                        v.text("n", "${counts[k]}", st_quiet)
+                    })
+                    bar(counts[k], voters, POLL_W - 41.0, if mine { t.text } else { t.accent }, mut v)
+                })
+            })
+            v.on_click(.Poll { it: .Choose { id: m.id.clone(), option: k.to_u32() } })
+            v.describe_label(poll.options[k])
+        }
+        v.row("who", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .Center }, |mut v| { v.text("t", words.votes(voters), ink(mut v, 13.5, if mine { t.text } else { t.accent_text }, true)) })
+        if voters > 0 { v.on_click(.Show { over: .Votes { id: m.id.clone() } }) }
+    })
+}
+
+/// Words of a stranger, over several lines, with emoji in colour.
+priv fn poll_words(a: Scenery, mut v: ui.View<Msg>, key: str, text: str, w: f32, size: f32, color: ui.Color) {
+    let said = wb_model.one_line(text)
+    if has_rtl(said) { said = reorder(said, layout_here(), w - 2.0) { line => v.measure_text(line, font(size, ui.FACE_REGULAR)) } }
+    if !words_box(a, mut v, key, said, w - 4.0, size, color) {
+        v.col(key, ui.Box { w: .Hug, h: .Hug, max_w: w }, |mut v| { v.text("t", said, ink(mut v, size, color, false)) })
+    }
+}
+
+/// A panel in the middle, over a veil that closes it.
+priv fn middle_panel(mut v: ui.View<Msg>, t: Theme, w: f32, inside: |mut ui.View<Msg>| -> ()) {
+    let st_veil = fill(mut v, t.veil, 0.0, ui.Insets.zero())
+    v.rect("veil", ui.Box { style: st_veil, w: .Fill, h: .Fill })
+    v.on_click(.Back)
+    panel(mut v, t, w, false, inside)
+}
+
+/// What the plus beside the message field offers.
+priv fn add_panel(t: Theme, mut v: ui.View<Msg>) {
+    v.rect("away", ui.Box { w: .Fill, h: .Fill })
+    v.on_click(.Back)
+    panel(mut v, t, 250.0, true) { mut v =>
+        for (k, which, label, msg) in [(0u64, Icon.File, words.ATTACH, Msg.Attach), (1, Icon.Poll, words.NEW_POLL, Msg.Show { over: .Poll })] {
+            let st = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(10.0, 0.0), hover_bg: .Some(t.hover) })
+            v.row_ix(k, ui.Box { style: st, w: .Fill, h: .Fixed(40.0), gap: 12.0, align: .Center }, |mut v| {
+                icon(mut v, "i", which, 19.0, t.accent_text)
+                v.text("t", label, ink(mut v, 15.0, t.text, false))
+            })
+            v.on_click(msg.clone())
+        }
+    }
+}
+
+priv fn new_poll_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let p = a.state.new_poll
+    middle_panel(mut v, t, 420.0) { mut v =>
+        let st_none = ink(mut v, 13.0, t.muted, false)
+        v.text("title", words.NEW_POLL, ink(mut v, 16.0, t.text, true))
+        v.field("question", words.QUESTION, p.question, ui.FieldSpec { h: .Fixed(38.0), style: field_style(mut v, t, p.question.is_empty()) }) { move text => .Poll { it: .Question { text } } }
+        v.on_key(.Enter, ui.Mods {}, .Poll { it: .Send })
+        v.scroll("options", ui.Box { w: .Fill, h: .Fixed(std.num.min<f32>(p.options.len().to_f32() * 42.0, 260.0)) }, |mut v| {
+            for k in 0..p.options.len() {
+                v.row_ix(k, ui.Box { w: .Fill, h: .Fixed(42.0), align: .Center }, |mut v| {
+                    v.field("f", words.answer(k + 1), p.options[k], ui.FieldSpec { h: .Fixed(34.0), style: field_style(mut v, t, p.options[k].is_empty()) }) { move text => .Poll { it: .Option { at: k, text } } }
+                    v.on_key(.Enter, ui.Mods {}, .Poll { it: .Send })
+                })
+            }
+        })
+        v.row("many", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 10.0, align: .Center }, |mut v| {
+            check_mark(mut v, p.many, t)
+            v.text("t", words.MANY_ANSWERS, ink(mut v, 14.5, t.text, false))
+        })
+        v.on_click(.Poll { it: .Many })
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            v.text_box("n", if p.ready() { "" } else { words.POLL_NEEDS }, .Fill, .Fixed(18.0), st_none)
+            word_button(mut v, "keep", words.CANCEL, false, t, .Back)
+            if p.ready() { word_button(mut v, "go", words.SEND, true, t, .Poll { it: .Send }) }
+        })
+    }
+}
+
+priv fn field_style(mut v: ui.View<Msg>, t: Theme, empty: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(t.hover), radius: 12.0, pad: ui.Insets.xy(12.0, 7.0), color: .Some(if empty { t.muted } else { t.text }), caret_ink: .Some(t.accent)
+        font: font(14.5, ui.FACE_REGULAR)
+    })
+}
+
+/// Who chose what.
+priv fn votes_panel(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
+    let .Some(m) = a.state.known(id) else { return }
+    let .Poll { poll } = m.body else { return }
+    let counts = poll.counts()
+    middle_panel(mut v, t, 380.0) { mut v =>
+        poll_words(a, mut v, "title", cut_signs(poll.question, SIGNS_MOST), 350.0, 16.0, t.text)
+        v.scroll("votes", ui.Box { w: .Fill, h: .Fixed(340.0) }, |mut v| {
+            for k in 0..std.num.min<u64>(poll.options.len(), OPTIONS_MOST) {
+                v.col_ix(k, ui.Box { w: .Fill, h: .Hug, gap: 4.0, pad: ui.Insets.xy(0.0, 7.0) }, |mut v| {
+                    v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
+                        v.col("words", ui.Box { w: .Fill, h: .Hug }, |mut v| { poll_words(a, mut v, "t", cut_signs(poll.options[k], SIGNS_MOST), 300.0, 14.5, t.accent_text) })
+                        v.text("n", "${counts[k]}", ink(mut v, 14.0, t.muted, false))
+                    })
+                    let drawn: u64 = 0
+                    for w in poll.votes {
+                        if !w.chosen.contains(k.to_u32()) { continue }
+                        if drawn == NAMES_MOST { v.text("more", words.and_more(counts[k] - drawn), ink(mut v, 13.0, t.muted, false)); break }
+                        words_line(a, mut v, "v${drawn}", if w.from == wb_model.ME { words.YOU.clone() } else { wb_model.one_line(w.name) }, .Fill, 340.0, 21.0, 14.5, t.text, false)
+                        drawn += 1
+                    }
+                })
+            }
+        })
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, justify: .End }, |mut v| { word_button(mut v, "keep", words.CLOSE, false, t, .Back) })
+    }
+}

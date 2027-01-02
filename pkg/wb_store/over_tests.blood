@@ -1,0 +1,55 @@
+/// Polls and messages with an end, in the file.
+namespace wb_store
+
+priv fn plain(id: str, at: i64, until: i64) -> wb_model.Message {
+    wb_model.Message { id: id.clone(), chat: "a", from: "x", name: "X", at, body: .Text { text: "word ${id}" }, until }
+}
+
+priv fn poll_in(m: wb_model.Message) -> wb_model.Poll { if m.body is .Poll { poll } { poll.clone() } else { wb_model.Poll { question: "", options: [] } } }
+
+test "a poll comes back with its question, answers and votes, also from people with a new address" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let poll = wb_model.Poll { question: "When?", options: ["now", "", "later\nor never"], most: 1, votes: [
+            wb_model.Vote { from: "x", name: "X", chosen: [2], at: 7000 }, wb_model.Vote { from: wb_model.ME.clone(), name: "You", chosen: [], at: 8000 }
+        ] }
+        let m = wb_model.Message { id: "p", chat: "a", from: "x", name: "X", at: 5, body: .Poll { poll } }
+        s.save([m.clone()])?
+        let (back, _) = s.page("a", "", 10)?
+        assert back.len() == 1
+        let got = poll_in(back[0])
+        // A line break in an answer becomes a space, so the places stay right.
+        assert got.options == ["now", "", "later or never"] && got.most == 1 && got.chosen_by("x") == [2] && got.votes.len() == 2
+        let _ = s.commit([], [.Voted { chat: "a", id: "p", vote: wb_model.Vote { from: "y", name: "Y", chosen: [0], at: 9000 } }, .Joined { chat: "z", was: "x" }])?
+        let (now, _) = s.page("a", "", 10)?
+        let after = poll_in(now[0])
+        assert after.counts() == [1, 0, 1] && after.chosen_by("z") == [2]
+    }
+}
+
+test "messages go when their time is over, without a trace, and the chat shows the one before" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([plain("one", 10, 0), plain("two", 20, 50), plain("three", 30, 40)])?
+        assert s.next_over()? == .Some(40) && s.over(39)?.is_empty()
+        let heard = s.over(40)?
+        assert heard[0] == .Gone { chat: "a", id: "three" }
+        assert heard[heard.len() - 1] is .Chats { chats } && chats.len() == 1 && chats[0].last == "word two"
+        assert s.next_over()? == .Some(50)
+        let _ = s.over(1000)?
+        let (left, _) = s.page("a", "", 10)?
+        assert left.len() == 1 && left[0].id == "one" && s.next_over()? is .None
+    }
+}
+
+test "how long messages live in a chat is kept" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([plain("one", 10, 0)])?
+        let _ = s.commit([], [.Vanishing { chat: "a", seconds: 86_400 }])?
+        assert s.chats()?[0].vanish == 86_400
+    }
+}

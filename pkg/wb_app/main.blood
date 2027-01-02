@@ -179,6 +179,15 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
             d.a.state.update(.Show { over: .Emoji })
         }
         "proof" => d.a.state.asks.push(.Insert { text: "Come at *midnight*, _quietly_ 🦇 שלום עולם" })
+        "votes" => {
+            let n = d.a.state.model.messages.len()
+            for i in 0..n { if d.a.state.model.messages[i].body is .Poll { .. } { d.a.state.over = .Votes { id: d.a.state.model.messages[i].id.clone() } } }
+        }
+        "add" => d.a.state.update(.Show { over: .Add })
+        "ask" => {
+            d.a.state.new_poll = NewPoll { question: "What do we eat? 🦇", options: ["Blood oranges", "Steak, very rare", ""] }
+            d.a.state.update(.Show { over: .Poll })
+        }
         "flags" => {
             d.a.state.update(.Show { over: .Emoji })
             for _ in 0..3 { let _ = d.turn(mut sh, line) }
