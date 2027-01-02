@@ -244,6 +244,8 @@ test "the codes get a new secret when the server wants it, and the old one links
             let first = a.c.device.link_secret
             let s = a.on(while_linking("companion_reg_refresh", child, server_jid()))?
             assert s.events.len() == 0 && s.nodes.len() == 1 && a.c.device.link_secret != first
+            // The list that comes last counts, alone.
+            let _ = a.on(pair_device(server_jid()))?
             let .Codes(old) = a.on(pair_device(server_jid()))?.events[0].clone() else { assert false; return }
             let late = pair_success(phone_answer(a.c.device, 0)?)
             assert a.on(while_linking("companion_reg_refresh", "other", server_jid()))?.events.len() == 0
