@@ -9,6 +9,10 @@ pub struct Gone {
     pub id: str
     /// Where its file is. Empty when it was never here. See `Store.shows`.
     pub path: str
+    /// In the words of `Message.from`. Empty means everybody who has written with this id.
+    pub who: str = ""
+    /// Another message needs the key, and only the file goes.
+    pub keeps_key: bool = false
 }
 
 /// So many are told at once.
@@ -19,8 +23,11 @@ priv const FILL_MOST: u64 = 2000
 priv const IN_A_PAGE: u64 = 4092
 
 /// A file has come for a message that is gone by now.
-fn note_file(mut db: bsqlite.Database, chat: str, id: str, path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let _ = db.exec_params("INSERT OR REPLACE INTO gone(chat, id, path) VALUES (?, ?, ?)", [t(chat), t(id), t(path)])?
+fn note_file(mut db: bsqlite.Database, chat: str, id: str, path: str) needs { std.sys.Fs } fails { bsqlite.Error } { note_by(mut db, chat, id, "", path)? }
+
+/// What one writer has left goes, and another message with the same id stays.
+fn note_by(mut db: bsqlite.Database, chat: str, id: str, who: str, path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("INSERT OR REPLACE INTO gone(chat, id, who, path) VALUES (?, ?, ?, ?)", [t(chat), t(id), t(who), t(path)])?
 }
 
 /// Writes zeros over a text, of the same length, so that they come to lie in the same place.
@@ -31,9 +38,9 @@ fn blank(column: str) -> str { "$column = substr(hex(zeroblob(length(CAST($colum
 /// pages to empty.
 fn wipe(mut db: bsqlite.Database, all: [i64]) needs { std.sys.Fs } fails { bsqlite.Error } {
     if all.is_empty() { return }
-    let _ = db.exec("INSERT OR IGNORE INTO gone(chat, id, path) VALUES ('', '', '')")?
+    let _ = db.exec("INSERT OR IGNORE INTO gone(chat, id, who, path) VALUES ('', '', '', '')")?
     for row in all {
-        let _ = db.exec_params("INSERT OR REPLACE INTO gone(chat, id, path) SELECT chat, id, ifnull(path, '') FROM msg WHERE n = ? AND (file IS NOT NULL OR kind = 8)", [.Int(row)])?
+        let _ = db.exec_params("INSERT OR REPLACE INTO gone(chat, id, who, path) SELECT chat, id, '', ifnull(path, '') FROM msg WHERE n = ? AND (file IS NOT NULL OR kind = 8)", [.Int(row)])?
         let _ = db.exec_params("UPDATE look SET small = zeroblob(length(small)), wave = zeroblob(length(wave)) WHERE msg = ?", [.Int(row)])?
         let _ = db.exec_params("UPDATE msg SET ${blank("text")}, ${blank("file")}, ${blank("q_text")} WHERE n = ?", [.Int(row)])?
     }
@@ -46,13 +53,17 @@ fn wipe(mut db: bsqlite.Database, all: [i64]) needs { std.sys.Fs } fails { bsqli
 /// takes it away.
 pub fn Store.gone(mut s: Store, again: bool) -> Option<Vec<Gone>> needs { std.sys.Fs } fails { bsqlite.Error } {
     if s.db.query_params("SELECT 1 FROM gone LIMIT 1", [])?.is_empty() { return .None }
-    let rows = s.db.query_params("SELECT chat, id, path FROM gone WHERE chat > '' AND (stuck = 0 OR ?) ORDER BY stuck LIMIT ?", [n(if again { 1 } else { 0 }), n(GONE_MOST)])?
+    let rows = s.db.query_params("SELECT chat, id, path, who FROM gone WHERE chat > '' AND (stuck = 0 OR ?) ORDER BY stuck LIMIT ?", [n(if again { 1 } else { 0 }), n(GONE_MOST)])?
     let out: Vec<Gone> = []
     for r in 0..rows.len() {
-        let g = Gone { chat: word(rows, r, 0), id: word(rows, r, 1), path: word(rows, r, 2) }
+        let g = Gone { chat: word(rows, r, 0), id: word(rows, r, 1), path: word(rows, r, 2), who: word(rows, r, 3) }
+        // The chat may have got its other name since.
+        let now = person(mut s.db, g.chat)?
         // It has come again, for example with old messages, and needs its key. The same file comes to lie under the same name.
-        let back = !s.db.query_params("SELECT 1 FROM msg WHERE chat = ? AND id = ? AND (file IS NOT NULL OR kind = 8)", [t(g.chat), t(g.id)])?.is_empty()
-        if back { let _ = s.db.exec_params("DELETE FROM gone WHERE chat = ? AND id = ?", [t(g.chat), t(g.id)])? } else { out.push(move g) }
+        let here = s.db.query_params("SELECT sender FROM msg WHERE chat = ? AND id = ? AND (file IS NOT NULL OR kind = 8)", [t(now), t(g.id)])?
+        if g.who.is_empty() && !here.is_empty() { let _ = s.db.exec_params("DELETE FROM gone WHERE chat = ? AND id = ? AND who = ''", [t(g.chat), t(g.id)])?; continue }
+        g.keeps_key = !here.is_empty() && person(mut s.db, word(here, 0, 0))? == person(mut s.db, g.who)?
+        out.push(move g)
     }
     if out.is_empty() && s.db.query_params("SELECT 1 FROM gone WHERE stuck = 0 LIMIT 1", [])?.is_empty() { return .None }
     .Some(out)
@@ -83,8 +94,8 @@ pub fn Store.names_with(mut s: Store, start: str) -> Vec<str> needs { std.sys.Fs
 pub fn Store.tidied(mut s: Store, done: [Gone], stuck: [Gone]) needs { std.sys.Fs } fails { bsqlite.Error } {
     let over = false
     s.db.transaction({ mut db =>
-        for g in done { let _ = db.exec_params("DELETE FROM gone WHERE chat = ? AND id = ?", [t(g.chat), t(g.id)])? }
-        for g in stuck { let _ = db.exec_params("UPDATE gone SET stuck = stuck + 1 WHERE chat = ? AND id = ?", [t(g.chat), t(g.id)])? }
+        for g in done { let _ = db.exec_params("DELETE FROM gone WHERE chat = ? AND id = ? AND who = ?", [t(g.chat), t(g.id), t(g.who)])? }
+        for g in stuck { let _ = db.exec_params("UPDATE gone SET stuck = stuck + 1 WHERE chat = ? AND id = ? AND who = ?", [t(g.chat), t(g.id), t(g.who)])? }
         if clear_some(mut db, "")? { return }
         if !db.query_params("SELECT 1 FROM gone WHERE chat > '' AND stuck = 0 LIMIT 1", [])?.is_empty() { return }
         // What is free is used first. So whoever takes all free pages for zeros has written over them. What can

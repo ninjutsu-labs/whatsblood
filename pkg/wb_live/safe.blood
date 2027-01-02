@@ -73,7 +73,7 @@ priv fn number_from(b: [u8]) -> u64 {
 fn make_folder(dir: str) needs { std.sys.Fs } fails { SafeFault } {
     try {
         if std.sys.Fs.exists(dir)? { return }
-        let above = std.path.parent(dir) ?? "."
+        let above = folder_of(dir)
         std.sys.Fs.make_dir_all(above)?
         std.sys.Fs.create_dir_mode(dir, 0o700)?
         // The name of the folder has to last too. Not every system can do this to a folder.

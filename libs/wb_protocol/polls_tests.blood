@@ -110,7 +110,7 @@ test "the secret of my own poll stands outside, and only I delete it" {
         let _ = a.on(message("D1", mina(), p.record.seal(4711, padded(ordered(schema.ProtocolMessage { key: key_of("P", true) })))?))?
         assert a.disk.contains("poll/${mina().chat()} P me")
         // The message is gone from this computer.
-        let step = provide { Disk(a.disk) } { a.c.drop_files([(mina(), "P")])? }
+        let step = provide { Disk(a.disk) } { a.c.drop_files([(mina(), "P", .Unsaid)])? }
         a.keep(step)
         assert !a.disk.contains("poll/${mina().chat()} P me")
     }
