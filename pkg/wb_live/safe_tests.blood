@@ -6,7 +6,7 @@ priv const NOW: i64 = 1_800_000_000
 priv fn put(k: SafeKey, name: str, value: str) needs { Keep, std.sys.Random } fails { wb_protocol.VaultError } {
     let ring = std.sync.Shared.new_mutex<KeyRing>(KeyRing.new(k))
     defer std.sync.Shared.release_mutex<KeyRing>(move ring)
-    provide { SealedKeep(ring) } { let _ = Keep.commit([wb_protocol.Change { key: name.clone(), value: .Some(std.bytes.of_str(value).clone()) }], [], [])? }
+    provide { SealedKeep(ring) } { let _ = Keep.commit([wb_protocol.Change { key: name.clone(), value: .Some(std.bytes.of_str(value).clone()) }], [], [], [])? }
 }
 
 priv fn got(k: SafeKey, name: str) -> str needs { Keep, std.sys.Random } {
@@ -51,7 +51,7 @@ test "secrets are sealed on the disk, each under its own name" {
             let seen = provide { SealedKeep(ring) } { Keep.secret_keys("")? }
             assert seen == ["session/a", "session/b"]
             // Two entries that changed places are noticed.
-            let _ = Keep.commit([wb_protocol.Change { key: "session/b", value: .Some(raw) }], [], [])?
+            let _ = Keep.commit([wb_protocol.Change { key: "session/b", value: .Some(raw) }], [], [], [])?
             assert got(k, "session/b") == "${wb_protocol.VaultError.Damaged}"
         }
     } }
@@ -131,7 +131,7 @@ test "a missing or broken key is never replaced in silence" {
                     data[5] = data[5] ^ 1
                     std.sys.Fs.write(path, data)?
                 },
-                _ => { let _ = Keep.commit([wb_protocol.Change { key: WHICH, value: .None }], [], [])? },
+                _ => { let _ = Keep.commit([wb_protocol.Change { key: WHICH, value: .None }], [], [], [])? },
             }
             let fault: Option<SafeFault> = try { let _ = SafeKey.open(DIR, NOW + DAY)?; .None } catch { e => .Some(e) }
             assert fault == .Some(.Gone) && Keep.secret("session/a")? is .Some(_)
@@ -155,7 +155,7 @@ test "without its key the client ends, and what was just written is shown as fai
             put(SafeKey.open(DIR, NOW)?, "session/a", "one")?
             std.sys.Fs.remove("$DIR/key-1")?
             w.ask(.SendText { chat: "1@lid", id: "A", text: "hello", reply: .None, mentions: [] })
-            run_sealed(w, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false }, DIR)
+            run_sealed(w, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false, agreed: true }, DIR)
         }
         assert heard(w) == "trouble, Link.LoggedOut, 1@lid A Ticks.Failed, ?, "
     } }
@@ -171,7 +171,7 @@ test "unlinking leaves no key behind, before anything else is deleted" {
             put(SafeKey.open(DIR, NOW)?, "session/a", "one")?
             std.sys.Fs.write("$DIR/part", [1])?
             w.unlink()
-            run_sealed(w, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false }, DIR)
+            run_sealed(w, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false, agreed: true }, DIR)
             assert Keep.secret_keys("")?.is_empty() && !std.sys.Fs.exists("$DIR/key-1")? && !std.sys.Fs.exists("$DIR/part")?
         }
         assert heard(w).ends_with("unlinked false, ?, ")
@@ -187,7 +187,7 @@ test "the key is changed while the client works with it" {
             defer std.sync.Shared.release_mutex<KeyRing>(move ring)
             provide { KeySmith(ring, DIR) } { provide { SealedKeep(ring) } {
                 let value: Vec<u8> = std.bytes.of_str("one").clone()
-                let _ = Keep.commit([wb_protocol.Change { key: "session/a", value: .Some(value.clone()) }], [], [])?
+                let _ = Keep.commit([wb_protocol.Change { key: "session/a", value: .Some(value.clone()) }], [], [], [])?
                 assert Locksmith.left(NOW + 10) == DAY - 10 && Locksmith.left(NOW + 3 * DAY) == -2 * DAY && Locksmith.left(NOW - 2 * DAY) == 0
                 assert Locksmith.change(NOW + DAY)? && files()? == "key-2 " && Keep.secret("session/a")? == .Some(value.clone())
                 assert Locksmith.left(NOW + DAY) == DAY
@@ -198,7 +198,7 @@ test "the key is changed while the client works with it" {
                 assert Locksmith.left(later) == 3600 && Locksmith.left(later + 3601) < 0 && Locksmith.left(later - 9 * DAY) == 0
                 std.sync.Shared.with_mutex<Shelf, ()>(shared, |mut s: Shelf| { s.full = false })
                 assert Locksmith.change(later + 3601)? && Keep.secret("session/a")? == .Some(value.clone())
-                let _ = Keep.commit([wb_protocol.Change { key: "session/b", value: .Some(value.clone()) }], [], [])?
+                let _ = Keep.commit([wb_protocol.Change { key: "session/b", value: .Some(value.clone()) }], [], [], [])?
             } }
             // The next start finds it all.
             let k = SafeKey.open(DIR, NOW + 2 * DAY + 4000)?
@@ -222,7 +222,7 @@ test "two windows cannot use the same keys" {
         defer std.sync.Shared.release_mutex<Shelf>(move shared)
         let w = Wire.new()
         defer Wire.release(move w)
-        let target = Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false }
+        let target = Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false, agreed: true }
         provide { ShelfKeep(shared) } { run_sealed(w, target, dir) }
         assert locked is .Ok(_) && heard(w) == "trouble, ?, " && std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.steps }) == 0
         // The other window is closed: then this one may.

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -346,6 +347,61 @@ func TestOurClientUnlinksItself(t *testing.T) {
 	nothingLeft(t, file)
 	// The next start begins anew.
 	linkProbe(t, s, file)
+}
+
+// Before the person has said yes, nothing may connect.
+func TestOurClientWaitsForAYes(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	unasked := func(what string) {
+		t.Helper()
+		before := s.State().Dials
+		p := startProbe(t, s, file, "--read-only", "--unasked")
+		// Also when the window wants something.
+		p.say("people")
+		p.wait("to link")
+		p.wait("stopped")
+		p.ends()
+		// Connections are taken in their order. So when this one is counted, those of the client are too.
+		last, err := net.Dial("tcp", s.listen.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = last.Close() }()
+		waitFor(t, s, "the last connection", func(st State) bool { return st.Dials > before })
+		if now := s.State().Dials; now != before+1 {
+			t.Errorf("%s: %d connections without a yes", what, now-before-1)
+		}
+	}
+	unasked("a new computer")
+	p := startProbe(t, s, file, "--read-only")
+	p.wait("codes https")
+	p.kill()
+	if s.State().Dials == 0 {
+		t.Error("the server does not count")
+	}
+	unasked("codes that nobody has used")
+
+	// Linked, it needs no other yes. Afterwards it does.
+	linkProbe(t, s, file, "--read-only").kill()
+	p = startProbe(t, s, file, "--read-only", "--unasked")
+	p.wait("link Link.Connected")
+	if err := s.Unlink(); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("link Link.LoggedOut")
+	p.wait("stopped")
+	p.ends()
+	unasked("the phone has ended the link")
+
+	// Who only reads can end it too.
+	p = linkProbe(t, s, file, "--read-only")
+	p.say("unlink")
+	p.wait("unlinked, the phone knows true")
+	p.wait("stopped")
+	p.ends()
+	nothingLeft(t, file)
+	unasked("the person has ended the link")
 }
 
 // Without a network, and while the client is waiting for the next try.
@@ -700,7 +756,7 @@ func TestOurClientWritesToAllDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.say("send " + minaLID.String() + " THREE is it you?")
-	p.wait("new key " + minaLID.String() + " " + minaLID.User + " 1")
+	p.wait("new key " + minaLID.String() + " ~Mina 1")
 	if got := s.State().Received; len(got) != 2 {
 		t.Errorf("the new phone has read %q", got)
 	}

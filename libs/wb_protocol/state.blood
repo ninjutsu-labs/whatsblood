@@ -105,6 +105,8 @@ priv fn again_state_key(name: str) -> str { "again/state/$name" }
 /// Which version we had before we began to read a collection anew.
 priv fn had_key(name: str) -> str { "had/state/$name" }
 priv fn contact_key(who: Jid) -> str { "contact/${who.chat()}" }
+/// The LID that the address book gives for a number. Good enough for a list, but no proof of who is who.
+priv fn twin_key(number: Jid) -> str { "twin/${number.chat()}" }
 /// There when the person wants a chat to leave the archive with its next message.
 priv const UNARCHIVE: str = "setting/unarchive"
 priv fn chat_key(chat: Jid) -> str { "chat/${chat.chat()}" }
@@ -505,7 +507,10 @@ fn Client.tell_state(mut c: Client, all: [Entry]) needs { Vault } fails { VaultE
                 let name = a.fullName ?? a.firstName ?? ""
                 c.keep_contact(chat, name, mut out)?
                 // The phone may know the LID before we do.
-                if chat.server == USER_SERVER { if Jid.from_chat(a.lidJID ?? "") is .Some(lid) { if lid.server == LID_SERVER { c.keep_contact(without_device(lid), name, mut out)? } } }
+                if chat.server == USER_SERVER && Jid.from_chat(a.lidJID ?? "") is .Some(lid) && lid.server == LID_SERVER {
+                    c.keep_contact(without_device(lid), name, mut out)?
+                    if !name.is_empty() { c.put(twin_key(chat), .Some(std.bytes.of_str(lid.user).clone())) }
+                } else if c.entry(twin_key(chat))? is .Some(_) { c.put(twin_key(chat), .None) }
             },
             "pin_v1" => {
                 let now = c.chat_state(chat)?
@@ -560,7 +565,8 @@ fn Client.drop_contacts(mut c: Client, known: [str], all: [Entry]) needs { Vault
     }
     let out: Vec<StateChange> = []
     for key in known {
-        let who = Jid.from_chat(key[8..key.len()]) ?? fail VaultError.Damaged
+        // Nobody has this address, so nobody misses the name.
+        let who = Jid.from_chat(key[8..key.len()]) ?? { c.put(key, .None); continue }
         // The name may still lie under the number.
         if !here.contains(c.canonical(who)?.chat()) { c.keep_contact(who, "", mut out)? }
     }
@@ -583,6 +589,8 @@ priv fn Client.keep_contact(mut c: Client, who: Jid, name: str, mut out: Vec<Sta
     if who.server != USER_SERVER && who.server != LID_SERVER { return }
     if (c.contact_name(who)? ?? "") == name { return }
     c.forget_number(who, contact_key)?
+    // Whoever goes from the list, or comes without a LID, has no twin.
+    if c.entry(twin_key(who))? is .Some(_) { c.put(twin_key(who), .None) }
     c.put(contact_key(who), if name.is_empty() { .None } else { .Some(std.bytes.of_str(name).clone()) })
     out.push(.Contact { who: who.clone(), name: name.clone() })
 }
@@ -625,10 +633,40 @@ pub fn Client.chat_state(c: Client, chat: Jid) -> ChatState needs { Vault } fail
     ChatState { pinned: s.pinned, muted: s.muted, archived: s.archived, unread: s.unread }
 }
 
-/// What the address book of the phone calls this person, if they are in it.
+/// Somebody in the address book of the phone.
+@derive(Eq, Show)
+pub struct Contact {
+    pub who: Jid
+    /// Empty when it cannot be read: one such name must not hide the others.
+    pub name: str
+    pub number: Option<Jid>
+}
+
+/// Everybody in the address book of the phone, each of them once.
+pub fn Client.contacts(c: Client) -> Vec<Contact> needs { Vault } fails { VaultError } {
+    let out: Vec<Contact> = []
+    let at: Map<str, u64> = Map.new<str, u64>()
+    for key in c.names("contact/")? {
+        let saved = Jid.from_chat(key[8..]) ?? continue
+        let who = c.canonical(saved)?
+        // The phone may have said whose number this is, before any message has shown it.
+        if who.server == USER_SERVER { if c.entry(twin_key(who))? is .Some(lid) { who = Jid { user: (std.bytes.to_str(lid) ?? continue).clone(), server: LID_SERVER } } }
+        let number: Option<Jid> = if saved.server == USER_SERVER { .Some(saved.clone()) } else { c.number_of(who)? }
+        if (try at.get(who.chat())) is .Ok(i) {
+            if out[i].number is .None { out[i].number = number }
+            continue
+        }
+        let _ = at.insert(who.chat(), out.len())
+        let name = c.contact_name(who)? ?? c.contact_name(saved)? ?? ""
+        out.push(Contact { who, name, number })
+    }
+    out
+}
+
+/// What the address book of the phone calls this person, if they are in it. One name that cannot be read must not stop the rest.
 pub fn Client.contact_name(c: Client, who: Jid) -> Option<str> needs { Vault } fails { VaultError } {
     let now = without_device(c.canonical(person(who))?)
     let data = c.entry(contact_key(now))?
     if data is .None { if c.number_of(now)? is .Some(number) { data = c.entry(contact_key(number))? } }
-    .Some((std.bytes.to_str(data ?? return .None) ?? fail VaultError.Damaged).clone())
+    .Some((std.bytes.to_str(data ?? return .None) ?? return .None).clone())
 }

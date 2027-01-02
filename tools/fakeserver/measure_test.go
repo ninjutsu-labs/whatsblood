@@ -285,7 +285,8 @@ func TestMeasureState(t *testing.T) {
 // WB_MEASURE_CLEAR=20000 go test -run MeasureClear -v . tells how long it
 // takes to clear a chat with so many messages, and how long new ones wait
 // meanwhile. From 90,000 on it ends red: the count in the log then looks like
-// the number of a phone.
+// the number of a phone. With WB_MEASURE_LATE=1 too, it tells how long an older
+// message waits that comes in the middle of it.
 func TestMeasureClear(t *testing.T) {
 	count, err := strconv.Atoi(os.Getenv("WB_MEASURE_CLEAR"))
 	if err != nil {
@@ -308,6 +309,14 @@ func TestMeasureClear(t *testing.T) {
 	x.change(actions, clearEntry(where[0], time.Unix(1_900_000_000, 0), false))
 	x.p.waitLong("cleared", time.Minute)
 	hidden := time.Since(begin)
+	if os.Getenv("WB_MEASURE_LATE") != "" {
+		// An older message of the same chat comes only now. It must not be taken for a part of what is cleared.
+		begin = time.Now()
+		x.do(s.SendLate("late", 1_700_000_000))
+		x.p.waitLong("message", 5*time.Minute)
+		t.Logf("an older message waits %v for the rest of %d messages to be cleared. Highest memory %s", time.Since(begin).Round(time.Millisecond), count, memory(t, x.p.cmd.Process.Pid))
+		return
+	}
 	// New messages go on while the rest is cleared behind the scenes.
 	db, err := sql.Open("sqlite", "file:"+file+"?mode=ro")
 	x.do(err)
@@ -341,4 +350,68 @@ func TestMeasureStuck(t *testing.T) {
 	p.say("fetch " + minaLID.String() + " " + id)
 	p.waitLong("file "+id+" FileState.Ready", 3*time.Minute)
 	t.Logf("here after %v", time.Since(begin).Round(time.Second))
+}
+
+// WB_MEASURE_RECEIPTS=1000 go test -run MeasureReceipts -v . tells how long it
+// takes until everybody in a group of so many has a message, and has read it:
+// all at once, and one after the other, which costs more for each.
+func TestMeasureReceipts(t *testing.T) {
+	count, err := strconv.Atoi(os.Getenv("WB_MEASURE_RECEIPTS"))
+	if err != nil {
+		t.Skip("only when asked for")
+	}
+	for _, how := range []struct{ watched, slowly bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		s := startServer(t, NoFault)
+		s.AddCrowds(1, count)
+		file := filepath.Join(t.TempDir(), "keep.db")
+		x := stateOf{t, s, linkProbe(t, s, file, "--read-only")}
+		waitFor(t, s, "the question about groups", func(st State) bool { return st.GroupsTold == 1 })
+		x.do(s.SendText("mine"))
+		id := strings.Fields(x.p.wait("message"))[3]
+		x.crash()
+		db, err := sql.Open("sqlite", "file:"+file)
+		x.do(err)
+		_, err = db.Exec("INSERT INTO chat(id, name, many) VALUES (?, 'Crowd', 1)", crowdJID(0).String())
+		x.do(err)
+		_, err = db.Exec("UPDATE msg SET sender = 'me', ticks = 2, chat = ? WHERE id = ?", crowdJID(0).String(), id)
+		x.do(err)
+		x.do(db.Close())
+		x.p = startProbe(t, s, file, "--read-only")
+		x.p.wait("link Link.Connected")
+		if how.watched {
+			x.p.say("receipts " + crowdJID(0).String() + " " + id)
+			x.p.wait("receipts " + id)
+		}
+		for _, kind := range []string{"", "read"} {
+			begin, busy := time.Now(), cpu(t, x.p.cmd.Process.Pid)
+			for i := range count {
+				x.do(s.SendCrowdReceipt(i, kind, id))
+				if how.slowly {
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+			want := "ticked " + id + " Ticks.Delivered"
+			if kind == "read" {
+				want = "ticked " + id + " Ticks.Read"
+			}
+			x.p.waitLong(want, 5*time.Minute)
+			t.Logf("%d people, watched %v, one by one %v, kind %q: all through after %v, %v of work. Highest memory %s", count, how.watched, how.slowly, kind,
+				time.Since(begin).Round(time.Millisecond), cpu(t, x.p.cmd.Process.Pid)-busy, memory(t, x.p.cmd.Process.Pid))
+		}
+		x.p.kill()
+	}
+}
+
+// cpu tells how long a process has worked so far.
+func cpu(t *testing.T, pid int) time.Duration {
+	t.Helper()
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// After the name, which may have spaces in it.
+	fields := strings.Fields(string(data[strings.LastIndexByte(string(data), ')')+1:]))
+	user, _ := strconv.Atoi(fields[11])
+	system, _ := strconv.Atoi(fields[12])
+	return time.Duration(user+system) * 10 * time.Millisecond
 }

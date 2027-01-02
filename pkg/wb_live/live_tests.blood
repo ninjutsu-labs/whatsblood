@@ -100,6 +100,7 @@ struct Shelf {
     /// How many steps were saved.
     steps: u64 = 0
     full: bool = false
+    reached: Vec<wb_store.Reached> = []
 }
 
 layer ShelfKeep(shared: std.sync.Shared<std.sync.Mutex<Shelf>>): Keep {
@@ -133,21 +134,37 @@ layer ShelfKeep(shared: std.sync.Shared<std.sync.Mutex<Shelf>>): Keep {
             out
         })
     }
+    fn reached(chat: str, id: str) -> Vec<wb_store.Reached> { std.sync.Shared.with_mutex<Shelf, Vec<wb_store.Reached>>(shared, |mut s: Shelf| { [x.clone() for x in s.reached if x.chat == chat && x.id == id] }) }
+    fn counted(chat: str, id: str) -> wb_store.ReachCount {
+        std.sync.Shared.with_mutex<Shelf, wb_store.ReachCount>(shared, |mut s: Shelf| {
+            let out = wb_store.ReachCount { ticks: .Sent }
+            for x in s.reached { if x.chat == chat && x.id == id { out.all += 1; if x.read { out.read += 1 } } }
+            for e in s.events { if e is .Ticked { chat: c, id: i, ticks } { if c == chat && i == id { out.ticks = ticks } } }
+            out
+        })
+    }
     fn gone(_again: bool) -> Option<Vec<wb_store.Gone>> { .None }
     fn shows(_path: str) -> bool { false }
     fn tidied(_done: [wb_store.Gone], _stuck: [wb_store.Gone]) {}
-    fn commit(secrets: [wb_protocol.Change], _same: [SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
+    fn commit(secrets: [wb_protocol.Change], _same: [SamePerson], events: [wb_model.Event], reached: [wb_store.Reached]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let full = std.sync.Shared.with_mutex<Shelf, bool>(shared, |mut s: Shelf| {
             if s.full { return true }
             s.steps += 1
             for c in secrets { match c.value { .Some(v) => { s.secrets.insert(c.key.clone(), v.clone()) }, .None => { let _ = s.secrets.remove(c.key) } } }
             for e in events { s.events.push(e.clone()) }
+            // Each of them once, as in the store.
+            for x in reached {
+                s.reached.retain({ o => o.chat != x.chat || o.id != x.id || o.who != x.who })
+                s.reached.push(x.clone())
+            }
             false
         })
         if full { fail wb_protocol.VaultError.Unreadable }
         events.to_vec()
     }
 }
+
+priv fn shown_why(w: wb_model.Why) -> str { "$w".replace("Why.", "") }
 
 /// All that the window has heard, in a few words each.
 fn heard(w: Wire) -> str {
@@ -160,12 +177,18 @@ fn heard(w: Wire) -> str {
             .Event(.Deleted { chat, id }) => out.push("$chat $id deleted, "),
             .Event(.ChatState { chat, archived, .. }) => out.push("$chat archived $archived, "),
             .Event(.Trouble { .. }) => out.push("trouble, "),
+            .Event(.Sorry { why }) => out.push("sorry ${shown_why(why)}, "),
             .Event(.Linked { link }) => out.push("$link, "),
             .Event(.Ticked { id, ticks, .. }) => out.push("$id $ticks, "),
+            .Event(.Receipts { reach }) => out.push("reach of ${reach.id}, "),
+            .Event(.Info { info }) => out.push("page of ${info.chat}, "),
+            .Event(.Opened { serial, chat, why }) => out.push("$serial opened $chat ${shown_why(why)}, "),
+            .Event(.Done { serial, why }) => out.push("$serial done ${shown_why(why)}, "),
             .Event(.Unread { chat, count }) => out.push("$chat unread $count, "),
             .Same(s) => out.push("${s.number} is ${s.lid}, "),
             .CatchingUp { done, total } => out.push("$done of $total, "),
             .Unlinked { phone_knows } => out.push("unlinked $phone_knows, "),
+            .ToLink => out.push("to link, "),
             _ => out.push("?, "),
         }
     }
@@ -226,7 +249,7 @@ test "what cannot be saved is shown as failed, and nothing else is" {
             defer std.sync.Shared.release_mutex<Shelf>(move shared)
             provide { ShelfKeep(shared) } {
                 // No device is linked here, so without a full disk it fails for another reason, and is kept.
-                w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None, mentions: [] }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false })
+                w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None, mentions: [] }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false, agreed: true })
             }
             let told = heard(w)
             assert told == (if full { "trouble, 1@lid A Ticks.Failed, " } else { "1@lid A Ticks.Waiting, A Ticks.Failed, " })
@@ -242,7 +265,7 @@ test "a client that only reads keeps nothing for the day on which it may write" 
         let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
         defer std.sync.Shared.release_mutex<Shelf>(move shared)
         provide { ShelfKeep(shared) } {
-            w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None, mentions: [] }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true })
+            w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None, mentions: [] }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true, agreed: true })
         }
         assert heard(w) == "1@lid A Ticks.Failed, " && std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.steps }) == 0
     }
@@ -255,7 +278,7 @@ test "a yes that nobody has asked for changes nothing" {
         for person in ["1@lid", "nobody", ""] {
             let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
             defer std.sync.Shared.release_mutex<Shelf>(move shared)
-            provide { ShelfKeep(shared) } { w.keep_for_later(.Trust { person: person.clone() }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true }) }
+            provide { ShelfKeep(shared) } { w.keep_for_later(.Trust { person: person.clone() }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true, agreed: true }) }
             assert heard(w) == "" && std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.steps }) == 0
         }
     }
@@ -379,7 +402,7 @@ test "what happens in a group is a sentence with the names that a person knows" 
         let l = Live { client: wb_protocol.Client.new(move device) }
         provide { ShelfKeep(shared) } {
             // Ada is in the list of chats under the LID, and Ben under the number.
-            let _ = Keep.commit([], [], [.Chats { chats: [wb_model.Chat { id: "20@lid", name: "Ada" }, wb_model.Chat { id: "3@s.whatsapp.net", name: "Ben\u{202E}" }] }])?
+            let _ = Keep.commit([], [], [.Chats { chats: [wb_model.Chat { id: "20@lid", name: "Ada" }, wb_model.Chat { id: "3@s.whatsapp.net", name: "Ben\u{202E}" }] }], [])?
             let (ada, ben, me) = (known_as("20", ""), known_as("30", "3"), known_as("10", "1"))
             let (stranger, hidden) = (known_as("40", "4"), known_as("50", ""))
             let by: Option<wb_protocol.Jid> = .Some(who_is("20"))
@@ -424,5 +447,30 @@ test "a group has its name from the first moment, and a new name changes nothing
             assert unread_after("7@g.us", ["B"], [], [.Arrived { message: read.clone() }, .Arrived { message: told.clone() }])? == .Some(0)
             assert others_after([read, told], ["B"]) == .Some(0)
         }
+    }
+}
+
+test "there is no client without a yes, and none from a device that was never linked" {
+    provide { std.sys.Host } {
+        for (saved, agreed, want) in [(false, false, "unasked"), (false, true, "client"), (true, false, "damaged"), (true, true, "damaged")] {
+            let secrets: Map<str, Vec<u8>> = Map.new()
+            if saved { let _ = secrets.insert("device", wb_protocol.Device.create("Test")?.save()) }
+            let shared = std.sync.Shared.new_mutex<Shelf>(Shelf { secrets })
+            defer std.sync.Shared.release_mutex<Shelf>(move shared)
+            provide { ShelfKeep(shared) } {
+                let got = match start(Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true, agreed }) {
+                    .Ok(_) => "client", .Err(.Unasked) => "unasked", .Err(.Disk(.Damaged)) => "damaged", .Err(_) => "?",
+                }
+                assert got == want
+            }
+        }
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        provide { ShelfKeep(shared) } { w.keep_for_later(.Leave { serial: 1, chat: "7@g.us" }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false, agreed: false }) }
+        assert heard(w) == "1 done NotAllowed, "
+        // The window offers only what really works.
+        assert Target.whatsapp(false).abilities() == Abilities { can_unlink: true, can_receipt: false, can_be_seen: false }
     }
 }

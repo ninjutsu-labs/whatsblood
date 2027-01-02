@@ -18,7 +18,7 @@ test "an old list of chats does not overwrite what is here" {
         provide { ShelfKeep(shared) } {
             let _ = Keep.commit([], [], [.Chats { chats: [
                 wb_model.Chat { id: "1@lid", name: "Mina", unread: 0 }, wb_model.Chat { id: "2@lid", name: "2@lid", unread: 1 }
-            ] }])?
+            ] }], [])?
             let out = ""
             for c in l.chats_of([listed("1@lid", "", 5), listed("2@lid", "Anna", 5), listed("3@lid", "", 5), listed(TEAM, "", 2), listed("155@s.whatsapp.net", "", 0)])? { out.push(row(c)) }
             // A chat that is new and has no name gets one from its first message.

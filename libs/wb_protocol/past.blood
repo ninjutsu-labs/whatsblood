@@ -112,7 +112,15 @@ priv fn Client.met(mut c: Client, o: Outline) needs { Vault } fails { VaultError
     if !names.is_empty() { c.events.push(.Names(names)) }
 }
 
-/// What this person is called, as far as the history has said.
+/// Somebody writes, and says with it what they are called now.
+fn Client.keep_name(mut c: Client, s: Source, name: str) needs { Vault } fails { VaultError } {
+    if s.mine || name.is_empty() { return }
+    let key = name_key(c.canonical(without_device(s.from))?)
+    if c.entry(key)? is .Some(old) && old.view_of() == std.bytes.of_str(name) { return }
+    c.put(key, .Some(std.bytes.of_str(name).clone()))
+}
+
+/// What this person calls themselves, as far as the history or a message has said.
 pub fn Client.name_of(c: Client, who: Jid) -> Option<str> needs { Vault } fails { VaultError } {
     let name = c.entry(name_key(c.canonical(without_device(who))?))? ?? return .None
     .Some((std.bytes.to_str(name) ?? fail VaultError.Damaged).clone())

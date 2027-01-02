@@ -1,0 +1,248 @@
+namespace wb_live
+
+priv fn with(key: str, value: str) -> wb_protocol.Attr { wb_protocol.Attr { key: key.clone(), value: .Text(value.clone()) } }
+
+priv fn in_it(user: str, role: str) -> wb_protocol.Node {
+    wb_protocol.Node { tag: "participant", attrs: [wb_protocol.Attr { key: "jid", value: .Address(who_is(user)) }, with("type", role)] }
+}
+
+/// A group as the client has kept it. I am "10".
+priv fn crowd(mine: str, settings: str) -> Vec<u8> {
+    let all: Vec<wb_protocol.Node> = [in_it("20", "superadmin"), in_it("30", "")]
+    if mine != "out" { all.push(in_it("10", mine)) }
+    for s in settings.split(" ") { if !s.is_empty() { all.push(wb_protocol.Node { tag: s.clone(), content: if s == "member_add_mode" { .Bytes(std.bytes.of_str("all_member_add").clone()) } else { .Empty } }) } }
+    wb_protocol.Node { tag: "group", attrs: [with("id", "7"), with("subject", "The Crew")], content: .Nodes(all) }.encode()
+}
+
+priv fn me_here(read_only: bool) -> Live needs { std.sys.Random } fails { wb_signal.CryptoError, wb_signal.SignalError } {
+    let device = wb_protocol.Device.create("Test")?
+    device.jid = .Some(wb_protocol.Jid { user: "1", server: "s.whatsapp.net" })
+    device.lid = .Some(who_is("10"))
+    let l = Live { client: wb_protocol.Client.new(move device) }
+    l.client.read_only = read_only
+    l
+}
+
+test "the page about a group says who is in it and what I may do there" {
+    provide { std.sys.Host } {
+        for (mine, settings, read_only, want) in [
+            ("", "announcement locked", false, "false false false false"), ("", "member_add_mode", false, "true true false true"), ("", "", false, "true false false true")
+            ("admin", "announcement locked", false, "true true true true"), ("superadmin", "announcement locked", false, "true true true true")
+            ("out", "member_add_mode", false, "false false false false"), ("admin", "member_add_mode", true, "false false false false")
+        ] {
+            let secrets: Map<str, Vec<u8>> = Map.new()
+            let _ = secrets.insert("crowd/7", crowd(mine, settings))
+            let _ = secrets.insert("contact/30@lid", std.bytes.of_str("Ben").clone())
+            let _ = secrets.insert("number/20", std.bytes.of_str("155").clone())
+            let shared = std.sync.Shared.new_mutex<Shelf>(Shelf { secrets })
+            defer std.sync.Shared.release_mutex<Shelf>(move shared)
+            provide { ShelfKeep(shared) } {
+                let l = me_here(read_only)?
+                let i = l.info("7@g.us")? ?? fail wb_protocol.VaultError.Damaged
+                assert "${i.may_change} ${i.may_add} ${i.may_manage} ${i.may_write}" == want
+                let names = ""
+                for m in i.members { names.push("${m.id} ${m.name} ${m.admin} ${m.me}, ") }
+                assert names.starts_with("20@lid ") && names.contains("30@lid Ben false false, ")
+                assert names.contains("me You ") == (mine != "out")
+                assert l.info("8@g.us")? is .None && l.info("nonsense")? is .None
+                let p = l.info("20@lid")? ?? fail wb_protocol.VaultError.Damaged
+                assert p.phone == "+155" && p.members.is_empty() && p.may_write == !read_only && !p.may_change
+                assert (l.info("30@lid")? ?? fail wb_protocol.VaultError.Damaged).phone == ""
+            }
+        }
+    }
+}
+
+test "the page comes again when something in it changes, and only then" {
+    provide { std.sys.Host } {
+        let secrets: Map<str, Vec<u8>> = Map.new()
+        let _ = secrets.insert("crowd/7", crowd("", ""))
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf { secrets })
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = me_here(true)?
+        let none: Vec<wb_model.Event> = []
+        let news: fn(str) -> wb_protocol.Event = { chat => .GroupNews { id: "B/0", chat: wb_protocol.Jid { user: chat.clone(), server: "g.us" }, by: .None, name: "", at: 6, what: .About("x") } }
+        provide { ShelfKeep(shared) } {
+            assert l.save(w, step([news("7")]), mut none) is .None && !heard(w).contains("page")
+            let (_, told) = l.order(.AskInfo { chat: "7@g.us" })?
+            assert told.len() == 1 && told[0] is .Info { info } && info.members.len() == 3
+            assert l.save(w, step([news("7")]), mut none) is .None && heard(w).contains("page of 7@g.us")
+            assert l.save(w, step([news("8")]), mut none) is .None && !heard(w).contains("page")
+            let (_, told) = l.order(.AskInfo { chat: "8@g.us" })?
+            assert told.is_empty() && l.save(w, step([news("7")]), mut none) is .None && !heard(w).contains("page")
+        }
+    }
+}
+
+test "the address book has everybody once, by name, and one name that cannot be read hides nobody" {
+    provide { std.sys.Host } {
+        let secrets: Map<str, Vec<u8>> = Map.new()
+        for (key, value) in [
+            ("contact/155@s.whatsapp.net", "ben"), ("contact/20@lid", "Ben"), ("lid/155", "20"), ("number/20", "155"), ("contact/30@lid", "Ada"), ("contact/177@s.whatsapp.net", ""), ("contact/10@lid", "Myself")
+        ] { let _ = secrets.insert(key.clone(), std.bytes.of_str(value).clone()) }
+        let _ = secrets.insert("contact/40@lid", [0xFFu8, 0xFE])
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf { secrets })
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            let l = me_here(true)?
+            let (_, told) = l.order(.AskPeople { serial: 9 })?
+            let .People { serial, people } = told[0] else { fail wb_protocol.VaultError.Damaged }
+            assert serial == 9
+            assert std.text.join(["${p.id} ${p.name} ${p.phone}" for p in people], ", ") == "177@s.whatsapp.net +177 +177, 30@lid Ada , 20@lid Ben +155"
+        }
+    }
+}
+
+test "what this client cannot do or may not do gets a no at once" {
+    provide { std.sys.Host } {
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let all: Vec<(wb_model.Command, str)> = [
+            (.NewChat { serial: 1, phone: "+1" }, "1 opened  Other, "), (.NewGroup { serial: 2, name: "x", people: [] }, "2 opened  Other, ")
+            (.AddMembers { serial: 3, chat: "7@g.us", people: [] }, "3 done Other, "), (.RemoveMember { serial: 4, chat: "7@g.us", person: "x" }, "4 done Other, "), (.SetAdmin { serial: 5, chat: "7@g.us", person: "x", on: true }, "5 done Other, ")
+            (.Rename { serial: 6, chat: "7@g.us", name: "x" }, "6 done Other, "), (.SetAbout { serial: 7, chat: "7@g.us", about: "x" }, "7 done Other, "), (.Leave { serial: 8, chat: "7@g.us" }, "8 done Other, ")
+            (.Pin { serial: 9, chat: "7@g.us", on: true }, "9 done Other, "), (.Mute { serial: 10, chat: "7@g.us", until: 1 }, "10 done Other, "), (.Archive { serial: 11, chat: "7@g.us", on: true }, "11 done Other, ")
+            (.Mark { serial: 12, chat: "7@g.us", on: true }, "12 done Other, "), (.ClearChat { serial: 13, chat: "7@g.us", stars: true }, "13 done Other, "), (.DropChat { serial: 14, chat: "7@g.us" }, "14 done Other, ")
+            (.React { chat: "7@g.us", id: "A", emoji: "x" }, "sorry Other, "), (.Edit { chat: "7@g.us", id: "A", text: "x", mentions: [] }, "sorry Other, "), (.Delete { chat: "7@g.us", id: "A", for_all: true }, "sorry Other, "), (.Star { chat: "7@g.us", id: "A", on: true }, "sorry Other, ")
+            (.Forward { chat: "7@g.us", id: "A", to: "7@g.us", new_id: "B" }, "sorry Other, "), (.Vote { chat: "7@g.us", id: "A", chosen: [] }, "sorry Other, "), (.SetVanish { chat: "7@g.us", seconds: 1 }, "sorry Other, "), (.Retry { chat: "7@g.us", id: "A" }, "sorry Other, "), (.Cancel { chat: "7@g.us", id: "A" }, "sorry Other, ")
+            (.SendFiles { chat: "7@g.us", files: [], reply: .None }, "sorry Other, "), (.Typing { chat: "7@g.us", on: true }, ""), (.Here { on: true }, ""), (.Receipts { on: true }, ""), (.MarkRead { chat: "7@g.us" }, "")
+        ]
+        for read_only in [true, false] {
+            let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+            defer std.sync.Shared.release_mutex<Shelf>(move shared)
+            provide { ShelfKeep(shared) } {
+                for (c, want) in all {
+                    w.keep_for_later(c, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only, agreed: true })
+                    assert heard(w) == (if read_only { want.replace("Other", "NotAllowed") } else { want.clone() })
+                }
+            }
+            assert std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.secrets.len() }) == 0
+        }
+    }
+}
+
+test "a message of mine in a group has its ticks when everybody has it, and no sooner" {
+    provide { std.sys.Host } {
+        let secrets: Map<str, Vec<u8>> = Map.new()
+        let _ = secrets.insert("crowd/7", crowd("", ""))
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf { secrets })
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = me_here(true)?
+        let group = wb_protocol.Jid { user: "7", server: "g.us" }
+        provide { ShelfKeep(shared) } {
+            let none: Vec<wb_model.Event> = []
+            let _ = Keep.commit([], [], [.Arrived { message: wb_model.Message { id: "A", chat: "7@g.us", from: wb_model.ME, name: "You", at: 5, body: .Text { text: "x" }, ticks: .Sent } }], [])?
+            let (_, told) = l.order(.AskReceipts { chat: "7@g.us", id: "A" })?
+            assert told.len() == 1 && told[0] is .Receipts { reach } && reach.unknown.len() == 2 && reach.read.is_empty() && reach.got.is_empty()
+            for (who, how, ticks) in [
+                // 99 has left the group, and 10 is another device of mine.
+                ("20", wb_protocol.Reached.Delivered, ""), ("99", wb_protocol.Reached.Read, ""), ("10", wb_protocol.Reached.Read, ""), ("30", wb_protocol.Reached.Read, "Delivered"), ("20", wb_protocol.Reached.Read, "Read")
+            ] {
+                l.watch.rest = 0
+                assert l.save(w, step([.Receipt { chat: group.clone(), who: who_is(who), ids: ["A"], how, at: 9 }]), mut none) is .None
+                let now = heard(w)
+                assert now.contains("Ticks.") == (ticks != "") && (ticks == "" || now.contains("A Ticks.$ticks, "))
+                assert now.contains("reach of A") == (who != "10")
+            }
+            let (_, told) = l.order(.AskReceipts { chat: "7@g.us", id: "A" })?
+            assert told[0] is .Receipts { reach } && reach.unknown.is_empty() && reach.read.len() == 3 && reach.got.is_empty()
+            // While it rests it says nothing, and then all of it once.
+            l.watch.rest = std.sys.Clock.now() + 3_600_000_000_000
+            for who in ["97", "98"] { assert l.save(w, step([.Receipt { chat: group.clone(), who: who_is(who), ids: ["A"], how: .Read, at: 9 }]), mut none) is .None }
+            l.tell_watched(w)?
+            assert heard(w) == "" && l.watch.waits()
+            l.watch.rest = 0
+            l.tell_watched(w)?
+            l.tell_watched(w)?
+            assert heard(w) == "reach of A, " && !l.watch.waits() && l.watch.rest > 0
+            // It wakes for what waits, and only for that.
+            let (d, f) = (Digest.new("/part"), Files { dir: "/files" })
+            let far = l.wakes(d, f)
+            l.watch.rest = 5
+            assert far > 5 && l.wakes(d, f) > 5
+            l.watch.new_reach = true
+            assert l.wakes(d, f) == 5
+            // What cannot be read is tried once, and not on every connection.
+            l.watch.page = "7@g.us"
+            l.watch.new_page = true
+            let good = std.sync.Shared.with_mutex<Shelf, Option<Vec<u8>>>(shared, |mut s: Shelf| { let old = s.secrets.remove("crowd/7"); let _ = s.secrets.insert("crowd/7", [1u8, 2, 3]); old })
+            l.client.saved()
+            l.watch.rest = 0
+            assert (try l.tell_watched(w)) is .Err(_) && !l.watch.waits()
+            std.sync.Shared.with_mutex<Shelf, ()>(shared, |mut s: Shelf| { if good is .Some(v) { let _ = s.secrets.insert("crowd/7", v.clone()) } })
+            let _ = heard(w)
+            // Nobody hears who has read what others wrote, or what is not there.
+            let (_, told) = l.order(.AskReceipts { chat: "7@g.us", id: "B" })?
+            assert told[0] is .Receipts { reach } && reach.unknown.is_empty() && reach.read.is_empty()
+        }
+    }
+}
+
+test "somebody with a number and a LID is one reader, and counts once for the ticks" {
+    provide { std.sys.Host } {
+        let number = wb_protocol.Jid { user: "15550100020", server: "s.whatsapp.net" }
+        let both = in_it("20", "")
+        both.attrs.push(wb_protocol.Attr { key: "phone_number", value: .Address(number.clone()) })
+        let secrets: Map<str, Vec<u8>> = Map.new()
+        let _ = secrets.insert("crowd/7", wb_protocol.Node { tag: "group", attrs: [with("id", "7"), with("subject", "The Crew")], content: .Nodes([both, in_it("30", ""), in_it("10", "")]) }.encode())
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf { secrets })
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = me_here(true)?
+        let group = wb_protocol.Jid { user: "7", server: "g.us" }
+        provide { ShelfKeep(shared) } {
+            let none: Vec<wb_model.Event> = []
+            let _ = Keep.commit([], [], [.Arrived { message: wb_model.Message { id: "A", chat: "7@g.us", from: wb_model.ME, name: "You", at: 5, body: .Text { text: "x" }, ticks: .Sent } }], [])?
+            // Two receipts of one person are not two people.
+            for (who, how, ticks) in [(who_is("20"), wb_protocol.Reached.Delivered, ""), (number, wb_protocol.Reached.Read, ""), (who_is("30"), wb_protocol.Reached.Read, "A Ticks.Read, ")] {
+                assert l.save(w, step([.Receipt { chat: group.clone(), who: who.clone(), ids: ["A"], how, at: 9 }]), mut none) is .None
+                assert heard(w) == ticks
+            }
+            let reach = l.reach("7@g.us", "A")?
+            assert reach.read.len() == 2 && reach.got.is_empty() && reach.unknown.is_empty()
+            let _ = Keep.commit([], [], [.Arrived { message: wb_model.Message { id: "B", chat: "7@g.us", from: wb_model.ME, name: "You", at: 6, body: .Text { text: "x" }, ticks: .Sent } }], [])?
+            for (who, ticks) in [("20", ""), ("30", "B Ticks.Delivered, "), ("20", "")] {
+                assert l.save(w, step([.Receipt { chat: group.clone(), who: who_is(who), ids: ["B"], how: .Delivered, at: 9 }]), mut none) is .None && heard(w) == ticks
+            }
+            let twice: Vec<wb_protocol.Event> = [.Receipt { chat: group.clone(), who: who_is(who), ids: ["B"], how: .Delivered, at: 10 } for who in ["20", "30"]]
+            assert l.save(w, step(twice), mut none) is .None && heard(w) == ""
+            // It shows that already, so nobody is told again.
+            assert l.save(w, step([.Receipt { chat: group.clone(), who: who_is("30"), ids: ["A"], how: .Read, at: 10 }]), mut none) is .None && heard(w) == ""
+        }
+    }
+}
+
+layer BrokenSmith(): Locksmith {
+    fn left(_now: i64) -> i64 { -2 * DAY }
+    fn change(_now: i64) -> bool fails { SafeFault } { fail SafeFault.Disk }
+    fn settle(_now: i64) {}
+}
+
+test "a change of the key that fails ends the connection, and nothing goes on with a key that may be the wrong one" {
+    provide { std.sys.Host } {
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = me_here(true)?
+        provide { BrokenSmith() } { assert l.change_key(w, Digest { path: "/nowhere" }) is .Err(.KeyUnsure) }
+    }
+}
+
+test "somebody who calls themselves something else is called that from then on" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            let l = me_here(true)?
+            let ben = wb_protocol.GroupMember { jid: who_is("20") }
+            for name in ["Ben", "Benjamin"] {
+                let _ = Keep.commit([wb_protocol.Change { key: "name/20@lid", value: .Some(std.bytes.of_str(name).clone()) }], [], [], [])?
+                assert l.calls(ben.jid, name)? == "~$name" && l.member(ben)? == "~$name"
+            }
+        }
+    }
+}

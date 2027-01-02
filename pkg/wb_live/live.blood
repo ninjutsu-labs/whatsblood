@@ -19,10 +19,14 @@ pub service Keep {
     fn shows(path: str) -> bool fails { wb_protocol.VaultError };
     /// The files of these messages and the keys for them are deleted, and those of `stuck` could not be.
     fn tidied(done: [wb_store.Gone], stuck: [wb_store.Gone]) fails { wb_protocol.VaultError };
+    /// Who has this message of mine, and who has read it. Empty for one that is not here.
+    fn reached(chat: str, id: str) -> Vec<wb_store.Reached> fails { wb_protocol.VaultError };
+    /// How many people that are, without naming them. Cheap in a big group too.
+    fn counted(chat: str, id: str) -> wb_store.ReachCount fails { wb_protocol.VaultError };
     /// Saves all of it in one transaction, and returns when it is safe on the disk. First the chats of
     /// `same` are joined, then come the events. Gives back what the window has to hear: a message that was
-    /// there before is not new again.
-    fn commit(secrets: [wb_protocol.Change], same: [SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError };
+    /// there before is not new again. `reached` says who has my messages by now.
+    fn commit(secrets: [wb_protocol.Change], same: [SamePerson], events: [wb_model.Event], reached: [wb_store.Reached]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError };
 }
 
 /// One person under two names, as in `wb_model.Message.chat` and `.from`. What was kept under `number`
@@ -56,6 +60,9 @@ pub enum News {
     /// The answer to `Wire.unlink`, before `Stopped`. Without `phone_knows` the phone still lists this computer,
     /// and only the person can remove it there.
     Unlinked { phone_knows: bool }
+    /// This computer is not linked, and nobody has said yes to that: see `Target.agreed`. Nothing has connected. `Stopped`
+    /// follows.
+    ToLink
 }
 
 /// What the window wants.
@@ -127,10 +134,33 @@ enum End {
     Outdated
     /// The window knows why already.
     Stopped
+    /// Not linked, and nobody has said yes to linking.
+    Unasked
     /// The person has ended the link. True when the server knows.
     Unlinked(bool)
     Disk(wb_protocol.VaultError)
     Broken(LineFault)
+}
+
+/// What the window has asked for and hears again when it changes. It outlives a connection.
+struct Watch {
+    /// The chat whose page it shows.
+    page: str = ""
+    /// The message of mine whose readers it shows.
+    chat: str = ""
+    id: str = ""
+    /// Each of the two has changed, and the window does not know it yet.
+    new_page: bool = false
+    new_reach: bool = false
+    /// Not before this moment.
+    rest: u64 = 0
+}
+
+/// What one step says about a message of mine in a group: who has it, and whether they have read it.
+struct Crowd {
+    chat: wb_protocol.Jid
+    id: str
+    fresh: Vec<(str, bool)> = []
 }
 
 struct Live {
@@ -181,6 +211,7 @@ struct Live {
     /// Files of messages are being fetched. The history waits for them.
     getting: bool = false
     asked_hosts_at: u64 = 0
+    watch: Watch = Watch {}
     /// Somebody has a new key, and the window has asked about it.
     doubts: bool = false
 }
@@ -308,14 +339,21 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
     let f = Files { dir: std.path.join(dir, FILES) }
     sweep(f.dir, std.time.wall_ns())
     defer f.drop(w)
+    let watch = Watch {}
     loop {
+        let opened = open_saved(t)
+        if opened is .Err(.Unasked) {
+            w.note(Fact.end(.Unasked))
+            let _ = w.news.try_send(.ToLink)
+            return .GaveUp
+        }
         w.note(Fact.dial(p.tries))
         w.tell(.Linked { link: .Connecting })
         let end: End = .Broken(.NoRandom)
         let coded = false
-        match open_saved(t) {
+        match move opened {
             .Ok(client) => {
-                let l = Live { client, local: t.is_local(), dir: dir.clone() }
+                let l = Live { client, local: t.is_local(), dir: dir.clone(), watch: watch.clone() }
                 // A question without an answer comes again after each start. If the disk fails, `talk` says so.
                 if p.tries == 0 { l.tell_new_keys(w) ?? () }
                 // Also when there is no network for a long time.
@@ -323,6 +361,7 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
                 for _ in 0..TIDY_MOST { if lost is .None { lost = l.tidy(mut f, w); if !l.untidy { break } } }
                 end = if lost is .Some(why) { why } else { provide { Wakeful(w.bell.ring) } { l.talk(w, t, mut d, loads, mut f, gets) } }
                 coded = l.coded && !l.linked
+                watch = l.watch.clone()
                 let held = if l.ready { std.sys.Clock.now() - l.since } else { 0 }
                 // Also when the server breaks the line because of the message.
                 let open: Option<str> = .None
@@ -355,7 +394,7 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
                 w.tell(.Trouble { text: "WhatsApp does not accept this version of Whatsblood any more. Please update it." })
                 return .GaveUp
             },
-            .Stopped => return .GaveUp,
+            .Stopped | .Unasked => return .GaveUp,
             .Disk(why) => w.tell(.Trouble { text: trouble(why) }),
             .Broken(_) => (),
         }
@@ -373,7 +412,7 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
         }
         w.note(Fact.pause(p.pause()))
         w.write_down(dir)
-        if w.rest(p.pause(), t, mut f) is .Some(over) { return over }
+        if w.rest(p.pause(), t, mut f, mut watch) is .Some(over) { return over }
     }
 }
 
@@ -382,9 +421,12 @@ priv fn open_saved(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, L
     start(t)
 }
 
-/// The client as it was saved after the last step, or a new one.
-priv fn start(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, std.sys.Random } {
+/// The client as it was saved after the last step, or a new one. Nothing connects without it, so this is the one place
+/// that asks for the yes.
+fn start(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, std.sys.Random } {
     let saved = try { provide { KeepVault } { wb_protocol.Client.open()? } } catch { e => return .Err(.Disk(e)) }
+    // What is saved is always a linked device: anything else does not open.
+    if saved is .None && !t.agreed { return .Err(.Unasked) }
     let c = saved ?? wb_protocol.Client.new(try { wb_protocol.Device.create("Whatsblood")? } catch { _ => return .Err(.Broken(.NoRandom)) })
     c.read_only = t.read_only
     .Ok(c)
@@ -392,7 +434,7 @@ priv fn start(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, std.sy
 
 /// Waits before the next try. What is written meanwhile is saved at once, and goes out after the next
 /// login. Gives something when there is no next try.
-priv fn Wire.rest(w: Wire, seconds: u64, t: Target, mut f: Files) -> Option<Over> needs { Keep, std.sys.Clock, std.sys.Random } {
+priv fn Wire.rest(w: Wire, seconds: u64, t: Target, mut f: Files, mut watch: Watch) -> Option<Over> needs { Keep, std.sys.Clock, std.sys.Random } {
     // Not every program in the world shall come back in the same second.
     let chance: u64 = 0
     let bytes: Option<Vec<u8>> = try wb_signal.random_bytes(1)
@@ -403,7 +445,10 @@ priv fn Wire.rest(w: Wire, seconds: u64, t: Target, mut f: Files) -> Option<Over
         if now >= until { return if w.asks.is_closed() { .Some(.HungUp) } else { .None } }
         let got = w.asks.recv_timeout(until - now)
         match move got {
-            .Ok(.Do(c)) => if !f.takes(c, w) { w.keep_for_later(c, t) },
+            .Ok(.Do(c)) => {
+                watch.follow(c)
+                if !f.takes(c, w) { w.keep_for_later(c, t) }
+            },
             // There is no line over which anybody could be told.
             .Ok(.Unlink) => return .Some(.Unlinked { phone_knows: false }),
             .Err(why) => if why is .Closed { return .Some(.HungUp) },
@@ -422,7 +467,7 @@ priv fn Wire.abandon(w: Wire, id: str, t: Target) needs { Keep, std.sys.Clock, s
 /// Saves what was asked for without a connection, or says that it failed. It always fails in a client that only
 /// reads: nothing may go out on the day on which it may write.
 fn Wire.keep_for_later(w: Wire, c: wb_model.Command, t: Target) needs { Keep, std.sys.Clock, std.sys.Random } {
-    if t.read_only && !is_quiet(c) { w.failed(c); return }
+    if t.read_only && !is_quiet(c) { w.failed(c, .NotAllowed); return }
     let why: End = .Broken(.NoRandom)
     match start(t) {
         .Ok(client) => {
@@ -438,12 +483,12 @@ fn Wire.keep_for_later(w: Wire, c: wb_model.Command, t: Target) needs { Keep, st
         .Err(e) => why = e,
     }
     if why is .Disk(e) { w.tell(.Trouble { text: trouble(e) }) }
-    w.failed(c)
+    w.failed(c, if why is .Unasked { .NotAllowed } else { .Other })
 }
 
-/// Shows a message as not sent. It could not even be saved.
-fn Wire.failed(w: Wire, c: wb_model.Command) needs { std.sys.Clock } {
-    if c is .Fetch { chat, id } { w.tell(.FileChanged { chat: chat.clone(), id: id.clone(), path: "", state: .Failed }) }
+/// Says no to a command. A message is shown as not sent: it could not even be saved.
+fn Wire.failed(w: Wire, c: wb_model.Command, why: wb_model.Why) needs { std.sys.Clock } {
+    if no_to(c, why) is .Some(no) { w.tell(no) }
     if my_message(c) is .Some(m) {
         m.ticks = .Failed
         w.tell(.Arrived { message: m })
@@ -486,16 +531,16 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
                 continue
             }
             if f.takes(c, w) { continue }
-            if t.read_only && !is_quiet(c) { w.failed(c); continue }
+            if t.read_only && !is_quiet(c) { w.failed(c, .NotAllowed); continue }
             if lost is .Some(_) { w.keep_for_later(c, t); continue }
             match l.order(c) {
                 .Ok((step, events)) => {
                     let shown = events.clone()
                     lost = l.perform(mut line, w, step, mut shown)
-                    if lost is .Some(.Disk(_)) { w.failed(c) }
+                    if lost is .Some(.Disk(why)) { w.failed(c, .Other) }
                 },
                 .Err(why) => {
-                    w.failed(c)
+                    w.failed(c, .Other)
                     lost = .Some(.Disk(why))
                 },
             }
@@ -509,7 +554,8 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
         if l.get_files(mut f, mut line, w, gets) is .Some(end) { return end }
         if l.digest(mut d, mut line, w, loads) is .Some(end) { return end }
         if l.tidy(mut f, w) is .Some(end) { return end }
-        let wake = if l.untidy { std.sys.Clock.now() + TIDY_PAUSE } else { std.num.min(d.wakes(), f.wakes(l)) }
+        if (try l.tell_watched(w)) is .Err(why) { return .Disk(why) }
+        let wake = l.wakes(d, f)
         if l.leaving > 0 { wake = l.leaving } else {
             match l.change_key(w, d) {
                 .Ok(next) => wake = std.num.min(wake, next),
@@ -551,8 +597,14 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
     }
 }
 
+/// When there is something to do again, also if nobody says anything.
+fn Live.wakes(l: Live, d: Digest, f: Files) -> u64 needs { std.sys.Clock } {
+    let at = if l.untidy { std.sys.Clock.now() + TIDY_PAUSE } else { std.num.min(d.wakes(), f.wakes(l)) }
+    if l.watch.waits() { std.num.min(at, l.watch.rest) } else { at }
+}
+
 /// Changes the key for the saved keys once a day, when nothing is going on. Gives the moment at which to look again.
-priv fn Live.change_key(mut l: Live, w: Wire, d: Digest) -> Result<u64, LineFault> needs { Locksmith, std.sys.Clock } {
+fn Live.change_key(mut l: Live, w: Wire, d: Digest) -> Result<u64, LineFault> needs { Locksmith, std.sys.Clock } {
     let now = std.sys.Clock.now()
     let left = Locksmith.left(now_seconds())
     if left > 0 { return .Ok(now + left.to_u64() * SECOND) }
@@ -628,6 +680,9 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
     let same: Vec<SamePerson> = []
     // First of all who is who: an earlier message of this step may still name the number.
     for e in step.events { if e is .Person { lid, number } { same.push(SamePerson { lid: lid.chat(), number: number.chat() }) } }
+    // Who has my messages by now, and which of them are in groups.
+    let reached: Vec<wb_store.Reached> = []
+    let crowds: Map<str, Crowd> = Map.new<str, Crowd>()
     let titles: Map<str, str> = Map.new()
     for e in step.events {
         let all: Vec<(str, str)> = match e {
@@ -699,14 +754,23 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
                 for m in messages { old.push(try { l.past_of(chat, m)? } catch { why => return .Some(.Disk(why)) }) }
                 events.push(.History { chat: chat.chat(), messages: old, more: true })
             },
-            .Receipt { chat, ids, how, .. } => {
-                // In a group everybody has to have it, and we do not know yet who is in it.
-                if chat.server == wb_protocol.GROUP_SERVER { continue }
+            .Receipt { chat, who, ids, how, at } => {
                 let place = name_now(chat, same)
+                // My own other devices have it, and that says nothing about the group.
+                if chat.server == wb_protocol.GROUP_SERVER && l.client.is_me(who) { continue }
                 for id in ids {
                     // Or somebody could turn their own message into one of ours.
                     if !(try { wrote(wb_model.ME, place, id, same, events)? } catch { why => return .Some(.Disk(why)) }) { continue }
-                    events.push(.Ticked { chat: place.clone(), id: id.clone(), ticks: if how == .Delivered { .Delivered } else { .Read } })
+                    reached.push(wb_store.Reached { chat: place.clone(), id: id.clone(), who: name_now(who, same), at, read: how != .Delivered })
+                    // In a group everybody has to have it.
+                    if chat.server == wb_protocol.GROUP_SERVER {
+                        // Many people say it of one message in one step.
+                        let key = "$place $id"
+                        let them = crowds.remove(key) ?? Crowd { chat: chat.clone(), id: id.clone() }
+                        them.fresh.push((name_now(who, same), how != .Delivered))
+                        let _ = crowds.insert(key, them)
+                    }
+                    else { events.push(.Ticked { chat: place.clone(), id: id.clone(), ticks: if how == .Delivered { .Delivered } else { .Read } }) }
                 }
             },
             .ReadHere { chat, ids } => {
@@ -721,8 +785,13 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
             },
         }
     }
-    if step.changes.len() > 0 || same.len() > 0 || events.len() > 0 {
-        events = try { Keep.commit(step.changes, same, events)? } catch { why => { l.chats = .None; return .Some(.Disk(why)) } }
+    for (_, them) in crowds.entries() {
+        let ticks = try { l.ticks_of(them)? } catch { why => return .Some(.Disk(why)) }
+        if ticks is .Some(t) { events.push(.Ticked { chat: them.chat.chat(), id: them.id.clone(), ticks: t }) }
+    }
+    if step.changes.len() > 0 || same.len() > 0 || events.len() > 0 || reached.len() > 0 {
+        events = try { Keep.commit(step.changes, same, events, reached)? } catch { why => { l.chats = .None; return .Some(.Disk(why)) } }
+        l.client.saved()
     }
     for s in same { let _ = w.news.try_send(.Same(s.clone())) }
     for e in std.mem.replace(mut events, []) {
@@ -731,6 +800,7 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
     }
     if !l.shown && l.behind > 0 && l.done > 0 { let _ = w.news.try_send(.CatchingUp { done: std.num.min(l.done, l.behind), total: l.behind }) }
     if complete { l.caught_up(w) }
+    if (try l.tell_watcher(w, step, reached)) is .Err(why) { return .Some(.Disk(why)) }
     if asks { try { l.tell_new_keys(w)? } catch { why => return .Some(.Disk(why)) } }
     end
 }
