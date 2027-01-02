@@ -202,6 +202,12 @@ function Invoke-Try {
 function Invoke-Test {
   blood test --all-reaching
   if ($LASTEXITCODE -ne 0) { throw "blood test failed" }
+  # Only for this trial: does a test about films or sounds fail now and then?
+  $env:BLOOD_NO_VERDICT_CACHE = "1"
+  for ($i = 1; $i -le 2; $i++) { "trial: everything, round $i"; blood test --all-reaching }
+  for ($i = 1; $i -le 10; $i++) { "trial: films and sounds, round $i"; blood test pkg/wb_app/films_tests.blood pkg/wb_app/recording_tests.blood }
+  $env:BLOOD_NO_VERDICT_CACHE = $null
+  $global:LASTEXITCODE = 0
 }
 
 # What helps to find the cause after something failed.
