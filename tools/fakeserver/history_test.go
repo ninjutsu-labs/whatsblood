@@ -242,17 +242,14 @@ func TestOurClientGoesOnWithTheHistory(t *testing.T) {
 	}
 }
 
-// New messages do not wait for old ones. A machine with much to do can hold up
-// a single one, so nearly all of them count, and the worst has a wide limit.
+// New messages do not wait for old ones. Each computer is as fast as it is, so
+// the same is measured before the history, and nearly all messages count, as a
+// single one can be held up by something else.
 func TestTheHistoryDisturbsNobody(t *testing.T) {
 	s := startServer(t, NoFault)
-	file := filepath.Join(t.TempDir(), "keep.db")
-	p := linkProbe(t, s, file)
-	if err := s.SendPast(Past{Count: 40_000, Chats: 40, Start: 1_700_000_000}, 1); err != nil {
-		t.Fatal(err)
-	}
-	var took []time.Duration
-	for over := false; !over; {
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep.db"))
+	over := false
+	one := func() time.Duration {
 		begin := time.Now()
 		if err := s.SendText("new"); err != nil {
 			t.Fatal(err)
@@ -260,17 +257,41 @@ func TestTheHistoryDisturbsNobody(t *testing.T) {
 		for line := p.next(); !strings.HasPrefix(line, "message"); line = p.next() {
 			over = over || line == "past 100"
 		}
-		took = append(took, time.Since(begin))
+		return time.Since(begin)
 	}
-	slices.Sort(took)
-	count := len(took)
-	middle, most, worst := took[count/2], took[count*95/100], took[count-1]
-	ms := time.Millisecond
-	t.Logf("measured: %d new messages during the history, the middle %v, 95 %% within %v, the worst %v", count, middle.Round(ms), most.Round(ms), worst.Round(ms))
-	if count < 20 || most > 200*ms || worst > 5*time.Second {
+	tell := func(when string, took []time.Duration) (most, worst time.Duration) {
+		slices.Sort(took)
+		count := len(took)
+		most, worst = took[count*95/100], took[count-1]
+		step := 100 * time.Microsecond
+		t.Logf("measured: %d new messages %s the history, the middle %v, 95 %% within %v, the worst %v", count, when, took[count/2].Round(step), most.Round(step), worst.Round(step))
+		return most, worst
+	}
+	// The first ones also make the session and the chat.
+	for range 5 {
+		one()
+	}
+	var before, during []time.Duration
+	for range 40 {
+		before = append(before, one())
+	}
+	if err := s.SendPast(Past{Count: 40_000, Chats: 40, Start: 1_700_000_000}, 1); err != nil {
+		t.Fatal(err)
+	}
+	for !over {
+		during = append(during, one())
+	}
+	alone, _ := tell("before", before)
+	most, worst := tell("during", during)
+	if len(during) < 20 || most > max(200*time.Millisecond, historyFactor*alone) || worst > 5*time.Second {
 		t.Error("the history holds up new messages")
 	}
 }
+
+// So many times slower than without a history. It is 3 to 16, also on two busy
+// cores, and about 100 when ten times as many old messages are saved in one
+// step. Then there is also room for fewer than 20 new ones.
+const historyFactor = 60
 
 // What came while the client was away is more important than what is old.
 func TestNewMessagesComeBeforeOldOnes(t *testing.T) {
