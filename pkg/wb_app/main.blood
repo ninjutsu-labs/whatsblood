@@ -47,7 +47,7 @@ pub fn main() -> u8 {
             let now = std.time.wall_ns() / 1_000_000_000
             if !option(args, "--store").is_empty() { make_private(option(args, "--store")) }
             let files = files_folder()
-            let history = fork { keep_history(option(args, "--store"), line, now, files) }
+            let history = fork { keep_history(option(args, "--store"), line, now, files, if std.os.target() is .Windows { CALM_NS } else { 0 }) }
             let health = fork { keep_health(option(args, "--store"), line) }
             let errands = fork { run_errands(line, session) }
             let looks = fork { run_glances(line) }
