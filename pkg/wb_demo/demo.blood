@@ -209,24 +209,23 @@ priv fn Demo.remember(mut d: Demo, e: wb_model.Event) {
         .Arrived { message } => {
             if d.at(message.chat) is .Some(i) { d.chatters[i].messages.push(message.clone()) }
         }
-        .Ticked { chat, id, ticks } => {
-            if d.find(chat, id) is .Some((c, m)) { d.chatters[c].messages[m].ticks = ticks }
-        }
-        .Reacted { chat, id, from, emoji } => {
-            if d.find(chat, id) is .Some((c, m)) {
-                d.chatters[c].messages[m].reactions.retain({ r => r.from != from })
-                if !emoji.is_empty() {
-                    d.chatters[c].messages[m].reactions.push(wb_model.Reaction { from: from.clone(), emoji: emoji.clone() })
-                }
-            }
-        }
-        .FileChanged { chat, id, .. } | .Progress { chat, id, .. } => {
-            if d.find(chat, id) is .Some((c, m)) { let _ = d.chatters[c].messages[m].change(e) }
+        .Ticked { chat, id, .. } | .Reacted { chat, id, .. } | .FileChanged { chat, id, .. } | .Progress { chat, id, .. } | .Edited { chat, id, .. }
+            | .Starred { chat, id, .. } | .Deleted { chat, id } => {
+            let .Some((c, m)) = d.find(chat, id) else { return }
+            let _ = d.chatters[c].messages[m].change(e)
+            if e is .Deleted { .. } { d.unquote(c, id) }
         }
         .Gone { chat, id } => {
-            if d.find(chat, id) is .Some((c, m)) { let _ = d.chatters[c].messages.remove(m) catch { NotFound {} => return } }
+            if d.find(chat, id) is .Some((c, m)) { d.unquote(c, id); let _ = d.chatters[c].messages.remove(m) catch { NotFound {} => return } }
         }
         _ => {}
+    }
+}
+
+/// Answers to a message that is gone do not go on showing its words.
+priv fn Demo.unquote(mut d: Demo, c: u64, id: str) {
+    for m in mut d.chatters[c].messages {
+        if m.quote is .Some(q) && q.id == id { m.quote = .Some(wb_model.Quote { text: wb_model.preview(.Deleted), ..q.clone() }) }
     }
 }
 
@@ -349,6 +348,26 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
         .React { chat, id, emoji } => {
             if d.find(chat, id) is .None { return }
             d.emit(.Reacted { chat: chat.clone(), id: id.clone(), from: wb_model.ME.clone(), emoji: emoji.clone() }, mut out)
+        }
+        .Edit { chat, id, text } => {
+            let .Some((c, m)) = d.find(chat, id) else { return }
+            if d.chatters[c].messages[m].may_edit(now_ms / 1000) { d.emit(.Edited { chat: chat.clone(), id: id.clone(), text: text.clone() }, mut out) }
+        }
+        .Delete { chat, id, for_all } => {
+            let .Some((c, m)) = d.find(chat, id) else { return }
+            if !for_all { d.emit(.Gone { chat: chat.clone(), id: id.clone() }, mut out); return }
+            if d.chatters[c].messages[m].may_take_back(now_ms / 1000) { d.emit(.Deleted { chat: chat.clone(), id: id.clone() }, mut out) }
+        }
+        .Star { chat, id, on } => { if d.find(chat, id) is .Some(_) { d.emit(.Starred { chat: chat.clone(), id: id.clone(), on }, mut out) } }
+        .Forward { chat, id, to, new_id } => {
+            let .Some((c, m)) = d.find(chat, id) else { return }
+            if d.at(to) is .None || d.find(to, new_id) is .Some(_) || !d.chatters[c].messages[m].may_forward() { return }
+            let was = d.chatters[c].messages[m].clone()
+            d.emit(.Arrived { message: wb_model.Message {
+                id: new_id.clone(), chat: to.clone(), from: wb_model.ME.clone(), name: "You", at: now_ms / 1000
+                body: was.body.clone(), ticks: .Waiting, forwarded: was.forwarded + 1
+            } }, mut out)
+            d.react_to_me(to, new_id, now_ms, true)
         }
         .MarkRead { chat } => {
             let .Some(i) = d.at(chat) else { return }

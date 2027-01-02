@@ -193,10 +193,8 @@ pub fn Desk.talk(mut d: Desk) needs { std.sys.Fs } {
         let batch = std.mem.replace(mut events, [])
         for e in move batch {
             if d.indexed && e is .Arrived { message } { d.jobs.push(.Save { messages: [message.clone()], quiet: false }) }
-            // What was cancelled is not found any more.
-            if d.indexed && e is .Gone { chat, id } {
-                d.jobs.push(.Save { messages: [wb_model.Message { id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "", at: 0, body: .Deleted }], quiet: false })
-            }
+            // What is gone is not found any more, and what has other words is found by those.
+            if d.indexed && (e is .Gone { .. } || e is .Deleted { .. } || e is .Edited { .. }) { d.jobs.push(.Tell { event: e.clone() }) }
             d.a.state.take(move e)
         }
         d.scene.invalidate()

@@ -208,3 +208,31 @@ test "a cancelled message is gone from the file, the search, the answers and the
         assert s.page("a", "", 9)?.0.is_empty() && s.chats()?[0].last.is_empty()
     }
 }
+
+test "stars and how often a message was passed on are saved, also in a file of the first version" {
+    provide { std.sys.MemFs } {
+        // The file as version 1 made it, with a message in it.
+        let old = bsqlite.Database.open_memory_rw()?
+        let up = try {
+            raise(mut old, "", [STEP_1.clone()])?
+            let _ = old.exec("INSERT INTO chat(id, name) VALUES ('c', 'C'); INSERT INTO msg VALUES (1024, 'c', 'old', 'x', 'X', 1, 0, 'hi', 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)")?
+            raise(mut old, "", STEPS)?
+            let m = message_at(mut old, 1024)?
+            assert !m.starred && m.forwarded == 0 && m.body == .Text { text: "hi" }
+        }
+        bsqlite.Database.close(move old)
+        up?
+        let s = Store.memory()?
+        let result = try {
+            let m = msg("a", 100, "hi")
+            m.forwarded = 7
+            let _ = s.commit([], [.Arrived { message: m.clone() }, .Starred { chat: m.chat.clone(), id: "a", on: true }])?
+            let now = one(mut s, "a")?
+            assert now.starred && now.forwarded == 7
+            let _ = s.commit([], [.Starred { chat: m.chat.clone(), id: "a", on: false }])?
+            assert !one(mut s, "a")?.starred
+        }
+        s.close()
+        result?
+    }
+}

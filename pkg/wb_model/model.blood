@@ -243,7 +243,7 @@ priv fn Message.react(mut m: Message, from: str, emoji: str) -> bool {
 /// The chat and the id of the one message that an event changes.
 pub fn about(e: Event) -> Option<(str, str)> {
     match e {
-        .Ticked { chat, id, .. } | .Reacted { chat, id, .. } | .FileChanged { chat, id, .. } | .Edited { chat, id, .. } | .Deleted { chat, id }
+        .Ticked { chat, id, .. } | .Reacted { chat, id, .. } | .FileChanged { chat, id, .. } | .Edited { chat, id, .. } | .Deleted { chat, id } | .Starred { chat, id, .. }
             | .Progress { chat, id, .. } | .Gone { chat, id } => .Some((chat.clone(), id.clone()))
         _ => .None
     }
@@ -286,11 +286,38 @@ pub fn Message.change(mut m: Message, e: Event) -> bool {
             m.body = .Deleted
             m.reactions = []
             m.quote = .None
+            m.starred = false
+            m.forwarded = 0
+            true
+        }
+        .Starred { on, .. } => {
+            if m.starred == on || m.body is .Deleted { return false }
+            m.starred = on
             true
         }
         _ => false
     }
 }
+
+/// WhatsApp takes an edit for a quarter of an hour, and a deletion for all for about two days. Both in seconds.
+pub const EDIT_FOR: i64 = 15 * 60
+pub const TAKE_BACK_FOR: i64 = 48 * 3600
+/// What was passed on so often carries two arrows, and goes to one chat at a time.
+pub const OFTEN: u32 = 5
+
+/// A message of mine that left this computer.
+priv fn Message.is_out(m: Message) -> bool { m.from == ME && !(m.ticks is .Waiting || m.ticks is .Failed) }
+
+/// Whether I may still change the words of this message. `now` is in seconds.
+pub fn Message.may_edit(m: Message, now: i64) -> bool {
+    m.is_out() && m.forwarded == 0 && now - m.at <= EDIT_FOR && words_of(m.body) is .Some(_)
+}
+
+/// Whether I may still delete it for everybody.
+pub fn Message.may_take_back(m: Message, now: i64) -> bool { m.is_out() && !(m.body is .Deleted) && now - m.at <= TAKE_BACK_FOR }
+
+/// Whether there is something in it that can go to another chat.
+pub fn Message.may_forward(m: Message) -> bool { !(m.body is .Deleted || m.body is .Unsupported) && !(m.from == ME && !m.is_out()) }
 
 /// The same message came once more. What happened to it since then stays. It can only bring more: later
 /// ticks, the content of one that could not be read, an edit, or that it was deleted.
@@ -312,7 +339,7 @@ pub fn Message.again(mut m: Message, other: Message) -> bool {
 }
 
 /// The words that an edit can change: the text, or what stands below a file.
-priv fn words_of(body: Body) -> Option<str> {
+pub fn words_of(body: Body) -> Option<str> {
     match body {
         .Text { text } => .Some(text.clone())
         .Photo { caption, .. } | .Video { caption, .. } | .Document { caption, .. } => .Some(caption.clone())
@@ -508,6 +535,6 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
         }
         // The window keeps these itself.
         .FoundIn { .. } => .Nothing
-        .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } | .Progress { .. } | .Gone { .. } => .Nothing
+        .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } | .Progress { .. } | .Gone { .. } | .Starred { .. } => .Nothing
     }
 }

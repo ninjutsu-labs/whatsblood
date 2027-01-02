@@ -6,6 +6,8 @@ pub enum Job {
     Ask { command: wb_model.Command, now: i64 }
     /// A quiet save gets no answer.
     Save { messages: Vec<wb_model.Message>, quiet: bool }
+    /// What happened to messages that are saved already.
+    Tell { event: wb_model.Event }
     /// What the full check of the file found.
     Health { health: wb_store.Health, now: i64 }
 }
@@ -145,6 +147,7 @@ pub fn keep_history(path: str, l: Line, now: i64) needs { std.sys.Fs } {
         match l.asks.recv() catch { std.sync.ChannelClosed => return } {
             .Ask { command, now } => l.say(no_answer(command, now), true)
             .Save { quiet, .. } => if !quiet { l.say([], true) }
+            .Tell { .. } => l.say([], true)
             .Health { .. } => {}
         }
     }
@@ -177,6 +180,8 @@ priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job
             if !quiet { k.owed += 1 }
             for m in move messages { k.saves.push(move m) }
         }
+        // Only the demo does this, whose store lies in memory: what fails there is not worth a word.
+        .Tell { event } => { let _ = try s.commit([], [move event]); l.say([], true) }
         .Health { health, now } => match health {
             .Fine => { let _ = try s.checked(now) }
             .Damaged { why } => {
