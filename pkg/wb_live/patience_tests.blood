@@ -140,6 +140,10 @@ test "a stop at once lasts over a new start until somebody clicks, and a newer v
     assert Patience.load(data, 9000).stops() == .Some(.Banned { seconds: 1 })
     p.stop(.Banned { seconds: 0 }, 1000)
     assert Patience.load(p.save() ?? [], 1000).stops() == .Some(.Banned { seconds: 0 })
+    assert Patience.load(p.save() ?? [], 1000 + 86_399).stops() == .Some(.Banned { seconds: 0 })
+    assert Patience.load(p.save() ?? [], 1000 + 86_400).stops() == .Some(.Banned { seconds: 1 })
+    // The clock was a year ahead when it was saved.
+    assert Patience.load(data, 900).stops() == .Some(.Banned { seconds: 1 })
     p.stop(.Replaced, 1000)
     let q = Patience.load(p.save() ?? [], 1000)
     assert q.stops() == .Some(.Replaced)
