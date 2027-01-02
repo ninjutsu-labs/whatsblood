@@ -135,6 +135,8 @@ pub shareable extern service Win {
     @target(os: "windows")
     @indirect fn set_id(f: u64, me: u64, @ptr key: [u8], @ptr x: [u8]) -> i32
     @target(os: "windows")
+    @indirect fn get_id(f: u64, me: u64, @ptr key: [u8], @ptr mut out: [u8]) -> i32
+    @target(os: "windows")
     @indirect fn get_long(f: u64, me: u64, @ptr key: [u8], mut out: u64) -> i32
     @target(os: "windows")
     @indirect fn get_number(f: u64, me: u64, @ptr key: [u8], mut out: u32) -> i32

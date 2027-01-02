@@ -72,22 +72,41 @@ test "a voice note that is not here yet plays when it is, and not after one went
     left.update(.OpenChat { id: "owls" })
     left.take(here.clone())
     assert left.film is .None
-    let failed = pressed_early()
-    failed.take(.FileChanged { chat: "owls", id: "n", path: "", state: .Failed })
-    failed.take(here.clone())
-    assert failed.film is .None
+    // It failed, or the connection broke off. Later it may come by itself, and nobody pressed then.
+    for state in [wb_model.FileState.Failed, .Remote] {
+        let gone = pressed_early()
+        gone.take(.FileChanged { chat: "owls", id: "n", path: "", state: .Loading })
+        gone.take(.FileChanged { chat: "owls", id: "n", path: "", state })
+        gone.take(here.clone())
+        assert gone.film is .None
+    }
+    // Something else was looked at in between.
+    let other = pressed_early()
+    other.take(from_rex("p", .Photo { file: wb_model.File { name: "a.jpg", mime: "image/jpeg", state: .Ready, path: "/a.jpg", width: 10, height: 10 }, caption: "" }))
+    other.update(.Press { id: "p" })
+    other.update(.Back)
+    other.take(here.clone())
+    assert other.film is .None
 }
 
-test "a sound that cannot be played here opens in another program" {
-    let s = State.new(.Blood, true)
-    s.plays = true
-    s.take(.Chats { chats: [wb_model.Chat { id: "owls", name: "Owls", group: true }] })
-    s.update(.OpenChat { id: "owls" })
-    s.take(from_rex("n", note(.Ready, [])))
-    s.update(.Press { id: "n" })
-    let .Some(f) = s.film else { assert false; return }
-    s.film_news(f.serial, .Broken)
-    assert s.film is .None && s.asks.find_index({ x => x is .OpenFile { path, foreign } && path == "/howl.ogg" && foreign }) is .Some(_)
+test "a sound that cannot be played here opens in another program, and one that breaks off later only when somebody presses again" {
+    for broke_later in [false, true] {
+        let s = State.new(.Blood, true)
+        s.plays = true
+        s.take(.Chats { chats: [wb_model.Chat { id: "owls", name: "Owls", group: true }] })
+        s.update(.OpenChat { id: "owls" })
+        s.take(from_rex("n", note(.Ready, [])))
+        s.update(.Press { id: "n" })
+        let serial = s.films
+        if broke_later { s.film_news(serial, .Ready { length_ms: 10_000, silent: false }) }
+        s.film_news(serial, .Broken)
+        let outside = s.asks.find_index({ x => x is .OpenFile { path, foreign } && path == "/howl.ogg" && foreign }) is .Some(_)
+        assert outside != broke_later
+        if !broke_later { continue }
+        assert s.film is .Some(f) && f.broken && !f.going
+        s.update(.Press { id: "n" })
+        assert s.asks.find_index({ x => x is .OpenFile { .. } }) is .Some(_)
+    }
 }
 
 test "a backend that cannot do something says so in a short note" {

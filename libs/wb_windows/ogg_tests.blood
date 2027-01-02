@@ -10,7 +10,7 @@ test "a voice note is taken apart into its pieces" {
         let all = voice_sample()
         let .Some(v) = read_voice(all.view_of()) else { assert false; return }
         // One second and the 6.5 ms that the decoder needs first, in pieces of 20 ms.
-        assert v.ways == 1 && v.skip == 312 && v.ends.len() == 51 && v.length_ms == 1000 && v.head.len() == 19
+        assert v.ways == 1 && v.skip == 312 && v.ends.len() == 51 && v.length_ms == 1000 && v.gain == 0
         for i in 0..v.ends.len() { assert piece_length(v.piece(i).view_of()) == 960 }
     }
 }
@@ -28,6 +28,20 @@ test "a voice note that is cut or changed anywhere gives less or nothing, and ne
         }
         assert read_voice([]) is .None && read_voice([0x4f, 0x67, 0x67, 0x53]) is .None
     }
+}
+
+test "a voice note says how loud it is to be played" {
+    provide { std.sys.Host } {
+        for (low, high, gain) in [(0u8, 1u8, 256i64), (0, 0xff, -256), (0xff, 0x7f, 32_767)] {
+            let all = voice_sample()
+            // The head begins at byte 28, behind one page head with one length.
+            all[28 + 16] = low
+            all[28 + 17] = high
+            assert read_voice(all.view_of()) is .Some(v) && v.gain == gain
+        }
+    }
+    // 6 decibels are about twice as much.
+    assert (louder(1541) - 2.0).abs() < 0.01 && (louder(-1541) - 0.5).abs() < 0.01 && louder(0) == 1.0
 }
 
 test "how long a piece is" {

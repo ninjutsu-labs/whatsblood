@@ -10,8 +10,8 @@ pub struct Voice {
     /// So many values at the start are only there for the decoder. There are 48,000 in a second, always.
     pub skip: u64 = 0
     pub length_ms: i64 = 0
-    /// The head as it lies in the file, which a decoder may want to see.
-    pub head: Vec<u8> = []
+    /// How much louder or quieter it has to be played, in 256ths of a decibel.
+    pub gain: i64 = 0
     /// All pieces one after the other, and where each one ends.
     pub bytes: Vec<u8> = []
     pub ends: Vec<u64> = []
@@ -97,6 +97,7 @@ priv fn Voice.take_head(mut v: Voice, h: [u8]) -> bool {
     if h[9] == 0 || h[9] > 2 || h[18] != 0 { return false }
     v.ways = h[9].to_u64()
     v.skip = number(h, 10, 2)
-    v.head = h.to_vec()
+    let gain = number(h, 16, 2).to_i64()
+    v.gain = if gain > 32_767 { gain - 65_536 } else { gain }
     true
 }
