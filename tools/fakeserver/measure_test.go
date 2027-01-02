@@ -306,3 +306,20 @@ func TestMeasureClear(t *testing.T) {
 	x.p.waitLong("cleared", time.Minute)
 	t.Logf("%d messages are gone after %v, highest memory %s", count, time.Since(begin).Round(time.Millisecond), memory(t, x.p.cmd.Process.Pid))
 }
+
+// WB_MEASURE_STUCK=1 go test -run MeasureStuck -v . tells when a file server
+// that stops in the middle is given up. Nothing else can be fetched meanwhile.
+func TestMeasureStuck(t *testing.T) {
+	if os.Getenv("WB_MEASURE_STUCK") == "" {
+		t.Skip("only when asked for")
+	}
+	s := startServer(t, NoFault)
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep.db"))
+	plain := noise(100_000, 1)
+	id := sendImage(t, s, p, plain)
+	s.SpoilFiles(FileStuck)
+	begin := time.Now()
+	p.say("fetch " + minaLID.String() + " " + id)
+	p.waitLong("file "+id+" FileState.Ready", 3*time.Minute)
+	t.Logf("here after %v", time.Since(begin).Round(time.Second))
+}

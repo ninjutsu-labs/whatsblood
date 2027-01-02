@@ -127,6 +127,7 @@ fn Fact.event(e: wb_protocol.Event) -> Option<Fact> {
         .State(all) => "${all.len()} changes of the state",
         .StateKeyMissing { asked } => "a key for the state is missing, ${if asked { "asked the phone" } else { "not asked again" }}",
         .StateSumWrong => "a sum of the state is wrong, and the change is genuine",
+        .StateBehind { had, got } => "the state read anew has version $got, and it was $had before",
         .StateWrong => "a part of the state does not add up",
         .PastChats(all) => "history, ${all.len()} chats",
         .Names(all) => "history, ${all.len()} names",

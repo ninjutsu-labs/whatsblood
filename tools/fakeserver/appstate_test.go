@@ -438,6 +438,18 @@ func TestOurClientDoesNotBelieveAnswersThatDoNotFit(t *testing.T) {
 	x.change(chats, markEntry(minaPN, !marked))
 	x.says(stateLine(groupJID, false, "0", true, false), stateLine(minaLID, true, "0", false, marked))
 	settled("an old whole", before+3)
+	// All that comes is older than what we had. The log says it, and the next news brings the rest.
+	s.SpoilState(StateChanged, StateBehind)
+	marked = !marked
+	before = count()
+	x.change(chats, markEntry(minaPN, !marked))
+	settled("behind", before+2)
+	if log := logOf(t, file); strings.Count(log, "the state read anew has version 1, and it was ") != 1 {
+		t.Error("the log does not say that the state is older")
+	}
+	marked = !marked
+	x.change(chats, markEntry(minaPN, !marked))
+	waitFor(t, s, "the rest", func(st State) bool { return st.StateAsked >= before+5 })
 	// Somebody has left the address book, and all that comes is a whole one without them.
 	x.change(people, contactEntry(minaPN, minaLID, "Mina from work"))
 	x.says("renamed " + minaLID.String() + " Mina from work")

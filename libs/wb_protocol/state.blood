@@ -100,6 +100,8 @@ priv fn seal_prefix(name: str) -> str { "stateseal/$name/" }
 priv fn news_key(name: str) -> str { "statenews/$name" }
 /// It did not add up once already.
 priv fn again_state_key(name: str) -> str { "again/state/$name" }
+/// Which version we had before we began to read a collection anew.
+priv fn had_key(name: str) -> str { "had/state/$name" }
 priv fn contact_key(who: Jid) -> str { "contact/${who.chat()}" }
 /// There when the person wants a chat to leave the archive with its next message.
 priv const UNARCHIVE: str = "setting/unarchive"
@@ -189,10 +191,15 @@ priv fn Client.collection(c: Client, name: str) -> (u64, [u8; 128]) needs { Vaul
     let hash: [u8; 128] = [0; 128]
     let data = c.entry(collection_key(name))? ?? return (0, hash)
     if data.len() != 136 { fail VaultError.Damaged }
-    let version: u64 = 0
-    for i in 0..8 { version = version * 256 + data[i].to_u64() }
     for i in 0..128 { hash[i] = data[8 + i] }
-    (version, hash)
+    (version_in(data[0..8]), hash)
+}
+
+/// The number that `eight_bytes` has written.
+priv fn version_in(data: [u8]) -> u64 {
+    let out: u64 = 0
+    for b in data { out = out * 256 + b.to_u64() }
+    out
 }
 
 // ---- What comes
@@ -254,6 +261,8 @@ pub fn Client.state_files(c: Client) -> Vec<Place> {
 
 /// What is in one of `state_files`. `.None` when it cannot be had now: the next connection tries again.
 pub fn Client.state_file(mut c: Client, p: Place, inside: Option<Vec<u8>>) -> Step needs { Vault, std.sys.Random } fails { VaultError } {
+    // One that comes late says nothing about the collection that we read now.
+    if c.state_files().find_index({ x => x.plain == p.plain }) is .None { return c.finish() }
     if std.mem.replace(mut c.stating.brought, .None) is .Some(b) {
         if inside is .Some(data) {
             let _ = b.files.insert(std.enc.hex_str(p.plain), data.clone())
@@ -275,7 +284,14 @@ priv fn Client.take_state(mut c: Client) needs { Vault, std.sys.Random } fails {
             c.keep_state(d)
             c.put(again_state_key(b.name), .None)
             // More that is nothing new would go on for ever.
-            if !b.more || d.version == b.version { c.put(news_key(b.name), .None) }
+            if !b.more || d.version == b.version {
+                c.put(news_key(b.name), .None)
+                if c.entry(had_key(b.name))? is .Some(data) {
+                    c.put(had_key(b.name), .None)
+                    let had = version_in(data)
+                    if d.version < had { c.events.push(.StateBehind { had, got: d.version }) }
+                }
+            }
             if d.sums_wrong > 0 { c.events.push(.StateSumWrong) }
             let known = if b.whole is .Some(_) && b.name == PEOPLE { c.names("contact/")? } else { [] }
             c.tell_state(d.entries)?
@@ -297,6 +313,8 @@ priv fn Client.take_state(mut c: Client) needs { Vault, std.sys.Random } fails {
 
 /// Once we take the whole collection anew. If that is wrong too, we leave it alone until the next news.
 priv fn Client.read_anew(mut c: Client, name: str) needs { Vault } fails { VaultError } {
+    let (version, _) = c.collection(name)?
+    if version > 0 { c.put(had_key(name), .Some(eight_bytes(version))) }
     for key in c.names(seal_prefix(name))? { c.put(key, .None) }
     c.put(collection_key(name), .None)
     if c.entry(again_state_key(name))? is .Some(_) {

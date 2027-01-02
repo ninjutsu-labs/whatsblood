@@ -113,7 +113,7 @@ priv fn forget(mut db: bsqlite.Database, chat: str, id: str, row: i64) needs { s
 /// Takes all messages up to this time out, with `stars` all but those with a star.
 priv fn clear(mut db: bsqlite.Database, chat: str, until: i64, stars: bool) needs { std.sys.Fs } fails { bsqlite.Error } {
     // Nonsense times from outside must not overflow.
-    let edge = (std.num.min(until, 1_000_000_000_000) + 1) * PER_SECOND
+    let edge = (std.num.max(std.num.min(until, 1_000_000_000_000), 0) + 1) * PER_SECOND
     let rows = db.query_params("SELECT n, id FROM msg WHERE chat = ? AND n < ? AND (starred = 0 OR ? = 0)", [t(chat), .Int(edge), n(if stars { 1 } else { 0 })])?
     if rows.is_empty() { return }
     let left = stars || !db.query_params("SELECT 1 FROM msg WHERE chat = ? AND n >= ? LIMIT 1", [t(chat), .Int(edge)])?.is_empty()

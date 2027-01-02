@@ -37,6 +37,7 @@ const (
 	StateRepeat  StateTrouble = "repeat"  // all patches come, the known ones too
 	StateGap     StateTrouble = "gap"     // the first new patch is left out
 	StateWhole   StateTrouble = "whole"   // the whole collection, to a question for changes
+	StateBehind  StateTrouble = "behind"  // the whole collection, without what came after it
 	StateRefused StateTrouble = "refused" // an error instead of an answer
 	StateEndless StateTrouble = "endless" // "there is more", but nothing new
 )
@@ -355,6 +356,10 @@ func (s *Server) answerCollection(q *waBinary.Node, trouble StateTrouble) (waBin
 	if len(patches) > patchesAtOnce {
 		patches = patches[:patchesAtOnce]
 		out.Attrs["has_more_patches"] = "true"
+	}
+	if trouble == StateBehind {
+		patches = nil
+		delete(out.Attrs, "has_more_patches")
 	}
 	if trouble == StateEndless {
 		patches = nil

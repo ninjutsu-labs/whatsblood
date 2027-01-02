@@ -272,6 +272,9 @@ test "what the phone says about a chat is saved, and a chat can be cleared and g
         assert heard.len() == 2 && heard[1] == .Chats { chats: [row] }
         assert one(mut s, "2")?.id == "none" && ids(s.search("two", 9)?) == "" && one(mut s, "3")?.id == "3"
         assert one(mut s, "4")?.quote is .Some(q) && q.text == wb_model.preview(.Deleted)
+        // Nonsense from outside clears nothing.
+        let _ = s.commit([], [.Cleared { chat: "a", until: -9_223_372_036_854_775_807, stars: false }])?
+        assert one(mut s, "3")?.id == "3"
         // What has a star stays, when the phone says so.
         let _ = s.commit([], [.Starred { chat: "a", id: "3", on: true }, .Cleared { chat: "a", until: 30, stars: true }])?
         assert one(mut s, "3")?.starred

@@ -85,6 +85,8 @@ pub enum Event {
     State(Vec<StateChange>)
     /// A change of the state is genuine, and the sum over everything is not what it should be. It counts all the same.
     StateSumWrong
+    /// We have read a collection anew, and its version is lower than the one we had. It counts all the same.
+    StateBehind { had: u64, got: u64 }
     /// A part of the state is signed with a key that we do not have. `asked`: the phone is asked for it.
     StateKeyMissing { asked: bool }
     /// A part of it does not add up, twice. It stays as it was until the server has something new.
@@ -236,7 +238,8 @@ fn may_go(read_only: bool, me: Jid, move all: Vec<Node>) -> Vec<Node> {
     all
 }
 
-/// A question to our own phone alone, `me`. The server gives it to nobody else, and no chat shows it.
+/// A question to our own phone alone, `me`. The server gives it to nobody else, and no chat shows it. Only
+/// `write_to_phone` makes one, and it looks at what is inside before it is encrypted: see `phone_may_hear`.
 fn is_for_phone(n: Node, me: Jid) -> bool {
     n.tag == "message" && n.text("category") == .Some(PEER) && n.address("to") == .Some(me.clone()) && n.child("participants") is .None
 }
