@@ -1,0 +1,86 @@
+/// Stickers, GIFs and the small picture inside a message.
+namespace wb_app
+
+priv fn from_vlad(id: str, body: wb_model.Body) -> wb_model.Event { .Arrived { message: wb_model.Message { id: id.clone(), chat: "owls", from: "vlad", name: "Vlad", at: START / 1000, body: body.clone() } } }
+priv fn gif_bubble(b: Bench, id: str) -> ui.Id {
+    let .Some(i) = b.d.a.state.model.message_at(id) else { return ui.key("no such message") }
+    rows_id().index(i).child("line").child("bubble")
+}
+priv fn small_jpeg(w: u32, h: u32) -> Vec<u8> {
+    (try image.jpeg_encode_420(image.Image { w, h, pixels: [200 for _ in 0..(w * h * 4).to_u64()] }, 70)).ok() ?? []
+}
+priv fn gif(path: str) -> wb_model.Body { .Video { file: wb_model.File { name: "moon.avi", mime: "video/x-msvideo", form: .Gif, state: .Ready, path: path.clone(), width: 480, height: 320, seconds: 4, small: small_jpeg(96, 64) }, caption: "" } }
+
+test "a sticker has no place in the viewer, in a group of photos or among the media" {
+    let sticker: wb_model.Body = .Photo { file: wb_model.File { name: "a.webp", mime: "image/webp", form: .Sticker, state: .Ready, path: "/a.webp", width: 512, height: 512 }, caption: "" }
+    let photo: wb_model.Body = .Photo { file: wb_model.File { name: "a.jpg", mime: "image/jpeg", state: .Ready, path: "/a.jpg", width: 512, height: 512 }, caption: "" }
+    let s = State.new(.Blood, true)
+    s.take(.Chats { chats: [wb_model.Chat { id: "owls", name: "Owls", group: true }] })
+    s.update(.OpenChat { id: "owls" })
+    s.take(from_vlad("1", photo))
+    s.take(from_vlad("2", sticker))
+    s.take(from_vlad("3", photo))
+    s.update(.Press { id: "2" })
+    assert s.over is .None && s.asks.find_index({ x => x is .OpenFile { .. } }) is .None
+    assert s.group(1) == (1, 1) && s.next_photo("1", 1) == .Some("3")
+    assert s.model.messages[1].shelf() is .None && s.model.messages[0].shelf() == .Some(.Media)
+    assert wb_model.preview(sticker).contains("Sticker") && wb_model.preview(gif("")).contains("GIF")
+}
+
+test "a sticker fits its place, whatever size it claims" {
+    for (w, h) in [(512u32, 512u32), (0, 0), (1, 60_000), (4_000_000_000, 1)] {
+        let .Some(size) = sticker_size(.Photo { file: wb_model.File { name: "a", mime: "image/webp", form: .Sticker, width: w, height: h }, caption: "" }) else { assert false; return }
+        assert size.w >= 1.0 && size.w <= STICKER && size.h >= 1.0 && size.h <= STICKER
+    }
+}
+
+test "the small picture inside a message is shown small, and one that lies or is broken is not" {
+    assert inside_photo(small_jpeg(96, 64)) is .Some(p) && p.w == 96 && p.h == 64
+    assert inside_photo(small_jpeg(400, 200)) is .Some(p) && p.w == 160 && p.h == 80
+    assert inside_photo(small_jpeg(1000, 500)) is .None
+    assert inside_photo([1, 2, 3]) is .None && inside_photo([]) is .None
+    let cut = small_jpeg(96, 64)
+    assert inside_photo(cut[0..30]) is .None
+    assert inside_photo([0xff for _ in 0..70_000]) is .None
+}
+
+test "a click on a GIF plays it in the chat, another one rests it, and after three rounds it rests by itself" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.plays = true
+        b.d.a.state.take(from_vlad("g", gif("/moon.avi")))
+        b.d.scene.invalidate()
+        b.settle()
+        b.click(gif_bubble(b, "g"))
+        assert b.d.a.state.over is .None && b.d.a.state.film is .Some(f) && f.inside && f.id == "g" && f.going
+        assert b.d.film_asks.len() == 1 && b.d.film_asks[0] is .Play { path, .. } && path == "/moon.avi"
+        let .Some(f) = b.d.a.state.film else { assert false; return }
+        let serial = f.serial
+        b.click(gif_bubble(b, "g"))
+        assert b.d.a.state.film is .Some(f) && !f.going
+        b.click(gif_bubble(b, "g"))
+        b.d.film_asks.clear()
+        for round in 1..4u64 {
+            b.d.a.state.film_news(serial, .Ended)
+            b.settle()
+            assert b.d.a.state.film is .Some(f) && f.going == (round < 3) && f.ended == (round == 3)
+        }
+        assert b.d.film_asks.len() == 4
+        // One that cannot be played here opens in the other program with the next click.
+        b.d.a.state.film_news(serial, .Broken)
+        b.click(gif_bubble(b, "g"))
+        assert b.d.errands.len() == 1 && b.d.errands[0] is .Open { path, foreign } && path == "/moon.avi" && foreign
+    }
+}
+
+test "on Linux a GIF opens in the player of the system" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.plays = false
+        b.d.a.state.take(from_vlad("g", gif("/moon.avi")))
+        b.d.scene.invalidate()
+        b.settle()
+        b.click(gif_bubble(b, "g"))
+        assert b.d.a.state.film is .None && b.d.errands.len() == 1 && b.d.errands[0] is .Open { path, foreign } && path == "/moon.avi" && foreign
+    }
+}

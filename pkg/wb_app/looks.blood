@@ -9,6 +9,8 @@ pub enum Glance {
     Picture { id: u64, path: str, w: f32, h: f32, big: bool }
     /// The photo of message `id` for one place in the conversation.
     Photo { id: str, path: str, place: Place }
+    /// The small picture that came inside message `id`.
+    Inside { id: str, bytes: Vec<u8> }
 }
 
 /// Where a photo is shown, which decides how large it is decoded.
@@ -20,6 +22,8 @@ pub enum Place {
     Full { w: f32, h: f32 }
     /// In the strip below it.
     Strip
+    /// In the conversation, until the file itself is there.
+    Inside
 }
 
 pub enum Sight {
@@ -50,11 +54,16 @@ pub fn glance(g: Glance) -> Sight needs { std.sys.Fs } {
                 // Sharp on the tiles of the page about a chat too, which are larger.
                 .Strip => cut_photo(path, 136, 136)
                 .Tile { w, h } => cut_photo(path, (w * 2.0).to_u32(), (h * 2.0).to_u32())
+                .Inside => Option<image.Image>.None
             }
             match found {
                 .Some(p) => .Photo { id: id.clone(), place, w: p.w, h: p.h, pixels: p.pixels.clone() }
                 .None => .Photo { id: id.clone(), place, w: 0, h: 0, pixels: [] }
             }
+        }
+        .Inside { id, bytes } => match inside_photo(bytes.view_of()) {
+            .Some(p) => .Photo { id: id.clone(), place: .Inside, w: p.w, h: p.h, pixels: p.pixels.clone() }
+            .None => .Photo { id: id.clone(), place: .Inside, w: 0, h: 0, pixels: [] }
         }
     }
 }
@@ -102,6 +111,21 @@ pub fn small_photo(path: str, w: f32, h: f32) -> Option<image.Image> needs { std
     if pw == photo.w && ph == photo.h { return .Some(photo) }
     (try image.resize(photo, pw, ph)).ok()
 }
+
+/// The picture that came inside a message. It may only be small: 64 KB can claim to be a picture that fills the memory.
+pub fn inside_photo(bytes: [u8]) -> Option<image.Image> {
+    if bytes.len > INSIDE_BYTES { return .None }
+    let .Ok(p) = (try image.decode(bytes, image.Caps { max_pixels: INSIDE_PIXELS })) else { return .None }
+    let size = fit(p.w.to_f32(), p.h.to_f32(), INSIDE_W, INSIDE_W)
+    let (w, h) = (size.w.to_u32(), size.h.to_u32())
+    if w == p.w && h == p.h { return .Some(p) }
+    (try image.resize(p, w, h)).ok()
+}
+
+priv const INSIDE_BYTES: u64 = 65_536
+priv const INSIDE_PIXELS: u64 = 400_000
+/// It is drawn large and soft anyway, so more pixels would only take memory.
+priv const INSIDE_W: f32 = 160.0
 
 /// Decodes a photo no smaller than `w` by `h`, if it has that many pixels, and turns it as `way` says. A JPEG can
 /// be decoded at a half, a quarter or an eighth of its size, which takes a fraction of the time and memory.
@@ -156,14 +180,14 @@ pub fn Desk.saw(mut d: Desk, move s: Sight, mut sh: ui.Window) needs { ui.Window
 }
 
 /// Which of a message's pictures this is: it can be needed for three places at once.
-priv fn Place.kind(p: Place) -> u8 { match p { .Alone | .Tile { .. } => 0, .Full { .. } => 1, .Strip => 2 } }
+priv fn Place.kind(p: Place) -> u8 { match p { .Alone | .Tile { .. } => 0, .Full { .. } => 1, .Strip => 2, .Inside => 3 } }
 
 /// The person may be in another chat by now, or look at another photo: then nobody needs it any more, and the
 /// next round lets go of it.
 priv fn Desk.saw_photo(mut d: Desk, id: str, place: Place, w: u32, h: u32, pixels: [u8], mut sh: ui.Window) needs { ui.WindowHost } {
     let _ = d.decoding.remove((id.clone(), place.kind()))
     let wanted = match place.kind() {
-        0 => d.a.state.model.message_at(id) is .Some(_)
+        0 | 3 => d.a.state.model.message_at(id) is .Some(_)
         1 => d.a.state.over is .Photo { .. } && d.a.state.model.message_at(id) is .Some(_)
         _ => (d.a.state.over is .Photo { .. } && d.a.state.model.message_at(id) is .Some(_)) || d.a.state.page_photos().contains(id)
     }
@@ -172,7 +196,7 @@ priv fn Desk.saw_photo(mut d: Desk, id: str, place: Place, w: u32, h: u32, pixel
     if w > 0 {
         let image = sh.upload_image(pixels, w.to_u64(), h.to_u64())
         p = match place {
-            .Alone | .Strip => Picture { image, w: w.to_f32() / 2.0, h: h.to_f32() / 2.0 }
+            .Alone | .Strip | .Inside => Picture { image, w: w.to_f32() / 2.0, h: h.to_f32() / 2.0 }
             .Full { w: asked, .. } => Picture { image, w: w.to_f32(), h: h.to_f32(), asked }
             .Tile { w: tw, h: th } => Picture { image, w: tw, h: th, cut: true }
         }
@@ -180,6 +204,7 @@ priv fn Desk.saw_photo(mut d: Desk, id: str, place: Place, w: u32, h: u32, pixel
     match place.kind() {
         1 => { let_go(mut sh, d.a.fulls.remove(id)); let _ = d.a.fulls.insert(id.clone(), p) }
         2 => { let_go(mut sh, d.a.strip.remove(id)); let _ = d.a.strip.insert(id.clone(), p) }
+        3 => { let_go(mut sh, d.a.insides.remove(id)); let _ = d.a.insides.insert(id.clone(), p) }
         _ => { let_go(mut sh, d.a.photos.remove(id)); let _ = d.a.photos.insert(id.clone(), p) }
     }
 }
@@ -191,6 +216,14 @@ pub fn Desk.decode(mut d: Desk, id: str, path: str, place: Place) {
     if d.decoding.contains(key) || (d.decoding.len() >= 2 && place.kind() != 1) { return }
     d.decoding.insert(key)
     d.glances.push(.Photo { id: id.clone(), path: path.clone(), place })
+}
+
+/// The same for the small picture inside a message. It is decoded once, broken or not.
+pub fn Desk.decode_inside(mut d: Desk, id: str, bytes: [u8]) {
+    let key = (id.clone(), Place.Inside.kind())
+    if bytes.len == 0 || d.a.insides.contains(id) || d.decoding.contains(key) || d.decoding.len() >= 2 { return }
+    d.decoding.insert(key)
+    d.glances.push(.Inside { id: id.clone(), bytes: bytes.to_vec() })
 }
 
 priv fn let_go(mut sh: ui.Window, p: Option<Picture>) needs { ui.WindowHost } {

@@ -326,7 +326,8 @@ pub fn guess(m: wb_model.Message) -> f32 {
     let extra: f32 = if m.quote is .Some(_) { 48.0 } else { 0.0 }
     extra + match m.body {
         .Text { text } => 42.0 + 20.0 * (std.num.min<u64>(text.len(), LONG) / 70).to_f32()
-        .Photo { .. } | .Video { .. } => 260.0
+        .Photo { file, .. } => if file.form is .Sticker { 190.0 } else { 260.0 }
+        .Video { .. } => 260.0
         .Audio { .. } | .Document { .. } => 84.0
         .Contacts { contacts } => {
             let h: f32 = 36.0
@@ -689,7 +690,9 @@ fn State.press(mut s: State, id: str) {
         .Remote | .Failed => s.out.push(.Fetch { chat: s.model.current.clone(), id: id.clone() })
         .Loading => {}
         .Ready => {
+            if is_sticker(s.model.messages[i].body) { return }
             if s.model.messages[i].body is .Photo { .. } { s.show_photo(id) }
+            else if s.plays && f.form is .Gif { s.play_gif(id) }
             else if s.plays && s.model.messages[i].body is .Video { .. } {
                 // The press on the video in the chat is the press on "play".
                 s.show_photo(id)
@@ -721,6 +724,7 @@ pub fn State.next_photo(s: State, id: str, by: i64) -> Option<str> {
     loop {
         if (by < 0 && i == 0) || (by > 0 && i + 1 >= s.model.messages.len()) { return .None }
         if by < 0 { i -= 1 } else { i += 1 }
+        if is_sticker(s.model.messages[i].body) { continue }
         if s.model.messages[i].body is .Photo { .. } || (s.plays && s.model.messages[i].body is .Video { .. }) { return .Some(s.model.messages[i].id.clone()) }
     }
 }

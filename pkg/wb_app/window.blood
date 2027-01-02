@@ -331,6 +331,13 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
         }
     }
     let at = d.a.state.rows.shown()
+    for (id, p) in d.a.insides.entries() {
+        let needed = d.a.state.model.message_at(id) is .Some(i) && i >= at.first.saturating_sub(20) && i < at.end + 20 && d.a.photo(id) is .None
+        if !needed {
+            if !p.image.is_none() { sh.release_image(p.image) }
+            let _ = d.a.insides.remove(id)
+        }
+    }
     let end = std.num.min<u64>(at.end, d.a.state.model.messages.len())
     // The photos of a group belong to the row of the first.
     if end > 0 { let (first, photos) = d.a.state.group(end - 1); end = first + photos }
@@ -338,10 +345,12 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
         let id = d.a.state.model.messages[i].id.clone()
         let (state, path) = match d.a.state.model.messages[i].body {
             .Photo { file, .. } => (if d.a.state.model.messages[i].unsent() { wb_model.FileState.Ready } else { file.state }, file.path.clone())
+            .Video { file, .. } => { d.decode_inside(id, file.small.view_of()); continue }
             _ => continue
         }
+        if d.a.photo(id) is .None && wb_model.file_of(d.a.state.model.messages[i].body) is .Some(f) { d.decode_inside(id, f.small.view_of()) }
         if state is .Remote { d.a.state.update(.Press { id: id.clone() }) }
-        let size: Option<ui.Size> = if photos > 1 { tile_size(photos, k) } else { Option<ui.Size>.None }
+        let size: Option<ui.Size> = if photos > 1 { tile_size(photos, k) } else { sticker_size(d.a.state.model.messages[i].body) }
         if state is .Ready && !fits_tile(d.a.photo(id), size) {
             // The old one stays until the new one is there.
             d.decode(id, path, if size is .Some(s) { Place.Tile { w: s.w, h: s.h } } else { Place.Alone })

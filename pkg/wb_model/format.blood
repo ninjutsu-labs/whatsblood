@@ -230,9 +230,9 @@ priv fn with_icon(icon: str, caption: str, word: str) -> str {
 pub fn preview(body: Body) -> str {
     match body {
         .Text { text } => one_line(text)
-        .Photo { caption, .. } => with_icon("📷", caption, "Photo")
-        .Video { caption, .. } => with_icon("🎬", caption, "Video")
-        .Audio { .. } => "🎵 Audio"
+        .Photo { file, caption } => if file.form is .Sticker { "💟 Sticker" } else { with_icon("📷", caption, "Photo") }
+        .Video { file, caption } => if file.form is .Gif { with_icon("🎞️", caption, "GIF") } else { with_icon("🎬", caption, "Video") }
+        .Audio { file } => if file.form is .Voice { "🎤 Voice message (${length_label(file.seconds)})" } else { "🎵 Audio" }
         .Document { file, .. } => "📄 ${safe_name(file.name)}"
         .Deleted => "This message was deleted"
         .Unsupported => "Open this on your phone"

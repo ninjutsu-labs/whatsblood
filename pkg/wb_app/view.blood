@@ -18,6 +18,8 @@ pub struct Scenery {
     pub fulls: Map<str, Picture> = Map.new<str, Picture>()
     /// The small ones below it.
     pub strip: Map<str, Picture> = Map.new<str, Picture>()
+    /// The small pictures that came inside the messages on screen.
+    pub insides: Map<str, Picture> = Map.new<str, Picture>()
     /// The newest picture of the film that plays.
     pub film: Option<Picture> = .None
     /// Small pictures of the files that wait to be sent, and the chosen one in large.
@@ -41,6 +43,11 @@ pub struct Picture {
 pub fn Scenery.photo(a: Scenery, id: str) -> Option<Picture> {
     let p = a.photos.get(id) catch { NotFound {} => return .None }
     .Some(p)
+}
+
+pub fn Scenery.inside(a: Scenery, id: str) -> Option<Picture> {
+    let p = a.insides.get(id) catch { NotFound {} => return .None }
+    if p.image.is_none() { .None } else { .Some(p) }
 }
 
 pub fn Scenery.full(a: Scenery, id: str) -> Option<Picture> {

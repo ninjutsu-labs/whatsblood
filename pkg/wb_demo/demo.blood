@@ -77,12 +77,16 @@ priv fn body_of(line: str) -> wb_model.Body {
         return .Poll { poll: wb_model.Poll { question: parts[0].clone(), options: [parts[k].clone() for k in 1..parts.len()] } }
     }
     if line.starts_with("[notice] ") { return .Notice { text: line[9..line.len()].clone() } }
-    for (word, kind) in [("photo", wb_model.Kind.Photo), ("video", .Video), ("audio", .Audio), ("doc", .Document)] {
+    for (word, kind, form) in [("photo", wb_model.Kind.Photo, wb_model.Form.Plain), ("sticker", .Photo, .Sticker), ("video", .Video, .Plain), ("gif", .Video, .Gif), ("audio", .Audio, .Plain), ("doc", .Document, .Plain)] {
         let head = "[${word} "
         if line.starts_with(head) {
             let end = line.find("]") catch { NotFound {} => continue }
             let name = line[head.len()..end].clone()
-            return media_body(kind, demo_file(name, kind), line[end + 1..line.len()].trim())
+            let file = demo_file(name, kind)
+            file.form = form
+            file.small = small_of(name)
+            if form is .Sticker { file.width = 320; file.height = 320; file.bytes = 9_000 }
+            return media_body(kind, move file, line[end + 1..line.len()].trim())
         }
     }
     .Text { text: line.clone() }

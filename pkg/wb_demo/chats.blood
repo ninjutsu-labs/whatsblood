@@ -23,7 +23,7 @@ pub struct Room {
     pub ago: i64
     pub unread: u64 = 0
     /// Oldest first. `>` in front is mine, `Name: ` in front picks the writer of a group.
-    /// `[photo x.jpg] words`, `[video ..]`, `[audio ..]`, `[doc ..]` are files, `[poll]` is unsupported, `[gone]` deleted.
+    /// `[photo x.jpg] words`, `[video ..]`, `[gif ..]`, `[sticker ..]`, `[audio ..]`, `[doc ..]` are files, `[poll]` is unsupported, `[gone]` deleted.
     /// `[card Name | number]` is a card, `[place Name | address | lat | lon]` a place in millionths of a degree.
     /// `[ask What? | this | that]` is a poll in which everybody has voted.
     pub lines: Vec<str>
@@ -102,6 +102,7 @@ pub fn rooms() -> Vec<Room> {
                 "[photo cat.jpg]"
                 ">You just did 😂"
                 "How do I send a photo"
+                "[sticker bat.webp]"
                 "[photo sunset.jpg] The last sunset I saw. 1743. Beautiful."
             ]
             answers: ["Are you eating enough? You look pale.", "ok", "Who is this", "👍", "Your cousin is a bat now. Very proud."]
@@ -126,6 +127,7 @@ pub fn rooms() -> Vec<Room> {
                 "Wolfgang: Walk on Friday? It is a full moon."
                 "Luna: It is always a full moon with you"
                 "Rex: 🦴"
+                "Luna: [gif moon.avi]"
                 "Luna: [ask Where do we howl? 🌕 | On the hill | In the car park | At Rex's place 🦴]"
                 "Wolfgang: [video howling.avi] Best moment of last month"
             ]

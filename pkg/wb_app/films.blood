@@ -26,6 +26,10 @@ pub struct FilmShot { pub serial: u64, pub at_ms: i64, pub w: u32, pub h: u32, p
 pub struct Playing {
     pub id: str
     pub serial: u64
+    /// A GIF, which plays in its message and not in the viewer.
+    pub inside: bool = false
+    /// How often it came to its end.
+    pub rounds: u64 = 0
     pub going: bool = true
     pub ready: bool = false
     pub ended: bool = false
@@ -107,20 +111,38 @@ priv fn play_film(l: Line, serial: u64, path: str, w: u64, h: u64) -> Option<Fil
 
 fn State.is_film(s: State, id: str) -> bool { s.model.message_at(id) is .Some(i) && s.model.messages[i].body is .Video { .. } }
 
+/// A GIF plays this often, and then it rests. Without an end it would keep the computer busy.
+priv const GIF_ROUNDS: u64 = 3
+
+/// A press on a GIF in the chat: play, rest, or go on.
+pub fn State.play_gif(mut s: State, id: str) {
+    if s.film is .Some(f) && f.id == id && f.inside {
+        // What cannot be played here, another program may play.
+        if f.broken { s.update(.OpenOutside { id: id.clone() }) } else { s.turn_film() }
+        return
+    }
+    s.films += 1
+    s.film = .Some(Playing { id: id.clone(), serial: s.films, inside: true })
+    s.asks.push(.StartFilm)
+}
+
+/// Rests a film that goes, and lets one go on that rests. After its end it begins again.
+priv fn State.turn_film(mut s: State) {
+    let .Some(f) = s.film else { return }
+    let now = f.clone()
+    if now.ended { s.asks.push(.Film { ask: .Jump { to_ms: 0 } }); now.at_ms = 0; now.rounds = 0 }
+    now.going = now.ended || !now.going
+    now.ended = false
+    s.asks.push(.Film { ask: .Go { on: now.going } })
+    s.film = .Some(move now)
+}
+
 /// Play, rest, go on, or begin again: what the button, the space bar and a click on the picture do.
 pub fn State.play(mut s: State) {
     let .Photo { id } = s.over else { return }
     let id = id.clone()
     if !s.is_film(id) { return }
-    if s.film is .Some(f) && f.id == id && !f.broken {
-        let now = f.clone()
-        if now.ended { s.asks.push(.Film { ask: .Jump { to_ms: 0 } }); now.at_ms = 0 }
-        now.going = now.ended || !now.going
-        now.ended = false
-        s.asks.push(.Film { ask: .Go { on: now.going } })
-        s.film = .Some(move now)
-        return
-    }
+    if s.film is .Some(f) && f.id == id && !f.broken { s.turn_film(); return }
     let .Some(i) = s.model.message_at(id) else { return }
     if !has_file(s.model.messages[i]) { s.press(id); return }
     s.films += 1
@@ -146,15 +168,28 @@ pub fn State.film_news(mut s: State, serial: u64, news: FilmNews) {
     let now = f.clone()
     match news {
         .Ready { length_ms, silent } => { now.ready = true; now.length_ms = length_ms; now.silent = silent }
-        .Ended => { now.ended = true; now.going = false; now.at_ms = now.length_ms }
+        .Ended => {
+            now.rounds += 1
+            if now.inside && now.rounds < GIF_ROUNDS {
+                now.at_ms = 0
+                s.asks.push(.Film { ask: .Jump { to_ms: 0 } })
+                s.asks.push(.Film { ask: .Go { on: true } })
+            } else { now.ended = true; now.going = false; now.at_ms = now.length_ms }
+        }
         .Broken => { now.broken = true; now.going = false }
     }
     s.film = .Some(move now)
 }
 
+/// Whether the message is on screen now.
+priv fn Desk.sees(d: Desk, id: str) -> bool {
+    let at = d.a.state.rows.shown()
+    d.a.state.model.message_at(id) is .Some(i) && i >= at.first && i < at.end
+}
+
 /// Stops a film that is not on screen any more, hands over what was asked, and takes the newest picture in.
 pub fn Desk.show_film(mut d: Desk, mut sh: ui.Window, l: Line) needs { ui.WindowHost } {
-    let here = d.a.state.film is .Some(f) && d.a.state.over == .Photo { id: f.id.clone() }
+    let here = d.a.state.film is .Some(f) && (if f.inside { d.sees(f.id) && !(d.a.state.over is .Photo { .. }) } else { d.a.state.over == .Photo { id: f.id.clone() } })
     if !here && d.a.state.film is .Some(_) {
         d.a.state.film = .None
         d.film_asks.push(.Stop)
