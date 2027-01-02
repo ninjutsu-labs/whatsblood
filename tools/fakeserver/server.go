@@ -106,6 +106,7 @@ type Server struct {
 	pairing *pairing // the client that shows a QR code now
 	linked  *linkedDevice
 	online  *noiseConn
+	orders  orders
 	pile    []*contact      // who has written in PileUp
 	waiting []waBinary.Node // what the client has not confirmed, the oldest first
 	open    map[string]bool // the ids in waiting that are still to be confirmed
@@ -562,6 +563,10 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 				return err
 			}
 			s.update(func(st *State) { st.GroupsTold++ })
+		case space == "w:g2" && kind == "set":
+			if answer := s.order(id, node); answer != nil {
+				return conn.WriteNode(ctx, *answer)
+			}
 		case space == "w:sync:app:state" && kind == "set":
 			return s.answerState(ctx, conn, id, node)
 		case space == "md" && kind == "set":

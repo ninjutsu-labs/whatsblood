@@ -115,7 +115,8 @@ test "what this client cannot do or may not do gets a no at once" {
             provide { ShelfKeep(shared) } {
                 for (c, want) in all {
                     w.keep_for_later(c, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only, agreed: true })
-                    assert heard(w) == (if read_only { want.replace("Other", "NotAllowed") } else { want.clone() })
+                    // What only the server can do is not kept for later.
+                    assert heard(w) == (if read_only { want.replace("Other", "NotAllowed") } else if serial_of(c) is .Some(_) { want.replace("Other", "Offline") } else { want.clone() })
                 }
             }
             assert std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.secrets.len() }) == 0

@@ -128,7 +128,9 @@ Part 5 of the plan before, as written there, for groups too: who got it, who has
 
 ### 9. Look after groups
 
-- [ ] Make, rename, describe, picture, add, remove, leave. What the server refuses for one member is said for that member.
+- [x] Make, rename, describe, add, remove, make an admin, leave; and a new chat by its number. What the server refuses for one member is
+      said for that member. Nothing is sent a second time by itself. Tried against our own server only.
+- [ ] The picture of a group. A group where an admin has to say yes to new members, and the token that somebody's privacy may ask for.
 - [ ] Leave and delete ask first, in the window.
 
 ## Where it can go wrong

@@ -134,6 +134,10 @@ func (s *Server) listDevices(node *waBinary.Node) waBinary.Node {
 	var users []waBinary.Node
 	for _, user := range list.GetChildren() {
 		jid, _ := user.Attrs["jid"].(types.JID)
+		if _, ok := user.GetOptionalChildByTag("contact"); ok {
+			users = append(users, s.whoHas(user))
+			continue
+		}
 		devices := s.devicesOf(jid)
 		if len(devices) == 0 {
 			continue
