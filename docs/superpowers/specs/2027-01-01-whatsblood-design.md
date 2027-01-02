@@ -35,7 +35,7 @@ It is open source, and contributions are welcome once the first version works.
   What is deleted here goes from the app and from its files as far as we can: the message, its file, its preview, and the key to
   fetch the file again. Traces can stay for a while: words in the search index, copies in gaps of the database, and old
   blocks of the disk. A file that somebody sent from another folder is never touched.
-- Anything version 1 cannot show (polls, for example) appears as "Open this on your phone".
+- Anything version 1 cannot show (a view-once message, for example) appears as "Open this on your phone".
 
 ### Speed comes first (the owner's most important point)
 
@@ -153,7 +153,7 @@ Rules:
 The order of everything, version by version: [the roadmap](../../roadmap.md).
 
 Recording voice notes and playing them in the app (Blood has no Opus codec), sending stickers, video playback inside the
-app, status, channels, communities, polls, managing groups and calls. They follow later in roughly that order; calls
+app, status, channels, communities, managing groups and calls. They follow later in roughly that order; calls
 last, if at all. Closing the window quits the app; running on in the
 system tray comes later, because Blood's window library has no tray support.
 
