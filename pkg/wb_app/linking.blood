@@ -150,6 +150,7 @@ pub fn State.hear(mut s: State, move n: wb_live.News) {
         .Past { percent } => {
             s.linking.coming = if percent < 100 { .Past { percent } } else { .Nothing }
             s.asks.push(.ReadAgain)
+            if percent >= 100 { s.asks.push(.Slim) }
             // The open chat may go on above by now.
             if s.model.messages.is_empty() && !s.model.current.is_empty() { s.out.push(.Open { chat: s.model.current.clone() }) } else { s.model.more = true }
         }

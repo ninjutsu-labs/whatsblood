@@ -5,7 +5,8 @@ screen and then something happens. Never the real WhatsApp. About a minute.
     python3 -I tools/window/try.py PROGRAM FAKESERVER FOLDER [STORY...]
 
 PROGRAM is from tools/window/build.sh, FAKESERVER from `go build` in tools/fakeserver. Pictures and logs go to FOLDER, which has to be
-new; a person has to look at the pictures. Needs Xvfb and ffmpeg. The story "hours" runs only by its name, for HOURS hours (3).
+new; a person has to look at the pictures. Needs Xvfb and ffmpeg. The story "hours" runs only by its name, for HOURS hours (3),
+and so does "unclear" (12 minutes). KILLS (50) says how often the story "kills" kills.
 """
 import ctypes
 import hashlib
@@ -97,6 +98,9 @@ class Story:
             env[f"XDG_{what}_HOME"] = str(self.dir / what.lower())
         self.w = self.start("window", program, "--url", self.ready["ws"], "--root", self.ready["root_key"], "--app-folder", *more, env=env)
 
+    def file(self):
+        return next((self.dir / "data").rglob("chats.db"))
+
     def close(self):
         self.w.terminate()
         self.w.wait(timeout=20)
@@ -147,9 +151,10 @@ class Story:
             self.wrong(f"{what} does not rest")
 
     def memory(self):
-        """In MB: all, and of that what the program has for itself."""
+        """In MB: all, and of that what the program has for itself. What the computer has moved to its disk for lack of room counts too."""
         kb = {line.split(":")[0]: int(line.split()[1]) for line in Path(f"/proc/{self.w.pid}/smaps_rollup").read_text().splitlines()[1:]}
-        return f"{kb['Pss'] // 1024} MB, its own {kb['Pss_Anon'] // 1024}"
+        away = kb.get("SwapPss", 0)
+        return f"{(kb['Pss'] + away) // 1024} MB, its own {(kb['Pss_Anon'] + away) // 1024}"
 
     def end(self):
         for p in reversed(self.running):
@@ -196,19 +201,20 @@ def refused(reason, **more):
 
 
 def unclear(s):
-    """The server lets it in and ends the line at once, without a word. After ten times it stops and says that it does not know why.
+    """Each line ends before the login, without a word. After ten times it stops and says that it does not know why.
     The pauses grow to minutes and a click would set the count back, so this takes about 12 minutes and is played by name only."""
     s.link()
-    s.must("/refuse-login", json.dumps([{}] * 10).encode())
-    before = s.state()["dials"]
+    way = s.ready["ws"]
+    port = int(way.split("//127.0.0.1:")[1].split("/")[0])
+    cutter = Cutter(port, 10, early=True)
+    s.ready["ws"] = way.replace(f":{port}/", f":{cutter.port}/")
     s.window()
-    s.until("it came ten times", lambda: s.state()["dials"] == before + 10, 1500)
+    s.until("it came ten times", lambda: cutter.left == 0, 1500)
     time.sleep(4)
     s.picture("card")
     s.rest("stopped")
-    time.sleep(6)
-    if s.state()["dials"] != before + 10:
-        s.wrong("it has tried again by itself")
+    if s.state()["phase"] == "ready" or "that counts as unclear" not in s.log():
+        s.wrong("it has tried again by itself, or for another reason")
     s.click(*AGAIN)
     s.until("there again after the click", lambda: s.state()["phase"] == "ready")
 
@@ -245,6 +251,47 @@ def clock(s):
     s.until("there again by itself", lambda: s.state()["phase"] == "ready", 70)
     time.sleep(1)
     s.picture("connected")
+
+
+def wrong_clock(off):
+    def story(s):
+        """One message has a day left and one is over, by the true time. Whatever the clock of the computer says, the first is never lost."""
+        s.link(away=False)
+        s.must("/send", b"This one is over")
+        s.until("both are here", lambda: len(s.state()["delivered"] or []) >= 2)
+        time.sleep(1)
+        s.close()
+        db = sqlite3.connect(s.file())
+        ids = [r[0] for r in db.execute("SELECT id FROM msg ORDER BY rowid")]
+        now = int(time.time())
+        for id, until in zip(ids, (now + 86400, now - 60)):
+            db.execute("UPDATE msg SET until = ? WHERE id = ?", (until, id))
+        db.commit()
+        db.close()
+
+        def here():
+            db = sqlite3.connect(f"file:{s.file()}?mode=ro", uri=True, timeout=5)
+            try:
+                return [r[0] for r in db.execute("SELECT id FROM msg ORDER BY rowid")]
+            finally:
+                db.close()
+
+        s.window("--clock", str(off))
+        # Otherwise nothing was wrong, and the rest would prove nothing. The log says the one or the other.
+        s.until("the client has seen the wrong clock", lambda: "the clock here is" in s.log() or "or a wrong clock" in s.log(), 30)
+        time.sleep(8)
+        s.picture("wrong")
+        s.say(f"with the clock {off} s off: {s.state()['phase']}, {len(here())} of 2 messages in the file")
+        if ids[0] not in here():
+            s.wrong("a message that had a day left is gone")
+        s.w.terminate()
+        s.w.wait(timeout=20)
+        s.window()
+        s.until("connected with the right clock", lambda: s.state()["phase"] == "ready")
+        s.until("only the one that is over goes", lambda: here() == ids[:1], 30)
+        time.sleep(1)
+        s.picture("right")
+    return story
 
 
 def missed(s):
@@ -292,8 +339,8 @@ def load(s):
     s.picture("all")
     slow = [int(x.split(": ")[1].split()[0]) for x in (s.dir / "window.err").read_text().splitlines() if x.startswith("picture ")]
     s.say(f"pictures with 8 ms of work or more: {len(slow)}, the worst {max(slow, default=0)} ms")
-    if max(slow, default=0) > 16:
-        s.wrong("a picture took more than 16 ms")
+    if max(slow, default=0) > SLOWEST:
+        s.wrong(f"a picture took more than {SLOWEST} ms")
     s.rest("after the big history")
     time.sleep(15)
     s.say(f"a while later memory {s.memory()}")
@@ -306,6 +353,9 @@ def load(s):
 
 OLD = 300_000
 # With LONG=1 as often as the plan says, which takes five minutes.
+# In ms. A computer with few cores and no graphics card, as at GitHub, needs more.
+SLOWEST = int(os.environ.get("SLOWEST", "16"))
+KILLS = int(os.environ.get("KILLS", "50"))
 CUTS = 100 if os.environ.get("LONG") else 10
 AGAIN = (131, 153)
 # "Try now", under two lines of words.
@@ -340,26 +390,27 @@ def finish(s):
 
 
 def kills(s):
-    """The program is killed 50 times while it saves."""
+    """The program is killed again and again while it saves."""
     s.link(away=False)
     s.must("/past", json.dumps({"count": OLD, "chats": 300, "parts": 60}).encode())
     chance, busy = random.Random(5), 0
-    for _ in range(50):
+    for _ in range(KILLS):
         time.sleep(chance.uniform(0.4, 0.8))
         busy += not all_saved(s)
         s.w.kill()
         s.w.wait()
         s.window()
-    s.say(f"killed 50 times, {busy} times before all was there")
-    if busy < 25:
+    s.say(f"killed {KILLS} times, {busy} times before all was there")
+    if busy < KILLS / 2:
         s.wrong("most kills came too late to say anything")
     finish(s)
 
 
 class Cutter:
-    """Stands between the window and the server, and cuts each line after a moment."""
+    """Stands between the window and the server, and cuts each line after a moment, or `early`: after the first answer, before any login."""
 
-    def __init__(self, to, cuts):
+    def __init__(self, to, cuts, early=False):
+        self.early = early
         self.to, self.left, self.chance = to, cuts, random.Random(6)
         self.door = socket.create_server(("127.0.0.1", 0))
         self.port = self.door.getsockname()[1]
@@ -369,10 +420,13 @@ class Cutter:
         while True:
             a, _ = self.door.accept()
             b = socket.create_connection(("127.0.0.1", self.to))
-            for x, y in ((a, b), (b, a)):
-                threading.Thread(target=self.pipe, args=(x, y), daemon=True).start()
+            early = self.early and self.left > 0
+            for x, y, once in ((a, b, False), (b, a, early)):
+                threading.Thread(target=self.pipe, args=(x, y, once), daemon=True).start()
             if self.left > 0:
                 self.left -= 1
+                if self.early:
+                    continue
                 threading.Timer(self.chance.uniform(0.1, 0.8), self.cut, args=(a, b)).start()
 
     def cut(self, *ends):
@@ -382,10 +436,12 @@ class Cutter:
             except OSError:
                 pass
 
-    def pipe(self, a, b):
+    def pipe(self, a, b, once):
         try:
             while data := a.recv(4096):
                 b.sendall(data)
+                if once:
+                    break
         except OSError:
             pass
         self.cut(a, b)
@@ -547,7 +603,7 @@ def damaged(s):
 
 
 def hours(s):
-    """Reads for HOURS hours with the chat open: a message every three seconds, a new connection every ten minutes, and now and then a break."""
+    """Reads for HOURS hours with the chat open: a message every three seconds, a new connection every ten minutes (EVERY, in seconds), which has to be there at once."""
     s.link(away=False)
     s.click(230, 185)
     begin, sent, next_look, first = time.monotonic(), 1, 0, None
@@ -557,10 +613,10 @@ def hours(s):
             first = own if first is None or gone < 1800 else first
             s.say(f"{gone / 60:.0f} min, {sent} messages, memory {s.memory()}")
             s.picture("now")
-            next_look += 600
+            next_look += float(os.environ.get("EVERY", "600"))
             s.control("/restart")
             time.sleep(3)
-            s.until("there again", lambda: s.state()["phase"] == "ready", 60)
+            s.until("there again", lambda: s.state()["phase"] == "ready", 15)
         sent += s.control("/send", f"bat {sent} of the long night".encode()) == "ok"
         time.sleep(3)
     time.sleep(5)
@@ -573,7 +629,7 @@ def hours(s):
 
 
 STORIES = {
-    "nobody-asked": nobody_asked, "reads": reads, "locked": refused("402", expire="7200"), "too-old": refused("405"), "logged-out": refused("403"), "five-times": five_times, "unclear": unclear, "clock": clock, "missed": missed, "past": past, "load": load, "no-server": no_server,
+    "nobody-asked": nobody_asked, "reads": reads, "locked": refused("402", expire="7200"), "too-old": refused("405"), "logged-out": refused("403"), "five-times": five_times, "unclear": unclear, "clock": clock, "year-ahead": wrong_clock(31_536_000), "year-back": wrong_clock(-31_536_000), "hour-ahead": wrong_clock(3600), "hour-back": wrong_clock(-3600), "missed": missed, "past": past, "load": load, "no-server": no_server,
     "lost-key": lost_key, "damaged": damaged, "delete": delete, "delete-damaged": delete_damaged, "apart": apart, "second": second, "folders": folders, "kills": kills, "cuts": cuts, "hours": hours,
 }
 
@@ -592,6 +648,9 @@ def run(name):
     said = (s.dir / "window.err").read_text()
     if said:
         s.say("the window wrote:", said[:400])
+    if s.bad:
+        # At GitHub nothing is kept of a run that failed, only what was said.
+        s.say("its log ends with:\n   ", "\n    ".join(s.log().splitlines()[-25:]))
     s.say(f"done after {time.monotonic() - begin:.0f} s")
     return s.bad
 

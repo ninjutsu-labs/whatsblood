@@ -24,46 +24,33 @@
 
 ## What works today?
 
-With your real WhatsApp: nothing, ha ha. But the demo, with made-up chats that write back, already does almost everything
+With your real WhatsApp: nothing yet, ha ha. But the demo, with made-up chats that write back, already does almost everything
 you do in a day.
 
-| In the demo | Windows | Linux |
-|---|:---:|:---:|
-| **Chats** | | |
-| Direct chats and groups, filters for unread and groups | ✅ | ✅ |
-| Pin, mute, archive, mark as unread, clear, delete | ✅ | ✅ |
-| Start a new chat or group, add and remove members, make admins | ✅ | ✅ |
-| Page about a chat: media, files, links, members | ✅ | ✅ |
-| **Messages** | | |
-| Text, links, every emoji | ✅ | ✅ |
-| Reply, react, edit, forward, star, delete, select several | ✅ | ✅ |
-| Name people with @, see who has read a message | ✅ | ✅ |
-| Polls, contact cards, places, disappearing messages | ✅ | ✅ |
-| **Photos, videos, files** | | |
-| Send one or many, with a look and a caption first | ✅ | ✅ |
-| Paste from the clipboard | ✅ | ✅ |
-| Drag and drop | ✅ | 🔜 |
-| Look at photos full size, with the others of the chat below | ✅ | ✅ |
-| Watch videos | ✅ | in your video player |
-| **Voice notes, stickers, GIFs** | | |
-| Hear voice notes | ✅ | in your audio player |
-| Record voice notes | ✅ | 🔜 |
-| Send stickers, make your own from a picture | ✅ | ✅ |
-| Play GIFs | ✅ | in your video player |
-| **Around it** | | |
-| Search in all chats, or inside one | ✅ | ✅ |
-| Notifications, start with the computer | ✅ | ✅ |
-| Themes Blood, Dark and Light, five sizes, soft animations | ✅ | ✅ |
-| Settings for privacy, storage and the Enter key | ✅ | ✅ |
+<!-- percent -->
+| | | |
+|---|---|---:|
+| **Windows** | 🩸🩸🩸🩸🩸▫️▫️▫️▫️▫️ | **55 %** |
+| **Linux** | 🩸🩸🩸🩸▫️▫️▫️▫️▫️▫️ | **49 %** |
+| **macOS** | ▫️▫️▫️▫️▫️▫️▫️▫️▫️▫️ | **0 %** |
+| **Real WhatsApp** | 🩸🩸🩸▫️▫️▫️▫️▫️▫️▫️ | **38 %** with our test server, **0 %** switched on |
+<!-- /percent -->
 
-✅ works · 🔜 planned
+| | Windows | Linux | macOS | Real WhatsApp | Still missing |
+|---|:---:|:---:|:---:|:---:|---|
+| **Chats** | ✅ | ✅ | ⬜ | 🧪 | Favourites, own lists, block, export |
+| **Groups** | ✅ | ✅ | ⬜ | 🧪 | Group picture, invite by link |
+| **Messages** | ✅ | ✅ | ⬜ | 🧪 | Previews of links, sending contacts and places |
+| **Photos, videos, files** | ✅ | 🟡 | ⬜ | 🧪 | Drag and drop on Linux |
+| **Voice notes, stickers, GIFs** | ✅ | 🟡 | ⬜ | 🧪 | Recording on Linux, sending GIFs |
+| **Search, settings, notifications** | ✅ | ✅ | ⬜ | 🧪 | Own backgrounds, colours and profile |
+| **Communities** | ⬜ | ⬜ | ⬜ | ⬜ | Comes next |
+| **Events, status, channels** | ⬜ | ⬜ | ⬜ | ⬜ | Later |
+| **Voice and video calls** | ⬜ | ⬜ | ⬜ | ⬜ | Much later, the buttons come first |
 
-**With WhatsApp: 🚧 being built.** Linking by QR code, encryption, receiving messages and loading the history work against our
-own test server. They are switched off in the app until we trust them. The first version that links will only read.
+✅ works in the demo · 🟡 works in part, or in your own player · 🧪 works in part with our own test server, not switched on yet · ⬜ not yet
 
-**Later:** macOS, communities, status and channels. **Not planned yet:** calls.
-
-What comes when: [the roadmap](docs/roadmap.md).
+**[The whole list, to tick off](docs/features.md)** · [What comes when](docs/roadmap.md)
 
 ### Try the demo
 
@@ -90,7 +77,7 @@ language, and a chat client is a fun way to find out what it can do.
 
 Version 1 links to your phone by QR code and does the everyday things fast: direct and group chats, text, emoji, replies,
 reactions, search, and sending all kinds of media: photos, videos, audio, documents, stickers and voice notes. Status comes
-later. Calls are out for now.
+later. Calls come much later.
 
 - **All Blood:** see [below](#how-much-of-it-is-blood) for what is and what is not.
 - **Native:** it talks to WhatsApp directly, as a linked device. It does not wrap WhatsApp Web.

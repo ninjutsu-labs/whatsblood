@@ -472,3 +472,19 @@ test "who is named in a message is kept, changes with the text, and goes with th
         result?
     }
 }
+
+test "a store that lets go of its memory has everything, and may take as much again" {
+    provide { std.sys.MemFs } {
+        let s = Store.open("/slim.db")?
+        defer s.close()
+        let usual = int(s.db.query_params("PRAGMA cache_size", [])?, 0, 0)
+        let all = [msg("m${i}", i.to_i64(), "bat ${i}") for i in 0..3000u64]
+        s.save(all.view_of())?
+        s.slim()?
+        assert usual < -1000 && int(s.db.query_params("PRAGMA cache_size", [])?, 0, 0) == usual
+        assert s.page("a", "", 5000)?.0.len() == 3000
+        // And it writes as before.
+        s.save([msg("new", 9000, "garlic")])?
+        assert s.page("a", "", 1)?.0[0].id == "new"
+    }
+}

@@ -191,7 +191,7 @@ priv fn with_file(id: str, chat: str, ticks: wb_model.Ticks, folder: str, name: 
 }
 
 test "a voice note that waits in another chat stays when files are removed, and a sent one is counted and goes" {
-    provide { std.sys.Host, ui.WindowHost, std.Unsafe, wb_windows.Win, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { std.sys.Host, WinStart, ui.WindowHost, std.Unsafe, wb_windows.Win, std.tasks.Tasks = std.tasks.PoolTasks } {
         let home = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move home)
         let store = home.join("one.db")?

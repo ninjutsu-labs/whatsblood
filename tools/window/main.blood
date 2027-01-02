@@ -6,6 +6,7 @@
 ///   --app-folder  the account lies where the app itself has it. For tests that give the program a home of its own. Without this it needs
 ///                 `--store`: a test server may have everything deleted, and here somebody may have real chats
 ///   --writes      the client may write; without it, it only reads, as in the app
+///   --clock N     the clock of the computer is wrong by N seconds, for this program only
 /// and everything that the app knows.
 namespace wb_app
 
@@ -17,6 +18,14 @@ priv fn root_key(text: str) -> Option<[u8; 32]> {
     .Some(out)
 }
 
+/// A computer whose clock is wrong by so many seconds. Waiting and measuring go on as always.
+priv layer WrongClock(seconds: i64): std.sys.Clock needs { std.sys.Clock } {
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: std.sys.Clock.wall().ns + seconds * 1_000_000_000 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { std.sys.Clock.zone_offset(t)? }
+    fn sleep(d: std.time.Duration) { std.sys.Clock.sleep(d) }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, std.sys.FsSys, std.os.Libc, WinStart, std.Unsafe, wb_windows.Win, ui.WindowHost, http.DnsLookup, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks } {
         let args = std.os.args()
@@ -25,6 +34,8 @@ pub fn main() -> u8 {
         let root = root_key(option(args, "--root")) ?? { std.sys.Stdio.eprintln("--root needs 64 hex digits"); return 2 }
         if option(args, "--store").is_empty() && !args.contains("--app-folder") { std.sys.Stdio.eprintln("needs --store FILE, or --app-folder in a home made for it"); return 2 }
         for i in 1..args.len() { if args[i - 1] == "--store" { args[i] = whole_path(args[i]) } }
-        with_client(args, wb_live.Target { url, root, read_only: !args.contains("--writes"), agreed: args.contains("--agreed") })
+        let target = wb_live.Target { url, root, read_only: !args.contains("--writes"), agreed: args.contains("--agreed") }
+        let off = std.text.parse_i64(option(args, "--clock")) ?? 0
+        provide { WrongClock(off) } { with_client(args, target) }
     }
 }
