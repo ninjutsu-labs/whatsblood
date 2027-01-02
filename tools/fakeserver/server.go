@@ -126,6 +126,7 @@ type Server struct {
 	noLogin     []waBinary.Attrs // what the next logins are told; without attributes the line just ends
 	group       *group
 	crowds      []waBinary.Node           // more groups, in which nothing ever happens
+	town        []*townGroup              // the groups of the community, when there is one
 	again       map[string]*waE2E.Message // what Mina's new phone sends once more, by id
 
 	stateKeys     []*stateKey

@@ -238,11 +238,14 @@ func (s *Server) aboutGroups(id string, question *waBinary.Node) waBinary.Node {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 	if _, all := question.GetOptionalChildByTag("participating"); all {
-		all := slices.Clone(s.crowds)
+		all := append(slices.Clone(s.crowds), s.townNodes()...)
 		if s.group != nil {
 			all = append(all, s.group.node(s.me))
 		}
 		return result(id, waBinary.Node{Tag: "groups", Content: all})
+	}
+	if answer := s.aboutTown(id, question); answer != nil {
+		return *answer
 	}
 	if g := s.made(question.Attrs["to"]); g != nil {
 		return result(id, g.node(s.me))

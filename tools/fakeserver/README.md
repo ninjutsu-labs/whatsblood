@@ -27,6 +27,7 @@ It prints one line of JSON: `ws` is the address for the client, `root_key` the k
 | `POST /clock` | So many seconds the clock of the server is ahead |
 | `POST /past` | The phone gives old messages: `{"count": 5000, "chats": 20, "parts": 5}` |
 | `POST /pile-up` | Messages that wait for a client that is away: `{"count": 300, "chats": 5}` |
+| `POST /community` | From now on there is a community with four groups, and the person is in two of them. Before the first login |
 | `POST /restart` | The server asks the client to come again |
 | `POST /send` | The contact, Mina, sends this text. It waits until the client confirms it, also over a new login |
 | `POST /send-from-phone` | The person writes this text to Mina on the phone, and the linked device hears of it |
