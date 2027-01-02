@@ -201,16 +201,29 @@ func TestFilesGoWithTheirMessage(t *testing.T) {
 	x.do(s.Send(&waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Key: &waCommon.MessageKey{RemoteJID: proto.String(minaLID.String()), FromMe: proto.Bool(true), ID: &third},
 		Type: waE2E.ProtocolMessage_REVOKE.Enum()}}))
 	left("the third", 1, 1, dir)
-	// Cleared while the client is away, and cut off before it has deleted anything.
+	// Cut off before it has deleted anything. The other one shows a file from
+	// somewhere else, as one that a person has sent.
 	fourth, path := get(noise(5000, 4))
+	fifth := sendImage(t, s, x.p, noise(5000, 5))
 	x.crash()
 	rw, err := sql.Open("sqlite", "file:"+keep)
 	x.do(err)
-	_, err = rw.Exec("INSERT INTO gone SELECT chat, id, path FROM msg WHERE id = ?; DELETE FROM msg WHERE id = ?", fourth, fourth)
+	_, err = rw.Exec("UPDATE msg SET path = ? WHERE id = ?", theirs, fifth)
+	x.do(err)
+	_, err = rw.Exec("INSERT INTO gone SELECT chat, id, path FROM msg WHERE id IN (?, ?)", fourth, fifth)
+	x.do(err)
+	_, err = rw.Exec("DELETE FROM msg WHERE id IN (?, ?)", fourth, fifth)
 	x.do(err)
 	x.do(rw.Close())
-	x.p = startProbe(t, s, keep, "--read-only")
+	// There is no network, and it does not wait for one.
+	away, err := NewServer(Options{Root: testRoot})
+	x.do(err)
+	away.Close()
+	x.p = startProbe(t, away, keep, "--read-only")
 	left("what a crash has left", 1, 1, dir)
+	x.p.kill()
+	x.p = startProbe(t, s, keep, "--read-only")
+	x.p.wait("link Link.Connected")
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("the file is still there: %v", err)
 	}
