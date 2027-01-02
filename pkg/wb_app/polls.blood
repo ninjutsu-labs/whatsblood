@@ -156,11 +156,12 @@ priv fn middle_panel(mut v: ui.View<Msg>, t: Theme, w: f32, inside: |mut ui.View
 }
 
 /// What the plus beside the message field offers.
-priv fn add_panel(t: Theme, mut v: ui.View<Msg>) {
+priv fn add_panel(s: State, t: Theme, mut v: ui.View<Msg>) {
     v.rect("away", ui.Box { w: .Fill, h: .Fill })
     v.on_click(.Back)
     panel(mut v, t, 250.0, true) { mut v =>
         for (k, which, label, msg) in [(0u64, Icon.File, words.ATTACH, Msg.Attach), (1, Icon.Poll, words.NEW_POLL, Msg.Show { over: .Poll })] {
+            if s.in_page && msg is .Attach { continue }
             let st = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(10.0, 0.0), hover_bg: .Some(t.hover) })
             v.row_ix(k, ui.Box { style: st, w: .Fill, h: .Fixed(40.0), gap: 12.0, align: .Center }, |mut v| {
                 icon(mut v, "i", which, 19.0, t.accent_text)

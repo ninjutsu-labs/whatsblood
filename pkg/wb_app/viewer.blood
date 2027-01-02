@@ -223,8 +223,10 @@ priv fn viewer(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
                     })
                 }
                 if z.k > 1.0 { v.text("zoom", "${(z.k * 100.0 + 0.5).to_u64()} %", ink(mut v, 13.0, soft, false)) }
-                icon_button(mut v, "folder", words.SHOW_IN_FOLDER, .Folder, 40.0, t, white, .ShowFile { id: id.clone() })
-                icon_button(mut v, "save", words.SAVE_AS, .Save, 40.0, t, white, .SaveFile { id: id.clone() })
+                if !a.state.in_page {
+                    icon_button(mut v, "folder", words.SHOW_IN_FOLDER, .Folder, 40.0, t, white, .ShowFile { id: id.clone() })
+                    icon_button(mut v, "save", words.SAVE_AS, .Save, 40.0, t, white, .SaveFile { id: id.clone() })
+                }
                 icon_button(mut v, "close", words.CLOSE, .Close, 40.0, t, white, .Back)
             })
             v.rect("gap", ui.Box { w: .Fill, h: .Fill })

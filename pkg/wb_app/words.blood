@@ -406,6 +406,8 @@ pub const EMOJI: str = "Emoji"
 pub const SEND: str = "Send"
 pub const CLOSE: str = "Close"
 pub const BACK: str = "Back"
+/// In the demo on the web page.
+pub const IN_APP_ONLY: str = "That works in the app only."
 pub const THEME: str = "Change theme"
 pub const KEYS: str = "Keyboard shortcuts"
 pub const ABOUT: str = "About"

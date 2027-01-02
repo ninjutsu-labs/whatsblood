@@ -169,7 +169,7 @@ pub fn prefs_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         v.text("title", words.SETTINGS, ink(mut v, 17.0, t.text, true))
         // In a low window the settings scroll, and the buttons below them stay.
         v.row("tabs", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
-            for (k, tab, label) in [(0u64, PrefsTab.General, words.TAB_GENERAL), (1, .Notify, words.NOTIFY), (2, .Privacy, words.TAB_PRIVACY), (3, .Phone, words.TAB_PHONE)] { choice(mut v, "c${k}", label, s.prefs_tab == tab, true, t, .Prefs { it: .Turn { tab } }) }
+            for (k, tab, label) in [(0u64, PrefsTab.General, words.TAB_GENERAL), (1, .Notify, words.NOTIFY), (2, .Privacy, words.TAB_PRIVACY), (3, .Phone, words.TAB_PHONE)] { if !s.in_page || tab != .Notify { choice(mut v, "c${k}", label, s.prefs_tab == tab, true, t, .Prefs { it: .Turn { tab } }) } }
         })
         // In a low window the settings scroll, and the buttons below them stay.
         v.scroll("list", ui.Box { w: .Fill, h: .Hug, max_h: v.vp().h - 160.0, gap: 14.0, pad: ui.Insets.xy(0.0, 6.0) }, |mut v| {
@@ -178,8 +178,10 @@ pub fn prefs_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                     setting(mut v, "look", words.THEME_IS, "", t) { mut v =>
                         for (k, look, label) in [(0u64, Look.Blood, "Blood"), (1, .Dark, "Dark"), (2, .Light, "Light")] { choice(mut v, "c${k}", label, s.look == look, true, t, .SetLook { look }) }
                     }
-                    setting(mut v, "size", words.SIZE, "", t) { mut v =>
-                        for k in 0..SIZES.len { choice(mut v, "c${k}", "${SIZES[k]} %", s.prefs.size == SIZES[k], true, t, .Prefs { it: .Size { percent: SIZES[k] } }) }
+                    if !s.in_page {
+                        setting(mut v, "size", words.SIZE, "", t) { mut v =>
+                            for k in 0..SIZES.len { choice(mut v, "c${k}", "${SIZES[k]} %", s.prefs.size == SIZES[k], true, t, .Prefs { it: .Size { percent: SIZES[k] } }) }
+                        }
                     }
                     setting(mut v, "motion", words.MOTION, if s.calm_system && s.prefs.moves is .Full { words.MOTION_SYSTEM } else if s.prefs.moves is .Reduced { words.MOTION_LESS } else { "" }, t) { mut v =>
                         for (k, to, label) in [(0u64, Moves.Full, words.MOTION_FULL), (1, .Reduced, words.MOTION_REDUCED), (2, .Off, words.OFF)] { choice(mut v, "c${k}", label, s.prefs.moves == to, true, t, .Move { it: .Wish { to } }) }

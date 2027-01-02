@@ -59,6 +59,7 @@ pub fn State.actions(s: State, id: str) -> Vec<Action> {
     out.push(.Select)
     out.push(.Delete)
     if s.reads { out.retain({ a => a.only_reads() }) }
+    if s.in_page { out.retain({ a => a != .Save && a != .Folder }) }
     out
 }
 

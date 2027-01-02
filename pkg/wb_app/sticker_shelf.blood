@@ -164,7 +164,7 @@ pub fn sticker_shelf(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         }
     })
     v.row("below", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
-        choice(mut v, "make", words.STICKER_MAKE, false, true, t, .Stickers { it: .Make })
+        if !s.in_page { choice(mut v, "make", words.STICKER_MAKE, false, true, t, .Stickers { it: .Make }) }
         if !s.stickers.is_empty() { choice(mut v, "remove", if s.removing { words.STICKERS_DONE } else { words.STICKERS_REMOVE }, s.removing, true, t, .Stickers { it: .Removing { on: !s.removing } }) }
     })
 }

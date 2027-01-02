@@ -7,20 +7,27 @@ pub const TILE_H: f32 = 240.0
 /// The widest a line of words gets, see `Scenery.text_w`.
 priv const TEXT_MOST: f32 = 520.0
 /// What stands left and right of every message, and in a bubble beside its words.
-priv const MARGINS: f32 = 76.0 + 24.0 + 4.0
+priv const MARGINS: f32 = 2.0 * ASIDE + 24.0 + 4.0
+priv const ASIDE: f32 = 38.0
+/// Where the chat is all there is, every point counts: a photo fits into 360.
+priv const ASIDE_SLIM: f32 = 8.0
+priv fn Scenery.aside(a: Scenery) -> f32 { if slim(a.glyphs.width) { ASIDE_SLIM } else { ASIDE } }
 priv const TOOL: f32 = 32.0
 
 /// Reactions offered first, in the order most people use them.
 pub const QUICK: [str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
 
 /// How wide the chat is, between the list and the page about it.
-pub fn Scenery.chat_w(a: Scenery) -> f32 { a.glyphs.width - RAIL_W - SIDE_W - (if a.state.page_open && a.state.wide { PAGE_W } else { 0.0 }) }
+pub fn Scenery.chat_w(a: Scenery) -> f32 { a.glyphs.width - chat_left(a.glyphs.width) - (if a.state.page_open && a.state.wide { PAGE_W } else { 0.0 }) }
 
 /// There is no room for all the buttons beside a bubble. The menu has everything they do.
 pub fn Scenery.narrow(a: Scenery) -> bool { a.chat_w() < TEXT_MOST + MARGINS + 4.0 * TOOL }
 
 /// So wide are the words of a message at most.
-pub fn Scenery.text_w(a: Scenery) -> f32 { std.num.clamp<f32>(a.chat_w() - MARGINS - (if a.narrow() { TOOL } else { 4.0 * TOOL }), 100.0, TEXT_MOST) }
+pub fn Scenery.text_w(a: Scenery) -> f32 {
+    if slim(a.glyphs.width) { return std.num.clamp<f32>(a.chat_w() - 2.0 * ASIDE_SLIM - 28.0, 100.0, TEXT_MOST) }
+    std.num.clamp<f32>(a.chat_w() - MARGINS - (if a.narrow() { TOOL } else { 4.0 * TOOL }), 100.0, TEXT_MOST)
+}
 
 /// The start of `text`, at most `most` bytes, cut where a character ends.
 pub fn start_of(text: str, most: u64) -> str {
@@ -236,7 +243,7 @@ priv fn day(s: State, i: u64, t: Theme, mut v: ui.View<Msg>) {
 /// What happened in a group: a line in the middle that nobody wrote, so nothing can be done with it.
 priv fn notice(a: Scenery, i: u64, text: str, t: Theme, mut v: ui.View<Msg>) {
     let st = fill(mut v, t.side, 8.0, ui.Insets.xy(12.0, 5.0))
-    v.col_ix(i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 38.0, top: 0.0, right: 38.0, bottom: 9.0 }, align: .Center }, |mut v| {
+    v.col_ix(i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: a.aside(), top: 0.0, right: a.aside(), bottom: 9.0 }, align: .Center }, |mut v| {
         day(a.state, i, t, mut v)
         v.row("notice", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| {
             let said = shown(wb_model.one_line(text))
@@ -259,7 +266,7 @@ priv fn message(a: Scenery, i: u64, group: bool, t: Theme, mut v: ui.View<Msg>) 
     let near = v.hover_within(rows_id().index(i)) || a.state.over == .React { id: m.id.clone() } || a.state.over == .Menu { id: m.id.clone() }
     // While the list glides, that alone moves it.
     let st = if a.state.is_fresh(m.id) { v.style(ui.Style { fade_enter: true, enter_dy: if a.state.glide is .Some(_) { 0.0 } else if mine { RISE_MINE } else { RISE } }) } else { ui.StyleId.none() }
-    v.col_ix(i, ui.Box { style: st, w: .Fill, h: .Hug, pad: ui.Insets { left: 38.0, top: 0.0, right: 38.0, bottom: 9.0 }, gap: 3.0, align: if mine { .End } else { .Start } }, |mut v| {
+    v.col_ix(i, ui.Box { style: st, w: .Fill, h: .Hug, pad: ui.Insets { left: a.aside(), top: 0.0, right: a.aside(), bottom: 9.0 }, gap: 3.0, align: if mine { .End } else { .Start } }, |mut v| {
         day(a.state, i, t, mut v)
         if a.state.picked is .Some(all) {
             // A click anywhere on it chooses the message, so nothing in it can be clicked.
@@ -291,11 +298,12 @@ priv fn message(a: Scenery, i: u64, group: bool, t: Theme, mut v: ui.View<Msg>) 
 /// Reply, react and the menu, beside the bubble. They show when the pointer is anywhere on the message's row. What
 /// is fully transparent takes no clicks, so they have to be seen before they work.
 priv fn tools(a: Scenery, m: wb_model.Message, near: bool, t: Theme, mut v: ui.View<Msg>) {
-    if m.body is .Deleted { return }
+    // On a phone a long press opens the menu.
+    if m.body is .Deleted || slim(a.glyphs.width) { return }
     let st = v.style(ui.Style { opacity: if near { 1.0 } else { 0.0 } })
     v.row("tools", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| {
         if a.narrow() { icon_button(mut v, "more", words.MORE, .Down, TOOL, t, t.text, .Show { over: .Menu { id: m.id.clone() } }); return }
-        if has_file(m) { icon_button(mut v, "save", words.SAVE_AS, .Save, 32.0, t, t.text, .SaveFile { id: m.id.clone() }) }
+        if has_file(m) && !a.state.in_page { icon_button(mut v, "save", words.SAVE_AS, .Save, 32.0, t, t.text, .SaveFile { id: m.id.clone() }) }
         if !a.state.reads { icon_button(mut v, "reply", words.REPLY, .Reply, 32.0, t, t.text, .Reply { id: m.id.clone() }) }
         if !a.state.reads { icon_button(mut v, "react", words.REACT, .Smile, 32.0, t, t.text, .Show { over: .React { id: m.id.clone() } }) }
         icon_button(mut v, "more", words.MORE, .Down, 32.0, t, t.text, .Show { over: .Menu { id: m.id.clone() } })
@@ -422,7 +430,9 @@ priv fn emoji_button(a: Scenery, mut v: ui.View<Msg>, ix: u64, which: str, size:
 /// A panel above the composer, or in the middle.
 priv fn panel(mut v: ui.View<Msg>, t: Theme, w: f32, low: bool, inside: |mut ui.View<Msg>| -> ()) {
     let st = v.style(ui.Style { bg: .Some(t.side), radius: 14.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(12.0) })
-    let place = if low { ui.Insets { left: RAIL_W + SIDE_W + 18.0, top: 0.0, right: 0.0, bottom: 78.0 } } else { ui.Insets.zero() }
+    let room = v.vp().w
+    let w = std.num.min<f32>(w, room - 16.0)
+    let place = if low { ui.Insets { left: if slim(room) { (room - w) / 2.0 } else { chat_left(room) + 18.0 }, top: 0.0, right: 0.0, bottom: 78.0 } } else { ui.Insets.zero() }
     v.col("over", ui.Box { style: v.style(coming()), w: .Fill, h: .Fill, align: if low { .Start } else { .Center }, justify: if low { .End } else { .Center }, pad: place }, |mut v| {
         v.col("panel", ui.Box { style: st, w: .Fixed(w), h: .Hug, gap: 8.0 }, |mut v| { inside(mut v) })
     })
@@ -435,6 +445,12 @@ priv const SHORTCUTS: [(str, str); 19] = [("Ctrl+,", "Settings"), ("Ctrl+Plus / 
     ("Page up / down", "With files: the one before or after"), ("Shift+Page up / down", "With files: change the order")
     ("Ctrl+I", "Chat info"), ("Ctrl+End", "Newest message"), ("Esc", "Close or cancel")
 ]
+
+/// What a browser keeps for itself, or what needs a file, is not there in a page.
+priv fn shortcuts(s: State) -> Vec<(str, str)> {
+    let gone: Vec<str> = if s.in_page { ["Ctrl+Plus / Minus / 0", "Ctrl+N", "Ctrl+1 / 2 / 3", "Ctrl+O", "Page up / down", "Shift+Page up / down"] } else { [] }
+    [k.clone() for k in SHORTCUTS if !gone.contains(k.0)]
+}
 
 priv const QUICK_W: f32 = 348.0
 priv const QUICK_H: f32 = 60.0
@@ -476,7 +492,7 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         .Menu { id } => menu(a, id, t, mut v)
         .Delete { ids } => delete_question(a, ids.clone(), t, mut v)
         .Forward { .. } => pass_panel(a, t, mut v)
-        .Add => add_panel(t, mut v)
+        .Add => add_panel(a.state, t, mut v)
         .Poll => new_poll_panel(a, t, mut v)
         .Stars => stars_page(a, t, mut v)
         .Votes { id } => votes_panel(a, id, t, mut v)
@@ -493,11 +509,12 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         .Keys => {
             let st_key = ink(mut v, 14.0, t.accent_text, true)
             let st_what = ink(mut v, 14.0, t.text, false)
+            let all = shortcuts(a.state)
             middle_panel(mut v, t, 560.0) { mut v =>
                 v.text("title", words.KEYS, ink(mut v, 17.0, t.text, true))
-                v.scroll("keys", ui.Box { w: .Fill, h: .Fixed(std.num.min<f32>(SHORTCUTS.len.to_f32() * 27.0, v.vp().h - 120.0)) }, |mut v| {
-                    for k in 0..SHORTCUTS.len {
-                        let (key, what) = SHORTCUTS[k]
+                v.scroll("keys", ui.Box { w: .Fill, h: .Fixed(std.num.min<f32>(all.len().to_f32() * 27.0, v.vp().h - 120.0)) }, |mut v| {
+                    for k in 0..all.len() {
+                        let (key, what) = all[k]
                         if !a.state.prefs.enter_sends { if key == "Enter" { key = "Ctrl+Enter" } else if key == "Shift+Enter" { key = "Enter" } }
                         v.row_ix(k, ui.Box { w: .Fill, h: .Fixed(27.0), align: .Center }, |mut v| {
                             v.text_box("k", key, .Fixed(190.0), .Hug, st_key)

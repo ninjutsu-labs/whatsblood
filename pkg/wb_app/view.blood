@@ -4,6 +4,16 @@ namespace wb_app
 pub const RAIL_W: f32 = 60.0
 pub const SIDE_W: f32 = 340.0
 
+/// So narrow that the list and a chat have no room side by side, as on a phone. Then one of them is there: the chat when one is open.
+/// The window of the app never gets so small, the web page does.
+pub fn slim(width: f32) -> bool { width < RAIL_W + SIDE_W + 280.0 }
+
+/// Where the chat begins.
+pub fn chat_left(width: f32) -> f32 { if slim(width) { 0.0 } else { RAIL_W + SIDE_W } }
+
+/// How wide the list of chats is.
+pub fn Scenery.side_w(a: Scenery) -> f32 { if slim(a.glyphs.width) { a.glyphs.width - RAIL_W } else { SIDE_W } }
+
 /// What a draw needs besides the state: the composer and the photos, which belong to the window.
 pub struct Scenery {
     pub state: State
@@ -183,12 +193,12 @@ priv fn chat_row(a: Scenery, c: wb_model.Chat, marked: bool, t: Theme, mut v: ui
         avatar(mut v, c.id, c.name, 46.0)
         v.col("middle", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
             v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-                words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, 180.0, 20.0, 15.0, t.text, true)
+                words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, a.side_w() - 160.0, 20.0, 15.0, t.text, true)
                 v.text("time", wb_model.list_time(c.last_at, s.now_ms / 1000, s.zone), st_time)
             })
             v.row("bottom", ui.Box { w: .Fill, h: .Fixed(20.0), gap: 5.0, align: .Center }, |mut v| {
                 if c.typing.is_empty() { tick(mut v, c.last_ticks, t.muted, t) }
-                let room: f32 = 240.0 - (if c.last_ticks is .Incoming { 0.0 } else { 20.0 }) - (if c.unread > 0 { 40.0 } else if c.marked { 17.0 } else { 0.0 })
+                let room: f32 = a.side_w() - 100.0 - (if c.last_ticks is .Incoming { 0.0 } else { 20.0 }) - (if c.unread > 0 { 40.0 } else if c.marked { 17.0 } else { 0.0 })
                     - (if c.pinned != 0 { 20.0 } else { 0.0 }) - (if c.is_muted(s.now_ms / 1000) { 20.0 } else { 0.0 })
                 if c.typing.is_empty() { words_line(a, mut v, "last", without_signs(c.last), .Fill, room, 20.0, 14.0, t.muted, false) }
                 else { words_line(a, mut v, "last", typing_line(c), .Fill, room, 20.0, 14.0, t.accent_text, false) }
@@ -212,10 +222,10 @@ priv fn hit_row(a: Scenery, h: wb_model.Hit, ix: u64, t: Theme, mut v: ui.View<M
     let st_line = ink(mut v, 13.0, t.muted, false)
     v.col_ix(ix, ui.Box { style: st, w: .Fill, h: .Fixed(58.0), gap: 2.0 }, |mut v| {
         v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-            words_line(a, mut v, "name", h.chat_name, .Fill, 220.0, 20.0, 14.0, t.text, true)
+            words_line(a, mut v, "name", h.chat_name, .Fill, a.side_w() - 120.0, 20.0, 14.0, t.text, true)
             v.text("time", wb_model.list_time(h.at, s.now_ms / 1000, s.zone), st_line)
         })
-        words_line(a, mut v, "text", "${h.name}: ${wb_model.one_line(h.text)}", .Fill, 300.0, 18.0, 13.0, t.muted, false)
+        words_line(a, mut v, "text", "${h.name}: ${wb_model.one_line(h.text)}", .Fill, a.side_w() - 40.0, 18.0, 13.0, t.muted, false)
     })
     v.on_click(.OpenHit { index: ix })
 }
@@ -250,7 +260,7 @@ priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         bg: .Some(t.hover), radius: 19.0, pad: ui.Insets.xy(16.0, 8.0), color: .Some(if s.query.is_empty() { t.muted } else { t.text }), caret_ink: .Some(t.accent)
         font: font(14.0, ui.FACE_REGULAR)
     })
-    v.col("side", ui.Box { style: st, w: .Fixed(SIDE_W), h: .Fill, gap: 12.0 }, |mut v| {
+    v.col("side", ui.Box { style: st, w: if slim(a.glyphs.width) { .Fill } else { .Fixed(SIDE_W) }, h: .Fill, gap: 12.0 }, |mut v| {
         v.row("title", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| {
             v.text_box("app", words.APP, .Fill, .Fixed(28.0), st_title)
             if !s.reads { icon_button(mut v, "new", words.NEW_CHAT, .Plus, 32.0, t, t.text, .Crowd { it: .Start { step: .Chat } }) }
@@ -289,7 +299,7 @@ priv fn key_question(a: Scenery, q: wb_model.KeyQuestion, t: Theme, mut v: ui.Vi
     let st = fill(mut v, t.warn, 10.0, ui.Insets.xy(12.0, 10.0))
     let st_button = v.style(ui.Style { bg: .Some(t.on_warn), radius: 15.0, pad: ui.Insets.xy(14.0, 0.0) })
     v.col("new key", ui.Box { style: st, w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
-        words_line(a, mut v, "who", wb_model.one_line(q.name), .Fill, SIDE_W - 50.0, 20.0, 14.0, t.on_warn, true)
+        words_line(a, mut v, "who", wb_model.one_line(q.name), .Fill, a.side_w() - 50.0, 20.0, 14.0, t.on_warn, true)
         v.text("text", words.new_key(q.waiting), ink(mut v, 13.0, t.on_warn, false))
         v.row("yes", ui.Box { style: st_button, w: .Hug, h: .Fixed(30.0), align: .Center }, |mut v| { v.text("t", words.TRUST, ink(mut v, 13.0, t.warn, true)) })
         v.on_click(.Trust { person: q.person.clone() })
@@ -302,10 +312,11 @@ priv fn head(a: Scenery, c: wb_model.Chat, t: Theme, mut v: ui.View<Msg>) {
     let st = fill(mut v, t.side, 0.0, ui.Insets.xy(20.0, 0.0))
     let st_sub = ink(mut v, 13.0, t.muted, false)
     v.row("head", ui.Box { style: st, w: .Fill, h: .Fixed(63.0), gap: 12.0, align: .Center }, |mut v| {
+        if slim(a.glyphs.width) { icon_button(mut v, "back", words.BACK, .Left, 40.0, t, t.text, .ChatDo { id: c.id.clone(), what: .Close }) }
         avatar(mut v, c.id, c.name, 40.0)
         v.on_click(.Page { it: .Open })
         v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
-            words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, a.chat_w() - 202.0, 20.0, 15.5, t.text, true)
+            words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, a.chat_w() - (if slim(a.glyphs.width) { 254.0 } else { 202.0 }), 20.0, 15.5, t.text, true)
             if !c.typing.is_empty() { v.text("sub", shown(typing_line(c)), st_sub) }
             else if !s.seen_line().is_empty() { v.text("sub", s.seen_line(), st_sub) }
             else if s.demo { v.text("sub", words.DEMO, st_sub) }
@@ -335,10 +346,14 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
         // What the page covers is not there, so that no key finds it either.
         if a.state.covered() { info_page(a, t, mut v) } else {
             v.row("parts", ui.Box { w: .Fill, h: .Fill }, |mut v| {
-                rail(a.state, a.logo, t, mut v)
-                line(mut v, "l1", t, true)
-                side(a, t, mut v)
-                line(mut v, "l2", t, true)
+                let (one, open) = (slim(a.glyphs.width), a.state.model.chat_at(a.state.model.current) is .Some(_))
+                if !one || !open {
+                    rail(a.state, a.logo, t, mut v)
+                    line(mut v, "l1", t, true)
+                    side(a, t, mut v)
+                }
+                if one && !open { return }
+                if !one { line(mut v, "l2", t, true) }
                 v.col("main", ui.Box { w: .Fill, h: .Fill }, |mut v| {
                     if a.state.model.chat_at(a.state.model.current) is .Some(i) {
                         head(a, a.state.model.chats[i], t, mut v)
@@ -435,7 +450,7 @@ priv fn keys(s: State, mut v: ui.View<Msg>) {
     }
     v.key(.End, cmd, .Newest)
     v.key(letter('e'), cmd, .Show { over: .Emoji })
-    v.key(letter('o'), cmd, .Attach)
+    if !s.in_page { v.key(letter('o'), cmd, .Attach) }
     v.key(letter('k'), cmd, .FocusSearch)
     v.key(letter('f'), cmd, .OpenFind)
 }

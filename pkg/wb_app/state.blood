@@ -255,6 +255,8 @@ pub struct State {
     /// The connection keeps breaking, and the client waits until then for its next try. Or 0.
     pub pause_until: i64 = 0
     pub storage: Storage = Storage {}
+    /// The window is a part of a web page: there are no files to choose, save or show, no notifications, and the page has its own size.
+    pub in_page: bool = false
     /// Here one can record.
     pub can_record: bool = false
     /// By chat. At most one is going.
@@ -1041,7 +1043,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             for k in first..first + count { if s.model.messages[k].unsent() { s.out.push(.Cancel { chat: s.model.current.clone(), id: s.model.messages[k].id.clone() }) } }
         }
         .Retry { id } => s.out.push(.Retry { chat: s.model.current.clone(), id })
-        .Attach => { if s.over is .Add { s.over = .None }; if !s.model.current.is_empty() { s.asks.push(.PickFiles) } }
+        .Attach => { if s.in_page { return }; if s.over is .Add { s.over = .None }; if !s.model.current.is_empty() { s.asks.push(.PickFiles) } }
         .Paste => { if !s.model.current.is_empty() { s.asks.push(.PasteFiles) } }
         .Chosen { paths } => { if !s.model.current.is_empty() && !paths.is_empty() { s.stop_edit(); s.picked = .None }; s.add_files(move paths) }
         .DropFile { index } => s.drop_file(index)

@@ -1,0 +1,64 @@
+/// The window as a part of a web page: one column on a phone, and nothing that only a computer can do.
+namespace wb_app
+
+priv fn phone(w: f32) -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+    let b = bench()?
+    b.d.scene = ui.Scene.open<Msg>(1024, w, 760.0)
+    b.d.a.state.in_page = true
+    b.settle()
+    b
+}
+
+priv fn part(name: str) -> ui.Id { ui.key("window").child("parts").child(name) }
+
+test "a narrow window has the chats or one chat" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = phone(390.0)?
+        assert b.d.scene.rect_of(part("main")) is .Some(r) && r.x == 0.0 && r.w == 390.0
+        assert b.d.scene.rect_of(part("side")) is .None && b.d.scene.rect_of(part("rail")) is .None
+        b.d.a.state.update(.ChatDo { id: "owls", what: .Close })
+        b.d.scene.invalidate()
+        b.settle()
+        assert b.d.scene.rect_of(part("side")) is .Some(r) && r.x + r.w == 390.0
+        assert b.d.scene.rect_of(part("main")) is .None
+    }
+}
+
+test "every photo, panel and menu stays inside a phone" {
+    provide { std.sys.Host, ui.WindowHost } {
+        for w in [360.0f32, 390.0, 430.0] {
+            let b = phone(w)?
+            for over in [Over.Emoji, .Prefs, .Keys, .Poll, .Add, .Main] {
+                b.d.a.state.update(.Show { over: over.clone() })
+                b.d.scene.invalidate()
+                b.settle()
+                assert b.d.scene.rect_of(ui.key("window").child("front").child("over").child("panel")) is .Some(r) && r.x >= 0.0 && r.x + r.w <= w
+                b.d.a.state.over = .None
+            }
+        }
+    }
+}
+
+test "the page offers nothing that needs a computer" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let away: Vec<str> = [words.ATTACH, words.SAVE_AS, words.SHOW_IN_FOLDER, words.NOTIFY, words.SIZE, words.AT_LOGIN, words.STICKER_MAKE]
+        let found: Vec<str> = []
+        for name in SCREENS {
+            // In a page nothing leads there.
+            if name == "prefs notify" { continue }
+            let b = screen(name)?
+            // Without this the test would also pass when nothing has a name.
+            if name == "add" { assert [id for id in b.d.scene.slab.shown.id if away.find_index({ x => b.d.scene.a11y.speak(id).starts_with("${x}, ") }) is .Some(_)].len() > 0 }
+            b.d.a.state.in_page = true
+            b.d.scene.invalidate()
+            b.settle()
+            for id in b.d.scene.slab.shown.id { let said = b.d.scene.a11y.speak(id); if away.find_index({ x => said.starts_with("${x}, ") }) is .Some(_) { found.push("${name}: ${said}") } }
+        }
+        std.test.assert_msg(found.is_empty(), "${found}")
+        let b = screen("chat")?
+        b.d.a.state.in_page = true
+        b.d.a.state.asks = []
+        b.d.a.state.update(.Attach)
+        assert b.d.a.state.asks.is_empty()
+    }
+}

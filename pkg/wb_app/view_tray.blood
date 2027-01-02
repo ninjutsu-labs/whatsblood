@@ -53,7 +53,7 @@ priv fn tray_file(a: Scenery, f: Parcel, t: Theme, mut v: ui.View<Msg>) {
             if id == f.id && !p.image.is_none() {
                 seen = true
                 let st = v.style(ui.Style { radius: 10.0 })
-                v.image_styled("photo", fit(p.w, p.h, room.w - RAIL_W - SIDE_W - 60.0, std.num.max<f32>(room.h - 400.0, 80.0)), p.image, st)
+                v.image_styled("photo", fit(p.w, p.h, room.w - chat_left(room.w) - 60.0, std.num.max<f32>(room.h - 400.0, 80.0)), p.image, st)
             }
         }
         if !seen {
@@ -77,7 +77,7 @@ priv fn tray_file(a: Scenery, f: Parcel, t: Theme, mut v: ui.View<Msg>) {
 
 priv fn tray_strip(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     let tray = a.state.tray
-    let (from, to) = strip(tray.files.len(), tray.at, v.vp().w - RAIL_W - SIDE_W - 48.0 - SLOT)
+    let (from, to) = strip(tray.files.len(), tray.at, v.vp().w - chat_left(v.vp().w) - 48.0 - SLOT)
     v.row("strip", ui.Box { w: .Fill, h: .Fixed(68.0), gap: 8.0, align: .Center, justify: .Center }, |mut v| {
         for i in from..to {
             let f = tray.files[i]

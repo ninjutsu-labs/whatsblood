@@ -176,7 +176,7 @@ pub fn filters(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         let w = v.measure_text(all[k].text(), font(13.0, if chosen { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }))
         wide.push(std.num.min<f32>(w, CHIP_MOST) + 1.0 + 2.0 * CHIP_PAD + CHIP_GAP)
     }
-    let shown = in_row(wide, on, SIDE_W - 20.0 - CHIP_MORE)
+    let shown = in_row(wide, on, a.side_w() - 20.0 - CHIP_MORE)
     v.row("filters", ui.Box { w: .Fill, h: .Hug, gap: CHIP_GAP, align: .Center }, |mut v| {
         for k in shown {
             let x = all[k]
