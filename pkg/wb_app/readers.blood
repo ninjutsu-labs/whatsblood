@@ -1,0 +1,63 @@
+/// Who has read a message of mine.
+namespace wb_app
+
+priv const READERS_W: f32 = 380.0
+/// So many people of each list are drawn.
+priv const READERS_MOST: u64 = 200
+
+pub fn State.ask_readers(mut s: State, m: wb_model.Message) {
+    s.reach = .None
+    s.over = .Readers { id: m.id.clone() }
+    s.out.push(.AskReceipts { chat: m.chat.clone(), id: m.id.clone() })
+}
+
+/// An answer about a message that nobody looks at any more is left out.
+pub fn State.hear_reach(mut s: State, r: wb_model.Reach) {
+    if s.over is .Readers { id } && id == r.id && s.chat_now(r.chat) == s.model.current { s.reach = .Some(r.clone()) }
+}
+
+/// The names as they are drawn.
+pub fn reach_names(r: wb_model.Reach) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..std.num.min<u64>(r.read.len(), READERS_MOST) { out.push(wb_model.one_line(r.read[i].name)) }
+    for i in 0..std.num.min<u64>(r.got.len(), READERS_MOST) { out.push(wb_model.one_line(r.got[i].name)) }
+    for i in 0..std.num.min<u64>(r.unknown.len(), READERS_MOST) { out.push(wb_model.one_line(r.unknown[i])) }
+    out
+}
+
+priv fn readers_list(a: Scenery, key: str, title: str, people: Vec<wb_model.Receipt>, t: Theme, mut v: ui.View<Msg>) {
+    if people.is_empty() { return }
+    let s = a.state
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 2.0, pad: ui.Insets.xy(0.0, 6.0) }, |mut v| {
+        v.text("title", "${title} · ${people.len()}", ink(mut v, 13.0, t.accent_text, true))
+        for i in 0..std.num.min<u64>(people.len(), READERS_MOST) {
+            let p = people[i]
+            v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(42.0), gap: 12.0, align: .Center }, |mut v| {
+                avatar(mut v, if p.person.is_empty() { p.name } else { p.person }, p.name, 32.0)
+                words_line(a, mut v, "name", wb_model.one_line(p.name), .Fill, READERS_W - 160.0, 20.0, 14.5, t.text, false)
+                if p.at > 0 { v.text("at", moment(p.at, s.now_ms / 1000, s.zone), ink(mut v, 12.5, t.muted, false)) }
+            })
+        }
+        if people.len() > READERS_MOST { v.text("more", words.and_more(people.len() - READERS_MOST), ink(mut v, 13.0, t.muted, false)) }
+    })
+}
+
+/// The day, if it was not today, and the time.
+priv fn moment(at: i64, now: i64, zone: i64) -> str {
+    let (day, time) = (wb_model.list_time(at, now, zone), wb_model.clock(at, zone))
+    if day == time { time } else { "${day}, ${time}" }
+}
+
+priv fn readers_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    middle_panel(mut v, t, READERS_W) { mut v =>
+        v.text("title", words.WHO_READ, ink(mut v, 16.0, t.text, true))
+        v.scroll("list", ui.Box { w: .Fill, h: .Fixed(std.num.clamp<f32>(v.vp().h - 260.0, 120.0, 340.0)) }, |mut v| {
+            if a.state.reach is .Some(r) {
+                readers_list(a, "read", words.READ_BY, r.read, t, mut v)
+                readers_list(a, "got", words.GOT_BY, r.got, t, mut v)
+                readers_list(a, "unknown", words.UNKNOWN_BY, [wb_model.Receipt { person: "", name: name.clone() } for name in r.unknown], t, mut v)
+            } else { v.text("wait", words.LOADING, ink(mut v, 14.0, t.muted, false)) }
+        })
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, justify: .End }, |mut v| { word_button(mut v, "keep", words.CLOSE, false, t, .Back) })
+    }
+}

@@ -10,22 +10,25 @@ priv struct Due {
     event: wb_model.Event
 }
 
-priv struct Chatter {
+struct Chatter {
     room: Room
     messages: Vec<wb_model.Message>
     answered: u64 = 0
 }
 
 pub struct Demo {
-    priv chatters: Vec<Chatter>
+    chatters: Vec<Chatter>
     /// Sorted by time, the next one last, where it is cheap to take.
     priv due: Vec<Due> = []
-    priv made: u64 = 0
+    made: u64 = 0
     /// Paths of files that are not there any more. Sending them fails.
     pub missing: Set<str> = Set.new<str>()
+    /// The message that somebody wants to know the readers of, and its chat.
+    priv watched: str = ""
+    priv watched_chat: str = ""
 }
 
-priv fn person(people: [str], ix: u64) -> (str, str) {
+fn person(people: [str], ix: u64) -> (str, str) {
     let p = people[ix % people.len()]
     let at = p.find(":") catch { NotFound {} => return (p.clone(), p.clone()) }
     (p[0..at].clone(), p[at + 1..p.len()].clone())
@@ -155,7 +158,7 @@ priv fn chatter(move room: Room, now: i64) -> Chatter {
     Chatter { room, messages: out }
 }
 
-priv fn list_row(c: Chatter, now: i64) -> wb_model.Chat {
+fn list_row(c: Chatter, now: i64) -> wb_model.Chat {
     let row = wb_model.Chat {
         id: c.room.id.clone(), name: c.room.name.clone(), group: c.room.group
         last_at: now - c.room.ago * 60, unread: c.room.unread, vanish: c.room.vanish
@@ -196,9 +199,9 @@ pub fn Demo.start(now_ms: i64, mut out: Vec<wb_model.Event>) -> Demo {
     d
 }
 
-priv fn Demo.at(d: Demo, chat: str) -> Option<u64> { d.chatters.find_index({ c => c.room.id == chat }) }
+fn Demo.at(d: Demo, chat: str) -> Option<u64> { d.chatters.find_index({ c => c.room.id == chat }) }
 
-priv fn Demo.later(mut d: Demo, at: i64, move event: wb_model.Event) {
+fn Demo.later(mut d: Demo, at: i64, move event: wb_model.Event) {
     d.due.push(Due { at, event })
     let i = d.due.len() - 1
     while i > 0 && d.due[i - 1].at <= d.due[i].at { d.due.swap(i - 1, i); i -= 1 }
@@ -207,7 +210,7 @@ priv fn Demo.later(mut d: Demo, at: i64, move event: wb_model.Event) {
 /// Somebody in `chat` starts writing at `at` and sends after `write_ms`.
 priv fn Demo.say(mut d: Demo, chat: str, at: i64, write_ms: i64) {
     let .Some(i) = d.at(chat) else { return }
-    if d.chatters[i].room.answers.is_empty() { return }
+    if d.chatters[i].room.answers.is_empty() || d.chatters[i].room.people.is_empty() { return }
     let n = d.chatters[i].answered
     d.chatters[i].answered = n + 1
     let text = d.chatters[i].room.answers[n % d.chatters[i].room.answers.len()].clone()
@@ -272,10 +275,12 @@ pub fn Demo.find(d: Demo, chat: str, id: str) -> Option<(u64, u64)> {
     .Some((c, m))
 }
 
-priv fn Demo.emit(mut d: Demo, move e: wb_model.Event, mut out: Vec<wb_model.Event>) {
+fn Demo.emit(mut d: Demo, move e: wb_model.Event, mut out: Vec<wb_model.Event>) {
     let now = d.timed(move e)
     d.remember(now)
+    let ticked = match now { .Ticked { chat, id, .. } => chat == d.watched_chat && id == d.watched, _ => false }
     out.push(move now)
+    if ticked { d.receipts(mut out) }
 }
 
 /// In a chat whose messages go by themselves a new one gets its end, and the demo takes it away then.
@@ -344,17 +349,21 @@ priv fn Demo.unsent(d: Demo, chat: str, id: str, failed: bool) -> Option<(u64, u
     if f.state is .Failed || (f.state is .Loading && !failed) { .Some((c, m)) } else { .None }
 }
 
-/// In a group the first one of the list is the admin.
-priv fn info_of(r: Room) -> wb_model.Info {
-    let members: Vec<wb_model.Member> = []
-    if r.group {
-        for p in r.people {
-            let parts = p.split(":")
-            members.push(wb_model.Member { id: parts[0].clone(), name: parts[1].clone(), admin: members.is_empty() })
-        }
-        members.push(wb_model.Member { id: wb_model.ME.clone(), name: "You", me: true })
+/// Who has read the message that is watched. In a group the last one is always late.
+priv fn Demo.receipts(mut d: Demo, mut out: Vec<wb_model.Event>) {
+    let (chat, id) = (d.watched_chat.clone(), d.watched.clone())
+    let .Some((c, m)) = d.find(chat, id) else { return }
+    let (ticks, at) = (d.chatters[c].messages[m].ticks, d.chatters[c].messages[m].at)
+    let reach = wb_model.Reach { chat, id }
+    let people = d.chatters[c].room.people.clone()
+    for k in 0..people.len() {
+        let (who, name) = person(people.view_of(), k)
+        let one = wb_model.Receipt { person: who, name: name.clone(), at: at + 2 + k.to_i64() * 40 }
+        if ticks is .Read && (k == 0 || k + 1 < people.len()) { reach.read.push(move one) }
+        else if ticks is .Read || ticks is .Delivered { reach.got.push(move one) }
+        else { reach.unknown.push(name) }
     }
-    wb_model.Info { chat: r.id.clone(), about: r.about.clone(), phone: if r.group { "" } else { "+00 000 ${1000 + r.id.len() * 111}" }, members, may_change: true }
+    out.push(.Receipts { reach })
 }
 
 /// Answers a command, at once or later through `tick`.
@@ -459,6 +468,8 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
             let .Some(i) = d.at(chat) else { return }
             out.push(.Info { info: info_of(d.chatters[i].room) })
         }
+        .AskReceipts { chat, id } => { d.watched_chat = chat.clone(); d.watched = id.clone(); d.receipts(mut out) }
+        .AskPeople { .. } | .NewChat { .. } | .NewGroup { .. } | .AddMembers { .. } | .RemoveMember { .. } | .SetAdmin { .. } | .Rename { .. } | .SetAbout { .. } | .Leave { .. } => d.crowd(c, now_ms, mut out)
         // The host answers these: it has the disk and the search index.
         .Fetch { .. } | .Search { .. } | .SearchIn { .. } | .AskShelf { .. } | .AskStarred { .. } => {}
         .Typing { .. } | .Visible { .. } => {}

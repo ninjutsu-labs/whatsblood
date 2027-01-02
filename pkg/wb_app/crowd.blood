@@ -1,0 +1,380 @@
+/// New chats, new groups, and the people of a group.
+namespace wb_app
+
+@derive(Copy, Eq, Show)
+pub enum CrowdStep {
+    /// Choosing somebody to write to.
+    Chat
+    /// Choosing the people of a new group, and then its name.
+    Group
+    Name
+    /// Choosing people for a group that is there.
+    Add
+    Rename
+    About
+    /// What can be done with one member.
+    Member
+    /// Really leave?
+    Leave
+    /// Who is not in the group, and why.
+    Told
+}
+
+pub struct Crowd {
+    pub step: CrowdStep = .Chat
+    /// The group that is changed.
+    pub chat: str = ""
+    /// What is written in the field: a search, a number, or a name.
+    pub text: str = ""
+    /// The address book, in order. Stays after the panel is closed, for the names of those who did not come.
+    pub people: Vec<wb_model.Person> = []
+    pub loaded: bool = false
+    /// Those who fit what is written, by their place in `people`, and whether there are more.
+    pub rows: Vec<u64> = []
+    pub more: bool = false
+    pub picked: Vec<str> = []
+    /// The member that was clicked on.
+    pub member: Option<wb_model.Member> = .None
+    /// The question for the address book, the one whose answer is awaited now, and the last one that went well.
+    asked: u64 = 0
+    pub due: u64 = 0
+    went: u64 = 0
+    pub trouble: str = ""
+    pub refused: Vec<wb_model.Refusal> = []
+}
+
+@derive(Eq, Show)
+pub enum CrowdMsg {
+    /// Opens the panel with this step.
+    Start { step: CrowdStep }
+    Member { member: wb_model.Member }
+    Text { text: str }
+    /// A click on somebody.
+    Take { person: str }
+    /// To the number that is written.
+    Number
+    /// From the people to the name of the group, and back.
+    Turn { step: CrowdStep }
+    Enter
+    /// Carries the step out.
+    Go
+    Admin { on: bool }
+    Remove
+    /// To the chat with the member.
+    Write
+}
+
+priv const CROWD_W: f32 = 400.0
+/// So many people are offered at once. Who is looked for and not there is found by writing more.
+priv const CROWD_MOST: u64 = 60
+/// A number has at least so many digits.
+priv const DIGITS_LEAST: u64 = 5
+
+/// The digits of a text that is a telephone number and nothing else, with its plus.
+pub fn number_in(text: str) -> Option<str> {
+    let out = ""
+    let digits: u64 = 0
+    for c in text.trim().chars() {
+        if c >= '0' && c <= '9' { out.push_char(c); digits += 1 }
+        else if c == '+' && out.is_empty() { out.push_char(c) }
+        else if c != ' ' && c != '-' && c != '/' && c != '(' && c != ')' && c != '.' { return .None }
+    }
+    if digits >= DIGITS_LEAST { .Some(out) } else { .None }
+}
+
+/// Looks again who fits what is written. An address book can be long, so this is not done for every frame.
+priv fn State.sift_crowd(mut s: State) {
+    s.crowd.rows = []
+    s.crowd.more = false
+    if s.crowd.step != .Chat && s.crowd.step != .Group && s.crowd.step != .Add { return }
+    let members = Set.new<str>()
+    if s.crowd.step == .Add && s.page.info is .Some(i) { for m in i.members { let _ = members.insert(m.id.clone()) } }
+    let wanted = s.crowd.text.trim().lower()
+    let number = number_in(s.crowd.text)
+    for i in 0..s.crowd.people.len() {
+        let p = s.crowd.people[i]
+        if members.contains(p.id) { continue }
+        let fits = wanted.is_empty() || p.name.lower().contains(wanted) || (number is .Some(n) && number_in(p.phone) is .Some(own) && own.contains(n))
+        if !fits { continue }
+        if s.crowd.rows.len() == CROWD_MOST { s.crowd.more = true; return }
+        s.crowd.rows.push(i)
+    }
+}
+
+/// Whether the client allows this step in the group whose page is open. Without its word nothing is allowed.
+pub fn State.crowd_may(s: State, step: CrowdStep) -> bool {
+    if step == .Chat || step == .Group || step == .Name || step == .Told { return true }
+    let .Some(i) = s.page.info else { return false }
+    match step {
+        .Add => i.may_add
+        .Rename | .About => i.may_change
+        .Member => i.may_manage
+        .Leave => i.members.find_index({ m => m.me }) is .Some(_)
+        _ => false
+    }
+}
+
+priv fn State.start_crowd(mut s: State, step: CrowdStep) {
+    if !s.crowd_may(step) { return }
+    // Names of the last time are kept until the new ones come.
+    let people = std.mem.replace(mut s.crowd.people, [])
+    s.crowd = Crowd { step, chat: s.page.chat.clone(), people }
+    if step == .Rename && s.model.chat_at(s.page.chat) is .Some(i) { s.crowd.text = s.model.chats[i].name.clone() }
+    if step == .About && s.page.info is .Some(i) {
+        // The field has one line, and would join them.
+        if i.about.trim().contains("\n") { s.say(words.ABOUT_LINES); return }
+        s.crowd.text = i.about.trim().clone()
+    }
+    s.over = .Crowd
+    if step == .Chat || step == .Group || step == .Add {
+        s.crowd_serial += 1
+        s.crowd.asked = s.crowd_serial
+        s.out.push(.AskPeople { serial: s.crowd_serial })
+    }
+    s.asks.push(.FocusPass)
+}
+
+/// The serial of the next question, whose answer is awaited.
+priv fn State.crowd_due(mut s: State) -> u64 {
+    s.crowd_serial += 1
+    s.crowd.due = s.crowd_serial
+    s.crowd.trouble = ""
+    s.crowd.refused = []
+    s.crowd_serial
+}
+
+/// Whether the step has what it needs.
+pub fn State.crowd_ready(s: State) -> bool {
+    match s.crowd.step {
+        .Group | .Add => !s.crowd.picked.is_empty()
+        .Name | .Rename => !s.crowd.text.trim().is_empty()
+        .About | .Leave => true
+        _ => false
+    }
+}
+
+priv fn State.write_to(mut s: State, phone: str) {
+    if s.crowd.due > 0 { return }
+    let serial = s.crowd_due()
+    s.out.push(.NewChat { serial, phone: phone.clone() })
+}
+
+priv fn State.crowd_go(mut s: State) {
+    if s.crowd.due > 0 || !s.crowd_ready() || !s.crowd_may(s.crowd.step) { return }
+    if s.crowd.step == .Group { s.crowd.step = .Name; s.crowd.text = ""; s.asks.push(.FocusPass); return }
+    let serial = s.crowd_due()
+    let chat = s.chat_now(s.crowd.chat)
+    let text = wb_model.flat(s.crowd.text).trim().clone()
+    match s.crowd.step {
+        .Name => s.out.push(.NewGroup { serial, name: text, people: s.crowd.picked.clone() })
+        .Add => s.out.push(.AddMembers { serial, chat, people: s.crowd.picked.clone() })
+        .Rename => s.out.push(.Rename { serial, chat, name: text })
+        .About => s.out.push(.SetAbout { serial, chat, about: text })
+        .Leave => s.out.push(.Leave { serial, chat })
+        _ => {}
+    }
+}
+
+pub fn State.crowd_update(mut s: State, m: CrowdMsg) {
+    s.crowd_take(m)
+    s.sift_crowd()
+}
+
+priv fn State.crowd_take(mut s: State, m: CrowdMsg) {
+    if m is .Start { step } { s.start_crowd(step); return }
+    if m is .Member { member } {
+        if member.me { return }
+        s.crowd = Crowd { step: .Member, chat: s.page.chat.clone(), member: .Some(member.clone()) }
+        s.over = .Crowd
+        return
+    }
+    if !(s.over is .Crowd) { return }
+    match m {
+        .Text { text } => s.crowd.text = cut_signs(text, SIGNS_MOST)
+        .Take { person } => {
+            if s.crowd.step == .Chat {
+                if s.model.chat_at(person) is .Some(_) { s.over = .None; s.open(person); return }
+                if s.crowd.people.find_index({ p => p.id == person }) is .Some(i) {
+                    if number_in(s.crowd.people[i].phone) is .Some(n) { s.write_to(n) } else { s.crowd.trouble = words.NO_NUMBER }
+                }
+                return
+            }
+            if s.crowd.due > 0 { return }
+            if s.crowd.picked.contains(person) { s.crowd.picked.retain({ p => p != person }) } else { s.crowd.picked.push(person.clone()) }
+        }
+        .Number => { if s.crowd.step == .Chat && number_in(s.crowd.text) is .Some(n) { s.write_to(n) } }
+        .Turn { step } => { if s.crowd.due == 0 && step == .Group && s.crowd.step == .Name { s.crowd.step = .Group; s.crowd.text = ""; s.asks.push(.FocusPass) } }
+        .Enter => {
+            let choosing = s.crowd.step == .Chat || s.crowd.step == .Group || s.crowd.step == .Add
+            if !choosing || s.crowd.text.trim().is_empty() { s.crowd_go(); return }
+            if s.crowd.rows.is_empty() { s.crowd_take(.Number); return }
+            s.crowd_take(.Take { person: s.crowd.people[s.crowd.rows[0]].id.clone() })
+            if s.crowd.step != .Chat { s.crowd.text = "" }
+        }
+        .Go => s.crowd_go()
+        .Admin { on } => s.manage(on, false)
+        .Remove => s.manage(false, true)
+        .Write => { if s.crowd.member is .Some(p) { let id = p.id.clone(); s.over = .None; s.open(id) } }
+        _ => {}
+    }
+}
+
+priv fn State.manage(mut s: State, on: bool, remove: bool) {
+    let .Some(p) = s.crowd.member else { return }
+    if s.crowd.due > 0 || !s.crowd_may(.Member) { return }
+    let person = p.id.clone()
+    let chat = s.chat_now(s.crowd.chat)
+    let serial = s.crowd_due()
+    s.out.push(if remove { .RemoveMember { serial, chat, person } } else { .SetAdmin { serial, chat, person, on } })
+}
+
+/// Answers to questions that nobody waits for any more are left out.
+pub fn State.crowd_hears(mut s: State, e: wb_model.Event) {
+    let here = s.over is .Crowd
+    match e {
+        .People { serial, people } => if serial == s.crowd.asked {
+            let all = people.clone()
+            all.sort_by({ a, b => a.name.lower().cmp(b.name.lower()) })
+            s.crowd.people = all
+            s.crowd.loaded = true
+            s.sift_crowd()
+        }
+        // Somebody else may have changed who is in the group.
+        .Info { .. } => if here { s.sift_crowd() }
+        .Opened { serial, chat, why } => if serial == s.crowd.due {
+            s.crowd.due = 0
+            if why != .Nothing || chat.is_empty() { s.crowd_failed(why, here); return }
+            s.crowd.went = serial
+            // Who closed the panel meanwhile stays where they are. The chat is in the list.
+            if here { s.over = .None; s.open(s.chat_now(chat)) }
+        }
+        .Refused { serial, people } => {
+            if serial != s.crowd.due && serial != s.crowd.went || people.is_empty() { return }
+            s.crowd.refused = people.clone()
+            if serial == s.crowd.went { s.tell_refused() }
+        }
+        .Done { serial, why } => if serial == s.crowd.due {
+            s.crowd.due = 0
+            if why != .Nothing { s.crowd_failed(why, here); return }
+            s.crowd.went = serial
+            if !s.crowd.refused.is_empty() { s.tell_refused() } else if here { s.over = .None }
+        }
+        _ => {}
+    }
+}
+
+priv fn State.tell_refused(mut s: State) {
+    if s.over is .None || s.over is .Crowd { s.crowd.step = .Told; s.over = .Crowd } else { s.say(words.NOT_ALL_IN) }
+}
+
+priv fn State.crowd_failed(mut s: State, why: wb_model.Why, here: bool) {
+    let text = words.why_not(if why == .Nothing { .Other } else { why })
+    if here { s.crowd.trouble = text } else { s.say(text) }
+}
+
+/// Instead of the message field.
+pub fn State.closed_words(s: State) -> str {
+    if s.room is .Some(i) && !i.members.is_empty() && i.members.find_index({ m => m.me }) is .None { words.NOT_IN_GROUP } else { words.ONLY_ADMINS }
+}
+
+/// The names that the panel shows, for the emoji in them.
+pub fn State.crowd_names(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.crowd.step == .Told { for r in s.crowd.refused { out.push(wb_model.one_line(s.crowd_name(r.person))) }; return out }
+    if s.crowd.member is .Some(m) { out.push(wb_model.one_line(m.name)) }
+    for i in s.crowd.rows { out.push(wb_model.one_line(s.crowd.people[i].name)) }
+    out
+}
+
+priv fn State.crowd_name(s: State, id: str) -> str { if s.crowd.people.find_index({ p => p.id == id }) is .Some(i) { s.crowd.people[i].name.clone() } else { id.clone() } }
+
+/// A line that can be clicked, with a sign in front.
+priv fn crowd_line(mut v: ui.View<Msg>, key: str, which: Icon, label: str, t: Theme, color: ui.Color, move msg: Msg) {
+    let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(t.hover) })
+    v.row(key, ui.Box { style: st, w: .Fill, h: .Fixed(46.0), gap: 12.0, align: .Center }, |mut v| {
+        icon(mut v, "i", which, 20.0, color)
+        v.text_box("t", label, .Fill, .Fixed(20.0), ink(mut v, 15.0, color, false))
+    })
+    v.on_click(move msg)
+}
+
+priv fn crowd_people(a: Scenery, many: bool, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let rows = s.crowd.rows
+    v.scroll("people", ui.Box { w: .Fill, h: .Fixed(std.num.clamp<f32>(v.vp().h - 300.0, 120.0, 330.0)) }, |mut v| {
+        if s.crowd.step == .Chat {
+            if s.crowd.text.trim().is_empty() { crowd_line(mut v, "group", .Chats, words.NEW_GROUP, t, t.accent_text, .Crowd { it: .Start { step: .Group } }) }
+            if number_in(s.crowd.text) is .Some(n) && s.crowd.due == 0 { crowd_line(mut v, "number", .Send, words.write_to(n), t, t.accent_text, .Crowd { it: .Number }) }
+        }
+        if !s.crowd.loaded && rows.is_empty() { v.text("wait", words.LOADING, ink(mut v, 14.0, t.muted, false)) }
+        else if rows.is_empty() && number_in(s.crowd.text) is .None { v.text("none", words.NO_HITS, ink(mut v, 14.0, t.muted, false)) }
+        for k in 0..rows.len() {
+            let p = s.crowd.people[rows[k]]
+            let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(t.hover) })
+            v.row_ix(k, ui.Box { style: st, w: .Fill, h: .Fixed(50.0), gap: 12.0, align: .Center }, |mut v| {
+                avatar(mut v, p.id, p.name, 36.0)
+                v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }, |mut v| {
+                    words_line(a, mut v, "name", wb_model.one_line(p.name), .Fill, CROWD_W - 140.0, 20.0, 14.5, t.text, false)
+                    if !p.phone.is_empty() { v.text("phone", wb_model.one_line(p.phone), ink(mut v, 12.5, t.muted, false)) }
+                })
+                if many { check_mark(mut v, s.crowd.picked.contains(p.id), t) }
+            })
+            v.on_click(.Crowd { it: .Take { person: p.id.clone() } })
+            v.describe_label(p.name)
+        }
+        if s.crowd.more { v.text("more", words.MORE_PEOPLE, ink(mut v, 13.0, t.muted, false)) }
+    })
+}
+
+pub fn crowd_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let c = s.crowd
+    let (title, hint, go) = match c.step {
+        .Chat => (words.NEW_CHAT, words.NAME_OR_NUMBER, "")
+        .Group => (words.NEW_GROUP, words.NAME_OR_NUMBER, words.NEXT)
+        .Name => (words.NEW_GROUP, words.GROUP_NAME, words.CREATE)
+        .Add => (words.ADD_PEOPLE, words.NAME_OR_NUMBER, words.ADD_THEM)
+        .Rename => (words.EDIT_NAME, words.GROUP_NAME, words.SAVE)
+        .About => (words.EDIT_ABOUT, words.GROUP_ABOUT, words.SAVE)
+        .Member => (if c.member is .Some(m) { wb_model.one_line(m.name) } else { "" }, "", "")
+        .Leave => (words.LEAVE_ASK, "", words.LEAVE)
+        .Told => (words.NOT_ALL_IN, "", "")
+    }
+    middle_panel(mut v, t, CROWD_W) { mut v =>
+        words_line(a, mut v, "title", title, .Fill, CROWD_W - 40.0, 22.0, 16.0, t.text, true)
+        if !hint.is_empty() {
+            v.field("field", hint, c.text, ui.FieldSpec { h: .Fixed(38.0), style: field_style(mut v, t, c.text.is_empty()) }) { move text => .Crowd { it: .Text { text } } }
+            v.on_key(.Enter, ui.Mods {}, .Crowd { it: .Enter })
+        }
+        match c.step {
+            .Chat => crowd_people(a, false, t, mut v)
+            .Group | .Add => crowd_people(a, true, t, mut v)
+            .Name => v.text("n", words.people(c.picked.len() + 1), ink(mut v, 13.0, t.muted, false))
+            .Leave => v.text("why", words.LEAVE_MORE, ink(mut v, 14.0, t.muted, false))
+            .Member => if c.member is .Some(m) {
+                if s.model.chat_at(m.id) is .Some(_) { crowd_line(mut v, "write", .Send, words.MESSAGE_THEM, t, t.text, .Crowd { it: .Write }) }
+                if s.crowd_may(.Member) && c.due == 0 {
+                    crowd_line(mut v, "admin", .Star, if m.admin { words.ADMIN_OFF } else { words.ADMIN_ON }, t, t.text, .Crowd { it: .Admin { on: !m.admin } })
+                    crowd_line(mut v, "remove", .Trash, words.REMOVE_THEM, t, t.accent_text, .Crowd { it: .Remove })
+                }
+            }
+            .Told => v.scroll("refused", ui.Box { w: .Fill, h: .Fixed(std.num.min<f32>(c.refused.len().to_f32() * 44.0, 300.0)) }, |mut v| {
+                for k in 0..std.num.min<u64>(c.refused.len(), CROWD_MOST) {
+                    v.col_ix(k, ui.Box { w: .Fill, h: .Fixed(44.0) }, |mut v| {
+                        words_line(a, mut v, "name", wb_model.one_line(s.crowd_name(c.refused[k].person)), .Fill, CROWD_W - 40.0, 20.0, 14.5, t.text, false)
+                        v.text("why", words.why_not(c.refused[k].why), ink(mut v, 12.5, t.muted, false))
+                    })
+                }
+            })
+            _ => {}
+        }
+        if !c.trouble.is_empty() { v.text("trouble", c.trouble, ink(mut v, 13.5, t.accent_text, false)) }
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            let said = if c.due > 0 { words.WAIT } else if (c.step == .Group || c.step == .Add) && !c.picked.is_empty() { words.chosen(c.picked.len()) } else { "" }
+            v.text_box("n", said, .Fill, .Fixed(18.0), ink(mut v, 13.0, t.muted, false))
+            if c.step == .Name && c.due == 0 { word_button(mut v, "back", words.BACK, false, t, .Crowd { it: .Turn { step: .Group } }) }
+            word_button(mut v, "keep", if go.is_empty() { words.CLOSE } else { words.CANCEL }, false, t, .Back)
+            if !go.is_empty() && s.crowd_ready() && c.due == 0 { word_button(mut v, "go", go, true, t, .Crowd { it: .Go }) }
+        })
+    }
+}

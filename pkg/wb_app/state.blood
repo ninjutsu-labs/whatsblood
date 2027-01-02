@@ -23,8 +23,10 @@ pub enum Over {
     Poll
     /// Who chose what in this poll.
     Votes { id: str }
-    /// About the open chat.
-    Info
+    /// Who has read this message.
+    Readers { id: str }
+    /// New chats and groups, see `State.crowd`.
+    Crowd
     /// All messages with a star.
     Stars
     /// This address looks as if it led somewhere else. Really open it?
@@ -110,6 +112,7 @@ pub enum Msg {
     Trust { person: str }
     Board { it: BoardMsg }
     Poll { it: PollMsg }
+    Crowd { it: CrowdMsg }
     OpenLink { address: str }
     /// Yes to `Over.Link`.
     OpenLinkNow
@@ -209,8 +212,17 @@ pub struct State {
     pub passing: Passing = Passing {}
     pub habit: EmojiHabit = EmojiHabit {}
     pub page: Page = Page {}
+    /// The page about the open chat is there: beside it, or over it when the window is not `wide`.
+    pub page_open: bool = false
+    pub wide: bool = true
+    /// How far the message of `Over.Readers` came, as soon as the client said it.
+    pub reach: Option<wb_model.Reach> = .None
+    /// About the open group, as soon as the client said it.
+    pub room: Option<wb_model.Info> = .None
     /// Of the last question for a list of the page.
     pub page_serial: u64 = 0
+    pub crowd: Crowd = Crowd {}
+    pub crowd_serial: u64 = 0
     pub new_poll: NewPoll = NewPoll {}
     /// The chat it is for, and those of other chats.
     pub poll_chat: str = ""
@@ -367,7 +379,10 @@ fn State.chat_now(s: State, id: str) -> str {
 pub fn State.take(mut s: State, move e: wb_model.Event) {
     let mine = match e { .Arrived { message } => message.from == wb_model.ME, _ => false }
     let joined = false
-    if s.over is .Info || s.over is .Stars { s.page_hears(e) }
+    if s.page_open || s.over is .Stars { s.page_hears(e) }
+    if e is .Receipts { reach } { s.hear_reach(reach) }
+    s.crowd_hears(e)
+    if e is .Info { info } && s.chat_now(info.chat) == s.model.current { s.room = .Some(info.clone()) }
     if e is .Arrived { message } && message.body is .Poll { .. } && message.from == wb_model.ME { s.poll_arrived(message) }
     if e is .Gone { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
     if e is .Deleted { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
@@ -494,6 +509,9 @@ fn State.open(mut s: State, id: str) {
     s.over = .None
     s.expanded = Set.new<str>()
     s.out.push(.Open { chat: id.clone() })
+    s.room = .None
+    s.page_open = false
+    if s.in_group() { s.out.push(.AskInfo { chat: id.clone() }) }
     s.asks.push(.FocusText)
     s.seen()
 }
@@ -535,14 +553,43 @@ fn State.new_id(mut s: State) -> str {
     "out-${s.now_ms}-${s.sent}"
 }
 
+/// Whether the open chat is a group.
+pub fn State.in_group(s: State) -> bool { if s.model.chat_at(s.model.current) is .Some(i) { s.model.chats[i].group } else { false } }
+
+/// Whether I may write in the open chat. `.None`: the client did not say it yet.
+pub fn State.may_write(s: State) -> Option<bool> {
+    if !s.in_group() { return .Some(true) }
+    if s.room is .Some(i) { .Some(i.may_write) } else { .None }
+}
+
+/// What stands in the empty message field.
+pub fn State.field_says(s: State) -> str {
+    if s.may_write() is .None { words.GROUP_LOADS } else if s.tray.files.is_empty() { words.TYPE_HERE } else { words.WORDS_HERE }
+}
+
+/// Every way of sending asks here first. What was written stays.
+pub fn State.write_open(mut s: State) -> bool {
+    match s.may_write() {
+        .Some(true) => true
+        .Some(false) => { s.say(words.ONLY_ADMINS); false }
+        .None => { s.say(words.NOT_KNOWN_YET); false }
+    }
+}
+
+/// The page lies over the chat, so nothing may reach the chat.
+pub fn State.covered(s: State) -> bool { s.page_open && !s.wide }
+
 priv fn State.send(mut s: State) {
+    if s.covered() { return }
     // Enter is no answer to "throw all away?".
     if s.over is .Discard { s.over = .None; return }
-    if s.over is .About || s.over is .Delete { .. } || s.over is .Forward { .. } { return }
     if s.over is .Menu { .. } { s.take_lit(); return }
-    if s.editing is .Some(_) { s.finish_edit(); return }
+    // Nor is anything sent from behind a panel. Beside these one still writes.
+    if !(s.over is .None || s.over is .Emoji || s.over is .React { .. } || s.over is .EmojiFor { .. } || s.over is .Add) { return }
     let text = s.draft.trim().clone()
     if s.model.current.is_empty() { return }
+    if (s.editing is .Some(_) || !s.tray.files.is_empty() || !text.is_empty()) && !s.write_open() { return }
+    if s.editing is .Some(_) { s.finish_edit(); return }
     if !s.tray.files.is_empty() { s.stop_typing(); s.send_files(); return }
     if text.is_empty() { return }
     s.stop_typing()
@@ -671,7 +718,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         }
         .Reply { id } => {
             let .Some(i) = s.model.message_at(id) else { return }
-            if s.model.messages[i].body is .Deleted { return }
+            if s.model.messages[i].body is .Deleted || s.may_write() == .Some(false) { return }
             s.stop_edit()
             s.chosen = ""
             s.reply = .Some(wb_model.Quote {
@@ -690,6 +737,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Back => {
             s.enlarge = ""
             if !(s.over is .None) { s.over = .None; s.reader = Reader {} }
+            else if s.page_open && !s.wide { s.page_open = false }
             else if s.picked is .Some(_) { s.picked = .None; s.chosen = "" }
             else if s.editing is .Some(_) { s.stop_edit() }
             else if !s.chosen.is_empty() { s.chosen = "" }
@@ -697,11 +745,13 @@ pub fn State.update(mut s: State, move msg: Msg) {
             else if !s.tray.files.is_empty() { s.throw_away() }
             else if s.reply is .Some(_) { s.reply = .None }
             else if s.finding is .Some(_) { s.finding = .None }
+            else if s.page_open { s.page_open = false }
             else if !s.query.is_empty() { s.query = ""; s.model.hits = [] }
             s.asks.push(.FocusText)
         }
         .Board { it } => s.board_update(it)
         .Poll { it } => s.poll_update(it)
+        .Crowd { it } => s.crowd_update(it)
         .Page { it } => s.page_update(it)
         .React { id, emoji } => {
             let .Some(i) = s.model.message_at(id) else { return }

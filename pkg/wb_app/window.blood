@@ -127,8 +127,8 @@ priv fn Desk.keep_focus(mut d: Desk) {
         }
         return
     }
-    if d.a.state.over is .Poll {
-        let first = ui.key("window").child("over").child("panel").child("question")
+    if d.a.state.over is .Poll || d.a.state.over is .Crowd {
+        let first = ui.key("window").child("over").child("panel").child(if d.a.state.over is .Poll { "question" } else { "field" })
         if d.to_pass && d.scene.rect_of(first) is .Some(_) {
             d.to_pass = false
             if at != first { d.scene.input_with(mut d.a, .Focus { id: first }, draw, on) }
@@ -144,6 +144,11 @@ priv fn Desk.keep_focus(mut d: Desk) {
             return
         }
         if at == pass_id() && !d.to_text { return }
+    }
+    if d.a.state.covered() {
+        let close = ui.key("window").child("page").child("in").child("title").child("close")
+        if (at.is_none() || at == editor_id() || at == search_id() || at == find_id()) && d.scene.rect_of(close) is .Some(_) { d.scene.input_with(mut d.a, .Focus { id: close }, draw, on) }
+        return
     }
     // While messages are being chosen there is no message field.
     if d.a.state.picked is .Some(_) { return }
@@ -182,6 +187,13 @@ pub fn Desk.step(mut d: Desk, mut sh: ui.Window) -> ui.engine.FrameKind needs { 
         let again = settle(d.scene, rows_id(), mut d.a.state.rows)
         if again && d.a.state.stick { d.a.state.to_end() }
         if settle(d.scene, chats_id(), mut d.a.state.chats) { again = true }
+        if d.scene.rect_of(ui.key("window")) is .Some(r) && r.w > 0.0 {
+            let words_were = d.a.text_w()
+            d.a.glyphs.width = r.w
+            if d.a.text_w() != words_were { again = true }
+            let wide = fits_beside(r.w)
+            if wide != d.a.state.wide { d.a.state.wide = wide; again = d.a.state.page_open || again }
+        }
         if std.mem.replace(mut d.a.state.board, .None) is .Some(open) {
             let b = move open
             if settle(d.scene, grid_id(), mut b.list) { again = true }

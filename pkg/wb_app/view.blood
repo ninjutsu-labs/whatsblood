@@ -213,7 +213,10 @@ priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         font: font(14.0, ui.FACE_REGULAR)
     })
     v.col("side", ui.Box { style: st, w: .Fixed(SIDE_W), h: .Fill, gap: 12.0 }, |mut v| {
-        v.row("title", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| { v.text("app", words.APP, st_title) })
+        v.row("title", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| {
+            v.text_box("app", words.APP, .Fill, .Fixed(28.0), st_title)
+            icon_button(mut v, "new", words.NEW_CHAT, .Plus, 32.0, t, t.text, .Crowd { it: .Start { step: .Chat } })
+        })
         if !s.model.trouble.is_empty() {
             let st_warn = fill(mut v, t.warn, 10.0, ui.Insets.xy(12.0, 10.0))
             let st_text = ink(mut v, 13.0, t.on_warn, false)
@@ -255,7 +258,7 @@ priv fn head(a: Scenery, c: wb_model.Chat, t: Theme, mut v: ui.View<Msg>) {
         avatar(mut v, c.id, c.name, 40.0)
         v.on_click(.Page { it: .Open })
         v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
-            words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, a.glyphs.width - RAIL_W - SIDE_W - 150.0, 20.0, 15.5, t.text, true)
+            words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, a.chat_w() - 150.0, 20.0, 15.5, t.text, true)
             if !c.typing.is_empty() { v.text("sub", shown(typing_line(c)), st_sub) }
             else if s.demo { v.text("sub", words.DEMO, st_sub) }
         })
@@ -275,30 +278,37 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
     let t = a.state.look.theme()
     let st = fill(mut v, t.bg, 0.0, ui.Insets.zero())
     v.stack("window", ui.Box { style: st, w: .Fill, h: .Fill }, |mut v| {
-        v.row("parts", ui.Box { w: .Fill, h: .Fill }, |mut v| {
-            rail(a.state, a.logo, t, mut v)
-            line(mut v, "l1", t, true)
-            side(a, t, mut v)
-            line(mut v, "l2", t, true)
-            v.col("main", ui.Box { w: .Fill, h: .Fill }, |mut v| {
-                if a.state.model.chat_at(a.state.model.current) is .Some(i) {
-                    head(a, a.state.model.chats[i], t, mut v)
-                    line(mut v, "l3", t, false)
-                    find_bar(a, t, mut v)
-                    if a.state.model.new_keys.find_index({ k => k.person == a.state.model.current }) is .Some(k) {
-                        v.row("key", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(16.0, 10.0) }, |mut v| { key_question(a, a.state.model.new_keys[k], t, mut v) })
-                    }
-                    if a.state.tray.files.is_empty() { conversation(a, t, mut v) } else { tray(a, a.state.model.chats[i].name, t, mut v) }
-                    composer(a, t, mut v)
-                } else { nothing_open(t, mut v) }
+        // What the page covers is not there, so that no key finds it either.
+        if a.state.covered() { info_page(a, t, mut v) } else {
+            v.row("parts", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+                rail(a.state, a.logo, t, mut v)
+                line(mut v, "l1", t, true)
+                side(a, t, mut v)
+                line(mut v, "l2", t, true)
+                v.col("main", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+                    if a.state.model.chat_at(a.state.model.current) is .Some(i) {
+                        head(a, a.state.model.chats[i], t, mut v)
+                        line(mut v, "l3", t, false)
+                        find_bar(a, t, mut v)
+                        if a.state.model.new_keys.find_index({ k => k.person == a.state.model.current }) is .Some(k) {
+                            v.row("key", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(16.0, 10.0) }, |mut v| { key_question(a, a.state.model.new_keys[k], t, mut v) })
+                        }
+                        if a.state.tray.files.is_empty() { conversation(a, t, mut v) } else { tray(a, a.state.model.chats[i].name, t, mut v) }
+                        composer(a, t, mut v)
+                    } else { nothing_open(t, mut v) }
+                })
+                if a.state.page_open && a.state.wide { line(mut v, "l4", t, true); info_page(a, t, mut v) }
             })
-        })
+        }
         overlay(a, t, mut v)
         if a.state.hanging { hanging(a, t, mut v) }
     })
-    keys(mut v, a.state.over is .About, !a.state.tray.files.is_empty(), a.state.over is .Photo { .. })
+    keys(mut v, a.state.over is .About, !a.state.tray.files.is_empty(), a.state.over is .Photo { .. }, a.state.covered())
     // Not over something that is being answered or written.
-    if a.state.over is .None { v.key(letter('i'), ui.Mods { cmd: true }, .Page { it: .Open }) }
+    if a.state.over is .None {
+        v.key(letter('i'), ui.Mods { cmd: true }, .Page { it: .Open })
+        if !a.state.covered() { v.key(letter('n'), ui.Mods { cmd: true }, .Crowd { it: .Start { step: .Chat } }) }
+    }
     if a.state.picked is .Some(_) && a.state.over is .None { v.key(.Delete, ui.Mods {}, .ActAll { what: .Delete }) }
 }
 
@@ -314,13 +324,9 @@ priv fn nothing_open(t: Theme, mut v: ui.View<Msg>) {
 
 priv fn letter(ch: u8) -> ui.KeyIn { .Char { ch: ch.to_u32() } }
 
-priv fn keys(mut v: ui.View<Msg>, reading: bool, files: bool, photo: bool) {
+priv fn keys(mut v: ui.View<Msg>, reading: bool, files: bool, photo: bool, covered: bool) {
     let cmd = ui.Mods { cmd: true }
     v.key(.Escape, ui.Mods {}, .Back)
-    v.key(.Up, cmd, .Step { by: -1 })
-    v.key(.Down, cmd, .Step { by: 1 })
-    v.key(.Tab, cmd, .Step { by: 1 })
-    v.key(.Tab, ui.Mods { cmd: true, shift: true }, .Step { by: -1 })
     if photo {
         v.key(.Left, ui.Mods {}, .StepPhoto { by: -1 })
         v.key(.Right, ui.Mods {}, .StepPhoto { by: 1 })
@@ -330,6 +336,11 @@ priv fn keys(mut v: ui.View<Msg>, reading: bool, files: bool, photo: bool) {
         v.key(letter('-'), ui.Mods {}, .ZoomBy { by: 1.0 / 1.5 })
         v.key(letter('0'), ui.Mods {}, .ZoomBy { by: 0.0 })
     }
+    if covered { return }
+    v.key(.Up, cmd, .Step { by: -1 })
+    v.key(.Down, cmd, .Step { by: 1 })
+    v.key(.Tab, cmd, .Step { by: 1 })
+    v.key(.Tab, ui.Mods { cmd: true, shift: true }, .Step { by: -1 })
     if reading {
         v.key(.PageUp, ui.Mods {}, .ScrollText { by: -25 })
         v.key(.PageDown, ui.Mods {}, .ScrollText { by: 25 })

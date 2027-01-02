@@ -577,7 +577,7 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             .Results
         }
         // The window keeps these itself.
-        .FoundIn { .. } | .ShelfPage { .. } | .StarredPage { .. } | .Info { .. } => .Nothing
+        .FoundIn { .. } | .ShelfPage { .. } | .StarredPage { .. } | .Info { .. } | .Receipts { .. } | .People { .. } | .Opened { .. } | .Done { .. } | .Refused { .. } => .Nothing
         .Renamed { chat, name } => {
             let .Some(i) = m.chat_at(chat) else { return .Nothing }
             m.chats[i].name = move name

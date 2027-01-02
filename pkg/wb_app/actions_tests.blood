@@ -33,7 +33,7 @@ priv fn Bench.right_click(mut b: Bench, id: ui.Id) needs { std.sys.Fs, ui.Window
 }
 
 /// A chat whose last message is mine and from just now, and has left this computer.
-priv fn mine(words: str) -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+fn mine(words: str) -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
     let b = bench()?
     b.write(words)
     b.put(.Key { key: .Enter })
@@ -41,10 +41,10 @@ priv fn mine(words: str) -> Bench needs { std.sys.Fs, ui.WindowHost } fails { No
     b
 }
 
-priv fn Bench.last(b: Bench) -> wb_model.Message { b.d.a.state.model.messages[b.d.a.state.model.messages.len() - 1].clone() }
+fn Bench.last(b: Bench) -> wb_model.Message { b.d.a.state.model.messages[b.d.a.state.model.messages.len() - 1].clone() }
 
 /// Opens the menu of the last message and clicks on one of its lines.
-priv fn Bench.choose(mut b: Bench, what: Action) needs { std.sys.Fs, ui.WindowHost } {
+fn Bench.choose(mut b: Bench, what: Action) needs { std.sys.Fs, ui.WindowHost } {
     b.right_click(row_bubble(b.d.a.state.model.messages.len() - 1))
     let id = b.last().id
     assert b.d.a.state.over == .Menu { id: id.clone() }

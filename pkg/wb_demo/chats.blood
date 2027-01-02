@@ -6,6 +6,12 @@ pub struct Room {
     pub id: str
     pub name: str
     pub group: bool = false
+    /// Only admins write here, and I am none.
+    pub closed: bool = false
+    /// The ids of the admins, mine too. When it is empty the first one of `people` is the admin.
+    pub admins: Vec<str> = []
+    /// I left it.
+    pub left: bool = false
     /// `id:Name` of everybody who can write here.
     pub people: Vec<str>
     /// Minutes before now of the last message.
@@ -39,7 +45,7 @@ priv fn long_story() -> str {
 pub fn rooms() -> Vec<Room> {
     [
         Room {
-            id: "owls", name: "Night Owls 🦇", group: true, people: ["vlad:Vlad", "mina:Mina", "igor:Igor", "carm:Carmilla"]
+            id: "owls", name: "Night Owls 🦇", group: true, people: ["vlad:Vlad", "mina:Mina", "igor:Igor", "carm:Carmilla"], admins: ["vlad", "me"]
             ago: 1, unread: 3, older: 400
             about: "Meetings at midnight. Snacks are shared, necks are not. 🧄 is forbidden."
             lines: [
@@ -161,6 +167,12 @@ pub fn rooms() -> Vec<Room> {
             answers: ["We tried to deliver at noon. Nobody opened."]
         }
         Room { id: "neighbour", name: "New Neighbour", people: ["neighbour:New Neighbour"], ago: 20000, vanish: 60, lines: [], answers: ["Oh, hello! Is it you who plays the organ?"] }
+        Room {
+            id: "moon", name: "Full Moon Warnings", group: true, closed: true, people: ["wolf:Wolfgang", "luna:Luna", "rex:Rex"], ago: 24000
+            about: "One message a month. Please stay indoors."
+            lines: ["Wolfgang: Tonight. Please lock the sheep away.", "Wolfgang: All clear. Whose shoe is this?"]
+            answers: []
+        }
         Room {
             id: "mirror", name: "Mirror Repair", people: ["mirror:Mirror Repair"], ago: 26000
             lines: [">The mirror is broken, I cannot see myself", "We checked. The mirror is fine.", "😐"]

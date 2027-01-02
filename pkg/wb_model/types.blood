@@ -104,8 +104,67 @@ pub struct Info {
     pub members: Vec<Member> = []
     /// Whether I may change the name, what it is about, and how long messages live.
     pub may_change: bool = false
-    /// In some groups only admins write, and nobody does after leaving.
-    pub may_write: bool = true
+    /// Whether I may add people to the group.
+    pub may_add: bool = false
+    /// Whether I may remove people, make somebody an admin and take that back.
+    pub may_manage: bool = false
+    /// In some groups only admins write, and nobody does after leaving. Like everything a role allows: no, unless the client
+    /// says yes. A chat with one person is always open.
+    pub may_write: bool = false
+}
+
+/// Somebody to write to, from the address book of the phone. Not everybody in it has WhatsApp.
+@derive(Eq, Show)
+pub struct Person {
+    /// Also the id of the chat with them. It can change when they answer for the first time, see `Event.Joined`.
+    pub id: str
+    pub name: str
+    /// As people read it.
+    pub phone: str = ""
+}
+
+/// Why something did not work.
+@derive(Copy, Eq, Show)
+pub enum Why {
+    /// It worked.
+    Nothing
+    /// No WhatsApp with this number.
+    NotThere
+    /// This person only comes by invitation.
+    Private
+    Full
+    NotAllowed
+    /// An admin has to say yes first. Not refused, but not in either.
+    Waiting
+    Offline
+    /// Something else, or no answer. It may have worked all the same: what `Info` says is true.
+    Other
+}
+
+/// Somebody who is not in the group, and why.
+@derive(Eq, Show)
+pub struct Refusal {
+    pub person: str
+    pub why: Why
+}
+
+/// When a message reached somebody, or was read by them. In seconds since 1970, 0 when the time is not known.
+@derive(Eq, Show)
+pub struct Receipt {
+    pub person: str
+    pub name: str
+    pub at: i64 = 0
+}
+
+/// How far a message of mine came. Nobody can be asked for it, so for what was sent before this computer was linked
+/// everybody is in `unknown`. Who has switched off read receipts stays in `got`.
+@derive(Eq, Show)
+pub struct Reach {
+    pub chat: str
+    pub id: str
+    pub read: Vec<Receipt> = []
+    pub got: Vec<Receipt> = []
+    pub unknown: Vec<str> = []
 }
 
 /// A point on the earth, in millionths of a degree. A live one was true when it was sent, and may have moved since.
@@ -292,6 +351,15 @@ pub enum Event {
     StarredPage { serial: u64, messages: Vec<Message>, more: bool }
     /// Comes when it was asked for, and again when something of it changes.
     Info { info: Info }
+    /// Comes when it was asked for, and again when it changes, as long as nobody asks about another message.
+    Receipts { reach: Reach }
+    People { serial: u64, people: Vec<Person> }
+    /// A new chat or a new group is there. `Chats` came before it. `chat` is empty when it did not work.
+    Opened { serial: u64, chat: str, why: Why }
+    /// A change of a group is through, or it is not. What changed comes by itself as `Info`, `Renamed` and a notice.
+    Done { serial: u64, why: Why }
+    /// These people are not in the group. Comes before `Done`, and after `Opened`.
+    Refused { serial: u64, people: Vec<Refusal> }
     /// When this message goes, in seconds. 0 when somebody kept it.
     Until { chat: str, id: str, until: i64 }
     /// From now on new messages in this chat live so many seconds, 0 for ever.
@@ -311,6 +379,23 @@ pub enum Command {
     AskStarred { serial: u64, before_chat: str, before: str }
     /// What the page about a chat shows. The answer is `Info`.
     AskInfo { chat: str }
+    /// Who has read this message of mine. The answer is `Receipts`.
+    AskReceipts { chat: str, id: str }
+    /// Everybody in the address book. The answer is `People`. This and the next ones carry a `serial`, and the answer has the same.
+    AskPeople { serial: u64 }
+    /// Asks the server whether somebody has this number, so only when a person wants it, never while they type. The answer is
+    /// `Opened`.
+    NewChat { serial: u64, phone: str }
+    /// The answer is `Opened`.
+    NewGroup { serial: u64, name: str, people: Vec<str> }
+    /// The answer to this and the next ones is `Done`.
+    AddMembers { serial: u64, chat: str, people: Vec<str> }
+    RemoveMember { serial: u64, chat: str, person: str }
+    SetAdmin { serial: u64, chat: str, person: str, on: bool }
+    Rename { serial: u64, chat: str, name: str }
+    SetAbout { serial: u64, chat: str, about: str }
+    /// The chat stays with its messages, but nobody can write there any more.
+    Leave { serial: u64, chat: str }
     Open { chat: str }
     LoadOlder { chat: str, before: str }
     LoadNewer { chat: str, after: str }

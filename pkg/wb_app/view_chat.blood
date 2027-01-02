@@ -4,10 +4,23 @@ namespace wb_app
 pub const TILE_W: f32 = 320.0
 pub const TILE_H: f32 = 240.0
 /// The widest text, which is also where a word without spaces breaks.
-priv const TEXT_W: f32 = 520.0
+/// The widest a line of words gets, see `Scenery.text_w`.
+priv const TEXT_MOST: f32 = 520.0
+/// What stands left and right of every message, and in a bubble beside its words.
+priv const MARGINS: f32 = 76.0 + 24.0 + 4.0
+priv const TOOL: f32 = 32.0
 
 /// Reactions offered first, in the order most people use them.
 pub const QUICK: [str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
+
+/// How wide the chat is, between the list and the page about it.
+pub fn Scenery.chat_w(a: Scenery) -> f32 { a.glyphs.width - RAIL_W - SIDE_W - (if a.state.page_open && a.state.wide { PAGE_W } else { 0.0 }) }
+
+/// There is no room for all the buttons beside a bubble. The menu has everything they do.
+pub fn Scenery.narrow(a: Scenery) -> bool { a.chat_w() < TEXT_MOST + MARGINS + 4.0 * TOOL }
+
+/// So wide are the words of a message at most.
+pub fn Scenery.text_w(a: Scenery) -> f32 { std.num.clamp<f32>(a.chat_w() - MARGINS - (if a.narrow() { TOOL } else { 4.0 * TOOL }), 100.0, TEXT_MOST) }
 
 /// The start of `text`, at most `most` bytes, cut where a character ends.
 pub fn start_of(text: str, most: u64) -> str {
@@ -20,11 +33,11 @@ pub fn start_of(text: str, most: u64) -> str {
 priv fn quoted(a: Scenery, q: wb_model.Quote, mine: bool, t: Theme, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { bg: .Some(if mine { ui.Color.from_rgb(0x000000, 0.22) } else { t.quote }), radius: 6.0 })
     let st_bar = v.style(ui.Style { bg: .Some(if mine { t.mine_muted } else { t.accent }), radius: 2.0 })
-    v.row("quote", ui.Box { style: st, w: .Hug, h: .Hug, max_w: TEXT_W }, |mut v| {
+    v.row("quote", ui.Box { style: st, w: .Hug, h: .Hug, max_w: a.text_w() }, |mut v| {
         v.rect("bar", ui.Box { style: st_bar, w: .Fixed(3.0), h: .Fixed(44.0) })
         v.col("q", ui.Box { w: .Hug, h: .Hug, gap: 2.0, pad: ui.Insets.xy(9.0, 4.0) }, |mut v| {
-            words_line(a, mut v, "name", if q.mine { words.YOU } else { wb_model.one_line(q.name) }, .Hug, TEXT_W - 30.0, 18.0, 13.0, if mine { t.text } else { t.accent_text }, true)
-            words_line(a, mut v, "text", start_of(wb_model.one_line(q.text), 70), .Hug, TEXT_W - 30.0, 18.0, 13.0, if mine { t.mine_muted } else { t.muted }, false)
+            words_line(a, mut v, "name", if q.mine { words.YOU } else { wb_model.one_line(q.name) }, .Hug, a.text_w() - 30.0, 18.0, 13.0, if mine { t.text } else { t.accent_text }, true)
+            words_line(a, mut v, "text", start_of(wb_model.one_line(q.text), 70), .Hug, a.text_w() - 30.0, 18.0, 13.0, if mine { t.mine_muted } else { t.muted }, false)
         })
     })
     v.on_click(.ShowQuoted { id: q.id.clone() })
@@ -105,11 +118,11 @@ priv fn body(a: Scenery, m: wb_model.Message, mine: bool, t: Theme, mut v: ui.Vi
     let cut = caption.len() > LONG && !a.state.expanded.contains(m.id)
     let visible = if cut { start_of(caption, LONG) } else { caption.clone() }
     if has_rtl(visible) {
-        visible = reorder(visible, layout_here(), TEXT_W - 2.0) { line => v.measure_text(line, font(15.0, ui.FACE_REGULAR)) }
+        visible = reorder(visible, layout_here(), a.text_w() - 2.0) { line => v.measure_text(line, font(15.0, ui.FACE_REGULAR)) }
     }
     if runs_left(caption) { st_text = v.style(ui.Style { font: ui.Font { align: .Right, ..font(15.0, ui.FACE_REGULAR) }, color: .Some(t.text) }) }
-    if !words_box(a, mut v, "textbox", visible, TEXT_W - 4.0, 15.0, t.text) {
-        v.col("textbox", ui.Box { w: .Hug, h: .Hug, max_w: TEXT_W }, |mut v| { v.text("text", visible, st_text) })
+    if !words_box(a, mut v, "textbox", visible, a.text_w() - 4.0, 15.0, t.text) {
+        v.col("textbox", ui.Box { w: .Hug, h: .Hug, max_w: a.text_w() }, |mut v| { v.text("text", visible, st_text) })
     }
     if cut {
         let more = ink(mut v, 14.0, if mine { t.text } else { t.accent_text }, true)
@@ -147,7 +160,7 @@ priv fn bubble(a: Scenery, i: u64, photos: u64, m: wb_model.Message, group: bool
     let quiet = if mine { t.mine_muted } else { t.muted }
     let st_time = ink(mut v, 11.5, quiet, false)
     v.col("bubble", ui.Box { style: st, w: .Hug, h: .Hug, gap: 4.0 }, |mut v| {
-        if group && !mine { words_line(a, mut v, "name", wb_model.one_line(m.name), .Hug, TEXT_W, 18.0, 13.0, t.accent_text, true) }
+        if group && !mine { words_line(a, mut v, "name", wb_model.one_line(m.name), .Hug, a.text_w(), 18.0, 13.0, t.accent_text, true) }
         if m.forwarded > 0 {
             v.row("passed", ui.Box { w: .Hug, h: .Fixed(17.0), gap: 5.0, align: .Center }, |mut v| {
                 icon(mut v, "i", .Forward, 14.0, quiet)
@@ -212,8 +225,8 @@ priv fn notice(a: Scenery, i: u64, text: str, t: Theme, mut v: ui.View<Msg>) {
         day(a.state, i, t, mut v)
         v.row("notice", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| {
             let said = shown(wb_model.one_line(text))
-            if !words_box(a, mut v, "t", said, TEXT_W, 12.5, t.muted) {
-                v.col("box", ui.Box { w: .Hug, h: .Hug, max_w: TEXT_W }, |mut v| { v.text("t", said, ink(mut v, 12.5, t.muted, false)) })
+            if !words_box(a, mut v, "t", said, a.text_w(), 12.5, t.muted) {
+                v.col("box", ui.Box { w: .Hug, h: .Hug, max_w: a.text_w() }, |mut v| { v.text("t", said, ink(mut v, 12.5, t.muted, false)) })
             }
         })
     })
@@ -245,9 +258,9 @@ priv fn message(a: Scenery, i: u64, group: bool, t: Theme, mut v: ui.View<Msg>) 
             return
         }
         v.row("line", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
-            if mine { tools(m, near, t, mut v) }
+            if mine { tools(a, m, near, t, mut v) }
             bubble(a, i, photos, m, group, t, mut v)
-            if !mine { tools(m, near, t, mut v) }
+            if !mine { tools(a, m, near, t, mut v) }
         })
         if photos == 1 && !m.reactions.is_empty() { reactions(a, m, t, mut v) }
     })
@@ -260,10 +273,11 @@ priv fn message(a: Scenery, i: u64, group: bool, t: Theme, mut v: ui.View<Msg>) 
 
 /// Reply, react and the menu, beside the bubble. They show when the pointer is anywhere on the message's row. What
 /// is fully transparent takes no clicks, so they have to be seen before they work.
-priv fn tools(m: wb_model.Message, near: bool, t: Theme, mut v: ui.View<Msg>) {
+priv fn tools(a: Scenery, m: wb_model.Message, near: bool, t: Theme, mut v: ui.View<Msg>) {
     if m.body is .Deleted { return }
     let st = v.style(ui.Style { opacity: if near { 1.0 } else { 0.0 } })
     v.row("tools", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| {
+        if a.narrow() { icon_button(mut v, "more", words.MORE, .Down, TOOL, t, t.text, .Show { over: .Menu { id: m.id.clone() } }); return }
         if has_file(m) { icon_button(mut v, "save", words.SAVE_AS, .Save, 32.0, t, t.text, .SaveFile { id: m.id.clone() }) }
         icon_button(mut v, "reply", words.REPLY, .Reply, 32.0, t, t.text, .Reply { id: m.id.clone() })
         icon_button(mut v, "react", words.REACT, .Smile, 32.0, t, t.text, .Show { over: .React { id: m.id.clone() } })
@@ -321,7 +335,7 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                 icon(mut v, "i", .Edit, 20.0, t.accent_text)
                 v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }, |mut v| {
                     v.text("t", words.EDITING, ink(mut v, 13.0, t.accent_text, true))
-                    words_line(a, mut v, "was", start_of(wb_model.one_line(e.was), 90), .Fill, TEXT_W, 18.0, 13.0, t.muted, false)
+                    words_line(a, mut v, "was", start_of(wb_model.one_line(e.was), 90), .Fill, a.text_w(), 18.0, 13.0, t.muted, false)
                 })
                 icon_button(mut v, "drop", words.CANCEL, .Close, 30.0, t, t.muted, .Back)
             })
@@ -337,12 +351,16 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             let st_say = ink(mut v, 13.0, t.on_warn, false)
             v.row("notice", ui.Box { style: st_warn, w: .Hug, h: .Hug }, |mut v| { v.text("text", s.notice, st_say) })
         }
+        if s.may_write() == .Some(false) {
+            v.row("closed", ui.Box { style: st, w: .Fill, h: .Fixed(46.0), align: .Center, justify: .Center }, |mut v| { v.text("t", s.closed_words(), ink(mut v, 14.0, t.muted, false)) })
+            return
+        }
         proof_line(a, t, mut v)
         v.row("bar", ui.Box { style: st, w: .Fill, h: .Hug, gap: 4.0, align: .End }, |mut v| {
             icon_button(mut v, "attach", words.ADD, .Plus, 36.0, t, t.muted, .Show { over: .Add })
             icon_button(mut v, "emoji", words.EMOJI, .Smile, 36.0, t, t.muted, .Show { over: .Emoji })
             v.stack("write", ui.Box { w: .Fill, h: .Hug, min_h: 36.0, max_h: 160.0 }, |mut v| {
-                v.editor("text", if s.tray.files.is_empty() { words.TYPE_HERE } else { words.WORDS_HERE }, a.doc, a.pane, ui.EditorSpec { style: st_text }) { move change => .Edit { change } }
+                v.editor("text", s.field_says(), a.doc, a.pane, ui.EditorSpec { style: st_text }) { move change => .Edit { change } }
                 let by_key = s.draft.is_empty() && s.over is .None && s.tray.files.is_empty() && s.editing is .None
                 v.on_key(.Enter, ui.Mods {}, if by_key && !s.chosen.is_empty() { .OpenMenu } else { .Send })
                 // With words in it, this key goes to the end of the text as everywhere.
@@ -380,12 +398,12 @@ priv fn panel(mut v: ui.View<Msg>, t: Theme, w: f32, low: bool, inside: |mut ui.
     })
 }
 
-priv const SHORTCUTS: [(str, str); 16] = [
+priv const SHORTCUTS: [(str, str); 17] = [("Ctrl+N", "New chat"),
     ("Ctrl+K", "Search"), ("Ctrl+F", "Search in this chat"), ("Ctrl+Up / Down", "Previous or next chat"), ("Ctrl+1 / 2 / 3", "Blood, Dark or Light")
     ("Ctrl+E", "Emoji"), ("Ctrl+O", "Attach files"), ("Ctrl+V", "Paste text, files or a picture"), ("Enter", "Send"), ("Shift+Enter", "New line")
     ("Up / Down", "Choose a message, in an empty message field"), ("Enter / Ctrl+C / Del", "Its menu, copy it, delete it")
     ("Page up / down", "With files: the one before or after"), ("Shift+Page up / down", "With files: change the order")
-    ("Ctrl+I", "About this chat"), ("Ctrl+End", "Newest message"), ("Esc", "Close or cancel")
+    ("Ctrl+I", "Chat info"), ("Ctrl+End", "Newest message"), ("Esc", "Close or cancel")
 ]
 
 priv const QUICK_W: f32 = 348.0
@@ -424,9 +442,10 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         .Forward { .. } => pass_panel(a, t, mut v)
         .Add => add_panel(t, mut v)
         .Poll => new_poll_panel(a, t, mut v)
-        .Info => info_page(a, t, mut v)
         .Stars => stars_page(a, t, mut v)
         .Votes { id } => votes_panel(a, id, t, mut v)
+        .Readers { .. } => readers_panel(a, t, mut v)
+        .Crowd => crowd_panel(a, t, mut v)
         .Link { address } => link_question(address, t, mut v)
         .Keys => {
             let st_key = ink(mut v, 14.0, t.accent_text, true)
