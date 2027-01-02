@@ -222,6 +222,8 @@ pub struct State {
     pub linking: Linking = Linking {}
     /// The client only reads, so nothing here offers to write.
     pub reads: bool = false
+    /// When the next message of the open chat goes, in seconds, or 0.
+    pub over_at: i64 = 0
     /// The person wants to close the window.
     pub quits: bool = false
     /// There is a client that can end the link. Before that nothing offers it.

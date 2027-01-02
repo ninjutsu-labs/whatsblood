@@ -17,3 +17,20 @@ pub fn writes(m: Msg) -> bool {
         _ => false
     }
 }
+
+/// Takes messages off the screen when their time is over, also without a connection. In the file they stay until the client knows the
+/// time of the server, because the clock here may be wrong. Gives whether one went.
+pub fn State.hide_over(mut s: State) -> bool {
+    let now = s.now_ms / 1000
+    s.over_at = 0
+    let gone: Vec<str> = []
+    for m in s.model.messages {
+        if m.until == 0 { continue }
+        if m.until <= now { gone.push(m.id.clone()) } else if s.over_at == 0 || m.until < s.over_at { s.over_at = m.until }
+    }
+    if gone.is_empty() { return false }
+    let chat = s.model.current.clone()
+    for id in gone { s.take(.Gone { chat: chat.clone(), id: id.clone() }) }
+    if !s.demo { s.asks.push(.ReadAgain) }
+    true
+}

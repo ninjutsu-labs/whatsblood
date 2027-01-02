@@ -249,6 +249,7 @@ pub fn Desk.rest(d: Desk) -> u64 {
     let now = d.a.state.now_ms
     let wake = now - now % 60_000 + 60_000
     if !d.a.state.notice.is_empty() && d.a.state.notice_until < wake { wake = d.a.state.notice_until }
+    if d.a.state.over_at != 0 && d.a.state.over_at * 1000 < wake { wake = d.a.state.over_at * 1000 }
     if d.a.state.link_due() is .Some(at) && at < wake { wake = at }
     if d.on_screen.due() is .Some(at) && at < wake { wake = at }
     if !d.stored && d.demo.next_due() is .Some(at) && at < wake { wake = at }

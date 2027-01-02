@@ -155,3 +155,21 @@ test "the time of the server counts when it goes on as the time here does, and a
         assert !s.trusts(1_000_000_000, 5 + 400 * day)?
     }
 }
+
+test "a message whose time is over by this clock is nowhere to be seen, and comes back when the clock was wrong" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([plain("one", 10, 0), wb_model.Message { starred: true, ..plain("two", 20, 50) }, wb_model.Message { chat: "b", ..plain("lone", 30, 40) }])?
+        s.now = 49
+        assert s.page("a", "", 10)?.0.len() == 2 && s.chats()?[0].id == "b" && s.chats()?[0].last == ""
+        s.now = 50
+        let (left, more) = s.page("a", "", 10)?
+        assert left.len() == 1 && left[0].id == "one" && !more && s.page("b", "", 10)?.0.is_empty()
+        assert s.search("two", 10)?.is_empty() && s.search("one", 10)?.len() == 1 && s.starred("", "", 10)?.0.is_empty()
+        for c in s.chats()? { assert !c.last.contains("two") && !c.last.contains("lone") && (c.id != "a" || c.last.contains("one") && c.last_at == 10) }
+        // It was only hidden.
+        s.now = 30
+        assert s.page("a", "", 10)?.0.len() == 2 && s.search("two", 10)?.len() == 1 && s.starred("", "", 10)?.0.len() == 1 && s.chats()?[0].last.contains("lone")
+    }
+}

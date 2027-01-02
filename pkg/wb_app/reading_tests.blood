@@ -1,0 +1,16 @@
+namespace wb_app
+
+test "a message goes off the screen when its time is over, and the window wakes up for the next one" {
+    let s = State.new(.Blood, false)
+    s.now_ms = 100_000
+    s.take(.Chats { chats: [wb_model.Chat { id: "a", name: "Anna" }] })
+    s.update(.OpenChat { id: "a" })
+    let some = [wb_model.Message { id: "m$k", chat: "a", from: "a", name: "Anna", at: 50 + k.to_i64(), body: .Text { text: "bat $k" }, until: if k == 0 { 0 } else { 100 + k.to_i64() * 10 }, ticks: .Incoming } for k in 0..3u64]
+    s.take(.History { chat: "a", messages: some, more: false })
+    s.asks = []
+    assert !s.hide_over() && s.over_at == 110 && s.model.messages.len() == 3
+    s.now_ms = 110_000
+    assert s.hide_over() && s.over_at == 120 && s.model.messages.len() == 2 && s.asks == [.ReadAgain]
+    s.now_ms = 500_000
+    assert s.hide_over() && s.over_at == 0 && s.model.messages.len() == 1 && !s.hide_over()
+}

@@ -10,8 +10,8 @@ pub enum Job {
     Tell { event: wb_model.Event }
     /// Which files wait to be sent, in any chat.
     Needed
-    /// The list of chats once more, because the client has saved old ones.
-    List
+    /// The list of chats once more, because the client has saved old ones, or the time of messages is over. `now` is in seconds.
+    List { now: i64 }
     /// The link has ended and everything is to be deleted, so the store is closed.
     Over
     /// What the full check of the file found.
@@ -190,6 +190,7 @@ fn open_history(path: str, l: Line, now: i64, files: str, calm_ns: u64) -> (Opti
             let s = move s
             let k = Keeper { listed: path.is_empty(), at_once: path.is_empty() }
             if !k.listed {
+                s.now = now
                 // An empty list would look as if all chats were gone.
                 let chats = try s.chats()
                 match move chats {
@@ -221,7 +222,7 @@ fn answer_without(l: Line) {
         match l.asks.recv() catch { std.sync.ChannelClosed => return } {
             .Ask { command, now } => l.say(no_answer(command, now), true)
             .Save { quiet, .. } => if !quiet { l.say([], true) }
-            .Tell { .. } | .List => l.say([], true)
+            .Tell { .. } | .List { .. } => l.say([], true)
             .Needed => { let _ = l.answers.try_send(Answer { events: [], needed: .Unknown }) }
             .Over | .Health { .. } => {}
         }
@@ -261,7 +262,7 @@ priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job
         // A message that still waits to be saved goes first, or it would come back after it was deleted.
         .Tell { event } => { while !k.saves.is_empty() && (try k.save(mut s, l)) is .Ok(_) {}; let _ = try s.commit([], [move event]); l.say([], true) }
         .Over => k.over = true
-        .List => match try s.chats() { .Ok(list) => l.say([.Chats { chats: list }], true), .Err(_) => l.say([], true) }
+        .List { now } => { s.now = now; match try s.chats() { .Ok(list) => l.say([.Chats { chats: list }], true), .Err(_) => l.say([], true) } }
         .Needed => {
             while !k.saves.is_empty() && (try k.save(mut s, l)) is .Ok(_) {}
             let names: Option<Vec<str>> = if k.saves.is_empty() { try s.names_waiting() } else { .None }
@@ -405,6 +406,7 @@ priv fn written(command: wb_model.Command, now: i64, ticks: wb_model.Ticks) -> w
 
 priv fn Keeper.ask(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } fails { bsqlite.Error } {
     let (command, now) = k.asks.remove(0) catch { NotFound {} => return }
+    s.now = now
     let hunt: Option<Hunt> = match command {
         .Search { serial, text } => .Some(Hunt { serial, text: text.clone(), below: std.i64.MAX, hits: [] })
         .SearchIn { serial, chat, text } => .Some(Hunt { serial, chat: chat.clone(), text: text.clone(), below: std.i64.MAX, hits: [] })

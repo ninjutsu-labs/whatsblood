@@ -160,10 +160,10 @@ test "each reason for no connection offers what helps, and only a yes links anew
     for (why, agreed) in [(wb_model.Halt.Replaced, false), (.Refused, false), (.LoggedOut, true), (.KeyLost, true)] {
         let s = with_chats()
         s.linking.page = .Waiting
-        s.take(.Halted { why: why.clone() })
+        s.take(.Halted { why: why })
         s.hear(.Stopped)
         // The chats are in view again, with the reason above them.
-        assert s.linking.page == .None && s.linking.halt == .Some(why.clone()) && s.asks.is_empty()
+        assert s.linking.page == .None && s.linking.halt == .Some(why) && s.asks.is_empty()
         if agreed {
             s.update(.Link { it: .Again })
             assert s.linking.page == .Before && s.asks.is_empty()
