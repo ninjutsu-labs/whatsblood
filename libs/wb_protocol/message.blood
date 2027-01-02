@@ -29,8 +29,9 @@ pub enum Said {
     /// The message `of` has a new text. It counts only when the same person wrote that message, and
     /// only the app can know this.
     Edit { of: str, text: str }
-    /// The message `of` is deleted for everybody. The same rule as for `Edit`.
-    Delete { of: str }
+    /// The message `of` is deleted for everybody. With `.Sender` the same rule as for `Edit`. With `.Other` an admin of the group
+    /// deletes what somebody else wrote, and that they are an admin is checked already.
+    Delete { of: str, by: Writer }
     /// An empty `emoji` takes the reaction back.
     React { to: str, by: Writer, emoji: str }
     /// From now on new messages in this chat live so many seconds, 0 for ever. In a group only `GroupNews` counts.
@@ -151,11 +152,11 @@ priv fn order(p: schema.ProtocolMessage) -> Meaning {
     if p.r#type == .Some(EPHEMERAL_SETTING) { return .Said(.Timer { seconds: p.ephemeralExpiration ?? 0 }) }
     let key = p.key ?? return .Silent
     let of = key.ID ?? return .Silent
-    // Said from the sender's side. False means that an admin of a group deletes what others wrote.
-    if !(key.fromMe ?? false) { return .Silent }
     let kind = p.r#type ?? REVOKE
-    if kind == REVOKE { return .Said(.Delete { of: of.clone() }) }
-    if kind != MESSAGE_EDIT { return .Silent }
+    // Said from the sender's side.
+    let by = writer_in(key)
+    if kind == REVOKE { return if by is .Unsaid { .Silent } else { .Said(.Delete { of: of.clone(), by }) } }
+    if kind != MESSAGE_EDIT || !(by is .Sender) { return .Silent }
     let next = p.editedMessage ?? return .Silent
     match plain_text(next.view()) {
         .Some(text) => .Said(.Edit { of: of.clone(), text }),

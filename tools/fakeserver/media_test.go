@@ -226,7 +226,7 @@ func TestFilesGoWithTheirMessage(t *testing.T) {
 	x.do(err)
 	_, err = rw.Exec("UPDATE msg SET path = ? WHERE id = ?", theirs, fifth)
 	x.do(err)
-	_, err = rw.Exec("INSERT INTO gone(chat, id, path) SELECT chat, id, path FROM msg WHERE id IN (?, ?)", fourth, fifth)
+	_, err = rw.Exec("INSERT INTO gone(chat, id, who, path) SELECT chat, id, '', path FROM msg WHERE id IN (?, ?)", fourth, fifth)
 	x.do(err)
 	_, err = rw.Exec("DELETE FROM msg WHERE id IN (?, ?)", fourth, fifth)
 	x.do(err)

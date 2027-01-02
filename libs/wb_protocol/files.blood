@@ -265,7 +265,7 @@ pub fn FileOpener.finish(move o: FileOpener) -> Option<Vec<u8>> {
 
 // ---- In the vault
 
-/// What is kept for a message: a file, how the votes of a poll are read, or that we wait for it. Everybody in a group knows the ids of the others and
+/// What is kept for a message: a file, how the votes of a poll are read, a vote that came before its poll, or that we wait for it. Everybody in a group knows the ids of the others and
 /// can write with the same one, so the writer belongs to the name. `by` is `.None` when it is ours.
 fn kept_as(what: str, chat: Jid, id: str, by: Option<Jid>) -> str { "$what/${chat.chat()} $id ${match by { .Some(j) => j.chat(), .None => "me" }}" }
 
@@ -340,10 +340,15 @@ fn Client.forget_file(mut c: Client, chat: Jid, id: str, by: Option<Jid>) needs 
     for what in ["file", "poll"] { if c.kept_by(what, chat, id, by)? is .Some(key) { c.put(key, .None) } }
 }
 
-/// These messages are gone, so their files must not be fetched again, and nobody reads votes for them.
-pub fn Client.drop_files(mut c: Client, all: [(Jid, str)]) -> Step needs { Vault } fails { VaultError } {
-    for (chat, id) in all {
-        for what in ["file", "poll"] { for key in c.kept_for(what, chat, id)? { c.put(key, .None) } }
+/// These messages are gone, so their files must not be fetched again, and nobody reads votes for them. `.Unsaid` means everybody who
+/// has written with this id, and `.Sender` means us.
+pub fn Client.drop_files(mut c: Client, all: [(Jid, str, Writer)]) -> Step needs { Vault } fails { VaultError } {
+    for (chat, id, by) in all {
+        match by {
+            .Unsaid => for what in ["file", "poll", "vote"] { for key in c.kept_for(what, chat, id)? { c.put(key, .None) } },
+            .Sender => c.forget_file(chat, id, .None)?,
+            .Other(j) => c.forget_file(chat, id, .Some(j.clone()))?,
+        }
     }
     c.finish()
 }

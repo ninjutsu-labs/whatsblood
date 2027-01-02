@@ -457,7 +457,7 @@ fn past_message(data: [u8], chat: u64) -> Past {
     if !mine { if Jid.from_chat(m.participant ?? key.participant ?? "") is .Some(j) { from = .Some(without_device(person(j))) } }
     let edited = false
     let said: Said = .Unsupported { kind: "unknown" }
-    if (m.messageStubType ?? 0) == REVOKED { said = .Delete { of: id.clone() } }
+    if (m.messageStubType ?? 0) == REVOKED { said = .Delete { of: id.clone(), by: .Sender } }
     else if (m.messageStubType ?? 0) != 0 { return .Nothing }
     else {
         match meaning(m.message ?? return .Nothing, "") {

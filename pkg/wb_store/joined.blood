@@ -65,9 +65,10 @@ priv fn join(mut db: bsqlite.Database, chat: str, was: str) needs { std.sys.Fs }
         if find(mut db, chat, m.id)? is .Some(there) {
             let kept = message_at(mut db, there)?
             kept.absorb(m)
-            // A file that nobody shows now has to go. No message has this id, so the note says only where the file is.
+            // What nobody shows now has to go: a file, and the key of a file or a poll. Of the same person the key stays.
             let path = match wb_model.file_of(m.body) { .Some(f) => f.path, .None => "" }
-            if path != "" && !(wb_model.file_of(kept.body) is .Some(f) && f.path == path) { note_file(mut db, chat, "${m.id} ${m.from}", path)? }
+            let another = m.from != kept.from && (m.body is .Poll { .. } || wb_model.file_of(m.body) is .Some(_))
+            if another || (path != "" && !(wb_model.file_of(kept.body) is .Some(f) && f.path == path)) { note_by(mut db, chat, m.id, m.from, path)? }
             put(mut db, kept, int(new, 0, 0), .Some(there))?
             if m.from == kept.from { let _ = db.exec_params("UPDATE OR IGNORE reach SET msg = ? WHERE msg = ?", [.Int(there), .Int(row)])? }
             erase(mut db, [row])?

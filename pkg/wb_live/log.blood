@@ -121,6 +121,7 @@ fn Fact.event(e: wb_protocol.Event) -> Option<Fact> {
         .Impostor { .. } => "an impostor",
         .LostVote { .. } => "a vote that cannot be read",
         .Taken { .. } => TAKEN.clone(),
+        .NoAdmin { .. } => "no admin, and wanted to delete a message of somebody else",
         .Unproven { .. } => "a device without a proof",
         .NotSigned { .. } => "a device that is not signed",
         .Untrusted { .. } => "a new identity key",

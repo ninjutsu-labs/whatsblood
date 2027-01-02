@@ -140,7 +140,7 @@ test "everybody has files of their own under a name, and only their writer can t
         // An id may have a space in it, and begin like another one.
         for id in ["5", "5 6"] { let _ = a.on(m.sends(CREW, id, with_picture(picture("/v/d", [4])), false)?)? }
         for (id, left) in [("5", 2u64), ("5 6", 1)] {
-            let step = provide { Disk(a.disk) } { a.c.drop_files([(crew.clone(), id.clone())])? }
+            let step = provide { Disk(a.disk) } { a.c.drop_files([(crew.clone(), id.clone(), .Unsaid)])? }
             a.keep(step)
             assert a.count("file/") == left
         }
@@ -149,14 +149,23 @@ test "everybody has files of their own under a name, and only their writer can t
         assert where_is(a, crew, "1")? == "/v/a of 100000000000002"
         let _ = a.on(ben.sends(CREW, "1", with_picture(picture("/v/b", [2])), true)?)?
         assert where_is(a, crew, "1")? == "/v/a of 100000000000002, /v/b of 100000000000003"
+        // Mine has a name of its own.
+        let hers = a.disk.get("file/$CREW@g.us 1 ${mina().chat()}") catch { _ => { assert false; return } }
+        let _ = a.disk.insert("file/$CREW@g.us 7 me", hers.clone())
+        assert (provide { Disk(a.disk) } { a.c.drop_files([(crew.clone(), "7", .Sender)])? }).changes.len() == 1
+        let _ = a.disk.remove("file/$CREW@g.us 7 me")
+        // Only what one of them has left.
+        for (by, left) in [(Writer.Sender, 2u64), (.Other(jid("100000000000009", "lid", 0)), 2), (.Other(mina()), 1)] {
+            assert (provide { Disk(a.disk) } { a.c.drop_files([(crew.clone(), "1", by.clone())])? }).changes.len() == 2 - left
+        }
         assert (provide { Disk(a.disk) } { a.c.file_of(crew, "1", .None)? }) is .None
         let _ = a.on(ben.sends(CREW, "2", ordered(schema.ProtocolMessage { key: key_of("1", true), r#type: .Some(0) }), false)?)?
         assert where_is(a, crew, "1")? == "/v/a of 100000000000002"
         let _ = a.on(ben.sends(CREW, "1", with_picture(picture("/v/b", [2])), false)?)?
-        let step = provide { Disk(a.disk) } { a.c.drop_files([(crew.clone(), "")])? }
+        let step = provide { Disk(a.disk) } { a.c.drop_files([(crew.clone(), "", .Unsaid)])? }
         a.keep(step)
         assert a.count("file/") == 2
-        let step = provide { Disk(a.disk) } { a.c.drop_files([(crew.clone(), "1")])? }
+        let step = provide { Disk(a.disk) } { a.c.drop_files([(crew.clone(), "1", .Unsaid)])? }
         a.keep(step)
         assert a.count("file/") == 0
         let _ = a.on(m.sends(CREW, "1", with_picture(picture("/v/a", [1])), false)?)?
