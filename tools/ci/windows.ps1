@@ -118,6 +118,20 @@ function Show-Notification([string]$exe) {
   } finally { foreach ($x in $other, $p) { if (-not $x.HasExited) { $x.Kill() } } }
 }
 
+# Whether things really move in the window. The program counts its pictures. This computer draws in software and is slow, so what
+# counts is that there are some on the way, and not how many.
+function Test-Motion([string]$exe) {
+  foreach ($name in "panel", "react", "look", "send", "drop", "photo") {
+    $chat = if ($name -eq "photo") { "grandma" } else { "owls" }
+    $p = Start-Process $exe -ArgumentList "--demo", "--quiet", "--chat", $chat, "--move", $name -PassThru -RedirectStandardError "$temp\move.txt"
+    for ($i = 0; $i -lt 40 -and -not (Select-String -Path "$temp\move.txt" -Pattern "pictures in the window" -Quiet); $i++) { Start-Sleep -Milliseconds 500 }
+    $p.Kill(); $p.WaitForExit()
+    $said = Get-Content "$temp\move.txt" | Select-String "pictures in the window"
+    "moves: $said"
+    if (-not ("$said" -match ": (\d+) pictures") -or [int]$Matches[1] -lt 4) { throw "nothing moves in the window: $name" }
+  }
+}
+
 function Wait-Until([string]$what, [scriptblock]$done) {
   for ($i = 0; $i -lt 60; $i++) { if (& $done) { return }; Start-Sleep -Milliseconds 500 }
   throw "after 30 seconds still not: $what"
@@ -133,6 +147,7 @@ function Invoke-Try {
   foreach ($name in "flags", "proof", "files", "sending", "hanging", "photo", "film", "find", "rich", "key", "menu", "select", "forward", "info", "people", "crowd", "call", "prefs", "privacy", "phone", "before", "record", "recorded", "stickers", "qr", "coming", "unlink", "unlinked", "readers", "about", "license") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name) }
   foreach ($name in "votes", "ask") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name, "--chat", "werewolves") }
   Test-Picture $exe "$out\pictures\whatsblood-windows-cards.png" @("--chat", "dentist")
+  Test-Motion $exe
   Test-Picture $exe "$out\pictures\whatsblood-windows-sticker.png" @("--chat", "grandma")
   Test-Picture $exe "$out\pictures\whatsblood-windows-voice.png" @("--chat", "werewolves")
   # Blood orders Hebrew and Arabic differently on each system, so somebody should see them too.

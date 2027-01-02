@@ -243,6 +243,13 @@ test "what was recorded and never sent is gone after the next start, and what a 
     }
 }
 
+/// What libopus hears in the file of the next test: every 607th value from 4801 on. The decoder of ffmpeg differs by one step at most.
+priv const HEARD: [i32; 64] = [
+    -8396, -6941, 4042, 8481, 1924, -8240, -6094, 3491, 8818, -593, -8255, -4991, 5071, 9428, -764, -8579, -3788, 5506, 7581, -2212, -8472, -4037,
+    6730, 7038, -2310, -8003, -2717, 7496, 7242, -2061, -8596, -1625, 7592, 7031, -3523, -8708, -775, 7513, 4663, -4241, -8846, 661, 7063, 4395,
+    -5145, -9175, 1682, 9392, 4283, -6858, -7932, 2460, 9218, 2728, -6260, -6805, 3196, 9952, 1381, -7342, -5175, 3065, 9589, 923
+]
+
 test "Windows hears what we wrote" {
     provide { std.sys.Host, std.Unsafe, wb_windows.Win } {
         let w = wb_opus.Writer.new(1)
@@ -263,7 +270,11 @@ test "Windows hears what we wrote" {
             let d = (sound_at(got.view_of(), i) - sound[i].to_i32()).to_f64()
             off += d * d
         }
-        // libopus and the decoder of ffmpeg read the same file with a difference of 670. Ten values too early or too late would be 3800.
+        // The same as the others. Only the last steps of rounding may differ.
+        let most: i32 = 0
+        for k in 0..HEARD.len { most = std.num.max<i32>(most, (sound_at(got.view_of(), 4801 + k * 607) - HEARD[k]).abs()) }
+        assert std.num.max<i32>(most, 4) == 4
+        // How good our encoder is: without the first and the last tenth of the second it is 673 away from the tone.
         assert std.f64.sqrt(off / 38_400.0) < 750.0
     }
 }

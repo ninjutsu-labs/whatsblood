@@ -233,7 +233,7 @@ pub fn Desk.rest(d: Desk) -> u64 {
     if wake <= now { 1 } else { (wake - now).to_u64() }
 }
 
-priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.os.Fd>, ear: Option<wb_windows.Ear>, show: str) needs { std.sys.Net, std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
+priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.os.Fd>, ear: Option<wb_windows.Ear>, show: str) needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost, wb_windows.Win } {
     let ring: Option<ui.FdWake> = if heard is .Some(fd) { sh.watch_fd(fd.borrow().raw_fd()) } else { .None }
     d.a.state.still = false
     // The system says when it has the keys.
@@ -246,11 +246,23 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.
     let open = true
     // A movement to look at, a moment after the start.
     let (what, due) = (show.clone(), d.a.state.now_ms + 1500)
+    let (drawn, late, before) = (0u64, 0i64, 0i64)
     while open {
-        if !what.is_empty() && d.a.state.now_ms >= due { let _ = d.begins(what); what = "" }
+        if !what.is_empty() && d.a.state.now_ms >= due && drawn == 0 { let _ = d.begins(what); before = (std.perf.now_ns() / 1000).to_i64() }
         d.set_clock(ui.WindowHost.now_ns())
         let kind = d.turn(mut sh, line)
         if !(kind is .Idle) { let _ = sh.present(mut d.scene, kind, d.is_moving()) }
+        if before != 0 && !(kind is .Idle) {
+            let now = (std.perf.now_ns() / 1000).to_i64()
+            drawn += 1
+            late = std.num.max<i64>(late, now - before)
+            before = now
+            if !d.is_moving() {
+                std.sys.Stdio.eprintln("${what}: ${drawn} pictures in the window, the longest wait for one ${late / 1000} ms")
+                what = ""
+                before = 0
+            }
+        }
         if look != d.a.state.look {
             look = d.a.state.look
             let _ = sh.set_theme(look.base())

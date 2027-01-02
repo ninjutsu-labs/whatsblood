@@ -60,6 +60,12 @@ With the menu of a chat, stickers, GIFs and voice notes, on the same day under a
 middle and 20.9 ms at worst, the biggest chat 9.6 ms, our own work for a frame while scrolling 6.2 ms at worst, typing 1.3 ms at worst, and
 showing a frame while scrolling 17.4 ms at worst. At rest the program did nothing in 10 seconds. Memory stayed at 150 MB.
 
+With everything that moves, on the same day under a load of 20 to 26 (two runs, 2 million messages): our own work for a frame took at worst
+2.1 ms while a panel comes, 10.3 ms while the emoji come, 1.2 ms while the theme changes, 1.6 ms for a reaction and 2.9 ms for the drop.
+Showing such a frame took 3 to 12 ms in the middle, and up to 61 ms at worst, which is software drawing on a busy computer. Scrolling took up to
+7.5 ms of our own work, opening a chat up to 26 ms, typing 1.4 ms. At rest the program did nothing in 10 seconds, and memory stayed at 153 MB.
+In the real window, filmed from the screen, a panel has 23 pictures on its way, a change of the theme 46 and a reaction 72.
+
 On Windows (the test server, 2 January) the program had 142 MB of its own with coloured edges of letters (ClearType) and 92 MB without them,
 one measurement each. Side by side the letters look equally sharp, so the program turns the coloured edges off. `BLOOD_UI_CLEARTYPE=1` brings
 them back for a comparison.
