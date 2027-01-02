@@ -27,11 +27,11 @@ test "what comes while nobody looks is shown together, and goes away when somebo
     comes(mut s, "1", "p", "Mina", "hi")
     assert signs(mut s, 0).is_empty()
     comes(mut s, "2", "p", "Mina", "are you\nthere?")
-    assert signs(mut s, 300) == [Sign { title: "Mina", body: "hi\nare you there?", chat: "p", loud: true }]
+    assert signs(mut s, 300) == [Sign { title: "Mina", body: "hi\nare you there?", chat: "p", loud: true, many: 2 }]
     // The next one waits a little, and makes no second sound so soon.
     comes(mut s, "3", "g", "Vlad", "boo")
     assert signs(mut s, 400).is_empty()
-    assert signs(mut s, 3_000) == [Sign { title: "3 new messages", body: "Mina: hi\nMina: are you there?\nOwls: Vlad: boo", chat: "g" }]
+    assert signs(mut s, 3_000) == [Sign { title: "3 new messages", body: "Mina: hi\nMina: are you there?\nOwls: Vlad: boo", chat: "g", many: 3 }]
     s.out = []
     s.update(.Prefs { it: .Focus { on: true } })
     assert signs(mut s, 0) == [Sign {}] && s.ringing.list.is_empty()
@@ -48,7 +48,7 @@ test "my own messages and notices make no sign, and a message that comes twice i
     assert signs(mut s, 1_000).is_empty()
     comes(mut s, "3", "p", "Mina", "hi")
     comes(mut s, "3", "p", "Mina", "hi")
-    assert signs(mut s, 1_000) == [Sign { title: "Mina", body: "hi", chat: "p", loud: true }]
+    assert signs(mut s, 1_000) == [Sign { title: "Mina", body: "hi", chat: "p", loud: true, many: 1 }]
 }
 
 test "a message that is deleted goes from the sign" {
@@ -57,7 +57,7 @@ test "a message that is deleted goes from the sign" {
     comes(mut s, "2", "g", "Vlad", "hello")
     assert signs(mut s, 300).len() == 1
     s.take(.Deleted { chat: "g", id: "1" })
-    assert signs(mut s, 3_000) == [Sign { title: "Owls", body: "Vlad: hello", chat: "g" }]
+    assert signs(mut s, 3_000) == [Sign { title: "Owls", body: "Vlad: hello", chat: "g", many: 1 }]
     s.take(.Gone { chat: "g", id: "2" })
     assert signs(mut s, 3_000) == [Sign {}]
 }
@@ -67,7 +67,7 @@ test "the settings decide about signs, words and sound" {
     s.update(.Prefs { it: .Sound { on: false } })
     s.update(.Prefs { it: .Notify { how: .Plain } })
     comes(mut s, "1", "p", "Mina", "secret")
-    assert signs(mut s, 300) == [Sign { title: words.APP.clone(), body: "1 new message", chat: "p" }]
+    assert signs(mut s, 300) == [Sign { title: words.APP.clone(), body: "1 new message", chat: "p", many: 1 }]
     s.update(.Prefs { it: .Notify { how: .Off } })
     assert signs(mut s, 0) == [Sign {}]
     comes(mut s, "2", "p", "Mina", "more")
@@ -100,4 +100,13 @@ test "a click opens the chat that wrote last, and nothing covers it" {
     s.update(.OpenChat { id: "p" })
     s.ring_clicked()
     assert s.model.current == "p"
+}
+
+test "on a locked screen only the number of messages is left" {
+    let s = away()
+    comes(mut s, "1", "p", "Mina", "my secret")
+    comes(mut s, "2", "g", "Vlad", "boo")
+    let all = signs(mut s, 300)
+    let shown = all[0].covered_up()
+    assert shown.title == words.APP && shown.body == "2 new messages" && shown.chat == all[0].chat && Sign {}.covered_up() == Sign {}
 }

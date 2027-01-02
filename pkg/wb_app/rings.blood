@@ -31,7 +31,12 @@ pub struct Sign {
     /// The chat that a click opens.
     pub chat: str = ""
     pub loud: bool = false
+    /// So many messages it is about.
+    pub many: u64 = 0
 }
+
+/// The same without a name or a word of a message, for a screen that anybody can see.
+pub fn Sign.covered_up(s: Sign) -> Sign { if s.title.is_empty() { s.clone() } else { Sign { title: words.APP.clone(), body: words.new_messages(s.many), ..s.clone() } } }
 
 priv const RINGS_MOST: u64 = 100
 priv const RING_LINES: u64 = 4
@@ -100,12 +105,12 @@ pub fn State.sign(s: State) -> Sign {
     let count = list.len() + s.ringing.more
     let last = list.len() - 1
     let chat = list[last].chat.clone()
-    if s.prefs.notify == .Plain { return Sign { title: words.APP.clone(), body: words.new_messages(count), chat } }
+    if s.prefs.notify == .Plain { return Sign { title: words.APP.clone(), body: words.new_messages(count), chat, many: count } }
     let one = list.find_index({ r => r.chat != chat }) is .None
     let body = ""
     for k in list.len().saturating_sub(RING_LINES)..list.len() {
         if !body.is_empty() { body.push("\n") }
         body.push(if one { list[k].line.clone() } else { "${list[k].name}: ${list[k].line}" })
     }
-    Sign { title: if one { list[last].name.clone() } else { words.new_messages(count) }, body, chat }
+    Sign { title: if one { list[last].name.clone() } else { words.new_messages(count) }, body, chat, many: count }
 }

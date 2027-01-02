@@ -340,10 +340,14 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
 }
 
 /// Sends errands out and takes in what they brought.
-pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost } {
+pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost, wb_windows.Win } {
     let errands = std.mem.replace(mut d.errands, [])
     let signs = std.mem.replace(mut d.signs, [])
-    for x in signs { let _ = l.signs.try_send(wb_desktop.Note { title: x.title.clone(), body: x.body.clone(), loud: x.loud }) }
+    for x in signs {
+        // Windows can show it on the locked screen too, where anybody reads it.
+        let y = if wb_windows.is_locked() { x.covered_up() } else { x.clone() }
+        let _ = l.signs.try_send(wb_desktop.Note { title: y.title.clone(), body: y.body.clone(), loud: y.loud })
+    }
     for e in move errands { if l.errands.try_send(move e) is .Ok(_) { d.away += 1 } }
     if !d.copy.is_empty() {
         let text = std.mem.replace(mut d.copy, "")
