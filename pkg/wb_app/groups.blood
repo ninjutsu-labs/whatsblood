@@ -10,7 +10,7 @@ priv const TILE_GAP: f32 = 4.0
 priv const BREAK: i64 = 300
 
 priv fn plain_photo(m: wb_model.Message) -> bool {
-    match m.body { .Photo { file, caption } => caption.is_empty() && m.quote is .None && !(file.state is .Failed), _ => false }
+    match m.body { .Photo { file, caption } => !(file.form is .Sticker) && caption.is_empty() && m.quote is .None && !(file.state is .Failed), _ => false }
 }
 
 /// Whether the message at `i` belongs to the same group as the one before it.

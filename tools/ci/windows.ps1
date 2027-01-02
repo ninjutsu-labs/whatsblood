@@ -133,6 +133,8 @@ function Invoke-Try {
   foreach ($name in "flags", "proof", "files", "sending", "hanging", "photo", "film", "find", "rich", "key", "menu", "select", "forward", "info", "people", "crowd", "call", "prefs", "readers", "about", "license") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name) }
   foreach ($name in "votes", "ask") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name, "--chat", "werewolves") }
   Test-Picture $exe "$out\pictures\whatsblood-windows-cards.png" @("--chat", "dentist")
+  Test-Picture $exe "$out\pictures\whatsblood-windows-sticker.png" @("--chat", "grandma")
+  Test-Picture $exe "$out\pictures\whatsblood-windows-voice.png" @("--chat", "werewolves")
   # Blood orders Hebrew and Arabic differently on each system, so somebody should see them too.
   Test-Picture $exe "$out\pictures\whatsblood-windows-names.png" @("--over", "names", "--chat", "cousins")
 

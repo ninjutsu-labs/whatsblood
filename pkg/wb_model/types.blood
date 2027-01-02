@@ -368,6 +368,8 @@ pub enum Event {
     Opened { serial: u64, chat: str, why: Why }
     /// A change of a group is through, or it is not. What changed comes by itself as `Info`, `Renamed` and a notice.
     Done { serial: u64, why: Why }
+    /// Something that has no number did not work, like a reaction or a vote. A short note says so and goes away by itself.
+    Sorry { why: Why }
     /// These people are not in the group. Comes before `Done`, and after `Opened`.
     Refused { serial: u64, people: Vec<Refusal> }
     /// When this message goes, in seconds. 0 when somebody kept it.

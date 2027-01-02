@@ -40,6 +40,11 @@ pub struct Film {
     priv started: bool = false
     priv stride: i64 = 0
     priv ended: bool = false
+    /// Nobody asked for pictures.
+    priv only_sound: bool = false
+    /// A voice note, which Windows decodes but does not open.
+    priv is_voice: bool = false
+    priv opus: Opus = Opus {}
     /// Pictures before this time are only needed to decode the later ones.
     priv from: i64 = 0
     priv speaker: u64 = 0
@@ -93,7 +98,7 @@ priv fn size_key() -> Vec<u8> { id(0x1652c33d, 0xd6b2, 0x4012, [0xb8, 0x34, 0x72
 priv fn major_key() -> Vec<u8> { id(0x48eba18e, 0xf8c9, 0x4687, [0xbf, 0x11, 0x0a, 0x74, 0xc9, 0xf9, 0x6a, 0x8f]) }
 priv fn minor_key() -> Vec<u8> { id(0xf7e34c9a, 0x42e8, 0x4714, [0xb7, 0x4b, 0xcb, 0x29, 0xd7, 0x2c, 0x35, 0xe5]) }
 
-priv fn number_of(kind: u64, key: Vec<u8>) -> u32 needs { Win } {
+fn number_of(kind: u64, key: Vec<u8>) -> u32 needs { Win } {
     let out: u32 = 0
     if Win.get_number(slot(kind, 7), kind, key.view_of(), mut out) < 0 { 0 } else { out }
 }
@@ -113,13 +118,45 @@ pub fn open_film(path: str, most_w: u64, most_h: u64) -> Film needs { Win } fail
     f
 }
 
-priv fn Film.open(mut f: Film, path: str, most_w: u64, most_h: u64) needs { Win } fails { Trouble } {
+/// Opens a file to hear it. Without a speaker it fails, because then there is nothing to do.
+pub fn open_sound(path: str) -> Film needs { Win, std.sys.Fs } fails { Trouble } {
+    if !(std.os.target() is .Windows) { fail bad("This works on Windows only.") }
+    let f = Film { only_sound: true, ended: true }
+    // What it is says the file, not its name.
+    let voice: Option<Voice> = if (try std.sys.Fs.read_regular_bounded(path, VOICE_MOST)) is .Ok(b) { read_voice(b.view_of()) } else { .None }
+    let ready = match move voice { .Some(v) => try f.open_voice(move v), .None => try f.open(path, 0, 0) }
+    if ready is .Err(e) { f.close(); fail e.clone() }
+    f
+}
+
+/// Whether the last sound was heard.
+pub fn Film.is_over(f: Film) -> bool { f.sound_ended && f.pieces.is_empty() }
+
+/// More than two hours of a voice note.
+priv const VOICE_MOST: u64 = 32_000_000
+
+priv fn Film.open_voice(mut f: Film, move v: Voice) needs { Win } fails { Trouble } {
+    f.begin()?
+    f.length_ms = v.length_ms
+    f.opus = open_opus(move v)?
+    f.is_voice = true
+    f.open_speaker()
+    if f.silent { fail bad("nothing to hear it with") }
+}
+
+/// Starts Media Foundation.
+priv fn Film.begin(mut f: Film) needs { Win } fails { Trouble } {
     let _ = Win.start(0, 0)
     let startup = named("mfplat.dll", "MFStartup")
-    let open = named("mfreadwrite.dll", "MFCreateSourceReaderFromURL")
-    if startup == 0 || open == 0 { fail bad("no Media Foundation") }
+    if startup == 0 { fail bad("no Media Foundation") }
     check("start", Win.startup(startup, 0x20070, 0))?
     f.started = true
+}
+
+priv fn Film.open(mut f: Film, path: str, most_w: u64, most_h: u64) needs { Win } fails { Trouble } {
+    f.begin()?
+    let open = named("mfreadwrite.dll", "MFCreateSourceReaderFromURL")
+    if open == 0 { fail bad("no Media Foundation") }
     let how: u64 = 0
     check("attributes", Win.attributes(named("mfplat.dll", "MFCreateAttributes"), mut how, 1))?
     defer give_back(mut how)
@@ -128,7 +165,10 @@ priv fn Film.open(mut f: Film, path: str, most_w: u64, most_h: u64) needs { Win 
     let full: Vec<u16> = [0 for _ in 0..2000]
     let _ = Win.full(wide(path).view_of(), 2000, mut full[..], 0)
     check("open", Win.open(open, full.view_of(), how, mut f.reader))?
-    f.prepare(most_w, most_h)?
+    if !f.only_sound { f.prepare(most_w, most_h)?; return }
+    let _ = Win.select(slot(f.reader, 4), f.reader, 0xffff_fffe, 0)
+    f.about_sound()
+    if f.silent { fail bad("no sound in it, or nothing to hear it with") }
 }
 
 priv fn Film.prepare(mut f: Film, most_w: u64, most_h: u64) needs { Win } fails { Trouble } {
@@ -147,6 +187,12 @@ priv fn Film.prepare(mut f: Film, most_w: u64, most_h: u64) needs { Win } fails 
     // Where Windows cannot make it smaller, it comes as it is.
     if f.choose(PICTURES, 0x73646976, 22, (a << 32) | b) < 0 { check("decoder", f.choose(PICTURES, 0x73646976, 22, 0))? }
     f.look()?
+    f.about_sound()
+}
+
+/// How long the file is, and its sound.
+priv fn Film.about_sound(mut f: Film) needs { Win } {
+    let r = f.reader
     // VT_UI8 at the start, the length in units of 100 ns from byte 8 on.
     let length: Vec<u8> = [0 for _ in 0..24]
     let _ = Win.about(slot(r, 12), r, 0xffff_ffff, id(0x6c990d33, 0xbb8e, 0x477a, [0x85, 0x98, 0x0d, 0x5d, 0x96, 0xfc, 0xd8, 0x8a]).view_of(), mut length[..])
@@ -184,6 +230,7 @@ priv fn Film.look(mut f: Film) needs { Win } fails { Trouble } {
 }
 
 priv fn Film.sound_form(f: Film) -> Vec<u64> needs { Win } {
+    if f.is_voice { return [VOICE_RATE, f.opus.ways(), 16] }
     let now: u64 = 0
     if Win.at(slot(f.reader, 6), f.reader, SOUND, mut now) < 0 { return [0, 0, 0] }
     let rate = number_of(now, id(0x5faeeae7, 0x0290, 0x4c31, [0x9e, 0x8a, 0xc5, 0x34, 0xf6, 0x8d, 0x9d, 0xba])).to_u64()
@@ -223,6 +270,7 @@ priv fn Film.open_speaker(mut f: Film) needs { Win } {
 
 /// The next piece of a stream: its time and its bytes. `.None` at the end.
 priv fn Film.read(mut f: Film, stream: u32) -> Option<(i64, Vec<u8>)> needs { Win } fails { Trouble } {
+    if f.is_voice { return f.opus.read()? }
     // A broken file can give nothing again and again.
     for _ in 0..1000 {
         let which: u32 = 0
@@ -335,10 +383,10 @@ pub fn Film.jump(mut f: Film, to_ms: i64, wall: i64) needs { Win } fails { Troub
     let place = bytes_of(20, 8)
     place.append_move(bytes_of((to * 10_000).to_u64(), 8))
     place.append_move([0 for _ in 0..8])
-    check("jump", Win.jump(slot(f.reader, 8), f.reader, id(0, 0, 0, [0; 8]).view_of(), place.view_of()))?
+    if f.is_voice { f.opus.jump(to) } else { check("jump", Win.jump(slot(f.reader, 8), f.reader, id(0, 0, 0, [0; 8]).view_of(), place.view_of()))? }
     f.from = to
     f.seen = to
-    f.ended = false
+    f.ended = f.only_sound
     f.sound_ended = f.silent
     f.beat = Beat { at: to, wall, going: f.beat.going }
 }
@@ -359,6 +407,8 @@ pub fn Film.close(mut f: Film) needs { Win } {
     f.hush()
     if f.speaker != 0 { let _ = Win.speaker_close(f.speaker) }
     f.speaker = 0
+    if f.is_voice { f.opus.close() }
+    f.is_voice = false
     give_back(mut f.reader)
     if f.started { let _ = Win.plain(named("mfplat.dll", "MFShutdown"), 0) }
     f.started = false

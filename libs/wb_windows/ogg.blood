@@ -1,0 +1,103 @@
+/// Takes an Ogg file with one voice in Opus apart: into what its head says and the pieces that a decoder takes one by one. The format is
+/// RFC 3533 and RFC 7845. The file comes from somebody else, so every length in it is checked before it is used.
+namespace wb_windows
+
+/// A voice note, still encoded.
+@derive(Eq, Show)
+pub struct Voice {
+    /// One or two ears.
+    pub ways: u64 = 1
+    /// So many values at the start are only there for the decoder. There are 48,000 in a second, always.
+    pub skip: u64 = 0
+    pub length_ms: i64 = 0
+    /// How much louder or quieter it has to be played, in 256ths of a decibel.
+    pub gain: i64 = 0
+    /// All pieces one after the other, and where each one ends.
+    pub bytes: Vec<u8> = []
+    pub ends: Vec<u64> = []
+}
+
+/// Two hours in pieces of 20 ms.
+priv const PIECES_MOST: u64 = 360_000
+/// The largest piece that Opus knows: 48 frames of 1275 bytes, and their lengths.
+priv const PIECE_MOST: u64 = 61_440
+
+pub fn Voice.piece(v: Voice, i: u64) -> Vec<u8> {
+    let from = if i == 0 { 0 } else { v.ends[i - 1] }
+    v.bytes[from..v.ends[i]].to_vec()
+}
+
+/// How many values for each ear a piece becomes. 0 for one that cannot be.
+pub fn piece_length(piece: [u8]) -> u64 {
+    if piece.len == 0 { return 0 }
+    let kind = (piece[0] >> 3).to_u64()
+    let frame: u64 = if kind < 12 { [480u64, 960, 1920, 2880][kind % 4] } else if kind < 16 { [480u64, 960][kind % 2] } else { [120u64, 240, 480, 960][kind % 4] }
+    let count: u64 = match piece[0] & 3 { 0 => 1, 1 | 2 => 2, _ => if piece.len < 2 { 0 } else { (piece[1] & 0x3f).to_u64() } }
+    // No piece is longer than 120 ms.
+    if count * frame > 5760 { 0 } else { count * frame }
+}
+
+/// `.None` for anything that is not one voice in Opus, whole up to its last page. What is cut off at the end is left out.
+pub fn read_voice(b: [u8]) -> Option<Voice> {
+    let v = Voice {}
+    let at: u64 = 0
+    let whose: u64 = 0
+    let seen: u64 = 0
+    let last: u64 = 0
+    let now: Vec<u8> = []
+    while at + 27 <= b.len {
+        if b[at] != 0x4fu8 || b[at + 1] != 0x67u8 || b[at + 2] != 0x67u8 || b[at + 3] != 0x53u8 || b[at + 4] != 0 { break }
+        let stream = number(b, at + 14, 4)
+        let count = b[at + 26].to_u64()
+        if at + 27 + count > b.len { break }
+        let size: u64 = 0
+        for k in 0..count { size += b[at + 27 + k].to_u64() }
+        let from = at + 27 + count
+        if from + size > b.len { break }
+        // Another stream in the same file is not ours.
+        if seen == 0 { whose = stream }
+        if stream == whose {
+            // A page that does not go on with the piece before it ends it.
+            if b[at + 5] & 1 == 0 { now.clear() }
+            let place = from
+            for k in 0..count {
+                let len = b[at + 27 + k].to_u64()
+                if now.len() + len > PIECE_MOST { return .None }
+                for x in b[place..place + len] { now.push(x) }
+                place += len
+                // 255 means that the piece goes on.
+                if len == 255 { continue }
+                if seen == 0 {
+                    if !v.take_head(now.view_of()) { return .None }
+                } else if seen > 1 && !now.is_empty() {
+                    if v.ends.len() == PIECES_MOST { return .None }
+                    for x in now { v.bytes.push(x) }
+                    v.ends.push(v.bytes.len())
+                }
+                seen += 1
+                now.clear()
+            }
+            let granule = number(b, at + 6, 8)
+            if granule < 0x7fff_ffff_ffff { last = granule }
+        }
+        at = from + size
+    }
+    if v.ends.is_empty() { return .None }
+    // How long it is, its pieces say. The file may claim less, for an end in the middle of a piece, and never more.
+    let whole: u64 = 0
+    for i in 0..v.ends.len() { whole += piece_length(v.piece(i).view_of()) }
+    if last > 0 && last < whole { whole = last }
+    v.length_ms = (whole.saturating_sub(v.skip) / 48).to_i64()
+    .Some(v)
+}
+
+priv fn Voice.take_head(mut v: Voice, h: [u8]) -> bool {
+    if h.len < 19 || h[0..8].to_vec() != std.bytes.of_str("OpusHead") || h[8] & 0xf0 != 0 { return false }
+    // More ways than two come in another form, which no voice note has.
+    if h[9] == 0 || h[9] > 2 || h[18] != 0 { return false }
+    v.ways = h[9].to_u64()
+    v.skip = number(h, 10, 2)
+    let gain = number(h, 16, 2).to_i64()
+    v.gain = if gain > 32_767 { gain - 65_536 } else { gain }
+    true
+}

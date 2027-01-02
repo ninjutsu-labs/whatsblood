@@ -1,0 +1,61 @@
+/// Voice notes and songs in the chat: a button, the wave or a line, and the time. On Windows they play here, elsewhere in another program.
+namespace wb_app
+
+priv const WAVE_BARS: u64 = 44
+priv const BAR_W: f32 = 3.0
+priv const BAR_GAP: f32 = 2.0
+priv const WAVE_H: f32 = 28.0
+pub const WAVE_W: f32 = 218.0
+
+/// The heights of the bars, from 0 to 1. What came from outside may have any length and any height.
+pub fn bars(wave: [u8]) -> Vec<f32> {
+    if wave.len == 0 { return [0.0f32 for _ in 0..WAVE_BARS] }
+    [std.num.min<f32>(wave[k * wave.len / WAVE_BARS].to_f32() / 100.0, 1.0) for k in 0..WAVE_BARS]
+}
+
+pub fn sound_tile(a: Scenery, m: wb_model.Message, file: wb_model.File, mine: bool, t: Theme, mut v: ui.View<Msg>) {
+    let quiet = if mine { t.mine_muted } else { t.muted }
+    let strong = if mine { t.text } else { t.accent_text }
+    let voice = file.form is .Voice
+    let now: Option<Playing> = if a.state.film is .Some(f) && f.sound && f.id == m.id { .Some(f.clone()) } else { .None }
+    let (going, at_ms, length_ms) = match now {
+        .Some(f) => (f.going, f.at_ms, if f.length_ms > 0 { f.length_ms } else { file.seconds.to_i64() * 1000 })
+        .None => (false, 0i64, file.seconds.to_i64() * 1000)
+    }
+    let part = if length_ms > 0 { between(at_ms.to_f32() / length_ms.to_f32(), 0.0, 1.0) } else { 0.0 }
+    let st_round = v.style(ui.Style { bg: .Some(if mine { ui.Color.from_rgb(0x000000, 0.22) } else { t.quote }), radius: 21.0 })
+    let st_sub = ink(mut v, 12.5, quiet, false)
+    v.row("sound", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }, |mut v| {
+        v.row("round", ui.Box { style: st_round, w: .Fixed(42.0), h: .Fixed(42.0), align: .Center, justify: .Center }, |mut v| {
+            icon_button(mut v, "play", if going { words.SOUND_REST } else { words.SOUND_PLAY }, if going { .Rest } else { .Play }, 42.0, t, strong, .Press { id: m.id.clone() })
+        })
+        v.col("words", ui.Box { w: .Fixed(WAVE_W), h: .Hug, gap: 3.0 }, |mut v| {
+            if !voice { v.text_box("name", shown(wb_model.safe_name(file.name)), .Fill, .Fixed(19.0), ink(mut v, 14.5, t.text, true)) }
+            v.row("way", ui.Box { w: .Fixed(WAVE_W), h: .Fixed(if voice { WAVE_H } else { 14.0 }), gap: BAR_GAP, align: .Center }, |mut v| {
+                let st_done = v.style(ui.Style { bg: .Some(strong), radius: 1.5 })
+                let st_rest = v.style(ui.Style { bg: .Some(ui.Color { a: 0.45, ..quiet }), radius: 1.5 })
+                if voice {
+                    let all = bars(file.wave.view_of())
+                    for k in 0..WAVE_BARS {
+                        let done = now is .Some(_) && k.to_f32() < part * WAVE_BARS.to_f32()
+                        v.row_ix(k, ui.Box { style: if done { st_done } else { st_rest }, w: .Fixed(BAR_W), h: .Fixed(BAR_W + all[k] * (WAVE_H - BAR_W)) }, |_| {})
+                    }
+                } else {
+                    v.rect("done", ui.Box { style: st_done, w: .Fixed((WAVE_W - BAR_GAP) * part), h: .Fixed(4.0) })
+                    v.rect("rest", ui.Box { style: st_rest, w: .Fixed((WAVE_W - BAR_GAP) * (1.0 - part)), h: .Fixed(4.0) })
+                }
+            })
+            if now is .Some(f) && f.ready {
+                v.on_input_masked(ui.InputMask.of(.Down)) { move e =>
+                    match e.kind {
+                        .Down { button, .. } => if button is .Left { .Send(Msg.JumpFilm { part: e.x / e.rect.w }) } else { .Pass }
+                        _ => .Pass
+                    }
+                }
+                v.describe_label(words.SOUND_WAY)
+            }
+            let time = if now is .Some(_) { "${wb_model.length_label((at_ms / 1000).to_u32())} / ${wb_model.length_label((length_ms / 1000).to_u32())}" } else { wb_model.length_label(file.seconds) }
+            v.text("sub", if file.state is .Loading && !mine { words.LOADING } else if voice || now is .Some(_) { time } else { "${time} · ${wb_model.size_label(file.bytes)}" }, st_sub)
+        })
+    })
+}

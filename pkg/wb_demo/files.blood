@@ -4,9 +4,9 @@ namespace wb_demo
 pub const PHOTO_W: u32 = 960
 pub const PHOTO_H: u32 = 640
 
-pub const FILES: [str; 8] = [
+pub const FILES: [str; 11] = [
     "castle.jpg", "cat.jpg", "sunset.jpg", "broken.jpg", "Minutes of the last meeting.pdf", "Invoice 1666 (final) \"really final\".pdf"
-    "Toccata (demo).wav", "howling.avi"
+    "Toccata (demo).wav", "howling.avi", "moon.avi", "bat.webp", "howl.ogg"
 ]
 
 priv const BAT: str = "M0 0c6-10 14-12 20-8c2-5 6-5 8 0c6-4 14-2 20 8c-8-3-13 0-15 6c-4-4-7-3-9 2c-2-5-5-6-9-2c-2-6-7-9-15-6z"
@@ -73,6 +73,28 @@ priv fn photo(drawing: str) -> Vec<u8> fails { image.Error } {
     image.jpeg_encode_420(image.Image { w: PHOTO_W, h: PHOTO_H, pixels: move s.pixels }, 88)?
 }
 
+/// A bat that waves, on nothing.
+priv fn sticker() -> Vec<u8> fails { image.Error } {
+    let d = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320">
+        <path d="M160 120C130 60 60 50 14 96c34 2 46 24 44 54c26-12 44 0 50 26c18-10 34-6 52 16c18-22 34-26 52-16c6-26 24-38 50-26c-2-30 10-52 44-54C260 50 190 60 160 120z" fill="#3a1230" stroke="#fff" stroke-width="10" stroke-linejoin="round"/>
+        <circle cx="160" cy="170" r="62" fill="#5b1c48" stroke="#fff" stroke-width="10"/>
+        <path d="M116 124l-8-46 40 30zM204 124l8-46-40 30z" fill="#5b1c48" stroke="#fff" stroke-width="8" stroke-linejoin="round"/>
+        <circle cx="138" cy="162" r="13" fill="#fff"/><circle cx="182" cy="162" r="13" fill="#fff"/>
+        <circle cx="141" cy="164" r="6" fill="#111"/><circle cx="179" cy="164" r="6" fill="#111"/>
+        <path d="M132 190q28 26 56 0z" fill="#14050f"/><path d="M142 192l6 14 6-12zM166 194l6 12 6-14z" fill="#fff"/></svg>
+        """
+    let s = svg.render(std.bytes.of_str(d), 320, 320) catch { _ => fail image.Error.Malformed }
+    image.webp_encode(image.Image { w: 320, h: 320, pixels: move s.pixels })?
+}
+
+/// The small picture that comes inside the message of a film.
+pub fn small_of(name: str) -> Vec<u8> {
+    if !name.ends_with(".avi") { return [] }
+    let .Ok(s) = (try svg.render(std.bytes.of_str(film_picture(12)), 96, 64)) else { return [] }
+    (try image.jpeg_encode_420(image.Image { w: 96, h: 64, pixels: move s.pixels }, 70)).ok() ?? []
+}
+
 /// One page that says what it is, in the smallest PDF that viewers accept.
 priv fn page(title: str) -> Vec<u8> {
     let safe = ""
@@ -133,6 +155,16 @@ priv fn tune() -> Vec<u8> {
     std.bytes.Bytes.into_vec(move b)
 }
 
+priv fn film_picture(n: u32) -> str {
+    """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320">
+        <rect width="480" height="320" fill="#12132b"/>
+        <circle cx="300" cy="130" r="${40 + n * 2}" fill="#fff3c4"/>
+        <path d="M0 320V250Q120 200 240 250T480 240V320Z" fill="#05060f"/>
+        <path d="M150 250l20-60-16-34 24 12 34-34-10 40 14 76z" fill="#05060f"/></svg>
+        """
+}
+
 /// Four seconds of a growing moon as Motion JPEG in an AVI file, which every player can show.
 priv fn film() -> Vec<u8> fails { image.Error } {
     let (w, h, frames): (u32, u32, u32) = (480, 320, 24)
@@ -140,14 +172,7 @@ priv fn film() -> Vec<u8> fails { image.Error } {
     let index = std.bytes.Bytes.new()
     data.push_str("movi")
     for n in 0..frames {
-        let d = """
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320">
-            <rect width="480" height="320" fill="#12132b"/>
-            <circle cx="300" cy="130" r="${40 + n * 2}" fill="#fff3c4"/>
-            <path d="M0 320V250Q120 200 240 250T480 240V320Z" fill="#05060f"/>
-            <path d="M150 250l20-60-16-34 24 12 34-34-10 40 14 76z" fill="#05060f"/></svg>
-            """
-        let s = svg.render(std.bytes.of_str(d), w.to_u64(), h.to_u64()) catch { _ => fail image.Error.Malformed }
+        let s = svg.render(std.bytes.of_str(film_picture(n)), w.to_u64(), h.to_u64()) catch { _ => fail image.Error.Malformed }
         let jpg = image.jpeg_encode_420(image.Image { w, h, pixels: move s.pixels }, 80)?
         index.push_str("00dc")
         index.push_u32_le(16)
@@ -202,7 +227,9 @@ pub fn build_file(name: str) -> Vec<u8> fails { image.Error } {
             let bytes = photo(sunset())?
             bytes.slice(0, 300)
         }
-        "howling.avi" => film()?
+        "howling.avi" | "moon.avi" => film()?
+        "bat.webp" => sticker()?
+        "howl.ogg" => howl()
         _ => if name.ends_with(".wav") { tune() } else { page(name) }
     }
 }
