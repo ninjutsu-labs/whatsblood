@@ -112,6 +112,8 @@ pub fn State.page_hears(mut s: State, e: wb_model.Event) {
             if s.page.tab == .Links && !s.page.chat.is_empty() { s.page.messages.retain({ m => m.shelf() == .Some(.Links) }) }
         }
         .Gone { chat, id } | .Deleted { chat, id } => s.page.messages.retain({ m => m.id != id || m.chat != chat })
+        .Cleared { chat, until, stars } => s.page.messages.retain({ m => m.chat != chat || m.at > until || (stars && m.starred) })
+        .ChatGone { chat } => s.page.messages.retain({ m => m.chat != chat })
         .Starred { chat, id, on } => if !on && s.page.chat.is_empty() { s.page.messages.retain({ m => m.id != id || m.chat != chat }) }
         .Joined { chat, was } => {
             if chat == was || chat.is_empty() || was.is_empty() { return }

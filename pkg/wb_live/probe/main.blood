@@ -2,7 +2,7 @@
 ///
 /// Keeps keys and messages in the file KEEP, or in a real store when its name ends with .db, and the key
 /// for the keys in the folder DIR. It prints each event as one line, and reads commands from the standard
-/// input: "send CHAT ID TEXT", "trust PERSON", "unlink" (which deletes a real store too) and "quit". Tests may kill it at any moment.
+/// input: "send CHAT ID TEXT", "trust PERSON", "fetch CHAT ID", "visible CHAT ID…", "unlink" (which deletes a real store too) and "quit". Tests may kill it at any moment.
 namespace wb_live.probe
 
 /// Everything in one file, which is replaced as a whole. Slow and simple.
@@ -66,10 +66,15 @@ priv fn Box.text(b: Box) -> str {
 }
 
 priv fn line_of(m: wb_model.Message) -> str {
-    let body = match m.body { .Text { text } => text.clone(), .Notice { text } => "<$text>", _ => "<unsupported>" }
+    let body = match m.body { .Text { text } => text.clone(), .Notice { text } => "<$text>"
+        .Photo { file, caption } => "<photo $caption ${file_line(file)}>", .Video { file, caption } => "<video $caption ${file_line(file)}>"
+        .Audio { file } => "<audio ${file_line(file)}>", .Document { file, caption } => "<document $caption ${file_line(file)}>"
+        _ => "<unsupported>" }
     if m.quote is .Some(q) { body.push(" (to ${q.id} of ${q.name}: ${q.text})") }
     "message ${m.chat} ${m.from} ${m.id} ${m.ticks} $body"
 }
+
+priv fn file_line(f: wb_model.File) -> str { "${if f.name.is_empty() { "" } else { "${f.name} " }}${f.bytes} ${f.state} small ${f.small.len()}" }
 
 priv fn load(path: str) -> Box needs { std.sys.Fs } fails { std.sys.IoError } {
     let b = Box { path: path.clone() }
@@ -109,14 +114,19 @@ priv fn event_line(e: wb_model.Event) -> str {
         .Arrived { message } => line_of(message),
         .Linked { link } => "link $link",
         .Trouble { text } => "trouble $text",
-        .NewKey { person, name, waiting } => "new key $person $name $waiting",
+        .NewKey { person, name, waiting, digits } => "new key $person $name $waiting $digits",
         .Codes { codes } => "codes ${if codes.len() > 0 { codes[0].text.clone() } else { "" }}",
         .Ticked { id, ticks, .. } => "ticked $id $ticks",
         .Unread { chat, count } => "unread $chat $count",
         .Renamed { chat, name } => "renamed $chat $name",
+        .ChatState { chat, pinned, muted, archived, marked } => "state $chat ${if pinned > 0 { "pinned" } else { "-" }} ${if muted == wb_model.FOREVER { "always" } else { "$muted" }} $archived $marked",
+        .Cleared { chat, until, stars } => "cleared $chat $until $stars",
+        .ChatGone { chat } => "chat gone $chat",
+        .Gone { id, .. } => "gone $id",
         .Edited { id, text, .. } => "edited $id $text",
         .Deleted { id, .. } => "deleted $id",
         .Reacted { id, from, emoji, .. } => "reacted $id $from $emoji",
+        .FileChanged { id, path, state, .. } => "file $id $state $path",
         other => "$other",
     }
 }
@@ -158,6 +168,10 @@ priv fn read_commands(w: wb_live.Wire) needs { std.sys.Stdio } {
                 w.ask(.SendText { chat: parts[1].clone(), id: parts[2].clone(), text: line[skip..line.len()].clone(), reply: .None, mentions: [] })
             } else if parts.len() == 2 && parts[0] == "trust" {
                 w.ask(.Trust { person: parts[1].clone() })
+            } else if parts.len() == 3 && parts[0] == "fetch" {
+                w.ask(.Fetch { chat: parts[1].clone(), id: parts[2].clone() })
+            } else if parts.len() > 2 && parts[0] == "visible" {
+                w.ask(.Visible { chat: parts[1].clone(), ids: [p.clone() for p in parts[2..parts.len()]] })
             } else if line == "unlink" { w.unlink() } else if line == "quit" { n = 0; break }
         }
         if n == 0 {

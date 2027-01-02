@@ -405,6 +405,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     if s.page_open || s.over is .Stars { s.page_hears(e) }
     if e is .Receipts { reach } { s.hear_reach(reach) }
     s.crowd_hears(e)
+    s.chat_goes(e)
     if e is .Seen { chat, online, at } && s.prefs.online { s.seen = .Some((s.chat_now(chat), online, at)) }
     if e is .Info { info } && s.chat_now(info.chat) == s.model.current {
         s.room = .Some(info.clone())

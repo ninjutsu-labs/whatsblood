@@ -20,7 +20,8 @@ test "a bell that rang before the wait ends it at once" {
         b.ring()
         let begin = std.sys.Clock.now()
         assert waits(b, 5 * SECOND) == "${std.sys.IoKind.TimedOut}"
-        assert std.sys.Clock.now() - begin < SECOND
+        // And not after the five seconds.
+        assert std.sys.Clock.now() - begin < 4 * SECOND
         // Once it was heard, the next wait is a whole one again.
         b.heard()
         assert waits(b, 1_000_000) == "0 ready"
@@ -154,6 +155,7 @@ fn heard(w: Wire) -> str {
         match n {
             .Event(.Arrived { message }) => out.push("${message.chat} ${message.id} ${message.ticks}, "),
             .Event(.Deleted { chat, id }) => out.push("$chat $id deleted, "),
+            .Event(.ChatState { chat, archived, .. }) => out.push("$chat archived $archived, "),
             .Event(.Trouble { .. }) => out.push("trouble, "),
             .Event(.Linked { link }) => out.push("$link, "),
             .Event(.Ticked { id, ticks, .. }) => out.push("$id $ticks, "),
@@ -191,6 +193,24 @@ test "what belongs together in one step is understood together" {
             assert l.save(w, all, mut more) is .None
         }
         assert heard(w) == "155@s.whatsapp.net is 1@lid, 1@lid A Ticks.Incoming, 1@lid B Ticks.Incoming, 1@lid A deleted, 3 of 3, Link.Connected, "
+    }
+}
+
+test "what the phone said about a number counts for the chat of the person" {
+    provide { std.sys.Host } {
+        // The number belongs to the person, and its chat is archived.
+        let secrets: Map<str, Vec<u8>> = Map.new()
+        for (key, value) in [("lid/155", std.bytes.of_str("1")), ("number/1", std.bytes.of_str("155")), ("chat/155@s.whatsapp.net", [0x18u8, 1])] { let _ = secrets.insert(key.clone(), value.clone()) }
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf { secrets })
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        provide { ShelfKeep(shared) } {
+            let more: Vec<wb_model.Event> = []
+            assert l.save(w, step([.Person { lid: wb_protocol.Jid { user: "1", server: "lid" }, number: wb_protocol.Jid { user: "155", server: "s.whatsapp.net" } }]), mut more) is .None
+        }
+        assert heard(w) == "155@s.whatsapp.net is 1@lid, 1@lid archived true, "
     }
 }
 

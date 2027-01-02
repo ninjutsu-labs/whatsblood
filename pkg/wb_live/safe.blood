@@ -70,7 +70,7 @@ priv fn number_from(b: [u8]) -> u64 {
     n
 }
 
-priv fn make_folder(dir: str) needs { std.sys.Fs } fails { SafeFault } {
+fn make_folder(dir: str) needs { std.sys.Fs } fails { SafeFault } {
     try {
         if std.sys.Fs.exists(dir)? { return }
         let above = std.path.parent(dir) ?? "."

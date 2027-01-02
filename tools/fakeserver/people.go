@@ -211,6 +211,16 @@ func (s *Server) takeMessage(ctx context.Context, conn *noiseConn, node *waBinar
 	if len(encs) == 0 {
 		return errors.New("a message for nobody")
 	}
+	if node.Attrs["category"] == "peer" {
+		enc := node.GetChildByTag("enc")
+		if to != devicePN.ToNonAD() || len(encs) != 1 {
+			return fmt.Errorf("a question for the phone goes to %v", to)
+		}
+		if err := s.askPhone(ctx, &enc); err != nil {
+			return err
+		}
+		return conn.WriteNode(ctx, waBinary.Node{Tag: "ack", Attrs: answer})
+	}
 	var requests []waBinary.Node
 	for jid, enc := range encs {
 		c := s.contactAt(jid)
