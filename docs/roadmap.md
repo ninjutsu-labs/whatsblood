@@ -1,12 +1,12 @@
 # Roadmap: what WhatsApp can do, and when Whatsblood gets it
 
-The order can change. A version comes out when it is good, so there are no dates. What works today is in the
-[readme](../README.md#what-works-today).
+The order can change. A version comes out when it is good, so there are no dates. What works today is in
+[the whole list](features.md).
 
 ## 0.1 "First Blood": the whole window, with made-up chats
 
 No connection to WhatsApp yet. Everything one sees and clicks in daily use is there and feels right, on Windows and Linux. Only calls,
-status, channels and communities are missing.
+events, status and channels are missing.
 
 **Messages**
 - Text with emoji in colour, links one can click, @ to mention somebody, **bold**, _italic_, ~~struck~~ and `code`
@@ -27,10 +27,13 @@ status, channels and communities are missing.
 - Pin, mute, archive, mark as unread, delete; filters for unread and groups; start a new chat
 - Groups: names and colours of the writers, who has read it, members, make a group, change its name and picture, leave it
 - Contact and group info, with all media, links and files of the chat in one place
+- Communities: announcements, the groups one is in and the ones one can join, and a quick way from one group to the next
 - Search in everything and inside one chat, with the hits marked; starred messages
+- Favourites and own lists, block somebody, export a chat as text
 
 **The app**
 - Settings, three themes, size of the text, everything by keyboard
+- Backgrounds and colours of one's own, for all chats or for one
 - Notifications
 - The screens for linking a phone, to look at
 - Smooth motion
@@ -61,13 +64,13 @@ messages and no blue ticks. Unlinking and deleting everything is one button. The
 
 ## Later
 
-- Communities, first of these: their groups together in the chat list, with the announcements. Until then the groups of a
-  community appear as normal groups
 - Keep running in the tray, with the number of unread chats at the icon (Blood has no tray yet)
 - Play videos and voice notes inside the app, record voice notes
+- Events
 - Status, channels
-- Administration of groups, several accounts at once, locked chats
+- Voice and video calls. Their buttons and pages are prepared in 0.1 and say that calls come later
+- Several accounts at once, locked chats (with real encryption, not only hidden)
 
 ## Not planned now
 
-Calls, payments and shops, Meta's AI, and anything for bulk messages.
+Payments and shops, Meta's AI, and anything for bulk messages.
