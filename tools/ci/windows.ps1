@@ -130,24 +130,25 @@ function Test-Motion([string]$exe) {
   $null = [Try.Calm]::Get(0x1042, 0, [ref]$on, 0)
   $was = $on
   "the animations of Windows were: $on"
-  foreach ($want in 0, 1) {
-    if (-not [Try.Calm]::Set(0x1043, 0, [IntPtr]$want, 0)) { throw "the animations of Windows cannot be set" }
-    $null = [Try.Calm]::Get(0x1042, 0, [ref]$on, 0)
-    "the animations of Windows are now: $on"
-    $level = if ($want) { "full" } else { "reduced" }
-    $names = if ($want) { "panel", "react", "look", "send", "drop", "photo" } else { "panel", "look" }
-    foreach ($name in $names) {
-      $chat = if ($name -eq "photo") { "grandma" } else { "owls" }
-      $p = Start-Process $exe -ArgumentList "--demo", "--quiet", "--chat", $chat, "--move", $name -PassThru -RedirectStandardError "$temp\move.txt"
-      for ($i = 0; $i -lt 40 -and -not (Select-String -Path "$temp\move.txt" -Pattern "pictures in the window" -Quiet); $i++) { Start-Sleep -Milliseconds 500 }
-      if (-not $p.HasExited) { $p.Kill() }
-      $p.WaitForExit()
-      $said = Get-Content "$temp\move.txt" | Select-String "pictures in the window"
-      "moves: $said"
-      if (-not ("$said" -match ": (\d+) pictures.*motion $level") -or [int]$Matches[1] -lt 3) { throw "nothing moves in the window, or not as Windows wishes: $name, $level" }
+  try {
+    foreach ($want in 0, 1) {
+      if (-not [Try.Calm]::Set(0x1043, 0, [IntPtr]$want, 0)) { throw "the animations of Windows cannot be set" }
+      $null = [Try.Calm]::Get(0x1042, 0, [ref]$on, 0)
+      "the animations of Windows are now: $on"
+      $level = if ($want) { "full" } else { "reduced" }
+      $names = if ($want) { "panel", "react", "look", "send", "drop", "photo" } else { "panel", "look" }
+      foreach ($name in $names) {
+        $chat = if ($name -eq "photo") { "grandma" } else { "owls" }
+        $p = Start-Process $exe -ArgumentList "--demo", "--quiet", "--chat", $chat, "--move", $name -PassThru -RedirectStandardError "$temp\move.txt"
+        for ($i = 0; $i -lt 40 -and -not (Select-String -Path "$temp\move.txt" -Pattern "pictures in the window" -Quiet); $i++) { Start-Sleep -Milliseconds 500 }
+        if (-not $p.HasExited) { $p.Kill() }
+        $p.WaitForExit()
+        $said = Get-Content "$temp\move.txt" | Select-String "pictures in the window"
+        "moves: $said"
+        if (-not ("$said" -match ": (\d+) pictures.*motion $level") -or [int]$Matches[1] -lt 3) { throw "nothing moves in the window, or not as Windows wishes: $name, $level" }
+      }
     }
-  }
-  $null = [Try.Calm]::Set(0x1043, 0, [IntPtr]$was, 0)
+  } finally { $null = [Try.Calm]::Set(0x1043, 0, [IntPtr]$was, 0) }
 }
 
 # Who starts the program a second time gets the window that is open already. A window that was killed keeps nobody out.

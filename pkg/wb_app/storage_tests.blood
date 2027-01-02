@@ -52,11 +52,12 @@ test "only whole files that came here count and can be swept away, and none that
         let _ = try std.sys.Fs.write("${folder}.db-wal", [1u8 for _ in 0..30])
         let full = weigh("${folder}.db", folder)
         assert full.chats == 230 && full.files == 1590 && full.count == 3 && full.one.starts_with(folder)
-        // Pasted this moment: the window does not know of it yet.
-        let _ = try std.sys.Fs.write("${folder}/pasted-90000.png", [1u8 for _ in 0..40])
+        // Made this moment: the window did not know of them when it said what has to stay.
+        let _ = try std.sys.Fs.write("${folder}/pasted-90000.png", [1u8 for _ in 0..30])
+        let _ = try std.sys.Fs.write("${folder}/recorded-100001-3.ogg", [1u8 for _ in 0..10])
         assert sweep_files(folder, ["${folder}/b.ogg"], 100_000)
-        assert weigh("", folder) == Room { chats: 0, files: 540, count: 2, one: weigh("", folder).one }
-        for left in ["b.ogg", "c.jpg.part", "d.new", "x.state", "pasted-90000.png", "inside/deep.jpg"] { assert (try std.sys.Fs.exists("${folder}/${left}")).ok() == .Some(true) }
+        assert weigh("", folder) == Room { chats: 0, files: 540, count: 3, one: weigh("", folder).one }
+        for left in ["b.ogg", "c.jpg.part", "d.new", "x.state", "pasted-90000.png", "recorded-100001-3.ogg", "inside/deep.jpg"] { assert (try std.sys.Fs.exists("${folder}/${left}")).ok() == .Some(true) }
         assert weigh("", "") == Room {} && weigh("nowhere.db", "build/tests/no such folder") == Room {} && sweep_files("", [], 0)
         let _ = try std.sys.Fs.remove_tree(folder)
         for more in ["", "-wal"] { let _ = try std.sys.Fs.remove("${folder}.db${more}") }

@@ -362,6 +362,7 @@ pub fn of_link(link: wb_model.Link) -> str {
 
 pub const OK: str = "OK"
 pub const OPEN_ALREADY: str = "Whatsblood is open already, with the same chats. Please use that window."
+pub fn no_folder(path: str) -> str { "Cannot write to the folder ${path}; files will not open." }
 pub const NO_LOCK: str = "This disk cannot tell whether another window has the same chats open. Please open only one."
 pub fn folder_link(path: str) -> str { "Whatsblood did not start, because the folder for your files leads to another place: ${path}" }
 pub fn folder_foreign(path: str) -> str { "Whatsblood did not start, because the folder for your files belongs to another user of this computer: ${path}" }

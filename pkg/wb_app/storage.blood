@@ -84,7 +84,7 @@ pub fn sweep_files(folder: str, keep: [str], now_ms: i64) -> bool needs { std.sy
 }
 
 priv fn just_made(name: str, now_ms: i64) -> bool {
-    if !name.starts_with("pasted-") && !name.starts_with("sticker-") { return false }
+    if !name.starts_with("pasted-") && !name.starts_with("sticker-") && !name.starts_with(RECORDED) { return false }
     let stamp: Option<i64> = try std.text.parse_i64(name.split("-")[1].split(".")[0])
     stamp is .Some(at) && at > now_ms - 60_000
 }

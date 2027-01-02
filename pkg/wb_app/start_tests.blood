@@ -152,6 +152,26 @@ test "a window that is just closing gets a moment for it" {
     }
 }
 
+priv fn next_of(move s: Seat, store: str) -> Next needs { std.sys.Fs } {
+    let next = after_seat(s, store)
+    s.leave()
+    next
+}
+
+test "what the start does after a look at the lock and at the folder" {
+    assert needs_seat("", true) && needs_seat("/a.db", true) && needs_seat("/a.db", false) && !needs_seat("", false)
+    provide { std.sys.MemFs } {
+        for store in ["", "/a.db"] { assert next_of(.Taken { process: 7 }, store) == .Stop { why: words.OPEN_ALREADY } }
+        assert next_of(.Fetched, "/a.db") is .Done
+        // A disk without locks is no reason to keep anybody from their chats.
+        assert next_of(.Unknown, "/a.db") == .Go { say: words.NO_LOCK }
+        assert next_of(.Unknown, "") == .Go { say: "" }
+    }
+    assert after_folder(.Ours, "/f") == .Go { say: "" }
+    for f in [Folder.Open, .Missing] { assert after_folder(f, "/f") is .Go { say } && say.contains("/f") }
+    for f in [Folder.Link, .Foreign] { assert after_folder(f, "/f") is .Stop { why } && why.contains("/f") }
+}
+
 test "the reason why nothing starts stands there whole, with one button" {
     provide { std.sys.Host, ui.WindowHost } {
         for why in [words.OPEN_ALREADY.clone(), words.folder_link("/home/somebody/a rather long name of a folder/and another one/chats.db-files")] {

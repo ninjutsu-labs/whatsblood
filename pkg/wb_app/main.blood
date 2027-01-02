@@ -25,6 +25,15 @@ priv fn option(args: Vec<str>, name: str) -> str {
 /// A window for a person. Who only draws pictures, measures or looks at a movement leaves everything as it is.
 priv fn is_watched(args: Vec<str>) -> bool { option(args, "--shot").is_empty() && option(args, "--pace").is_empty() && option(args, "--move").is_empty() }
 
+/// `.None` to go on, or else how the program ends.
+priv fn goes_on(next: Next, watched: bool, look: Look) -> Option<u8> needs { std.sys.Stdio, WinStart, ui.WindowHost } {
+    match next {
+        .Go { say } => { if !say.is_empty() { std.sys.Stdio.eprintln(say) }; .None }
+        .Stop { why } => { if watched { explain(why, look) } else { std.sys.Stdio.eprintln(why) }; .Some(1) }
+        .Done => .Some(0)
+    }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, std.sys.FsSys, std.os.Libc, WinStart, std.Unsafe, wb_windows.Win, ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {
         let args = std.os.args()
@@ -49,25 +58,10 @@ pub fn main() -> u8 {
         let look = Look.from_word(option(args, "--look"))
         if store.is_empty() { let _ = try std.sys.Fs.make_dir_all(cache) }
         // Before anything is read or cleared: another window may be at it.
-        let seat = if store.is_empty() && !watched { Seat.Unknown } else { find_seat(if store.is_empty() { files.clone() } else { store.clone() }) }
+        let seat = if needs_seat(store, watched) { find_seat(if store.is_empty() { files.clone() } else { store.clone() }) } else { Seat.Unknown }
         defer seat.leave()
-        if seat is .Fetched { return 0 }
-        if seat is .Unknown && !store.is_empty() { std.sys.Stdio.eprintln(words.NO_LOCK) }
-        if seat is .Taken { .. } {
-            if watched { explain(words.OPEN_ALREADY, look) } else { std.sys.Stdio.eprintln(words.OPEN_ALREADY) }
-            return 1
-        }
-        let why = match private_folder(files) {
-            .Ours => ""
-            .Open => { std.sys.Stdio.eprintln(words.others_can_read(files)); "" }
-            .Missing => { std.sys.Stdio.eprintln("Cannot write to the folder ${files}; files will not open."); "" }
-            .Link => words.folder_link(files)
-            .Foreign => words.folder_foreign(files)
-        }
-        if !why.is_empty() {
-            if watched { explain(why, look) } else { std.sys.Stdio.eprintln(why) }
-            return 1
-        }
+        if goes_on(after_seat(seat, store), watched, look) is .Some(code) { return code }
+        if goes_on(after_folder(private_folder(files), files), watched, look) is .Some(code) { return code }
         let line = Line.new()
         defer Line.release(move line)
         // Other threads write a byte into the one end, and the window wakes up at the other. Windows has messages for that.

@@ -147,7 +147,7 @@ pub fn take_seat(place: str) -> Seat needs { std.sys.Fs, std.sys.Stdio, WinStart
         .Ok(.Some(lock)) => {
             // The next one reads here whom to call.
             let _ = try { leave_number(lock_file(place))? }
-            make_private(lock_file(place))
+            if !(std.os.target() is .Windows) { let _ = WinStart.chmod(std.bytes.of_str("${lock_file(place)}\0").view_of(), 0o600) }
             .Ours { lock: move lock }
         }
         .Ok(.None) => {
@@ -172,6 +172,39 @@ pub fn find_seat(place: str) -> Seat needs { std.sys.Fs, std.sys.Clock, std.sys.
 }
 
 pub fn Seat.leave(move s: Seat) needs { std.sys.Fs } { if move s is .Ours { lock } { std.sys.Fs.Lock.release(move lock) } }
+
+/// What the start does after a look at something.
+@derive(Eq, Show)
+pub enum Next {
+    /// Goes on. What is not empty is worth a line.
+    Go { say: str }
+    /// Ends. The person has to know why.
+    Stop { why: str }
+    /// Ends, and all is well.
+    Done
+}
+
+/// The demo may be drawn or measured beside an open window, because that changes nothing. A store always has one window.
+pub fn needs_seat(store: str, watched: bool) -> bool { watched || !store.is_empty() }
+
+pub fn after_seat(s: Seat, store: str) -> Next {
+    match s {
+        .Ours { .. } => .Go { say: "" }
+        .Fetched => .Done
+        .Taken { .. } => .Stop { why: words.OPEN_ALREADY }
+        .Unknown => .Go { say: if store.is_empty() { "" } else { words.NO_LOCK } }
+    }
+}
+
+pub fn after_folder(f: Folder, path: str) -> Next {
+    match f {
+        .Ours => .Go { say: "" }
+        .Open => .Go { say: words.others_can_read(path) }
+        .Missing => .Go { say: words.no_folder(path) }
+        .Link => .Stop { why: words.folder_link(path) }
+        .Foreign => .Stop { why: words.folder_foreign(path) }
+    }
+}
 
 /// Says in a small window why the program does not start.
 pub fn explain(why: str, look: Look) needs { std.sys.Stdio, WinStart, ui.WindowHost } {
