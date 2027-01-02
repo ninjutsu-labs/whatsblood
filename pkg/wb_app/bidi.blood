@@ -1,7 +1,7 @@
-/// A way round a fault of Blood 0.0.30 on Linux: it lays a whole line out in the direction of its
-/// first letter, so "cake" inside Hebrew shows as "ekac", and 23:30 as 03:32. We put the parts of the
-/// other direction in backwards, so they come out right. Arabic letters in a line that
-/// starts with another script still stand apart instead of joined. See `docs/blood-notes.md`; remove this file when Blood is fixed.
+/// A way round two faults of Blood 0.0.30. On Linux it lays a whole line out in the direction of its first letter,
+/// so "cake" inside Hebrew shows as "ekac", and 23:30 as 03:32: we put the parts of the other direction in
+/// backwards. On Windows it lays every line out from left to right, so all Hebrew is backwards: there we put the
+/// letters in as they stand on the screen. See `docs/blood-notes.md`; remove this file when Blood is fixed.
 namespace wb_app
 
 /// Whether the first letter with a direction runs right to left. `.None` without any letter.
@@ -37,10 +37,40 @@ priv fn mirrored(part: str) -> str {
     match part { "(" => ")", ")" => "(", "[" => "]", "]" => "[", "{" => "}", "}" => "{", "<" => ">", ">" => "<", "«" => "»", "»" => "«", _ => part.clone() }
 }
 
-/// One line, reordered so that Linux shows it as it should be read.
-pub fn reorder_line(line: str) -> str {
-    if !has_rtl(line) { return line.clone() }
+/// What the library does with a line.
+@derive(Copy, Eq)
+pub enum Layout {
+    /// Goes by the first letter, as on Linux.
+    FirstLetter
+    /// Always from left to right, as on Windows.
+    LeftToRight
+    /// Right by itself, as on a Mac.
+    Whole
+}
+
+pub fn layout_here() -> Layout {
+    if std.os.target() is .Windows { Layout.LeftToRight } else if std.os.target_os() == 0u8 { Layout.FirstLetter } else { Layout.Whole }
+}
+
+/// Whether the library joins the Arabic letters of this line itself.
+priv fn joins_itself(line: str, how: Layout) -> bool {
+    if !(how is .FirstLetter) { return false }
+    let at: u64 = 0
+    while at < line.len() {
+        let c = std.text.decode_char(line, at)
+        let kind = ui.tokens.bidi_class(c.c)
+        if kind == ui.tokens.BIDI_L || kind == ui.tokens.BIDI_R { return false }
+        if kind == ui.tokens.BIDI_AL { return true }
+        at += c.len
+    }
+    true
+}
+
+/// One line, put in the order in which the library shows it as it should be read.
+pub fn reorder_line(line: str, how: Layout) -> str {
+    if how is .Whole || !has_rtl(line) { return line.clone() }
     let left = runs_left(line)
+    let line = if joins_itself(line, how) { line.clone() } else { joined_letters(line) }
     let parts: Vec<str> = []
     let levels: Vec<u8> = []
     let at: u64 = 0
@@ -71,36 +101,50 @@ pub fn reorder_line(line: str) -> str {
             i = end
         }
     }
-    // Linux starts a right-to-left line at the right, so it gets the order from the right.
-    if left { order.reverse() }
+    // Where the library starts such a line at the right, it gets the order from the right.
+    let from_right = left && how is .FirstLetter
+    if from_right { order.reverse() }
     let out = ""
     for i in order {
-        let other = (levels[i] % 2 == 1) != left
+        let other = (levels[i] % 2 == 1) != from_right
         out.push(if other { mirrored(parts[i]) } else { parts[i].clone() })
     }
     out
 }
 
 /// Breaks `text` into lines of at most `width`, as `measure` tells, and reorders each.
-pub fn reorder(text: str, width: f32, measure: |str| -> f32) -> str {
-    if !has_rtl(text) { return text.clone() }
+pub fn reorder(text: str, how: Layout, width: f32, measure: |str| -> f32) -> str {
+    if how is .Whole || !has_rtl(text) { return text.clone() }
     let out = ""
     for paragraph in text.split("\n") {
         let line = ""
         for word in paragraph.split(" ") {
             let longer = if line.is_empty() { word.clone() } else { "${line} ${word}" }
             if !line.is_empty() && measure(longer) > width {
-                out.push("${reorder_line(line)}\n")
+                out.push("${reorder_line(line, how)}\n")
                 line = word.clone()
             } else { line = move longer }
         }
-        out.push("${reorder_line(line)}\n")
+        out.push("${reorder_line(line, how)}\n")
     }
     out[0..out.len() - 1].clone()
 }
 
 /// One line of somebody's words, ready to draw.
-pub fn shown(line: str) -> str {
-    // Windows and macOS lay mixed text out themselves.
-    if std.os.target_os() == 0u8 { reorder_line(line) } else { line.clone() }
+pub fn shown(line: str) -> str { reorder_line(line, layout_here()) }
+
+/// As much of a line as fits. The library cuts at the right end, where a Hebrew or Arabic line begins, so such a
+/// line is cut before it is turned round.
+pub fn fitting(line: str, width: f32, measure: |str| -> f32) -> str {
+    if !has_rtl(line) || width <= 0.0 || measure(line) <= width { return line.clone() }
+    let ends: Vec<u64> = []
+    let at: u64 = 0
+    while at < line.len() { ends.push(at); at = std.text.next_grapheme(line, at) }
+    // The longest start that fits lies between these two.
+    let (low, high) = (0u64, ends.len() - 1)
+    while low < high {
+        let mid = (low + high + 1) / 2
+        if measure("${line[0..ends[mid]]}…") <= width { low = mid } else { high = mid - 1 }
+    }
+    "${line[0..ends[low]]}…"
 }

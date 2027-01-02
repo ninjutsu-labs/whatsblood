@@ -1,28 +1,64 @@
 namespace wb_app
 
 test "text without right-to-left letters is not touched" {
-    for s in ["", "hello", "23:30", "Grüße 🦇 ok", "日本語"] { assert reorder_line(s) == s }
+    for s in ["", "hello", "23:30", "Grüße 🦇 ok", "日本語"] { assert reorder_line(s, .FirstLetter) == s }
 }
 
 test "Latin words and numbers inside Hebrew go in backwards, Hebrew stays" {
-    assert reorder_line("קפה cake") == "קפה ekac"
-    assert reorder_line("בשעה 23:30 טוב") == "בשעה 03:32 טוב"
-    assert reorder_line("שלום blood (new) bank") == "שלום knab (wen) doolb"
+    assert reorder_line("קפה cake", .FirstLetter) == "קפה ekac"
+    assert reorder_line("בשעה 23:30 טוב", .FirstLetter) == "בשעה 03:32 טוב"
+    assert reorder_line("שלום blood (new) bank", .FirstLetter) == "שלום knab (wen) doolb"
 }
 
 test "Hebrew inside a Latin line goes in backwards" {
-    assert reorder_line("say שלום now") == "say םולש now"
+    assert reorder_line("say שלום now", .FirstLetter) == "say םולש now"
 }
 
 test "no letter is ever lost, whatever the text" {
     for s in ["a א", "א", "1 א 2 b ג", "((א", "א\u{202e}b", "👨‍👩‍👧 א 👍🏽"] {
-        assert reorder_line(s).len() == s.len()
+        assert reorder_line(s, .FirstLetter).len() == s.len()
     }
 }
 
 test "a mixed text is broken into lines before it is reordered" {
-    let wide = reorder("אבג one two", 100.0) { s => s.len().to_f32() }
+    let wide = reorder("אבג one two", .FirstLetter, 100.0) { s => s.len().to_f32() }
     assert wide == "אבג owt eno"
-    let narrow = reorder("אבג one two", 10.0) { s => s.len().to_f32() }
+    let narrow = reorder("אבג one two", .FirstLetter, 10.0) { s => s.len().to_f32() }
     assert narrow == "אבג eno\ntwo"
+}
+
+test "where every line runs from left to right, the letters are put as they stand on the screen" {
+    assert reorder_line("hello 23:30", .LeftToRight) == "hello 23:30"
+    assert reorder_line("קפה cake", .LeftToRight) == "cake הפק"
+    assert reorder_line("בשעה 23:30 טוב", .LeftToRight) == "בוט 23:30 העשב"
+    assert reorder_line("say שלום now", .LeftToRight) == "say םולש now"
+    assert reorder_line("שלום (טוב)", .LeftToRight) == "(בוט) םולש"
+    assert reorder_line("שלום", .Whole) == "שלום"
+    let lines = reorder("אבג one two", .LeftToRight, 10.0) { s => s.len().to_f32() }
+    assert lines == "one גבא\ntwo"
+}
+
+test "Arabic letters take the shape of their place in the word" {
+    // Salam: seen at the start, lam-alef as one sign at the end, meem alone.
+    assert joined_letters("سلام") == "\u{feb3}\u{fefc}\u{fee1}"
+    // Muhammad: all four letters hang together. Marks between them change nothing.
+    assert joined_letters("محمد") == "\u{fee3}\u{fea4}\u{fee4}\u{feaa}"
+    assert joined_letters("مُحمد") == "\u{fee3}\u{064f}\u{fea4}\u{fee4}\u{feaa}"
+    // Dar: no letter reaches out to the next one.
+    assert joined_letters("دار") == "\u{fea9}\u{fe8d}\u{fead}"
+    assert joined_letters("שלום ok") == "שלום ok"
+    // On Linux the library does it itself when the line begins with an Arabic letter.
+    assert reorder_line("محمد", .FirstLetter) == "محمد"
+    assert reorder_line("א محمد", .FirstLetter) == "א \u{fee3}\u{fea4}\u{fee4}\u{feaa}"
+    assert reorder_line("محمد", .LeftToRight) == "\u{feaa}\u{fee4}\u{fea4}\u{fee3}"
+}
+
+priv fn letters(s: str) -> f32 { let n = 0.0f32; let at: u64 = 0; while at < s.len() { at = std.text.next_grapheme(s, at); n += 1.0 }; n }
+
+test "a line that is too long loses its end, whatever its direction" {
+    assert fitting("אבגדה", 5.0, letters) == "אבגדה"
+    assert fitting("אבגדה", 4.0, letters) == "אבג…"
+    assert fitting("אבגדה", 0.5, letters) == "…"
+    // The library cuts these itself.
+    assert fitting("abcdef", 3.0, letters) == "abcdef"
 }

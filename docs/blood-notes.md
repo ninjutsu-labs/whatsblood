@@ -39,10 +39,19 @@ The whole line is laid out in the direction of its first letter. A Hebrew line w
 Smallest example: `v.text("t", "שלום cake 23:30", style)`. Seen in a picture.
 Way round: `pkg/wb_app/bidi.blood` puts the letters into the order of the screen before drawing.
 
+**On Windows every line is laid out from left to right**, so all Hebrew and Arabic is backwards (`shape_utf16` in
+`pkg/ui/win/text_win.c` says so itself). Smallest example: `v.text("t", "שלום", style)`. Seen in a picture from Windows.
+Way round: the same file puts the letters in as they stand on the screen. The text field is not helped by this.
+
 **Arabic is not joined when the line begins with another script.**
-The line is shaped with the script of its first letter, so Arabic letters after Hebrew or Latin stand alone. A line that is too long is cut at its
-right end, which is the beginning of a Hebrew or Arabic one.
-Seen in the header of the "Cousins" chat. No way round yet.
+The line is shaped with the script of its first letter, so Arabic letters after Hebrew or Latin stand alone. Seen in the header of
+the "Cousins" chat. Way round: `pkg/wb_app/arabic.blood` chooses the shape of every letter itself.
+
+**A line that is too long is cut at its right end,** which is the beginning of a Hebrew or Arabic one. Way round: `fitting` in
+`bidi.blood` cuts such a line before it is drawn.
+
+**`Fs.write` cannot write a data stream of a file on Windows** (`x.docx:Zone.Identifier`), because it writes another file and renames it.
+Way round: `Fs.open` with `.Truncate`, then `Fs.write_all`.
 
 - **Dropping files** on the window does nothing on Linux; the window library refuses them. On Windows we register our own
   drop target (`libs/wb_windows/drop.blood`).

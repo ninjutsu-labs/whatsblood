@@ -97,7 +97,7 @@ priv fn avatar(mut v: ui.View<Msg>, id: str, name: str, size: f32) {
     let st = v.style(ui.Style { bg: .Some(round_color(id)), radius: size / 2.0 })
     let st_text = ink(mut v, size * 0.35, ui.Color.from_rgb(0xffffff, 1.0), true)
     v.row("avatar", ui.Box { style: st, w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center }, |mut v| {
-        v.text("initials", wb_model.initials(name), st_text)
+        v.text("initials", shown(wb_model.initials(name)), st_text)
     })
     v.decorative()
 }

@@ -164,7 +164,11 @@ pub fn own(path: str) -> str { path.replace("/", "\\") }
 /// letting it do anything, and Windows warns before it starts a program. False when the disk cannot keep it.
 pub fn mark_foreign(path: str) -> bool needs { std.sys.Fs } {
     if !(std.os.target() is .Windows) { return false }
-    (try std.sys.Fs.write("${own(path)}:Zone.Identifier", std.bytes.of_str("[ZoneTransfer]\r\nZoneId=3\r\n"))) is .Ok(_)
+    // `Fs.write` would write another file and rename it, which cannot be done with a stream that hangs on a file.
+    let fd = std.sys.Fs.open("${own(path)}:Zone.Identifier", .Truncate) catch { std.sys.IoError { .. } => return false }
+    let done = (try std.sys.Fs.write_all(fd, std.bytes.of_str("[ZoneTransfer]\r\nZoneId=3\r\n").view_of())) is .Ok(_)
+    let closed = (try std.sys.Fs.close(move fd)) is .Ok(_)
+    done && closed
 }
 
 /// Opens a file with the program for its kind. Whoever calls this has to be sure that the file is no program.
