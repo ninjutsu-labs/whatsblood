@@ -191,6 +191,8 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
             d.a.state.act(id, .Readers)
         }
         "info" => d.a.state.update(.Page { it: .Open })
+        "people" => { d.a.state.update(.Page { it: .Open }); d.a.state.update(.Page { it: .Turn { tab: .People } }) }
+        "crowd" => d.a.state.update(.Crowd { it: .Start { step: .Chat } })
         "stars" => d.a.state.update(.Page { it: .Stars })
         "add" => d.a.state.update(.Show { over: .Add })
         "ask" => {

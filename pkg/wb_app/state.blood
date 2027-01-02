@@ -25,6 +25,8 @@ pub enum Over {
     Votes { id: str }
     /// Who has read this message.
     Readers { id: str }
+    /// New chats and groups, see `State.crowd`.
+    Crowd
     /// All messages with a star.
     Stars
     /// This address looks as if it led somewhere else. Really open it?
@@ -110,6 +112,7 @@ pub enum Msg {
     Trust { person: str }
     Board { it: BoardMsg }
     Poll { it: PollMsg }
+    Crowd { it: CrowdMsg }
     OpenLink { address: str }
     /// Yes to `Over.Link`.
     OpenLinkNow
@@ -218,6 +221,8 @@ pub struct State {
     pub room: Option<wb_model.Info> = .None
     /// Of the last question for a list of the page.
     pub page_serial: u64 = 0
+    pub crowd: Crowd = Crowd {}
+    pub crowd_serial: u64 = 0
     pub new_poll: NewPoll = NewPoll {}
     /// The chat it is for, and those of other chats.
     pub poll_chat: str = ""
@@ -376,6 +381,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     let joined = false
     if s.page_open || s.over is .Stars { s.page_hears(e) }
     if e is .Receipts { reach } { s.hear_reach(reach) }
+    s.crowd_hears(e)
     if e is .Info { info } && s.chat_now(info.chat) == s.model.current { s.room = .Some(info.clone()) }
     if e is .Arrived { message } && message.body is .Poll { .. } && message.from == wb_model.ME { s.poll_arrived(message) }
     if e is .Gone { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
@@ -742,6 +748,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         }
         .Board { it } => s.board_update(it)
         .Poll { it } => s.poll_update(it)
+        .Crowd { it } => s.crowd_update(it)
         .Page { it } => s.page_update(it)
         .React { id, emoji } => {
             let .Some(i) = s.model.message_at(id) else { return }

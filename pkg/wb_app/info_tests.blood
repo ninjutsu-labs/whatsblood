@@ -1,7 +1,7 @@
 /// The page about a chat and the starred messages, by real clicks.
 namespace wb_app
 
-priv fn page_in() -> ui.Id { ui.key("window").child("parts").child("page").child("in") }
+fn page_in() -> ui.Id { ui.key("window").child("parts").child("page").child("in") }
 priv fn linked(k: u64, chat: str) -> wb_model.Message {
     wb_model.Message { id: "l${k}", chat: chat.clone(), from: "mina", name: "Mina", at: 1000 - k.to_i64(), body: .Text { text: "see https://example.com/${k} there" }, starred: true }
 }
@@ -11,7 +11,7 @@ priv fn asked(b: Bench) -> Vec<wb_model.Command> {
     for j in b.d.jobs { if j is .Ask { command, .. } { out.push(command.clone()) } }
     out
 }
-priv fn owls_open() -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+fn owls_open() -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
     let b = bench()?
     b.click(main_part().child("head").child("who"))
     b.settle()

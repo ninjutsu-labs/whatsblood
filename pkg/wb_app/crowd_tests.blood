@@ -1,0 +1,188 @@
+/// New chats and groups, by real clicks.
+namespace wb_app
+
+priv fn in_crowd(key: str) -> ui.Id { over_panel().child(key) }
+priv fn crowd_foot(key: str) -> ui.Id { over_panel().child("foot").child(key) }
+priv fn crowd_row(k: u64) -> ui.Id { over_panel().child("people").index(k) }
+
+/// Writes into the field of the panel, which has the keys without a click.
+priv fn Bench.fill_in(mut b: Bench, text: str) needs { std.sys.Fs, ui.WindowHost } {
+    b.settle()
+    assert b.d.scene.focused() == in_crowd("field")
+    b.put(.Commit { text: text.clone() })
+}
+priv fn Bench.new_chat(mut b: Bench) needs { std.sys.Fs, ui.WindowHost } {
+    b.click(ui.key("window").child("parts").child("side").child("title").child("new"))
+    b.settle()
+}
+/// Opens the members of the open group.
+priv fn members_open() -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+    let b = owls_open()?
+    b.click(page_in().child("tabs").child("t3"))
+    b.settle()
+    b
+}
+priv fn member_ids(b: Bench) -> Vec<str> { if b.d.a.state.page.info is .Some(i) { [m.id.clone() for m in i.members] } else { [] } }
+
+test "the plus opens the address book, a click on somebody opens their chat, and a new one is made where there is none" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.new_chat()
+        assert b.d.a.state.over is .Crowd && b.d.a.state.crowd.loaded
+        b.fill_in("grand")
+        b.click(crowd_row(0))
+        assert b.d.a.state.over is .None && b.d.a.state.model.current == "grandma"
+        b.new_chat()
+        b.fill_in("renf")
+        b.put(.Key { key: .Enter })
+        // The server is asked once, also with two keys.
+        b.put(.Key { key: .Enter })
+        assert b.d.a.state.crowd.due > 0 && b.d.a.state.crowd_serial == b.d.a.state.crowd.due
+        b.wait(1000)
+        assert b.d.a.state.over is .None && b.d.a.state.model.current == "ren"
+    }
+}
+
+test "a number is asked for only by a click or Enter, and one without WhatsApp says so" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.new_chat()
+        b.fill_in("+00 (000) 123-45")
+        assert b.d.a.state.crowd.due == 0
+        b.click(in_crowd("people").child("number"))
+        b.wait(1000)
+        assert b.d.a.state.over is .Crowd && b.d.a.state.crowd.trouble == words.why_not(.NotThere) && b.d.a.state.model.current == "owls"
+        b.click(crowd_foot("keep"))
+        assert b.d.a.state.over is .None
+    }
+}
+
+test "what is a telephone number" {
+    for (text, want) in [("+43 660 / 12-34", "+436601234"), ("(01) 23 45.6", "0123456")] { assert number_in(text) == .Some(want.clone()) }
+    for text in ["", "12", "Room 12345", "1234+5", "١٢٣٤٥"] { assert number_in(text) is .None }
+}
+
+test "a new group: people, a name, and who did not come" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.new_chat()
+        b.click(in_crowd("people").child("group"))
+        b.settle()
+        assert b.d.a.state.crowd.step == .Group && b.d.scene.rect_of(crowd_foot("go")) is .None
+        for who in ["lucy", "orlok"] { b.fill_in(who); b.put(.Key { key: .Enter }) }
+        assert b.d.a.state.crowd.picked == ["lucy", "orlok"] && b.d.a.state.crowd.text.is_empty()
+        b.click(crowd_foot("go"))
+        b.settle()
+        // Back and forth keeps the people.
+        b.click(crowd_foot("back"))
+        b.settle()
+        b.click(crowd_foot("go"))
+        b.fill_in("Choir")
+        b.click(crowd_foot("go"))
+        b.wait(1000)
+        let s = b.d.a.state
+        let .Some(i) = s.model.chat_at(s.model.current) else { assert false; return }
+        assert s.model.chats[i].name == "Choir" && s.model.chats[i].group && s.may_write() == .Some(true)
+        assert s.over is .Crowd && s.crowd.step == .Told && s.crowd_names() == ["Count Orlok"]
+        b.click(crowd_foot("keep"))
+        assert b.d.a.state.over is .None
+    }
+}
+
+test "members are added, made admins and removed, all by clicks on the page" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = members_open()?
+        let list = page_in().child("list")
+        b.click(list.child("add"))
+        b.fill_in("lucy")
+        b.click(crowd_row(0))
+        b.click(crowd_foot("go"))
+        b.wait(1000)
+        assert b.d.a.state.over is .None && member_ids(b).contains("lucy")
+        // Who is in already is not offered.
+        b.click(list.child("add"))
+        b.fill_in("lucy")
+        assert b.d.a.state.crowd_rows().0.is_empty()
+        b.put(.Key { key: .Escape })
+        for (key, admin) in [("admin", true), ("admin", false)] {
+            let at = member_ids(b).find_index({ id => id == "lucy" }) ?? 0
+            b.click(list.index(at))
+            b.settle()
+            b.click(in_crowd(key))
+            b.wait(1000)
+            assert b.d.a.state.page.info is .Some(i) && i.members.find_index({ m => m.id == "lucy" && m.admin == admin }) is .Some(_)
+        }
+        let at = member_ids(b).find_index({ id => id == "lucy" }) ?? 0
+        b.click(list.index(at))
+        b.settle()
+        b.click(in_crowd("remove"))
+        b.wait(1000)
+        assert b.d.a.state.over is .None && !member_ids(b).contains("lucy")
+    }
+}
+
+test "the name and the description are changed on the page, and leaving closes the message field" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = members_open()?
+        b.click(page_in().child("change").child("name"))
+        b.settle()
+        assert b.d.a.state.crowd.text.starts_with("Night Owls")
+        b.d.a.state.update(.Crowd { it: .Text { text: "Early Birds" } })
+        b.put(.Key { key: .Enter })
+        b.wait(1000)
+        assert b.d.a.state.model.chats[b.d.a.state.model.chat_at("owls") ?? 0].name == "Early Birds"
+        b.click(page_in().child("change").child("about"))
+        b.settle()
+        b.d.a.state.update(.Crowd { it: .Text { text: "" } })
+        b.d.scene.invalidate()
+        b.settle()
+        b.click(crowd_foot("go"))
+        b.wait(1000)
+        assert b.d.a.state.page.info is .Some(i) && i.about.is_empty()
+        b.click(page_in().child("list").child("leave"))
+        b.settle()
+        b.click(crowd_foot("go"))
+        b.wait(1000)
+        assert b.d.a.state.over is .None && b.d.a.state.may_write() == .Some(false) && b.d.a.state.closed_words() == words.NOT_IN_GROUP
+        assert b.d.scene.rect_of(page_in().child("change")) is .None
+    }
+}
+
+test "without the word of the client nothing of a group can be changed, not even past the buttons" {
+    let s = State.new(.Blood, true)
+    s.take(.Chats { chats: [wb_model.Chat { id: "g", name: "G", group: true }] })
+    s.update(.OpenChat { id: "g" })
+    s.page_update(.Open)
+    let vlad = wb_model.Member { id: "vlad", name: "Vlad" }
+    s.take(.Info { info: wb_model.Info { chat: "g", about: "two\nlines", members: [vlad.clone()] } })
+    s.out = []
+    for step in [CrowdStep.Add, .Rename, .About, .Leave] { s.crowd_update(.Start { step }); assert s.over is .None }
+    s.crowd_update(.Member { member: vlad })
+    s.crowd_update(.Remove)
+    s.crowd_update(.Admin { on: true })
+    assert s.out.is_empty()
+    // A description of several lines is not joined into one.
+    s.over = .None
+    s.take(.Info { info: wb_model.Info { chat: "g", about: "two\nlines", may_change: true } })
+    s.crowd_update(.Start { step: .About })
+    assert s.over is .None && s.notice == words.ABOUT_LINES
+}
+
+test "late answers do nothing, and a refusal after the panel was closed is told" {
+    let s = State.new(.Blood, true)
+    s.take(.Chats { chats: [wb_model.Chat { id: "a", name: "A" }, wb_model.Chat { id: "b", name: "B" }] })
+    s.update(.OpenChat { id: "a" })
+    s.crowd_update(.Start { step: .Chat })
+    s.take(.People { serial: 1, people: [wb_model.Person { id: "z", name: "zoe", phone: "+00 1234567" }, wb_model.Person { id: "y", name: "Yan" }] })
+    assert s.crowd.people[0].id == "y"
+    s.crowd_update(.Take { person: "z" })
+    s.update(.Back)
+    // Who closed it is not taken to another chat.
+    s.take(.Opened { serial: 2, chat: "b", why: .Nothing })
+    assert s.model.current == "a"
+    s.take(.Opened { serial: 2, chat: "b", why: .Nothing })
+    s.take(.Refused { serial: 1, people: [wb_model.Refusal { person: "z", why: .Private }] })
+    assert s.over is .None
+    s.take(.Refused { serial: 2, people: [wb_model.Refusal { person: "z", why: .Private }] })
+    assert s.over is .Crowd && s.crowd_names() == ["zoe"]
+}

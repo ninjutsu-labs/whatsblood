@@ -213,7 +213,10 @@ priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         font: font(14.0, ui.FACE_REGULAR)
     })
     v.col("side", ui.Box { style: st, w: .Fixed(SIDE_W), h: .Fill, gap: 12.0 }, |mut v| {
-        v.row("title", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| { v.text("app", words.APP, st_title) })
+        v.row("title", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| {
+            v.text_box("app", words.APP, .Fill, .Fixed(28.0), st_title)
+            icon_button(mut v, "new", words.NEW_CHAT, .Plus, 32.0, t, t.text, .Crowd { it: .Start { step: .Chat } })
+        })
         if !s.model.trouble.is_empty() {
             let st_warn = fill(mut v, t.warn, 10.0, ui.Insets.xy(12.0, 10.0))
             let st_text = ink(mut v, 13.0, t.on_warn, false)
@@ -300,7 +303,10 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
     })
     keys(mut v, a.state.over is .About, !a.state.tray.files.is_empty(), a.state.over is .Photo { .. })
     // Not over something that is being answered or written.
-    if a.state.over is .None { v.key(letter('i'), ui.Mods { cmd: true }, .Page { it: .Open }) }
+    if a.state.over is .None {
+        v.key(letter('i'), ui.Mods { cmd: true }, .Page { it: .Open })
+        v.key(letter('n'), ui.Mods { cmd: true }, .Crowd { it: .Start { step: .Chat } })
+    }
     if a.state.picked is .Some(_) && a.state.over is .None { v.key(.Delete, ui.Mods {}, .ActAll { what: .Delete }) }
 }
 

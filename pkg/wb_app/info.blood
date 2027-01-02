@@ -223,15 +223,20 @@ priv fn media_tiles(a: Scenery, w: f32, t: Theme, mut v: ui.View<Msg>) {
 priv fn people(a: Scenery, w: f32, t: Theme, mut v: ui.View<Msg>) {
     let .Some(info) = a.state.page.info else { v.text("none", words.LOADING, ink(mut v, 14.0, t.muted, false)); return }
     let all = info.members
+    if info.may_add { crowd_line(mut v, "add", .Plus, words.ADD_PEOPLE, t, t.accent_text, .Crowd { it: .Start { step: .Add } }) }
     for i in 0..std.num.min<u64>(all.len(), PEOPLE_MOST) {
         let p = all[i]
-        v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(46.0), gap: 12.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| {
+        let open = !p.me && (info.may_manage || a.state.model.chat_at(p.id) is .Some(_))
+        let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: if open { Option<ui.Color>.Some(t.hover) } else { .None } })
+        v.row_ix(i, ui.Box { style: st, w: .Fill, h: .Fixed(46.0), gap: 12.0, align: .Center }, |mut v| {
             avatar(mut v, p.id, p.name, 34.0)
             words_line(a, mut v, "name", if p.me { words.YOU.clone() } else { wb_model.one_line(p.name) }, .Fill, w - 130.0, 20.0, 14.5, t.text, false)
             if p.admin { v.text("admin", words.ADMIN, ink(mut v, 12.5, t.accent_text, false)) }
         })
+        if open { v.on_click(.Crowd { it: .Member { member: p.clone() } }) }
     }
     if all.len() > PEOPLE_MOST { v.text("more", words.and_more(all.len() - PEOPLE_MOST), ink(mut v, 13.0, t.muted, false)) }
+    if a.state.crowd_may(.Leave) { crowd_line(mut v, "leave", .Close, words.LEAVE, t, t.accent_text, .Crowd { it: .Start { step: .Leave } }) }
 }
 
 /// A row of words of which one is chosen.
@@ -267,6 +272,12 @@ pub fn info_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                 })
             })
             if s.page.info is .Some(info) && !info.about.is_empty() { poll_words(a, mut v, "about", cut_signs(info.about, SIGNS_MOST), w, 14.0, t.text) }
+            if c.group && free {
+                v.row("change", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
+                    word_button(mut v, "name", words.EDIT_NAME, false, t, .Crowd { it: .Start { step: .Rename } })
+                    word_button(mut v, "about", words.EDIT_ABOUT, false, t, .Crowd { it: .Start { step: .About } })
+                })
+            }
             v.text("vanish", words.lives(c.vanish), st_quiet)
             v.row("lives", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
                 for k in 0..LIVES.len { choice(mut v, "l${k}", words.life(LIVES[k]), c.vanish == LIVES[k], free, t, .Page { it: .Vanish { seconds: LIVES[k] } }) }

@@ -344,6 +344,7 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
     }
     match s.over {
         .Emoji | .EmojiFor { .. } => for e in s.board_needs() { g.need(e, SIGN, mut out) }
+        .Crowd => for name in s.crowd_names() { g.need(name, if s.crowd.step == .Member { 16.0 } else { 14.5 }, mut out) }
         .Readers { .. } => if s.reach is .Some(r) { for name in reach_names(r) { g.need(name, 14.5, mut out) } }
         .Votes { id } => if s.known(id) is .Some(m) && m.body is .Poll { poll } {
             g.need(cut_signs(poll.question, SIGNS_MOST), 16.0, mut out)

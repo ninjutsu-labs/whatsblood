@@ -352,7 +352,7 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             v.row("notice", ui.Box { style: st_warn, w: .Hug, h: .Hug }, |mut v| { v.text("text", s.notice, st_say) })
         }
         if s.may_write() == .Some(false) {
-            v.row("closed", ui.Box { style: st, w: .Fill, h: .Fixed(46.0), align: .Center, justify: .Center }, |mut v| { v.text("t", words.ONLY_ADMINS, ink(mut v, 14.0, t.muted, false)) })
+            v.row("closed", ui.Box { style: st, w: .Fill, h: .Fixed(46.0), align: .Center, justify: .Center }, |mut v| { v.text("t", s.closed_words(), ink(mut v, 14.0, t.muted, false)) })
             return
         }
         proof_line(a, t, mut v)
@@ -398,7 +398,7 @@ priv fn panel(mut v: ui.View<Msg>, t: Theme, w: f32, low: bool, inside: |mut ui.
     })
 }
 
-priv const SHORTCUTS: [(str, str); 16] = [
+priv const SHORTCUTS: [(str, str); 17] = [("Ctrl+N", "New chat"),
     ("Ctrl+K", "Search"), ("Ctrl+F", "Search in this chat"), ("Ctrl+Up / Down", "Previous or next chat"), ("Ctrl+1 / 2 / 3", "Blood, Dark or Light")
     ("Ctrl+E", "Emoji"), ("Ctrl+O", "Attach files"), ("Ctrl+V", "Paste text, files or a picture"), ("Enter", "Send"), ("Shift+Enter", "New line")
     ("Up / Down", "Choose a message, in an empty message field"), ("Enter / Ctrl+C / Del", "Its menu, copy it, delete it")
@@ -445,6 +445,7 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         .Stars => stars_page(a, t, mut v)
         .Votes { id } => votes_panel(a, id, t, mut v)
         .Readers { .. } => readers_panel(a, t, mut v)
+        .Crowd => crowd_panel(a, t, mut v)
         .Link { address } => link_question(address, t, mut v)
         .Keys => {
             let st_key = ink(mut v, 14.0, t.accent_text, true)
