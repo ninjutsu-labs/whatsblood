@@ -54,7 +54,7 @@ priv const TELL: i64 = 200
 /// A picture that is this late is left out, unless none was shown for a while.
 priv const LATE: i64 = 120
 
-pub fn run_films(l: Line) needs { std.sys.Clock, wb_windows.Win } {
+pub fn run_films(l: Line) needs { std.sys.Clock, std.sys.Fs, wb_windows.Win } {
     let next: Option<FilmAsk> = .None
     loop {
         let ask = match std.mem.replace(mut next, .None) { .Some(a) => move a, .None => l.films.recv() catch { std.sync.ChannelClosed => return } }
@@ -71,7 +71,7 @@ pub fn run_films(l: Line) needs { std.sys.Clock, wb_windows.Win } {
 priv fn wall() -> i64 { (std.perf.now_ns() / 1_000_000).to_i64() }
 
 /// Plays one film until somebody stops it or wants another one, which it gives back.
-priv fn play_film(l: Line, serial: u64, path: str, w: u64, h: u64, sound: bool) -> Option<FilmAsk> needs { std.sys.Clock, wb_windows.Win } fails { wb_windows.Trouble } {
+priv fn play_film(l: Line, serial: u64, path: str, w: u64, h: u64, sound: bool) -> Option<FilmAsk> needs { std.sys.Clock, std.sys.Fs, wb_windows.Win } fails { wb_windows.Trouble } {
     if !(std.os.target() is .Windows) { fail wb_windows.Trouble { text: "Windows only" } }
     let f = if sound { wb_windows.open_sound(path)? } else { wb_windows.open_film(path, std.num.min<u64>(w, FILM_W), std.num.min<u64>(h, FILM_H))? }
     defer f.close()

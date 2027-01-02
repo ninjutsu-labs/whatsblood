@@ -429,6 +429,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     s.crowd_hears(e)
     s.chat_goes(e)
     if e is .Done { serial, why } { s.chat_done(serial, why) }
+    if e is .Sorry { why } && why != .Nothing { s.say(words.why_not(why)) }
     if e is .Seen { chat, online, at } && s.prefs.online { s.seen = .Some((s.chat_now(chat), online, at)) }
     if e is .Info { info } && s.chat_now(info.chat) == s.model.current {
         s.room = .Some(info.clone())

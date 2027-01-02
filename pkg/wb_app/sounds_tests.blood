@@ -89,3 +89,11 @@ test "a sound that cannot be played here opens in another program" {
     s.film_news(f.serial, .Broken)
     assert s.film is .None && s.asks.find_index({ x => x is .OpenFile { path, foreign } && path == "/howl.ogg" && foreign }) is .Some(_)
 }
+
+test "a backend that cannot do something says so in a short note" {
+    let s = State.new(.Blood, true)
+    s.take(.Sorry { why: .Nothing })
+    assert s.notice.is_empty()
+    s.take(.Sorry { why: .Offline })
+    assert s.notice == words.why_not(.Offline)
+}
