@@ -66,3 +66,33 @@ test "the page and the stars lose what was cleared" {
     s.take(.ChatGone { chat: "a" })
     assert !s.page_open && s.page.messages.is_empty()
 }
+
+test "names and chosen people follow when two ids become one, and an old id clears nothing by halves" {
+    let s = two()
+    s.take(.Arrived { message: wb_model.Message { body: .Text { text: "@Mina hi" }, mentions: [wb_model.Mention { start: 0, end: 5, person: "m" }], ..said("4", 40) } })
+    s.room_names = Map.new<str, str>()
+    let _ = s.room_names.insert("m", "Mina")
+    s.named = [Named { chat: "a", person: "m", name: "Mina" }]
+    s.take(.Joined { chat: "m2", was: "m" })
+    assert s.model.messages[3].mentions[0].person == "m2" && s.named == [Named { chat: "a", person: "m2", name: "Mina" }]
+    assert s.room_names.contains("m2") && !s.room_names.contains("m")
+    // The chat gets another id, and something still comes under the old one.
+    s.take(.Joined { chat: "a2", was: "a" })
+    assert s.named[0].chat == "a2"
+    s.chosen = "1"
+    s.take(.Cleared { chat: "a", until: 90, stars: false })
+    assert s.model.messages.len() == 4 && s.chosen == "1"
+    s.take(.Cleared { chat: "a2", until: 90, stars: false })
+    assert s.model.messages.is_empty() && s.chosen == ""
+}
+
+test "a panel about a group that is gone closes, and one for a new chat stays" {
+    for (step, stays) in [(CrowdStep.Leave, false), (CrowdStep.Rename, false), (CrowdStep.Chat, true)] {
+        let s = two()
+        s.over = .Crowd
+        s.crowd.step = step
+        s.crowd.chat = "a"
+        s.take(.ChatGone { chat: "a" })
+        assert (s.over is .Crowd) == stays
+    }
+}
