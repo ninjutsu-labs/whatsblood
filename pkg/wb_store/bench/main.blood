@@ -33,11 +33,13 @@ priv fn fill(path: str, b: wb_demo.Bulk) needs { std.sys.Fs, std.sys.Clock, std.
 
 /// Times the whole search and its first results, which the window shows at once.
 priv fn time_search(mut s: wb_store.Store, chat: str, q: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { bsqlite.Error } {
+    // As the window asks: 50 in the list over all chats, 1000 to step through inside one.
+    let most: u64 = if chat.is_empty() { 50 } else { 1000 }
     let begin = std.time.wall_ns()
     let early: i64 = 0
     let below = std.i64.MAX
     loop {
-        let (hits, next) = s.search_month(chat, q, below, 50)?
+        let (hits, next) = s.search_month(chat, q, below, most)?
         if !hits.is_empty() { early = std.time.wall_ns() - begin; break }
         if next is .Some(m) { below = m } else { break }
     }
@@ -45,7 +47,7 @@ priv fn time_search(mut s: wb_store.Store, chat: str, q: str) needs { std.sys.Fs
     let found: u64 = 0
     for k in 0..4 {
         let a = std.time.wall_ns()
-        found = s.search_in(chat, q, 50)?.len()
+        found = s.search_in(chat, q, most)?.len()
         let took = std.time.wall_ns() - a
         if took > worst { worst = took }
     }

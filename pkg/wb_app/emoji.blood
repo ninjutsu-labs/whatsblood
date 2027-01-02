@@ -9,6 +9,8 @@ pub struct Piece {
     pub text: str
     pub emoji: bool = false
     pub gap: bool = false
+    /// What somebody looks for.
+    pub mark: bool = false
 }
 
 /// An emoji and the side of its picture in pixels.
@@ -24,6 +26,7 @@ pub struct Glyphs {
     pub scale: f32 = 1.0
     /// The width of the window.
     pub width: f32 = 1280.0
+    pub height: f32 = 800.0
     /// An entry without an image cannot be painted, so it stays text.
     priv ready: Map<Glyph, ui.ImageId> = Map.new<Glyph, ui.ImageId>()
 }
@@ -147,6 +150,12 @@ priv fn draw_line(a: Scenery, mut v: ui.View<Msg>, line: [Piece], width: f32, si
         } else {
             let w = v.measure_text(line[k].text, face) + 1.0
             // The library puts dots where a box ends before its text.
+            if line[k].mark && w + 2.0 <= left {
+                let st_mark = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(MARK, 1.0)), radius: 3.0 })
+                v.row("w${k}", ui.Box { style: st_mark, w: .Hug, h: .Hug }, |mut v| { v.text("t", line[k].text, ink(mut v, size, ui.Color.from_rgb(ON_MARK, 1.0), bold)) })
+                left -= w
+                continue
+            }
             if w > left { if left > size { v.text_box("w${k}", line[k].text, .Fixed(left), .Fixed((size * 1.4).ceil()), st) }; return }
             v.text("w${k}", line[k].text, st)
             left -= w
@@ -158,14 +167,18 @@ priv fn space_of(mut v: ui.View<Msg>, face: ui.Font) -> f32 { v.measure_text("a 
 
 /// Text of one or more lines, with emoji in colour.
 priv fn words_box(a: Scenery, mut v: ui.View<Msg>, key: str, text: str, width: f32, size: f32, color: ui.Color) -> bool {
-    if !a.glyphs.wanted(text) { return false }
+    let marks = a.state.marks_for(text)
+    if !a.glyphs.wanted(text) && marks.is_empty() { return false }
     let face = font(size, ui.FACE_REGULAR)
     let space = space_of(mut v, face)
     let side = side_of(size)
     let lines = wrap(text, width, side, space) { part => v.measure_text(part, face) }
     v.col(key, ui.Box { w: .Hug, h: .Hug, max_w: width + 4.0 }, |mut v| {
         for i in 0..lines.len() {
-            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed((size * 1.4).ceil()), align: .Center }, |mut v| { draw_line(a, mut v, lines[i].view_of(), width + 4.0, size, color, false) })
+            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed((size * 1.4).ceil()), align: .Center }, |mut v| {
+                let line = if marks.is_empty() { lines[i].clone() } else { mark_pieces(lines[i], marks) }
+                draw_line(a, mut v, line.view_of(), width + 4.0, size, color, false)
+            })
         }
     })
     v.describe_label(text)
@@ -197,6 +210,15 @@ priv fn Glyphs.need(g: Glyphs, text: str, size: f32, mut out: Vec<Glyph>) {
         }
         at = end
     }
+}
+
+/// How long the painter waits for more emoji, in milliseconds.
+pub const PAINTER_STAYS: i64 = 5000
+
+/// Gives the painter's memory back when no new emoji came for a while.
+pub fn Desk.rest_painter(mut d: Desk) needs { wb_windows.Win } {
+    if d.a.state.now_ms < d.painted_at + PAINTER_STAYS && d.a.state.now_ms >= d.painted_at { return }
+    if std.mem.replace(mut d.painter, .None) is .Some(p) { let p = move p; p.close() }
 }
 
 /// Every emoji that is on screen now and has no picture yet. The sizes are those of the views.
@@ -262,17 +284,25 @@ pub fn Desk.paint_emoji(mut d: Desk, mut sh: ui.Window) -> bool needs { ui.Windo
     if d.scene.rect_of(ui.key("window")) is .Some(r) && r.w > 0.0 {
         d.a.glyphs.scale = sh.pixel_size().w.to_f32() / r.w
         d.a.glyphs.width = r.w
+        d.a.glyphs.height = r.h
     }
     let missing = d.a.emoji_missing()
     if missing.is_empty() { return false }
     let painted: Vec<Option<Vec<u8>>> = []
-    for g in missing {
-        if !d.painters.contains(g.side) && !d.no_painter {
-            // What does not work once is not tried for every emoji again.
-            if wb_windows.Painter.new(g.side) is .Some(p) { let _ = d.painters.insert(g.side, p) } else { d.no_painter = true }
+    let have = std.mem.replace(mut d.painter, .None)
+    if have is .None && !d.no_painter {
+        have = wb_windows.Painter.new()
+        // What does not work once is not tried again.
+        d.no_painter = have is .None
+    }
+    match move have {
+        .Some(p) => {
+            let p = move p
+            for g in missing { painted.push(p.draw(g.text, g.side)) }
+            d.painter = .Some(move p)
+            d.painted_at = d.a.state.now_ms
         }
-        let got: Option<wb_windows.Painter> = try d.painters.get(g.side)
-        painted.push(if got is .Some(p) { p.draw(g.text) } else { .None })
+        .None => { for _ in missing { painted.push(.None) } }
     }
     d.keep_emoji(mut sh, move missing, painted)
     true

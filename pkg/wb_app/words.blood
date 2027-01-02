@@ -7,6 +7,9 @@ pub const APP: str = "Whatsblood"
 pub const APP_ID: str = "wb-desktop"
 
 pub const SEARCH: str = "Search chats and messages"
+pub const FIND: str = "Search in this chat"
+pub const FIND_OLDER: str = "An older one"
+pub const FIND_NEWER: str = "A newer one"
 pub const TYPE_HERE: str = "Type a message"
 pub const NO_CHAT: str = "Choose a chat on the left"
 pub const NO_CHAT_MORE: str = "Unofficial. Not connected to WhatsApp LLC or Meta."
@@ -80,6 +83,12 @@ pub fn through(done: str, all: str) -> str { "${done} of ${all}" }
 pub const NEWEST: str = "Go to the newest message"
 pub const OPEN: str = "Open"
 pub const PLAY: str = "Play in your video player"
+pub const VIDEO: str = "Video"
+pub const FILM_PLAY: str = "Play"
+pub const FILM_REST: str = "Pause"
+pub const FILM_WAY: str = "Jump to another place"
+pub const FILM_SILENT: str = "no sound"
+pub const FILM_BROKEN: str = "This video cannot be played here."
 
 pub fn damaged(why: str) -> str {
     "The message file on this computer is damaged (${why}). Nothing more is saved to it. Your phone still has your messages."

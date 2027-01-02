@@ -1,0 +1,77 @@
+/// Cameras store a photo as the sensor saw it and note beside it how to turn it. Blood's decoder leaves that to us.
+/// The bytes are from strangers: whatever does not fit is read as "not turned".
+namespace wb_app
+
+/// How a JPEG has to be turned, as its EXIF part says: 1 to 8, where 1 means not at all.
+pub fn turn_of(bytes: [u8]) -> u8 {
+    if bytes.len < 4 || bytes[0] != 0xffu8 || bytes[1] != 0xd8u8 { return 1 }
+    let at: u64 = 2
+    while at + 4 <= bytes.len {
+        if bytes[at] != 0xffu8 { return 1 }
+        let mark = bytes[at + 1]
+        // Fill bytes before a mark.
+        if mark == 0xffu8 { at += 1; continue }
+        // The pixels begin: nothing about turning comes after that.
+        if mark == 0xdau8 || mark == 0xd9u8 { return 1 }
+        let size = bytes[at + 2].to_u64() * 256 + bytes[at + 3].to_u64()
+        if size < 2 || at + 2 + size > bytes.len { return 1 }
+        if mark == 0xe1u8 && size >= 16 && is_exif(bytes[at + 4..at + 10]) { return from_exif(bytes[at + 10..at + 2 + size]) }
+        at += 2 + size
+    }
+    1
+}
+
+priv fn is_exif(b: [u8]) -> bool { b[0] == 69u8 && b[1] == 120u8 && b[2] == 105u8 && b[3] == 102u8 && b[4] == 0u8 && b[5] == 0u8 }
+
+/// A number of `len` bytes. 0 when it would lie outside.
+priv fn number(b: [u8], at: u64, len: u64, small_first: bool) -> u64 {
+    if at > b.len || len > b.len - at { return 0 }
+    let n: u64 = 0
+    for i in 0..len { n = n * 256 + b[if small_first { at + len - 1 - i } else { at + i }].to_u64() }
+    n
+}
+
+priv fn from_exif(b: [u8]) -> u8 {
+    if b.len < 8 { return 1 }
+    let small_first = b[0] == 73u8
+    if !small_first && b[0] != 77u8 { return 1 }
+    let list = number(b, 4, 4, small_first)
+    let count = number(b, list, 2, small_first)
+    for i in 0..count {
+        let entry = list + 2 + i * 12
+        if entry + 12 > b.len { return 1 }
+        if number(b, entry, 2, small_first) != 0x0112 { continue }
+        let way = number(b, entry + 8, 2, small_first)
+        return if way >= 1 && way <= 8 { way.to_u8() } else { 1 }
+    }
+    1
+}
+
+/// Whether width and height change places.
+pub fn lies(way: u8) -> bool { way >= 5 && way <= 8 }
+
+/// The photo as it should be seen.
+pub fn turned(move photo: image.Image, way: u8) -> image.Image {
+    if way < 2 || way > 8 { return photo }
+    let (w, h) = (photo.w.to_u64(), photo.h.to_u64())
+    let (nw, nh) = if lies(way) { (h, w) } else { (w, h) }
+    let out: Vec<u8> = []
+    out.reserve(w * h * 4)
+    let from = photo.pixels.view_of()
+    for y in 0..nh {
+        for x in 0..nw {
+            let (sx, sy) = match way {
+                2 => (w - 1 - x, y)
+                3 => (w - 1 - x, h - 1 - y)
+                4 => (x, h - 1 - y)
+                5 => (y, x)
+                6 => (y, h - 1 - x)
+                7 => (w - 1 - y, h - 1 - x)
+                _ => (w - 1 - y, x)
+            }
+            let at = (sy * w + sx) * 4
+            out.push(from[at]); out.push(from[at + 1]); out.push(from[at + 2]); out.push(from[at + 3])
+        }
+    }
+    image.Image { w: nw.to_u32(), h: nh.to_u32(), pixels: out }
+}

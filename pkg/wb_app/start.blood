@@ -9,6 +9,8 @@ pub struct Folders {
     pub settings: str
     /// Files that can be made again.
     pub cache: str
+    /// Where version 0.1.0 had its settings, empty where that is the same place.
+    pub before: str = ""
 }
 
 priv fn from_env(name: str, other: str) -> str needs { std.sys.Env } { std.sys.Env.var_non_empty(name) ?? other.clone() }
@@ -17,10 +19,9 @@ priv fn from_env(name: str, other: str) -> str needs { std.sys.Env } { std.sys.E
 pub fn folders(windows: bool) -> Folders needs { std.sys.Env } {
     if windows {
         let home = from_env("USERPROFILE", ".")
-        return Folders {
-            settings: "${from_env("APPDATA", "${home}\\AppData\\Roaming")}\\${words.APP}"
-            cache: "${from_env("LOCALAPPDATA", "${home}\\AppData\\Local")}\\${words.APP}\\cache"
-        }
+        // Not below APPDATA: companies copy that one to other computers, and chats and keys belong to this one.
+        let ours = "${from_env("LOCALAPPDATA", "${home}\\AppData\\Local")}\\${words.APP}"
+        return Folders { settings: ours.clone(), cache: "${ours}\\cache", before: "${from_env("APPDATA", "${home}\\AppData\\Roaming")}\\${words.APP}" }
     }
     let home = from_env("HOME", ".")
     Folders {

@@ -25,12 +25,16 @@ pub struct Line {
     brought: std.sync.Channel<Brought>
     glances: std.sync.Channel<Glance>
     sights: std.sync.Channel<Sight>
+    films: std.sync.Channel<FilmAsk>
+    film_news: std.sync.Channel<(u64, FilmNews)>
+    film_shots: std.sync.Channel<FilmShot>
 }
 
 pub fn Line.new() -> Line {
     Line { asks: std.sync.Channel.new<Job>(0), answers: std.sync.Channel.new<Answer>(0), doubts: std.sync.Channel.new<i64>(0)
         errands: std.sync.Channel.new<Errand>(0), brought: std.sync.Channel.new<Brought>(0)
-        glances: std.sync.Channel.new<Glance>(0), sights: std.sync.Channel.new<Sight>(0) }
+        glances: std.sync.Channel.new<Glance>(0), sights: std.sync.Channel.new<Sight>(0)
+        films: std.sync.Channel.new<FilmAsk>(0), film_news: std.sync.Channel.new<(u64, FilmNews)>(0), film_shots: std.sync.Channel.new<FilmShot>(SHOTS) }
 }
 
 /// Ends the threads after the job they are at.
@@ -39,10 +43,11 @@ pub fn Line.hang_up(l: Line) {
     std.sync.Channel.close(l.doubts)
     std.sync.Channel.close(l.errands)
     std.sync.Channel.close(l.glances)
+    std.sync.Channel.close(l.films)
 }
 
 pub fn Line.release(move l: Line) {
-    let Line { asks, answers, doubts, errands, brought, glances, sights } = move l
+    let Line { asks, answers, doubts, errands, brought, glances, sights, films, film_news, film_shots } = move l
     std.sync.Channel.release(move asks)
     std.sync.Channel.release(move answers)
     std.sync.Channel.release(move doubts)
@@ -50,19 +55,33 @@ pub fn Line.release(move l: Line) {
     std.sync.Channel.release(move brought)
     std.sync.Channel.release(move glances)
     std.sync.Channel.release(move sights)
+    std.sync.Channel.release(move films)
+    std.sync.Channel.release(move film_news)
+    std.sync.Channel.release(move film_shots)
 }
 
 priv fn Line.say(l: Line, move events: Vec<wb_model.Event>, last: bool) { let _ = l.answers.try_send(Answer { events: move events, last }) }
 
+priv fn Hunt.most(h: Hunt) -> u64 { if h.chat.is_empty() { HITS } else { FIND_MOST } }
+
+priv fn Hunt.so_far(h: Hunt, done: bool) -> wb_model.Event {
+    if h.chat.is_empty() { .Found { serial: h.serial, hits: h.hits.clone() } } else { .FoundIn { serial: h.serial, ids: [x.id.clone() for x in h.hits], done } }
+}
+
 /// A search on its way through the months.
 priv struct Hunt {
     serial: u64
+    /// Only in this chat, or in all when it is empty.
+    chat: str = ""
     text: str
     below: i64
     hits: Vec<wb_model.Hit>
 }
 
 priv struct Keeper {
+    /// The store of the demo, in memory and small. It gets its messages only when somebody searches, so they
+    /// are saved before the question is answered.
+    at_once: bool = false
     asks: Vec<(wb_model.Command, i64)> = []
     saves: Vec<wb_model.Message> = []
     /// How many jobs the messages in `saves` came with.
@@ -90,7 +109,7 @@ pub fn keep_history(path: str, l: Line, now: i64) needs { std.sys.Fs } {
     let trouble: bsqlite.Error = match move opened {
         .Ok(s) => {
             let s = move s
-            let k = Keeper { listed: path.is_empty() }
+            let k = Keeper { listed: path.is_empty(), at_once: path.is_empty() }
             if !k.listed {
                 // An empty list would look as if all chats were gone.
                 let chats = try s.chats()
@@ -135,6 +154,7 @@ pub fn keep_history(path: str, l: Line, now: i64) needs { std.sys.Fs } {
 priv fn no_answer(command: wb_model.Command, now: i64) -> Vec<wb_model.Event> {
     match command {
         .Search { serial, .. } => [.Found { serial, hits: [] }]
+        .SearchIn { serial, .. } => [.FoundIn { serial, ids: [], done: true }]
         .SendText { .. } => [.Arrived { message: written(command, now, .Failed) }]
         _ => []
     }
@@ -150,6 +170,10 @@ priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job
     match move job {
         .Ask { command, now } => k.asks.push((move command, now))
         .Save { messages, quiet } => {
+            if k.at_once && k.saves.is_empty() && (try s.save(messages)) is .Ok(_) {
+                if !quiet { l.say([], true) }
+                return
+            }
             if !quiet { k.owed += 1 }
             for m in move messages { k.saves.push(move m) }
         }
@@ -218,7 +242,7 @@ priv fn Keeper.reach(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.
             l.say(no_answer(command, now), true)
             if command is .SendText { .. } { k.saves.push(written(command, now, .Failed)) }
         }
-        if std.mem.replace(mut k.hunt, .None) is .Some(h) { l.say([.Found { serial: h.serial, hits: h.hits.clone() }], true) }
+        if std.mem.replace(mut k.hunt, .None) is .Some(h) { l.say([h.so_far(true)], true) }
         k.settle(l)
         fail e
     }
@@ -263,10 +287,15 @@ priv fn written(command: wb_model.Command, now: i64, ticks: wb_model.Ticks) -> w
 
 priv fn Keeper.ask(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } fails { bsqlite.Error } {
     let (command, now) = k.asks.remove(0) catch { NotFound {} => return }
-    if command is .Search { serial, text } {
+    let hunt: Option<Hunt> = match command {
+        .Search { serial, text } => .Some(Hunt { serial, text: text.clone(), below: std.i64.MAX, hits: [] })
+        .SearchIn { serial, chat, text } => .Some(Hunt { serial, chat: chat.clone(), text: text.clone(), below: std.i64.MAX, hits: [] })
+        _ => .None
+    }
+    if hunt is .Some(_) {
         // Somebody typed on: the older search ends here.
         if k.hunt is .Some(_) { l.say([], true) }
-        k.hunt = .Some(Hunt { serial, text: text.clone(), below: std.i64.MAX, hits: [] })
+        k.hunt = move hunt
         return
     }
     let events: Vec<wb_model.Event> = []
@@ -290,14 +319,14 @@ priv fn Keeper.ask(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sy
 priv fn Keeper.search(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } fails { bsqlite.Error } {
     let .Some(h) = std.mem.replace(mut k.hunt, .None) else { return }
     let hunt = move h
-    let (found, next) = s.search_month("", hunt.text, hunt.below, HITS - hunt.hits.len()) catch { e => {
-        l.say([.Found { serial: hunt.serial, hits: move hunt.hits }], true)
+    let (found, next) = s.search_month(hunt.chat, hunt.text, hunt.below, hunt.most() - hunt.hits.len()) catch { e => {
+        l.say([hunt.so_far(true)], true)
         fail e
     } }
     let more = !found.is_empty()
     hunt.hits.append_move(move found)
-    let last = next is .None || hunt.hits.len() >= HITS
-    if last || more { l.say([.Found { serial: hunt.serial, hits: hunt.hits.clone() }], last) }
+    let last = next is .None || hunt.hits.len() >= hunt.most()
+    if last || more { l.say([hunt.so_far(last)], last) }
     if !last && next is .Some(m) {
         hunt.below = m
         k.hunt = .Some(move hunt)

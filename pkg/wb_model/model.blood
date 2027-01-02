@@ -254,7 +254,8 @@ pub fn about(e: Event) -> Option<(str, str)> {
 pub fn Message.change(mut m: Message, e: Event) -> bool {
     match e {
         .Ticked { ticks, .. } => {
-            if rank(ticks) <= rank(m.ticks) { return false }
+            // Ticks say what became of a message of mine. One of others has none.
+            if m.ticks is .Incoming || rank(ticks) <= rank(m.ticks) { return false }
             m.ticks = ticks
             true
         }
@@ -508,6 +509,8 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             for h in mut m.hits { if m.chats.find_index({ c => c.id == h.chat }) is .Some(i) { h.chat_name = m.chats[i].name.clone() } }
             .Results
         }
+        // The window keeps these itself.
+        .FoundIn { .. } => .Nothing
         .Renamed { chat, name } => {
             let .Some(i) = m.chat_at(chat) else { return .Nothing }
             m.chats[i].name = move name

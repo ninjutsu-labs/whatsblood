@@ -196,6 +196,9 @@ pub enum Event {
     NewKey { person: str, name: str, waiting: u64 }
     /// The answer to `Command.Search` with the same `serial`.
     Found { serial: u64, hits: Vec<Hit> }
+    /// The answer to `Command.SearchIn` with the same `serial`: the messages, newest first. It may come several
+    /// times, each time with all that is known, until `done`.
+    FoundIn { serial: u64, ids: Vec<str>, done: bool }
     FileChanged { chat: str, id: str, path: str, state: FileState }
     /// So many bytes of the file are through. Comes often, and is only for the eye.
     Progress { chat: str, id: str, done: u64 }
@@ -226,6 +229,8 @@ pub enum Command {
     MarkRead { chat: str }
     Typing { chat: str, on: bool }
     Search { serial: u64, text: str }
+    /// The same inside one chat.
+    SearchIn { serial: u64, chat: str, text: str }
     /// These messages are on the screen now, and their files are still `Remote`. The backend decides which of them come
     /// by themselves. Sent when scrolling stops.
     Visible { chat: str, ids: Vec<str> }

@@ -1,0 +1,164 @@
+/// The search inside the open chat: a bar below its name, "3 of 27", and the words marked where they stand.
+namespace wb_app
+
+/// More than this nobody steps through. The bar says "1000+".
+pub const FIND_MOST: u64 = 1000
+pub const MARK: u32 = 0xffd54a
+priv const ON_MARK: u32 = 0x2a1a00
+
+pub struct Finding {
+    pub text: str = ""
+    /// Which question the answer has to belong to.
+    pub serial: u64 = 0
+    /// The messages that hold every word, newest first.
+    pub ids: Vec<str> = []
+    /// Nothing more will come.
+    pub done: bool = true
+    /// The one on screen.
+    pub at: u64 = 0
+}
+
+/// `3 of 27`, and `3 of 27…` as long as more may come.
+pub fn Finding.label(f: Finding) -> str {
+    if f.text.trim().is_empty() { return "" }
+    if f.ids.is_empty() { return if f.done { words.NO_HITS } else { "…" } }
+    "${f.at + 1} of ${f.ids.len()}${if f.ids.len() >= FIND_MOST { "+" } else if f.done { "" } else { "…" }}"
+}
+
+/// The message that the bar stands on, empty for none.
+pub fn State.found_here(s: State) -> str {
+    if s.finding is .Some(f) && f.at < f.ids.len() { f.ids[f.at].clone() } else { "" }
+}
+
+pub fn State.find(mut s: State, text: str) {
+    if s.finding is .None || s.model.current.is_empty() { return }
+    s.serial += 1
+    let empty = text.trim().is_empty()
+    s.finding = .Some(Finding { text: text.clone(), serial: s.serial, done: empty })
+    if !empty { s.out.push(.SearchIn { serial: s.serial, chat: s.model.current.clone(), text: text.clone() }) }
+}
+
+/// Takes an answer in. The first message found is shown at once, and later ones do not move the screen.
+pub fn State.found_in(mut s: State, serial: u64, move ids: Vec<str>, done: bool) {
+    let .Some(f) = s.finding else { return }
+    if f.serial != serial { return }
+    let first = if f.ids.is_empty() && !ids.is_empty() { ids[0].clone() } else { "" }
+    s.finding = .Some(Finding { text: f.text.clone(), serial, ids: move ids, done, at: f.at })
+    if !first.is_empty() { s.go_to(first) }
+}
+
+/// To an older message (1) or a newer one (-1). After the last comes the first.
+pub fn State.step_found(mut s: State, by: i64) {
+    let .Some(f) = s.finding else { return }
+    let n = f.ids.len().to_i64()
+    if n == 0 { return }
+    let at = ((f.at.to_i64() + by + n) % n).to_u64()
+    let goal = f.ids[at].clone()
+    s.finding = .Some(Finding { at, ..f.clone() })
+    s.go_to(goal)
+}
+
+/// Brings a message of the open chat to the screen, and loads the page around it when it is not there.
+pub fn State.go_to(mut s: State, id: str) {
+    let chat = s.model.current.clone()
+    // What was found may stand below "Read more".
+    let _ = s.expanded.insert(id.clone())
+    s.goal = id.clone()
+    if !s.model.loading && s.model.message_at(id) is .Some(_) { s.seek(); return }
+    // While a page is on its way, what is on screen now will be gone. So this one is asked for too.
+    s.out.retain({ c => !(c is .Open { .. }) })
+    s.model.loading = true
+    s.pages_due += 1
+    s.out.push(.OpenAt { chat, id: id.clone() })
+}
+
+/// The places in `text` where one of the words `wanted` stands: start and end in bytes, in order, none inside
+/// another. As in the index, the last word may be unfinished and the others have to be whole.
+pub fn marks_in(text: str, wanted: Vec<str>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    if wanted.is_empty() { return out }
+    let at: u64 = 0
+    let inside = false
+    while at < text.len() {
+        let c = std.text.decode_char(text, at)
+        let alone = wb_store.stands_alone(c.c)
+        let letter = alone || std.text.is_alphanumeric(c.c)
+        if letter && (!inside || alone) {
+            let best = at
+            for k in 0..wanted.len() {
+                if begins(text, at, wanted[k]) is .Some(end) && end > best && (k + 1 == wanted.len() || ends_word(text, end, alone)) { best = end }
+            }
+            if best > at { out.push((at, best)); at = best; inside = true; continue }
+        }
+        inside = letter
+        at += c.len
+    }
+    out
+}
+
+priv fn ends_word(text: str, at: u64, alone: bool) -> bool {
+    if alone || at >= text.len() { return true }
+    let c = std.text.decode_char(text, at).c
+    wb_store.stands_alone(c) || !std.text.is_alphanumeric(c)
+}
+
+/// Where `word` ends if it stands at `at`, in large or small letters.
+priv fn begins(text: str, at: u64, word: str) -> Option<u64> {
+    let (i, k) = (at, 0u64)
+    while k < word.len() {
+        if i >= text.len() { return .None }
+        let a = std.text.decode_char(text, i)
+        let b = std.text.decode_char(word, k)
+        if a.c != b.c && text[i..i + a.len].lower() != word[k..k + b.len].lower() { return .None }
+        i += a.len
+        k += b.len
+    }
+    if k == 0 { .None } else { .Some(i) }
+}
+
+/// Cuts the pieces of a line where something is marked.
+pub fn mark_pieces(line: Vec<Piece>, wanted: Vec<str>) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    for p in line {
+        let marks = if p.emoji { [] } else { marks_in(p.text, wanted) }
+        if marks.is_empty() { out.push(p.clone()); continue }
+        let at: u64 = 0
+        for (from, to) in marks {
+            if from > at { out.push(Piece { text: p.text[at..from].clone(), gap: p.gap && at == 0 }) }
+            out.push(Piece { text: p.text[from..to].clone(), gap: p.gap && from == 0, mark: true })
+            at = to
+        }
+        if at < p.text.len() { out.push(Piece { text: p.text[at..p.text.len()].clone() }) }
+    }
+    out
+}
+
+/// What to mark in this text. Lines that run from right to left are turned round by us or by the library, so
+/// there only the frame round the message shows it. So it is with "uber", which finds "über" too.
+pub fn State.marks_for(s: State, text: str) -> Vec<str> {
+    let .Some(f) = s.finding else { return [] }
+    if f.text.trim().is_empty() || has_rtl(text) { return [] }
+    let wanted = wb_store.words_of(f.text)
+    if marks_in(text, wanted).is_empty() { [] } else { wanted }
+}
+
+priv fn find_bar(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let .Some(f) = a.state.finding else { return }
+    let st = fill(mut v, t.side, 0.0, ui.Insets.xy(20.0, 7.0))
+    let st_field = v.style(ui.Style {
+        bg: .Some(t.hover), radius: 17.0, pad: ui.Insets.xy(14.0, 7.0), color: .Some(if f.text.is_empty() { t.muted } else { t.text }), caret_ink: .Some(t.accent)
+        font: font(14.0, ui.FACE_REGULAR)
+    })
+    v.row("find", ui.Box { style: st, w: .Fill, h: .Fixed(48.0), gap: 8.0, align: .Center }, |mut v| {
+        v.field("text", words.FIND, f.text, ui.FieldSpec { h: .Fixed(34.0), style: st_field }) { move text => .Find { text } }
+        v.on_key(.Enter, ui.Mods {}, .StepFound { by: 1 })
+        v.on_key(.Enter, ui.Mods { shift: true }, .StepFound { by: -1 })
+        v.text("count", f.label(), ink(mut v, 13.0, t.muted, false))
+        if f.ids.len() > 1 {
+            icon_button(mut v, "older", words.FIND_OLDER, .Up, 32.0, t, t.muted, .StepFound { by: 1 })
+            icon_button(mut v, "newer", words.FIND_NEWER, .Down, 32.0, t, t.muted, .StepFound { by: -1 })
+        }
+        icon_button(mut v, "close", words.CLOSE, .Close, 32.0, t, t.muted, .CloseFind)
+    })
+    line(mut v, "l4", t, false)
+}

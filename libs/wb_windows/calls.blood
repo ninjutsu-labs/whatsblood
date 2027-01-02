@@ -17,8 +17,10 @@ pub shareable extern service Win {
     fn start(reserved: u64, how: u32) -> i32 = "CoInitializeEx"
     @target(os: "windows")
     fn create(@ptr class: [u8], outer: u64, place: u32, @ptr face: [u8], mut out: u64) -> i32 = "CoCreateInstance"
+    /// Always with `how` 0x800: only from the folder of Windows. Beside our program, which may lie among
+    /// downloads, could be a file of the same name from somebody else.
     @target(os: "windows")
-    fn library(@ptr name: [u16]) -> u64 = "LoadLibraryW"
+    fn library(@ptr name: [u16], file: u64, how: u32) -> u64 = "LoadLibraryExW"
     @target(os: "windows")
     fn function(library: u64, @ptr name: [u8]) -> u64 = "GetProcAddress"
     @target(os: "windows")
@@ -67,6 +69,24 @@ pub shareable extern service Win {
     fn speakers() -> u32 = "waveOutGetNumDevs"
     @target(os: "windows")
     fn sleep(ms: u32) = "Sleep"
+    @target(os: "windows")
+    fn speaker(mut out: u64, device: u32, @ptr form: [u8], call: u64, with: u64, how: u32) -> u32 = "waveOutOpen"
+    @target(os: "windows")
+    fn speaker_close(speaker: u64) -> u32 = "waveOutClose"
+    @target(os: "windows")
+    fn speaker_go(speaker: u64) -> u32 = "waveOutRestart"
+    @target(os: "windows")
+    fn speaker_rest(speaker: u64) -> u32 = "waveOutPause"
+    @target(os: "windows")
+    fn speaker_empty(speaker: u64) -> u32 = "waveOutReset"
+    @target(os: "windows")
+    fn speaker_at(speaker: u64, @ptr mut time: [u8], len: u32) -> u32 = "waveOutGetPosition"
+    @target(os: "windows")
+    fn piece_ready(speaker: u64, head: u64, len: u32) -> u32 = "waveOutPrepareHeader"
+    @target(os: "windows")
+    fn piece_play(speaker: u64, head: u64, len: u32) -> u32 = "waveOutWrite"
+    @target(os: "windows")
+    fn piece_back(speaker: u64, head: u64, len: u32) -> u32 = "waveOutUnprepareHeader"
 
     @target(os: "windows")
     @indirect fn plain(f: u64, me: u64) -> u32
@@ -116,6 +136,16 @@ pub shareable extern service Win {
     @indirect fn set_id(f: u64, me: u64, @ptr key: [u8], @ptr x: [u8]) -> i32
     @target(os: "windows")
     @indirect fn get_long(f: u64, me: u64, @ptr key: [u8], mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect fn get_number(f: u64, me: u64, @ptr key: [u8], mut out: u32) -> i32
+    @target(os: "windows")
+    @indirect fn set_long(f: u64, me: u64, @ptr key: [u8], x: u64) -> i32
+    @target(os: "windows")
+    @indirect fn native(f: u64, me: u64, stream: u32, index: u32, mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect fn jump(f: u64, me: u64, @ptr form: [u8], @ptr place: [u8]) -> i32
+    @target(os: "windows")
+    @indirect fn about(f: u64, me: u64, stream: u32, @ptr key: [u8], @ptr mut out: [u8]) -> i32
     @target(os: "windows")
     @indirect fn select(f: u64, me: u64, stream: u32, on: i32) -> i32
     @target(os: "windows")

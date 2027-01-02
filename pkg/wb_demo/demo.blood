@@ -318,7 +318,9 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
             out.push(.Later { chat: chat.clone(), messages: [d.chatters[i].messages[k].clone() for k in m + 1..end], more: false })
         }
         .OpenAt { chat, id } => {
-            let .Some((i, m)) = d.find(chat, id) else { return }
+            // A message that is gone by now leads to the end of its chat, as with the database.
+            let .Some(i) = d.at(chat) else { return }
+            let m = if d.find(chat, id) is .Some((_, at)) { at } else { d.chatters[i].messages.len() }
             let from = m.saturating_sub(PAGE)
             let end = d.chatters[i].messages.len()
             out.push(.Around { chat: chat.clone(), messages: [d.chatters[i].messages[k].clone() for k in from..end], more: from > 0, newer: false })
@@ -355,7 +357,7 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
             out.push(.Unread { chat: chat.clone(), count: 0 })
         }
         // The host answers these two: it has the disk and the search index.
-        .Fetch { .. } | .Search { .. } => {}
+        .Fetch { .. } | .Search { .. } | .SearchIn { .. } => {}
         .Typing { .. } | .Visible { .. } | .Trust { .. } => {}
     }
 }

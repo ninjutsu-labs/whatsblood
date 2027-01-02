@@ -106,6 +106,8 @@ test "ticks only move forward" {
     assert m.apply(.Ticked { chat: "owls", id: "b", ticks: .Delivered }) == .Nothing
     assert m.messages[1].ticks == .Read
     assert m.apply(.Ticked { chat: "owls", id: "nope", ticks: .Read }) == .Nothing
+    // A message of somebody else has no ticks, whatever comes.
+    assert m.apply(.Ticked { chat: "owls", id: "a", ticks: .Read }) == .Nothing && m.messages[0].ticks is .Incoming
 }
 
 test "the chat list shows the ticks of the last message" {

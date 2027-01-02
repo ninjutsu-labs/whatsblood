@@ -1,0 +1,247 @@
+/// One photo over the whole window: left and right, a strip of small ones, zoom with wheel, mouse and keys.
+namespace wb_app
+
+pub const ZOOM_MOST: f32 = 8.0
+/// How much a click enlarges.
+priv const ZOOM_CLICK: f32 = 2.5
+/// A press that moves less than this is a click.
+priv const STILL: f32 = 4.0
+/// Small photos on each side of the open one.
+pub const STRIP: u64 = 4
+pub const STRIP_SIDE: f32 = 48.0
+/// The height of the words and the strip below the photo.
+priv const BARS: f32 = 100.0
+
+/// How far the photo is enlarged, and how far its middle is from the middle of the window.
+@derive(Copy, Eq, Show)
+pub struct Zoom {
+    pub k: f32 = 1.0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+}
+
+/// The photo as it is shown without zoom, and the room it has.
+@derive(Copy, Eq, Show)
+pub struct Frame { pub w: f32, pub h: f32, pub room_w: f32, pub room_h: f32 }
+
+@derive(Copy, Eq, Show)
+pub enum Touch { Down, Move, Up, Cancel, Wheel { dy: f32 } }
+
+/// A press that has not ended: where it began, where it was last, and whether it became a move.
+@derive(Copy, Eq, Show)
+pub struct Hold { pub x0: f32, pub y0: f32, pub x: f32, pub y: f32, pub moved: bool }
+
+priv fn between(x: f32, low: f32, high: f32) -> f32 { std.num.max<f32>(low, std.num.min<f32>(x, high)) }
+
+/// The same zoom with the photo kept in the window: no edge comes further in than it has to.
+pub fn Zoom.held(z: Zoom, f: Frame) -> Zoom {
+    let k = between(z.k, 1.0, ZOOM_MOST)
+    let most_x = std.num.max<f32>((f.w * k - f.room_w) / 2.0, 0.0)
+    let most_y = std.num.max<f32>((f.h * k - f.room_h) / 2.0, 0.0)
+    Zoom { k, x: between(z.x, -most_x, most_x), y: between(z.y, -most_y, most_y) }
+}
+
+/// Enlarges by `by` so that what lies at `x`, `y` stays there. Both are counted from the middle of the window.
+pub fn Zoom.toward(z: Zoom, by: f32, x: f32, y: f32, f: Frame) -> Zoom {
+    let k = between(z.k * by, 1.0, ZOOM_MOST)
+    let r = k / z.k
+    Zoom { k, x: x - (x - z.x) * r, y: y - (y - z.y) * r }.held(f)
+}
+
+/// Whether this place lies on the photo.
+pub fn Zoom.hits(z: Zoom, x: f32, y: f32, f: Frame) -> bool {
+    let (dx, dy) = (x - z.x, y - z.y)
+    dx >= -f.w * z.k / 2.0 && dx <= f.w * z.k / 2.0 && dy >= -f.h * z.k / 2.0 && dy <= f.h * z.k / 2.0
+}
+
+/// What the mouse does in the viewer. `x` and `y` are counted from the middle.
+pub fn State.touch(mut s: State, what: Touch, x: f32, y: f32, f: Frame) {
+    s.zoom = s.zoom.held(f)
+    if s.over is .Photo { id } && s.is_film(id) {
+        // A film is not enlarged. A click on it reaches it itself, one beside it closes the viewer.
+        if what is .Down { s.hold = .Some(Hold { x0: x, y0: y, x, y, moved: false }) }
+        if what is .Up && std.mem.replace(mut s.hold, .None) is .Some(_) { s.update(.Back) }
+        return
+    }
+    match what {
+        .Wheel { dy } => s.zoom = s.zoom.toward(between(1.0 - dy / 300.0, 0.5, 2.0), x, y, f)
+        .Down => s.hold = .Some(Hold { x0: x, y0: y, x, y, moved: false })
+        .Move => {
+            let .Some(h) = s.hold else { return }
+            let far = h.moved || (x - h.x0).abs() > STILL || (y - h.y0).abs() > STILL
+            if far { s.zoom = Zoom { x: s.zoom.x + x - h.x, y: s.zoom.y + y - h.y, ..s.zoom }.held(f) }
+            // Until it is a move, the way so far is kept, so that nothing of it is lost.
+            s.hold = .Some(if far { Hold { x, y, moved: true, ..h } } else { h })
+        }
+        .Up => {
+            let .Some(h) = s.hold else { return }
+            s.hold = .None
+            if h.moved { return }
+            if !s.zoom.hits(x, y, f) { s.update(.Back) }
+            else if s.zoom.k > 1.0 { s.zoom = Zoom {} }
+            else { s.zoom = s.zoom.toward(ZOOM_CLICK, x, y, f) }
+        }
+        .Cancel => s.hold = .None
+    }
+}
+
+/// The photos around this one in the open chat, in their order, this one among them. Only those that are here.
+pub fn State.photos_near(s: State, id: str, each: u64) -> Vec<str> {
+    let first = id.clone()
+    let back: u64 = 0
+    while back < each && s.next_photo(first, -1) is .Some(before) { first = before; back += 1 }
+    let out: Vec<str> = [first]
+    while out.len() < back + 1 + each && s.next_photo(out[out.len() - 1], 1) is .Some(after) { out.push(after) }
+    out
+}
+
+/// What the viewer needs decoded: the open photo, and when it is there the ones beside it.
+pub fn Desk.viewer_photos(mut d: Desk, mut sh: ui.Window) needs { ui.WindowHost } {
+    let want = match d.a.state.over { .Photo { id } => id.clone(), _ => "" }
+    let near = if want.is_empty() { [] } else { d.a.state.photos_near(want, STRIP) }
+    let beside = if want.is_empty() { [] } else { d.a.state.photos_near(want, 1) }
+    for (id, _) in d.a.fulls.entries() { if !beside.contains(id) { let_go(mut sh, d.a.fulls.remove(id)) } }
+    for (id, _) in d.a.strip.entries() { if !near.contains(id) { let_go(mut sh, d.a.strip.remove(id)) } }
+    if want.is_empty() { return }
+    let px = sh.pixel_size()
+    let room = Place.Full { w: std.num.max<f32>(px.w.to_f32(), 800.0), h: std.num.max<f32>(px.h.to_f32(), 600.0) }
+    let .Some(i) = d.a.state.model.message_at(want) else { return }
+    if d.a.state.is_film(want) { d.beside(near, beside, want, room); return }
+    if wb_model.file_of(d.a.state.model.messages[i].body) is .Some(f) && f.state is .Remote { d.a.state.update(.Press { id: want.clone() }) }
+    d.ask_full(want, if d.a.state.zoom.k > 1.0 { Place.Full { w: 4096.0, h: 4096.0 } } else { room })
+    if d.a.fulls.contains(want) { d.beside(near, beside, want, room) }
+}
+
+/// The small photos of the strip, and the large ones to the left and right. Nothing of a film.
+priv fn Desk.beside(mut d: Desk, near: Vec<str>, beside: Vec<str>, want: str, room: Place) {
+    for id in near {
+        if d.a.strip.contains(id) || d.a.state.is_film(id) { continue }
+        if d.path_of(id) is .Some(path) { d.decode(id, path, .Strip) }
+    }
+    for id in beside { if id != want && !d.a.state.is_film(id) { d.ask_full(id, room) } }
+}
+
+/// Where the file of this message lies, if it is here. A file that broke is shown as broken.
+fn Desk.path_of(d: Desk, id: str) -> Option<str> {
+    let m = d.a.state.model.messages[d.a.state.model.message_at(id)?]
+    let f = wb_model.file_of(m.body)?
+    if has_file(m) || f.state is .Failed { .Some(f.path.clone()) } else { .None }
+}
+
+priv fn Desk.ask_full(mut d: Desk, id: str, place: Place) {
+    let .Full { w, .. } = place else { return }
+    // A window that grew a little does not need it again. A broken one stays broken.
+    if d.a.full(id) is .Some(p) && (p.w == 0.0 || p.asked * 1.25 >= w) { return }
+    if d.path_of(id) is .Some(path) { d.decode(id, path, place) }
+}
+
+/// Where the photo lies in the window without zoom, as long as the large one is not there from its message.
+priv fn Scenery.frame(a: Scenery, id: str, room_w: f32, room_h: f32) -> Frame {
+    // The middle stays the middle, so both bars take the room of the taller one.
+    let (w, h) = (room_w - 48.0, room_h - 2.0 * BARS)
+    let size = ui.Size.new(0.0, 0.0)
+    if a.full(id) is .Some(p) { size = fit(p.w, p.h, w, h) }
+    else if a.state.model.message_at(id) is .Some(i) && wb_model.file_of(a.state.model.messages[i].body) is .Some(f) && f.width > 0 && f.height > 0 {
+        size = fit(f.width.to_f32(), f.height.to_f32(), w, h)
+    }
+    Frame { w: size.w, h: size.h, room_w, room_h }
+}
+
+priv fn viewer(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let soft = ui.Color.from_rgb(0xffffff, 0.75)
+    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)), clip_children: true })
+    let st_text = ink(mut v, 15.0, white, false)
+    let room = v.vp()
+    let st_bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 12.0) })
+    let f = a.frame(id, room.w, room.h)
+    let z = a.state.zoom.held(f)
+    v.stack("photo", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+        v.col("viewer", ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+            if a.state.is_film(id) { film_view(a, id, room.w - 48.0, room.h - 2.0 * BARS, t, mut v); return }
+            let (have, broken) = match a.full(id) {
+                .Some(p) => (Option<ui.ImageId>.Some(p.image), p.image.is_none())
+                // The small one from the conversation is there at once. The large one takes its place.
+                .None => (if a.photo(id) is .Some(p) && !p.cut && !p.image.is_none() { Option<ui.ImageId>.Some(p.image) } else { Option<ui.ImageId>.None }, false)
+            }
+            if have is .Some(image) && !broken && f.w > 0.0 {
+                // The library enlarges round a point of the picture that stays where it is, so the way aside is
+                // said by choosing that point.
+                let (ax, ay) = if z.k > 1.0 { (0.5 + z.x / (1.0 - z.k) / f.w, 0.5 + z.y / (1.0 - z.k) / f.h) } else { (0.5f32, 0.5f32) }
+                v.image_styled("full", ui.Size.new(f.w, f.h), image, v.style(ui.Style { scale: z.k, anchor_x: ax, anchor_y: ay }))
+            } else { v.text("t", if broken { words.BROKEN_PHOTO } else { words.LOADING }, st_text) }
+        })
+        v.on_input_masked(ui.InputMask.of(.Down).with(.Move).with(.Up).with(.Cancel).with(.Wheel)) { move e =>
+            let what: Option<Touch> = match e.kind {
+                .Down { button, .. } => if button is .Left { Option<Touch>.Some(.Down) } else { Option<Touch>.None }
+                .Move => if a.state.hold is .Some(_) { Option<Touch>.Some(.Move) } else { Option<Touch>.None }
+                .Up { .. } => .Some(Touch.Up)
+                .Cancel => .Some(Touch.Cancel)
+                .Wheel { dy, .. } => .Some(Touch.Wheel { dy })
+                _ => .None
+            }
+            match what {
+                .Some(what) => .Send(Msg.Touch { what, x: e.x - e.rect.w / 2.0, y: e.y - e.rect.h / 2.0, frame: f })
+                .None => .Pass
+            }
+        }
+        for (key, by, label, which) in [("left", -1i64, words.PHOTO_BEFORE, Icon.Left), ("right", 1, words.PHOTO_AFTER, Icon.Right)] {
+            if a.state.next_photo(id, by) is .None { continue }
+            v.col("${key} side", ui.Box { style: st_bar, w: .Fill, h: .Fill, justify: .Center, align: if by < 0 { .Start } else { .End } }, |mut v| {
+                icon_button(mut v, key, label, which, 48.0, t, white, .StepPhoto { by })
+            })
+        }
+        v.col("edges", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+            // Over a bright photo the words need a dark ground of their own.
+            let st_top = v.style(ui.Style { pad: ui.Insets.xy(16.0, 12.0), bg: .Some(ui.Color.from_rgb(0x000000, 0.45)) })
+            v.row("bar", ui.Box { style: st_top, w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                if a.state.model.message_at(id) is .Some(i) {
+                    let m = a.state.model.messages[i]
+                    let day = wb_model.day_label(m.at, a.state.now_ms / 1000, a.state.zone)
+                    v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+                        words_line(a, mut v, "name", if m.from == wb_model.ME { words.YOU } else { wb_model.one_line(m.name) }, .Fill, room.w - 260.0, 20.0, 15.0, white, true)
+                        v.text("when", "${day} ${wb_model.clock(m.at, a.state.zone)}", ink(mut v, 12.5, soft, false))
+                    })
+                }
+                if z.k > 1.0 { v.text("zoom", "${(z.k * 100.0 + 0.5).to_u64()} %", ink(mut v, 13.0, soft, false)) }
+                icon_button(mut v, "folder", words.SHOW_IN_FOLDER, .Folder, 40.0, t, white, .ShowFile { id: id.clone() })
+                icon_button(mut v, "save", words.SAVE_AS, .Save, 40.0, t, white, .SaveFile { id: id.clone() })
+                icon_button(mut v, "close", words.CLOSE, .Close, 40.0, t, white, .Back)
+            })
+            v.rect("gap", ui.Box { w: .Fill, h: .Fill })
+            v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                film_bar(a, id, room.w, t, mut v)
+                photo_strip(a, id, room.w, white, mut v)
+            })
+        })
+    })
+}
+
+/// The words below the photo and the small photos around it.
+priv fn photo_strip(a: Scenery, id: str, room: f32, white: ui.Color, mut v: ui.View<Msg>) {
+    let near = a.state.photos_near(id, STRIP)
+    let caption = match a.state.model.message_at(id) { .Some(i) => match a.state.model.messages[i].body { .Photo { caption, .. } | .Video { caption, .. } => wb_model.one_line(start_of(caption, 300)), _ => "" }, .None => "" }
+    if near.len() < 2 && caption.is_empty() { return }
+    let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.from_rgb(0x000000, 0.45)), radius: 12.0 })
+    v.col("strip", ui.Box { style: st, w: .Hug, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+        if !caption.is_empty() {
+            let wide = std.num.min<f32>(v.measure_text(caption, font(15.0, ui.FACE_REGULAR)) + 8.0, room - 120.0)
+            words_line(a, mut v, "caption", caption, .Fixed(wide), wide, 22.0, 15.0, white, false)
+        }
+        if near.len() > 1 {
+            v.row("all", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }, |mut v| {
+                for k in 0..near.len() {
+                    let here = near[k] == id
+                    let st_tile = v.style(ui.Style { radius: 6.0, clip_children: true, border_w: 2.0, border: .Some(if here { white } else { ui.Color.from_rgb(0xffffff, 0.0) })
+                        bg: .Some(ui.Color.from_rgb(0xffffff, 0.12)), opacity: if here { 1.0 } else { 0.7 }, hover_opacity: .Some(1.0) })
+                    v.row_ix(k, ui.Box { style: st_tile, w: .Fixed(STRIP_SIDE), h: .Fixed(STRIP_SIDE), align: .Center, justify: .Center }, |mut v| {
+                        if a.small(near[k]) is .Some(p) && !p.image.is_none() { v.image("i", ui.Size.new(STRIP_SIDE - 4.0, STRIP_SIDE - 4.0), p.image) }
+                        else if a.state.is_film(near[k]) { icon(mut v, "film", .Play, 22.0, white) }
+                    })
+                    v.on_click(.ShowPhoto { id: near[k].clone() })
+                    v.describe_label(if a.state.is_film(near[k]) { words.VIDEO } else { words.PHOTO })
+                }
+            })
+        }
+    })
+}

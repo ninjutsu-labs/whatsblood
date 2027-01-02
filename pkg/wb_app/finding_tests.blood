@@ -1,0 +1,133 @@
+/// The search inside one chat.
+namespace wb_app
+
+priv fn find_bar_id() -> ui.Id { main_part().child("find") }
+priv fn head_id() -> ui.Id { main_part().child("head") }
+
+priv fn finding_ids(b: Bench) -> Vec<str> { if b.d.a.state.finding is .Some(f) { f.ids.clone() } else { [] } }
+
+/// Answers the questions of the window as the thread with the database does.
+priv fn Bench.look_up(mut b: Bench) needs { std.sys.Fs, ui.WindowHost } {
+    for job in std.mem.replace(mut b.d.jobs, []) {
+        if job is .Ask { command, .. } && command is .SearchIn { serial, chat, text } {
+            let ids: Vec<str> = []
+            for m in b.d.demo.messages() {
+                if m.chat == chat && !marks_in(wb_model.preview(m.body), wb_store.words_of(text)).is_empty() { ids.push(m.id.clone()) }
+            }
+            ids.reverse()
+            b.d.a.state.take(.FoundIn { serial, ids, done: true })
+            b.d.scene.invalidate()
+        }
+    }
+    b.settle()
+}
+
+test "marks stand at the beginnings of words, in large and small letters" {
+    assert marks_in("Bat, combat and bathtub", ["bat"]) == [(0u64, 3u64), (16u64, 19u64)]
+    assert marks_in("Über den Wolken", wb_store.words_of("über wol")) == [(0u64, 5u64), (10u64, 13u64)]
+    // "red" has to be whole because more follows, "bat" may go on.
+    assert marks_in("red reddish bats", ["red", "bat"]) == [(0u64, 3u64), (12u64, 15u64)]
+    // Chinese has no spaces: every sign is a word.
+    assert marks_in("我喜欢血", wb_store.words_of("血")) == [(9u64, 12u64)]
+    assert marks_in("", ["a"]).is_empty() && marks_in("abc", []).is_empty() && marks_in("ab", ["abc"]).is_empty()
+}
+
+test "marks cut a line and lose no letter" {
+    let line: Vec<Piece> = [Piece { text: "a bat here" }, Piece { text: "🦇", emoji: true, gap: true }, Piece { text: "bat", gap: true }]
+    let cut = mark_pieces(line, ["bat"])
+    let all = ""
+    for p in cut { if p.gap { all.push(" ") }; all.push(p.text) }
+    assert all == "a bat here 🦇 bat"
+    assert [p.text.clone() for p in cut if p.mark] == ["bat", "bat"]
+    assert cut[4].gap && cut[4].mark
+}
+
+test "the bar counts" {
+    assert Finding {}.label() == ""
+    assert Finding { text: "x", done: false }.label() == "…"
+    assert Finding { text: "x" }.label() == words.NO_HITS
+    assert Finding { text: "x", ids: ["a", "b", "c"], at: 2 }.label() == "3 of 3"
+    assert Finding { text: "x", ids: ["a", "b"], done: false }.label() == "1 of 2…"
+    assert Finding { text: "x", ids: ["m${i}" for i in 0..FIND_MOST] }.label() == "1 of 1000+"
+}
+
+test "the magnifier opens the bar, the arrows step through what was found, and the cross closes it" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = bench()?
+        for w in ["zebra one", "nothing", "zebra two", "a Zebra again"] { b.write(w); b.put(.Key { key: .Enter }) }
+        b.click(head_id().child("find"))
+        assert b.d.a.state.finding is .Some(_) && b.d.scene.focused() == find_id()
+        b.put(.Commit { text: "zebra" })
+        b.look_up()
+        let ids = finding_ids(b)
+        assert ids.len() == 3 && b.d.a.state.found_here() == ids[0]
+        // The newest message is on screen, so nothing offers to go there.
+        assert b.d.a.state.at_end()
+        b.click(find_bar_id().child("older"))
+        assert b.d.a.state.found_here() == ids[1]
+        b.click(find_bar_id().child("newer"))
+        b.click(find_bar_id().child("newer"))
+        // Round the end to the oldest.
+        assert b.d.a.state.found_here() == ids[2]
+        // The same with keys, while one can go on typing.
+        b.click(find_id())
+        b.put(.Key { key: .Enter })
+        assert b.d.a.state.found_here() == ids[0]
+        b.put(.Key { key: .Enter, mods: ui.Mods { shift: true } })
+        assert b.d.a.state.found_here() == ids[2]
+        b.click(find_bar_id().child("close"))
+        assert b.d.a.state.finding is .None && b.d.scene.rect_of(find_bar_id()) is .None
+        // And one can write again at once.
+        b.put(.Commit { text: "x" })
+        assert b.d.a.state.draft == "x"
+    }
+}
+
+test "Ctrl+F opens the bar, Escape closes it, and another chat has none" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = bench()?
+        b.put(.Key { key: letter('f'), mods: ui.Mods { cmd: true } })
+        assert b.d.a.state.finding is .Some(_) && b.d.scene.focused() == find_id()
+        b.put(.Key { key: .Escape })
+        assert b.d.a.state.finding is .None
+        b.put(.Key { key: letter('f'), mods: ui.Mods { cmd: true } })
+        b.put(.Commit { text: "bat" })
+        b.d.a.state.update(.OpenChat { id: "helsing" })
+        assert b.d.a.state.finding is .None
+        // The answer for the other chat comes too late and does nothing.
+        b.look_up()
+        assert b.d.a.state.finding is .None
+    }
+}
+
+test "only the answer to the last question counts, and more of it does not move the screen" {
+    let s = opened()
+    s.update(.OpenFind)
+    s.update(.Find { text: "b" })
+    s.update(.Find { text: "bat" })
+    let serial = s.serial
+    s.take(.FoundIn { serial: serial - 1, ids: ["m61"], done: true })
+    assert s.found_here() == ""
+    s.take(.FoundIn { serial, ids: ["m119"], done: false })
+    assert s.found_here() == "m119"
+    s.update(.StepFound { by: 1 })
+    s.take(.FoundIn { serial, ids: ["m119", "m100"], done: true })
+    assert s.found_here() == "m119" && s.finding is .Some(g) && g.done && g.label() == "1 of 2"
+}
+
+test "stepping faster than the pages come ends at the right message" {
+    let s = opened()
+    s.update(.OpenFind)
+    s.update(.Find { text: "bat" })
+    let serial = s.serial
+    s.out = []
+    s.take(.FoundIn { serial, ids: ["m110", "m50", "m10"], done: true })
+    assert s.out.is_empty()
+    s.update(.StepFound { by: 1 })
+    s.update(.StepFound { by: 1 })
+    assert s.out == [wb_model.Command.OpenAt { chat: "a", id: "m50" }, wb_model.Command.OpenAt { chat: "a", id: "m10" }]
+    s.take(.Around { chat: "a", messages: page("a", 40, 60), more: true, newer: true })
+    s.take(.Around { chat: "a", messages: page("a", 0, 30), more: false, newer: true })
+    let at = s.rows.rows.top(10) - s.rows.offset()
+    assert !s.stick && at >= 0 && at <= ui.engine.units(121.0)
+}

@@ -31,7 +31,7 @@ With your real WhatsApp: nothing, ha ha. But the demo mode already does a lot.
 | Chats and groups | ✅ | 🚧 |
 | Text and emoji | ✅ | 🚧 |
 | Replies and reactions | ✅ | 🚧 |
-| Look at photos and files | ✅ | 🚧 |
+| Look at photos, videos and files | ✅ | 🚧 |
 | Search | ✅ | 🚧 |
 | Themes: Blood, Dark, Light | ✅ | 🚧 |
 | Send photos, videos and files | ✅ | 🚧 |
