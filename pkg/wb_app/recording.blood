@@ -174,6 +174,7 @@ pub fn State.no_mic(mut s: State, why: str) {
 
 priv fn State.send_recording(mut s: State, chat: str) {
     let .Some(r) = s.recording_of(chat) else { return }
+    if s.not_to(chat) { return }
     s.stop_sound()
     s.sent += 1
     let here = chat == s.model.current

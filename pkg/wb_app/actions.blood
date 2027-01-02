@@ -161,6 +161,7 @@ fn State.finish_edit(mut s: State) {
     let text = s.draft.trim().clone()
     let .Some(m) = s.known(id) else { s.say(words.TOO_LATE); return }
     if text == was { s.stop_edit(); return }
+    if s.not_to(m.chat) { return }
     if !m.may_edit(s.now_ms / 1000) { s.say(words.TOO_LATE); return }
     // Words below a file may go, but a text without words is none.
     if text.is_empty() && m.body is .Text { .. } { return }
@@ -227,7 +228,7 @@ pub fn as_text(all: Vec<wb_model.Message>, now: i64, zone: i64) -> str {
 /// Whether all of them can still be deleted for everybody.
 pub fn State.can_take_back(s: State, ids: Vec<str>) -> bool {
     let all = s.all_known(ids)
-    for m in all { if !m.may_take_back(s.now_ms / 1000) { return false } }
+    for m in all { if !m.may_take_back(s.now_ms / 1000) || s.is_blocked(m.chat) { return false } }
     !all.is_empty()
 }
 
@@ -302,7 +303,9 @@ pub fn State.pass_on(mut s: State) {
         s.passing.to.retain({ to => to != here })
         return
     }
+    // Somebody can be blocked on the phone after they were chosen here.
     for to in s.passing.to.clone() {
+        if s.not_to(to) { continue }
         for m in all { s.out.push(.Forward { chat: m.chat.clone(), id: m.id.clone(), to: to.clone(), new_id: s.new_id() }) }
     }
     s.over = .None
