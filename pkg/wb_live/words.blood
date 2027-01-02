@@ -75,6 +75,7 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
         .Unproven { from, .. } => .Some(.Trouble { text: "A message of ${l.member(wb_protocol.GroupMember { jid: from.clone() })?} came from a device that could not show that it is theirs. It is shown, but be careful with it." }),
         .NotSigned { device } => .Some(.Trouble { text: "WhatsApp names a device of ${l.member(wb_protocol.GroupMember { jid: device.clone() })?} that is not theirs. It gets no messages." }),
         .Moved { number, .. } => .Some(.Trouble { text: "The phone number +${number.user} belongs to another person now. Their messages come in a chat of their own." }),
+        .PhoneCannotLink => .Some(.Trouble { text: "This phone cannot link devices. Please update WhatsApp on it." }),
         .Refused(why) => .Some(.Trouble { text: "WhatsApp refused: $why" }),
         .Stopped { reason, seconds } => if reason == LOCKED { .Some(.Halted { why: .Banned { seconds } }) } else { .None },
         .PartBroken { lost: true } => .Some(.Trouble { text: "Some of your old messages could not be read. They are still on your phone." }),
