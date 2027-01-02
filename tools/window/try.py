@@ -5,7 +5,7 @@ screen and then something happens. Never the real WhatsApp. About a minute.
     python3 -I tools/window/try.py PROGRAM FAKESERVER FOLDER [STORY...]
 
 PROGRAM is from tools/window/build.sh, FAKESERVER from `go build` in tools/fakeserver. Pictures and logs go to FOLDER, which has to be
-new; a person has to look at the pictures. Needs Xvfb and ffmpeg.
+new; a person has to look at the pictures. Needs Xvfb and ffmpeg. The story "hours" runs only by its name, for HOURS hours (3).
 """
 import ctypes
 import hashlib
@@ -500,10 +500,36 @@ def damaged(s):
         s.wrong("a connection over a damaged file")
 
 
+def hours(s):
+    """Reads for HOURS hours with the chat open: a message every three seconds, a new connection every ten minutes, and now and then a break."""
+    s.link(away=False)
+    s.click(230, 185)
+    begin, sent, next_look, first = time.monotonic(), 1, 0, None
+    while (gone := time.monotonic() - begin) < float(os.environ.get("HOURS", "3")) * 3600:
+        if gone >= next_look:
+            own = int(s.memory().split()[-1])
+            first = own if first is None or gone < 1800 else first
+            s.say(f"{gone / 60:.0f} min, {sent} messages, memory {s.memory()}")
+            s.picture("now")
+            next_look += 600
+            s.control("/restart")
+            time.sleep(3)
+            s.until("there again", lambda: s.state()["phase"] == "ready", 60)
+        sent += s.control("/send", f"bat {sent} of the long night".encode()) == "ok"
+        time.sleep(3)
+    time.sleep(5)
+    s.say(f"at the end {sent} messages, memory {s.memory()}")
+    if int(s.memory().split()[-1]) > first + 20:
+        s.wrong(f"the memory has grown from {first} MB")
+    s.rest("at the end")
+    s.close()
+    whole(s, sent)
+
+
 STORIES = {
     "nobody-asked": nobody_asked, "reads": reads, "locked": refused("402", expire="7200"), "too-old": refused("405"), "refused": refused("418"),
     "logged-out": refused("403"), "five-times": five_times, "clock": clock, "missed": missed, "past": past, "load": load, "no-server": no_server,
-    "lost-key": lost_key, "damaged": damaged, "delete": delete, "delete-damaged": delete_damaged, "apart": apart, "second": second, "kills": kills, "cuts": cuts,
+    "lost-key": lost_key, "damaged": damaged, "delete": delete, "delete-damaged": delete_damaged, "apart": apart, "second": second, "kills": kills, "cuts": cuts, "hours": hours,
 }
 
 
@@ -512,7 +538,7 @@ def run(name):
     s = Story(name)
     try:
         STORIES[name](s)
-        if s.w.poll() is not None and not name.startswith("delete") and name not in ("kills", "cuts"):
+        if s.w.poll() is not None and not name.startswith("delete") and name not in ("kills", "cuts", "hours"):
             s.wrong(f"the window has ended with {s.w.returncode}")
     except Exception as e:  # a story that breaks is a wrong one, and the others go on
         s.wrong(repr(e))
@@ -526,7 +552,7 @@ def run(name):
 
 
 # The long ones first, so that nothing waits for them at the end.
-names = sys.argv[4:] or sorted(STORIES, key=lambda n: n not in ("cuts", "kills", "load", "five-times", "clock", "past", "missed"))
+names = sys.argv[4:] or sorted(STORIES.keys() - {"hours"}, key=lambda n: n not in ("cuts", "kills", "load", "five-times", "clock", "past", "missed"))
 with ThreadPoolExecutor(TOGETHER) as pool:
     bad = [b for found in pool.map(run, names) for b in found]
 print(f"NOT OK: {'; '.join(bad)}, fix: read the logs in {folder}" if bad else f"OK: {len(names)} stories, next: look at the pictures in {folder}")
