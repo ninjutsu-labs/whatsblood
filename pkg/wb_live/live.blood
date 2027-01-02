@@ -852,7 +852,7 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
                 l.chats = .None
             },
             .State(changes) => {
-                events.append_cloned(state_events(changes, same))
+                events.append_cloned(try { l.state_events(changes, same, events)? } catch { why => return .Some(.Disk(why)) })
                 for x in changes { if x is .ChatGone { .. } { l.chats = .None } }
             },
             .Names(all) => {

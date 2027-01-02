@@ -483,8 +483,9 @@ pub fn one_each(move reactions: Vec<Reaction>) -> Vec<Reaction> {
     out
 }
 
-/// Takes in what only the other copy of the same message has, before that copy goes.
+/// Takes in what only the other copy of the same message has, before that copy goes. One by somebody else brings nothing.
 pub fn Message.absorb(mut m: Message, other: Message) {
+    if other.from != m.from { return }
     let _ = m.again(other)
     if m.body is .Deleted { return }
     for r in other.reactions { if m.reactions.find_index({ x => x.from == r.from }) is .None { m.reactions.push(r.clone()) } }

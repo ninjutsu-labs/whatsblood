@@ -265,7 +265,7 @@ pub fn FileOpener.finish(move o: FileOpener) -> Option<Vec<u8>> {
 
 // ---- In the vault
 
-/// What is kept for a message: a file, or how the votes of a poll are read. Everybody in a group knows the ids of the others and
+/// What is kept for a message: a file, how the votes of a poll are read, or that we wait for it. Everybody in a group knows the ids of the others and
 /// can write with the same one, so the writer belongs to the name. `by` is `.None` when it is ours.
 fn kept_as(what: str, chat: Jid, id: str, by: Option<Jid>) -> str { "$what/${chat.chat()} $id ${match by { .Some(j) => j.chat(), .None => "me" }}" }
 

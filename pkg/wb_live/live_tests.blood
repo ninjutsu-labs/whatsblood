@@ -328,7 +328,7 @@ test "the log has our own words only" {
     let secret = "15550101234 Mina hello"
     let told = ""
     let all: Vec<wb_protocol.Event> = [
-        .Codes(["code one"]), .Behind(7), .Impostor { id: secret.clone(), from: who.clone() }, .LostVote { id: secret.clone() }, .Unproven { id: secret.clone(), from: who.clone() }, .NotSigned { device: who.clone() },
+        .Codes(["code one"]), .Behind(7), .Impostor { id: secret.clone(), from: who.clone() }, .LostVote { id: secret.clone() }, .Taken { id: secret.clone() }, .Unproven { id: secret.clone(), from: who.clone() }, .NotSigned { device: who.clone() },
         .Unreadable { id: secret.clone(), chat: who.clone(), from: who.clone(), mine: false, name: secret.clone(), at: 1, why: .BadMac, more: true }, .Untrusted { id: secret.clone(), from: who.clone() },
         .Moved { number: who.clone(), lid: who.clone() }, .NotSent { id: secret.clone(), chat: who.clone(), why: .Refused(secret.clone()) }, .NotSent { id: secret.clone(), chat: who.clone(), why: .Refused("463") },
         .WrongName { id: secret.clone(), from: who.clone(), owner: secret.clone() }, .Repeated(secret.clone()), .MediaHosts([secret.clone()]), .Names([(who.clone(), secret.clone())]),
@@ -336,7 +336,7 @@ test "the log has our own words only" {
         .Message { id: secret.clone(), chat: who.clone(), from: who.clone(), mine: false, name: secret.clone(), at: 1, said: .Text { text: secret.clone(), quote: .None } },
     ]
     for e in all { if Fact.event(e) is .Some(f) { told.push("${f.line()}; ") } }
-    assert told == "1 codes; 7 waiting; an impostor; a vote that cannot be read; a device without a proof; a device that is not signed; unreadable, bad mac, asked again; a new identity key; a number has moved to another person; not sent, refused with ?; not sent, refused with 463; a wrong name; a message came twice; 1 hosts for files; history, 1 names; refused, ?; refused, ?; stopped, ?, for 60 s; stopped, 402, for 60 s; "
+    assert told == "1 codes; 7 waiting; an impostor; a vote that cannot be read; a message with the id of somebody else's, left out; a device without a proof; a device that is not signed; unreadable, bad mac, asked again; a new identity key; a number has moved to another person; not sent, refused with ?; not sent, refused with 463; a wrong name; a message came twice; 1 hosts for files; history, 1 names; refused, ?; refused, ?; stopped, ?, for 60 s; stopped, 402, for 60 s; "
     let kinds: Vec<wb_protocol.Kind> = []
     for i in 0..3 {
         let n = wb_protocol.Node { tag: if i == 2 { secret.clone() } else { "message" }, attrs: [
@@ -485,7 +485,7 @@ test "cards, places, names in a text and the life of a message come into the win
             let contacts = wb_protocol.Said.Contacts { cards: [wb_protocol.Card { name: "Ada\nB", phones: ["+1 555\n01"] }], quote }
             let place = wb_protocol.Said.Place { name: "Castle", address: "Hill", lat: 5, lon: -6, live: true, quote: .None }
             let say = wb_protocol.Said.Text { text: "@30 hi", quote: .None }
-            let what = [("A", contacts), ("B", place), ("C", say.clone()), ("D", say), ("D", .Edit { of: "D", text: "for @10" }), ("E", .Keep { of: "C" }), ("F", .Timer { seconds: 90 }), ("P", .Poll(wb_protocol.Question { text: "@30?", options: ["now", "later"] })), ("V", .Vote { of: "P", by: .Some(mina.clone()), chosen: [1], at: 7 }), ("W", .Vote { of: "P", by: .Some(who_is("30")), chosen: [0], at: 9 })]
+            let what = [("A", contacts), ("B", place), ("C", say.clone()), ("D", say), ("D", .Edit { of: "D", text: "for @10" }), ("E", .Keep { of: "C", by: .Unsaid }), ("F", .Timer { seconds: 90 }), ("P", .Poll(wb_protocol.Question { text: "@30?", options: ["now", "later"] })), ("V", .Vote { of: "P", by: .Some(mina.clone()), chosen: [1], at: 7 }), ("W", .Vote { of: "P", by: .Some(who_is("30")), chosen: [0], at: 9 })]
             let all: Vec<wb_protocol.Event> = [.Message { id: id.clone(), chat: mina.clone(), from: mina.clone(), mine: false, name: "Mina", at: 100, said: said.clone(), beside: beside.clone() } for (id, said) in what]
             // What a message in a group says about the whole group counts for nothing.
             all.push(.Message { id: "G", chat: team.clone(), from: mina.clone(), mine: false, name: "Mina", at: 100, said: .Timer { seconds: 5 } })
@@ -545,6 +545,51 @@ test "what somebody else sends with an id that is taken is left out, and the log
         let facts: Vec<Fact> = []
         let _ = w.facts.drain(mut facts)
         assert [f.line() for f in facts if f.line().starts_with("a message with the id")].len() == 2
+    } }
+}
+
+test "who names a message means the one of its writer, and not another with the same id" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let one = OneStore.new(move wb_store.Store.memory()?)
+        defer OneStore.close(move one)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let device = wb_protocol.Device.create("Test")?
+        device.lid = .Some(who_is("10"))
+        let l = Live { client: wb_protocol.Client.new(move device) }
+        let none: Vec<wb_model.Event> = []
+        let (mina, ben, me) = (who_is("20"), who_is("30"), who_is("10"))
+        let number = wb_protocol.Jid { user: "155", server: "s.whatsapp.net" }
+        let text: wb_protocol.Said = .Text { text: "hi", quote: .None }
+        let mine: wb_protocol.Event = .Message { id: "M", chat: wb_protocol.Jid { user: "7", server: "g.us" }, from: me.clone(), mine: true, name: "", at: 100, said: text.clone() }
+        provide { StoreKeep(one) } {
+            assert l.save(w, step([in_team("A", mina, text), mine]), mut none) is .None
+            // Who reacts or keeps, whom they name, and for which of the two messages that counts.
+            let all: Vec<(wb_protocol.Jid, wb_protocol.Writer, bool, bool)> = [
+                (ben.clone(), .Other(mina.clone()), true, false), (ben.clone(), .Other(ben.clone()), false, false), (ben.clone(), .Sender, false, false), (mina.clone(), .Sender, true, false)
+                (ben.clone(), .Other(me.clone()), false, true), (ben.clone(), .Unsaid, true, true), (ben.clone(), .Other(number.clone()), true, false)
+            ]
+            for (from, by, hers, ours) in all {
+                let shown = ""
+                for id in ["A", "M"] {
+                    let before = l.event_of(in_team("R", from, .React { to: id.clone(), by: by.clone(), emoji: "👍" }), [], [])? is .Some(_)
+                    assert before == (l.event_of(in_team("K", from, .Keep { of: id.clone(), by: by.clone() }), [], [])? is .Some(_))
+                    shown.push("$before ")
+                }
+                assert shown == "$hers $ours "
+            }
+            // The same for what I do on my phone.
+            let team = wb_protocol.Jid { user: "7", server: "g.us" }
+            let phone: Vec<(wb_protocol.Writer, u64)> = [(.Sender, 1), (.Other(mina.clone()), 1), (.Other(ben.clone()), 0), (.Unsaid, 2)]
+            for (by, many) in phone {
+                let gone: Vec<wb_protocol.StateChange> = [.Gone { chat: team.clone(), id: id.clone(), by: by.clone() } for id in ["A", "M"]]
+                let stars: Vec<wb_protocol.StateChange> = [.Starred { chat: team.clone(), id: id.clone(), by: by.clone(), on: true } for id in ["A", "M"]]
+                assert l.state_events(gone, [], [])?.len() == many && l.state_events(stars, [], [])?.len() == many
+            }
+            // Known in this step only: the number is the person.
+            assert l.means(.Other(number.clone()), "30@lid", "7@g.us", "A", [SamePerson { lid: "20@lid", number: number.chat() }], [])?
+            assert !l.means(.Other(number.clone()), "30@lid", "7@g.us", "A", [SamePerson { lid: "30@lid", number: number.chat() }], [])?
+        }
     } }
 }
 

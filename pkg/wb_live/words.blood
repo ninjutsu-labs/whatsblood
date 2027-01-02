@@ -24,7 +24,10 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
                 return .Some(.Arrived { message: m })
             }
             match said {
-                .React { to, emoji } => return .Some(.Reacted { chat: place, id: to.clone(), from: who, emoji: emoji.clone() }),
+                .React { to, by, emoji } => {
+                    if !l.means(by, who, place, to, same, before)? { return .None }
+                    return .Some(.Reacted { chat: place, id: to.clone(), from: who, emoji: emoji.clone() })
+                },
                 // Only who wrote a message may change it. The others get no answer, and nothing happens.
                 .Edit { of, text } => {
                     if !wrote(who, place, of, same, before)? { return .None }
@@ -42,7 +45,10 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
                     if !wrote(match by { .Some(j) => name_now(j, same), .None => wb_model.ME.clone() }, place, of, same, before)? { return .None }
                     return .Some(.Voted { chat: place, id: of.clone(), vote: wb_model.Vote { from: who, name: m.name, chosen: chosen.clone(), at: then } })
                 },
-                .Keep { of } => return .Some(.Until { chat: place, id: of.clone(), until: 0 }),
+                .Keep { of, by } => {
+                    if !l.means(by, who, place, of, same, before)? { return .None }
+                    return .Some(.Until { chat: place, id: of.clone(), until: 0 })
+                },
                 _ => (),
             }
             .None
@@ -164,6 +170,19 @@ fn wrote(who: str, chat: str, id: str, same: [SamePerson], before: [wb_model.Eve
     writer_of(chat, id, same, before)? == .Some(who.clone())
 }
 
+/// Whether they can mean the message that is here under this id. It may be by somebody else, and theirs was left out. `who` says it.
+fn Live.means(l: Live, by: wb_protocol.Writer, who: str, chat: str, id: str, same: [SamePerson], before: [wb_model.Event]) -> bool needs { Keep } fails { wb_protocol.VaultError } {
+    let named = match by {
+        .Unsaid => return true,
+        .Sender => who.clone(),
+        .Other(j) => if l.client.is_me(j) { wb_model.ME.clone() } else { name_now(j, same) },
+    }
+    let writer = writer_of(chat, id, same, before)? ?? return true
+    if named == writer { return true }
+    // A number and a LID may be one person, and nobody has told us yet.
+    named != wb_model.ME && writer != wb_model.ME && named.ends_with("@lid") != writer.ends_with("@lid")
+}
+
 /// Whether this message has the id of one that somebody else has written. Then it changes nothing.
 fn is_taken(m: wb_model.Message, same: [SamePerson], before: [wb_model.Event]) -> bool needs { Keep } fails { wb_protocol.VaultError } {
     match writer_of(m.chat, m.id, same, before)? { .Some(who) => who != m.from, .None => false }
@@ -271,18 +290,18 @@ fn titles_in(c: wb_protocol.Client, all: [wb_protocol.StateChange]) -> Vec<(str,
 }
 
 /// What has changed in the state of the chats, in the words of the window.
-fn state_events(all: [wb_protocol.StateChange], same: [SamePerson]) -> Vec<wb_model.Event> {
+fn Live.state_events(l: Live, all: [wb_protocol.StateChange], same: [SamePerson], before: [wb_model.Event]) -> Vec<wb_model.Event> needs { Keep } fails { wb_protocol.VaultError } {
     let out: Vec<wb_model.Event> = []
     for x in all {
         match x {
             .Chat { chat, now } => out.push(.ChatState { chat: name_now(chat, same), pinned: now.pinned, muted: now.muted, archived: now.archived, marked: now.unread }),
-            .Gone { chat, id } => out.push(.Gone { chat: name_now(chat, same), id: id.clone() }),
+            .Gone { chat, id, by } => if l.means(by, wb_model.ME, name_now(chat, same), id, same, before)? { out.push(.Gone { chat: name_now(chat, same), id: id.clone() }) },
             .Cleared { chat, until, stars } => out.push(.Cleared { chat: name_now(chat, same), until, stars }),
             .ChatGone { chat, until } => {
                 out.push(.Cleared { chat: name_now(chat, same), until, stars: false })
                 out.push(.ChatGone { chat: name_now(chat, same) })
             },
-            .Starred { chat, id, on } => out.push(.Starred { chat: name_now(chat, same), id: id.clone(), on }),
+            .Starred { chat, id, by, on } => if l.means(by, wb_model.ME, name_now(chat, same), id, same, before)? { out.push(.Starred { chat: name_now(chat, same), id: id.clone(), on }) },
             // The name is in `titles`.
             .Contact { .. } => (),
         }

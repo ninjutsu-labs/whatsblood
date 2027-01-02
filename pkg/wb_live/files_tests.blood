@@ -103,3 +103,39 @@ test "what a break has left goes, and a file that was fetched lately can go on" 
         assert left == ["a.jpg", "c.part"]
     }
 }
+
+/// What the library keeps for a photo from this person. `mark` makes one file different from another.
+priv fn kept_photo(from: str, mark: u8) -> Vec<u8> {
+    // Each part is its number, how long it is, and what it says.
+    let out: Vec<u8> = [8, 1]
+    let parts: Vec<(u8, Vec<u8>)> = [(2, std.bytes.of_str("/v/a").clone()), (3, [mark; 32].to_vec()), (4, [mark; 32].to_vec()), (5, [mark; 32].to_vec()), (7, std.bytes.of_str(from).clone())]
+    for (number, data) in parts {
+        out.push(number * 8 + 2)
+        out.push(data.len().to_u8())
+        out.append_cloned(data)
+    }
+    out
+}
+
+priv fn photo_by(from: str) -> wb_model.Event {
+    .Arrived { message: wb_model.Message { id: "A", chat: "7@g.us", from: from.clone(), name: "", at: 5, body: .Photo { file: wb_model.File { name: "", mime: "image/jpeg" }, caption: "" } } }
+}
+
+test "a file that comes when its message is gone is not shown in another one with the same id" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let one = OneStore.new(move wb_store.Store.memory()?)
+        defer OneStore.close(move one)
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        provide { StoreKeep(one) } {
+            let keys = [wb_protocol.Change { key: "file/7@g.us A $who", value: .Some(kept_photo(who, mark)) } for (who, mark) in [("20@lid", 1u8), ("30@lid", 2)]]
+            let _ = Keep.commit(keys, [], [photo_by("20@lid")], [])?
+            let .Some(place) = l.place_of("7@g.us", "A")? else { assert false; return }
+            let x = Wish { chat: "7@g.us", id: "A", by_hand: true, place }
+            assert x.place.plain[0] == 1 && !l.is_of_another(x)?
+            let _ = Keep.commit([], [], [.Gone { chat: "7@g.us", id: "A" }], [])?
+            assert !l.is_of_another(x)?
+            let _ = Keep.commit([], [], [photo_by("30@lid")], [])?
+            assert l.is_of_another(x)?
+        }
+    } }
+}

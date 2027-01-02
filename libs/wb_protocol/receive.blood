@@ -88,8 +88,45 @@ fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random } fai
 /// Says that this could not be read, and asks for it once more.
 priv fn Client.unreadable(mut c: Client, s: Source, n: Node, l: Letter, why: wb_signal.SignalError, fresh: bool) needs { Vault, std.sys.Random } fails { VaultError } {
     let more = c.ask_again(n, fresh)?
+    if more { c.await(s, l.id, l.at)? } else { c.awaits_no_more(s, l.id)? }
     c.events.push(.Unreadable { id: l.id.clone(), chat: s.chat.clone(), from: without_device(s.from), mine: s.mine, name: l.name.clone(), at: l.at, why, more })
     c.acknowledge(n)
+}
+
+// Until a message comes again, its id belongs to who wrote it first. Everybody in a group has seen it, and could write with the
+// same one. Theirs would be here first, and the real one would be left out.
+
+/// So many are remembered.
+priv const MAX_AWAITED: u64 = 1000
+
+priv fn writer(s: Source) -> Option<Jid> { if s.mine { .None } else { .Some(without_device(s.from)) } }
+
+/// This message was there and could not be read.
+priv fn Client.await(mut c: Client, s: Source, id: str, at: i64) needs { Vault } fails { VaultError } {
+    if !c.kept_for("awaited", s.chat, id)?.is_empty() { return }
+    let all = c.names("awaited/")?
+    if all.len() >= MAX_AWAITED {
+        // The older half goes. Nobody sends those again.
+        let old: Vec<(i64, str)> = []
+        for key in all { old.push((std.text.parse_i64(std.bytes.to_str(c.entry(key)? ?? continue) ?? "") ?? 0, key.clone())) }
+        old.sort_by({ a, b => a.0.cmp(b.0) })
+        for i in 0..MAX_AWAITED / 2 { c.put(old[i].1, .None) }
+    }
+    c.put(kept_as("awaited", s.chat, id, writer(s)), .Some(std.bytes.of_str("$at").clone()))
+}
+
+/// It is here, or nobody sends it any more.
+fn Client.awaits_no_more(mut c: Client, s: Source, id: str) needs { Vault } fails { VaultError } {
+    if c.kept_by("awaited", s.chat, id, writer(s))? is .Some(key) { c.put(key, .None) }
+}
+
+/// Whether we wait for a message of somebody else with this id. `by` is `.None` when this one is ours.
+priv fn Client.is_awaited(c: Client, chat: Jid, id: str, by: Option<Jid>) -> bool needs { Vault } fails { VaultError } {
+    let keys = c.kept_for("awaited", chat, id)?
+    if keys.is_empty() || c.kept_by("awaited", chat, id, by)? is .Some(_) { return false }
+    let mine = by ?? return true
+    // A number and a LID may be one person, and nobody has told us yet.
+    !keys[0].ends_with("@${if mine.server == LID_SERVER { USER_SERVER } else { LID_SERVER }}")
 }
 
 priv enum Opened {
@@ -136,6 +173,7 @@ priv fn Client.open_direct(mut c: Client, s: Source, n: Node, sealed: Node, l: L
         wb_signal.SignalError.Repeated => .Repeated,
         wb_signal.SignalError.NewIdentity => {
             c.hold(s.from, n)?
+            c.await(s, l.id, l.at)?
             if (try wb_signal.PreKeyMessage.parse(sealed.bytes())) is .Ok(first) { c.doubt(s.from, first.identity, (n.child("device-identity") ?? Node { tag: "" }).bytes())? }
             c.events.push(.Untrusted { id: l.id.clone(), from: s.from.clone() })
             c.acknowledge(n)
@@ -189,7 +227,13 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str,
         if chat.server != GROUP_SERVER || s.mine || here { vote = c.vote(chat, s, v, l.at)? }
         if vote is .None { c.events.push(.LostVote { id: l.id.clone() }) }
     }
-    if what is .Said(it) { vote = .Some(it.clone()) }
+    if what is .Said(it) {
+        vote = .Some(match it {
+            .React { to, by: .Other(j), emoji } => .React { to: to.clone(), by: .Other(c.canonical(j)?), emoji: emoji.clone() },
+            .Keep { of, by: .Other(j) } => .Keep { of: of.clone(), by: .Other(c.canonical(j)?) },
+            _ => it.clone(),
+        })
+    }
     if vote is .Some(it) {
         // Only the server says that this was written in a group, and it could be a private message.
         let moved = (chat.server == GROUP_SERVER || chat.server == BROADCAST_SERVER) && !s.mine && !here
@@ -202,6 +246,10 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str,
             if q.secret is .None { whole_one.secret = VoteSecret.find(whole, 0) }
             c.remember_poll(chat, l.id, if s.mine { .None } else { .Some(from.clone()) }, whole_one)?
         } }
+        if it.is_message() && !moved && c.is_awaited(chat, l.id, if s.mine { .None } else { .Some(from.clone()) })? {
+            c.events.push(.Taken { id: l.id.clone() })
+            return
+        }
         let fresh = !s.mine && it.is_message()
         let more = beside(m)
         for n in mut more.named { n.who = c.canonical(n.who)? }
@@ -219,14 +267,20 @@ priv fn Client.receipt(mut c: Client, n: Node, mine: bool) {
     c.out.push(Node { tag: "receipt", attrs })
 }
 
+/// Under which name the tries for a message are counted. Somebody else with the same id does not use them up.
+fn tries_of(n: Node) -> str {
+    let from: Option<Jid> = if n.address("participant") is .Some(j) { .Some(j) } else { n.address("from") }
+    "${n.text("id") ?? ""} ${match from { .Some(j) => session_name(person(j)), .None => "" }}"
+}
+
 /// Tells the sender that we could not read a message, at most four times. False when we
 /// have given up. `fresh` sends keys for a new session at once.
 fn Client.ask_again(mut c: Client, n: Node, fresh: bool) -> bool needs { Vault, std.sys.Random } fails { VaultError } {
     let id = n.text("id") ?? ""
-    let count = (c.retries.get(id) ?? 0) + 1
+    let count = (c.retries.get(tries_of(n)) ?? 0) + 1
     if count > MAX_RETRIES { return false }
     if c.retries.len() >= MAX_COUNTED { c.retries = Map.new() }
-    c.retries.insert(id.clone(), count)
+    c.retries.insert(tries_of(n), count)
     let attrs = reply_attrs(n)
     attrs.push(attr("type", "retry"))
     let retry: Vec<Attr> = [attr("count", "$count"), attr("id", id), attr("t", n.text("t") ?? "0"), attr("v", "1")]

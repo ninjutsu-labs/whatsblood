@@ -176,6 +176,41 @@ test "somebody else with the same id changes nothing, whatever they send" {
     }
 }
 
+test "when two chats become one, a message of mine takes nothing from one of theirs with the same id" {
+    provide { std.sys.MemFs } {
+        for mine_first in [true, false] {
+            let s = Store.memory()?
+            defer s.close()
+            let file = wb_model.File { name: "a.jpg", mime: "image/jpeg" }
+            let (one, two) = if mine_first { ("was", "now") } else { ("now", "was") }
+            let mine = wb_model.Message { ticks: .Sent, body: .Photo { file: file.clone(), caption: "mine" }, ..from_whom(one, "1", wb_model.ME, 10, "") }
+            let theirs = wb_model.Message { body: .Photo { file: wb_model.File { path: "/theirs.jpg", state: .Ready, ..file }, caption: "theirs" }, ..from_whom(two, "1", two, 10, "") }
+            theirs.reactions = [wb_model.Reaction { from: two, emoji: "😂" }]
+            s.save([mine, theirs])?
+            s.commit_all([], [], [Reached { chat: one.clone(), id: "1", who: one, at: 5, read: true }])?
+            s.commit([], [.Joined { chat: "now", was: "was" }])?
+            let all = all_of(mut s, "now")?
+            assert all.len() == 1
+            let .Photo { file, caption } = all[0].body else { assert false; return }
+            // The one that lies under the address of now stays as it was.
+            if mine_first { assert caption == "theirs" && file.path == "/theirs.jpg" && all[0].reactions.len() == 1 && s.reached("now", "1")?.is_empty() }
+            else { assert caption == "mine" && file.path == "" && all[0].reactions.is_empty() && s.reached("now", "1")?.len() == 1 }
+        }
+    }
+}
+
+test "what is to be tidied up follows the chat to its other address" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let file = wb_model.File { name: "a.jpg", mime: "image/jpeg", path: "/a.jpg", state: .Ready }
+        s.save([wb_model.Message { body: .Photo { file, caption: "" }, ..from_whom("was", "1", "was", 10, "") }, from_whom("was", "2", "was", 11, "hi")])?
+        s.commit([], [.Gone { chat: "was", id: "1" }])?
+        s.commit([], [.Joined { chat: "now", was: "was" }])?
+        assert ["${g.chat} ${g.id} ${g.path}" for g in s.gone(true)? ?? []] == ["now 1 /a.jpg"]
+    }
+}
+
 test "the same person brings more to a message under either address" {
     provide { std.sys.MemFs } {
         for (joined, from) in [(false, "was"), (true, "was"), (true, "now")] {

@@ -304,11 +304,22 @@ priv fn Live.state_over(mut l: Live, mut f: Files, mut line: Line, w: Wire, i: u
     l.perform(mut line, w, step, mut none)
 }
 
+fn Live.is_of_another(l: Live, x: Wish) -> bool needs { Keep } fails { wb_protocol.VaultError } {
+    match l.place_of(x.chat, x.id)? { .Some(now) => now.plain != x.place.plain, .None => false }
+}
+
 /// This is how it stays, also after the next start.
 priv fn Live.settle(mut l: Live, mut f: Files, mut line: Line, w: Wire, i: u64, path: str, state: wb_model.FileState) -> Option<End>
-    needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let x = f.wishes[i].clone()
     let _ = f.wishes.remove(i) ?? return .None
+    // Since then the chat may have got its other name.
+    if wb_protocol.Jid.from_chat(x.chat) is .Some(j) { x.chat = (try { provide { KeepVault } { l.client.called_now(j)? } } catch { e => return .Some(.Disk(e)) }).chat() }
+    // The message may be gone meanwhile, and somebody else has written with its id. Theirs is another file.
+    if try { l.is_of_another(x)? } catch { e => return .Some(.Disk(e)) } {
+        if !path.is_empty() && !(try { Keep.shows(path)? } catch { e => return .Some(.Disk(e)) }) { std.sys.Fs.remove(path) ?? () }
+        return .None
+    }
     let events: Vec<wb_model.Event> = [.FileChanged { chat: x.chat.clone(), id: x.id.clone(), path: path.clone(), state }]
     l.perform(mut line, w, wb_protocol.Step { changes: [], events: [], nodes: [] }, mut events)
 }

@@ -29,6 +29,13 @@ priv const SEAL: u64 = 32
 /// A whole collection, or a large patch, may have so many bytes. 10,000 contacts need about 3 million.
 pub const MAX_STATE: u64 = 64 << 20
 
+/// Who has written the message that an entry is about. Behind its id stands whether it is ours, and in a group who else wrote it.
+priv fn Client.writer_at(c: Client, chat: Jid, index: [str]) -> Writer needs { Vault } fails { VaultError } {
+    if index.len() > 3 && index[3] == "1" { return .Sender }
+    if chat.server != GROUP_SERVER { return .Other(chat.clone()) }
+    if index.len() > 4 && Jid.from_chat(index[4]) is .Some(j) { .Other(c.canonical(without_device(person(j)))?) } else { .Unsaid }
+}
+
 /// What has changed about a chat, a person or a message, on the phone or on another device.
 @derive(std.Eq, std.Show)
 pub enum StateChange {
@@ -36,9 +43,9 @@ pub enum StateChange {
     Contact { who: Jid, name: str }
     /// How the chat is now.
     Chat { chat: Jid, now: ChatState }
-    Starred { chat: Jid, id: str, on: bool }
+    Starred { chat: Jid, id: str, by: Writer, on: bool }
     /// Deleted for us alone.
-    Gone { chat: Jid, id: str }
+    Gone { chat: Jid, id: str, by: Writer }
     /// All messages up to this time are gone. With `stars` those with a star stay.
     Cleared { chat: Jid, until: i64, stars: bool }
     /// The chat is gone with all messages up to this time.
@@ -534,8 +541,8 @@ fn Client.tell_state(mut c: Client, all: [Entry]) needs { Vault } fails { VaultE
                 now.unread = !((e.action.markChatAsReadAction ?? continue).read ?? true)
                 c.keep_chat(chat, now, mut before)?
             },
-            "star" => if e.index.len() >= 3 { out.push(.Starred { chat, id: e.index[2].clone(), on: (e.action.starAction ?? continue).starred ?? false }) },
-            "deleteMessageForMe" => if e.index.len() >= 3 { out.push(.Gone { chat, id: e.index[2].clone() }) },
+            "star" => if e.index.len() >= 3 { out.push(.Starred { chat, id: e.index[2].clone(), by: c.writer_at(chat, e.index)?, on: (e.action.starAction ?? continue).starred ?? false }) },
+            "deleteMessageForMe" => if e.index.len() >= 3 { out.push(.Gone { chat, id: e.index[2].clone(), by: c.writer_at(chat, e.index)? }) },
             "clearChat" => {
                 let until = last_in((e.action.clearChatAction ?? continue).messageRange, at)
                 out.push(.Cleared { chat, until, stars: e.index.len() > 2 && e.index[2] == "0" })

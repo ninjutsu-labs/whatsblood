@@ -124,7 +124,8 @@ test "nobody can write in the name of another member, not even the server" {
         // The same from another device of Eve, and in another group.
         assert outcome(mut a, in_group(CREW, "3", jid("100000000000009", "lid", 4), parts.clone()))?.starts_with("unreadable")
         assert outcome(mut a, in_group(CLUB, "3", eve.at.clone(), parts.clone()))?.starts_with("unreadable")
-        assert shown_in(a.on(in_group(CREW, "3", eve.at, parts))?) == "$CREW/100000000000009: I am Mina, "
+        // The id is kept for Mina now. Only the server can do that, and it could hold back the message as well.
+        assert shown_in(a.on(in_group(CREW, "4", eve.at, parts))?) == "$CREW/100000000000009: I am Mina, "
         // Eve knows Mina's key, as everybody does, and gives it to us as her own. It is Eve who writes then.
         let copy = member(a, eve.at)?
         copy.peer = eve.peer
@@ -161,6 +162,38 @@ test "a message without its key is asked for, and its second copy lands in the g
         // When only the server says that it belongs to the group, or the sender says another one, it is not shown there.
         assert shown_in(a.on(m.again(CREW, "3", "only for you", "")?)?) == "$CREW/100000000000002: <group>, "
         assert shown_in(a.on(m.again(CREW, "4", "for the club", CLUB)?)?) == "$CREW/100000000000002: <group>, "
+    }
+}
+
+test "until a message comes again, nobody else can write with its id" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let (m, ben) = (member(a, mina())?, member(a, jid("100000000000003", "lid", 0))?)
+        let _ = a.on(m.writes(CREW, "1", "hello", false)?)?
+        assert a.count("awaited/") == 1
+        // Also not after they have sent something with it that cannot be read.
+        let _ = a.on(ben.writes(CREW, "1", "?", false)?)?
+        let s = a.on(ben.writes(CREW, "1", "no", true)?)?
+        assert shown_in(s) == "" && s.events.any({ e => e is .Taken { id: "1" } })
+        // Another id is theirs.
+        assert shown_in(a.on(ben.writes(CREW, "2", "yes", false)?)?) == "$CREW/100000000000003: yes, "
+        assert shown_in(a.on(m.again(CREW, "1", "hello", CREW)?)?) == "$CREW/100000000000002: hello, " && a.count("awaited/") == 0
+        // Nobody can use up the tries of somebody else.
+        for i in 0..MAX_RETRIES { let _ = a.on(ben.again(CLUB, "9", "x", "")?)?; let _ = i }
+        let strange = member(a, jid("100000000000004", "lid", 0))?
+        for i in 0..MAX_RETRIES { assert a.on(strange.writes(CLUB, "9", "x", false)?)?.events[0] is .Unreadable { more: true, .. }; let _ = i }
+        assert a.on(strange.writes(CLUB, "9", "x", false)?)?.events[0] is .Unreadable { more: false, .. } && a.count("awaited/") == 0
+        let other = member(a, jid("100000000000005", "lid", 0))?
+        assert a.on(other.writes(CLUB, "9", "x", false)?)?.events[0] is .Unreadable { more: true, .. }
+    }
+}
+
+test "somebody who may be the same person under the number is not kept out" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let (by_number, by_lid) = (member(a, jid("15550100007", "s.whatsapp.net", 0))?, member(a, jid("100000000000007", "lid", 0))?)
+        let _ = a.on(by_number.writes(CREW, "1", "hello", false)?)?
+        assert shown_in(a.on(by_lid.writes(CREW, "1", "hello", true)?)?) == "$CREW/100000000000007: hello, "
     }
 }
 

@@ -408,13 +408,13 @@ fn said_line(s: Said) -> str {
         .File(f) => "${f.kind} ${f.name} ${f.caption}${if f.place is .None { " nowhere" } else { "" }}${if f.quote is .Some(q) { " to ${q.id}" } else { "" }}",
         .Edit { of, text } => "edit $of $text",
         .Delete { of } => "delete $of",
-        .React { to, emoji } => "react $to $emoji",
+        .React { to, emoji, .. } => "react $to $emoji",
         .Contacts { cards, quote } => "cards ${std.text.join(["${c.name}: ${std.text.join(c.phones, ", ")}" for c in cards], "; ")}${if quote is .Some(q) { " to ${q.id}" } else { "" }}",
         .Place { name, address, lat, lon, live, quote } => "${if live { "live " } else { "" }}place $name/$address $lat $lon${if quote is .Some(q) { " to ${q.id}" } else { "" }}",
         .Poll(q) => "poll ${q.text} ${std.text.join(q.options, "/")} ${q.most}${if q.secret is .None { " without a secret" } else { "" }}${if q.quote is .Some(x) { " to ${x.id}" } else { "" }}",
         .Vote { of, chosen, at, .. } => "vote $of $chosen $at",
         .Timer { seconds } => "timer $seconds",
-        .Keep { of } => "keep $of",
+        .Keep { of, .. } => "keep $of",
         .Unsupported { kind } => "<$kind>",
     }
 }
@@ -585,8 +585,15 @@ test "a status update is reported, and nobody is asked to send it again" {
 test "the count of retries does not grow without end" {
     provide { std.sys.Host } {
         let a = linked_app()?
-        for i in 0..MAX_COUNTED + 50 { let _ = outcome(mut a, message("$i", mina(), .Later([1, 2, 3])))? }
+        for i in 0..MAX_COUNTED + 50 {
+            let n = message("$i", mina(), .Later([1, 2, 3]))
+            for x in mut n.attrs { if x.key == "t" { x.value = .Text("${1_800_000_000 + i}") } }
+            let _ = outcome(mut a, n)?
+        }
         assert a.c.retries.len() <= MAX_COUNTED
+        // And what we wait for does not either. The newest stay.
+        let left = a.count("awaited/")
+        assert left <= MAX_COUNTED && left > MAX_COUNTED / 2 && a.disk.contains("awaited/${mina().chat()} ${MAX_COUNTED + 49} ${mina().chat()}") && !a.disk.contains("awaited/${mina().chat()} 0 ${mina().chat()}")
     }
 }
 
@@ -997,7 +1004,7 @@ test "a device without a proof is read only when its person is new, and each mes
         assert outcome(mut a, message("4", from, p.record.seal(1, padded(text_message("four")))?))? == "unreadable ${wb_signal.SignalError.Malformed} | receipt:retry ack"
         let q = own_peer(a, laptop_keys)?
         assert outcome(mut a, message("5", from, q.record.seal(1, padded(text_message("five")))?))? == "unreadable ${wb_signal.SignalError.Malformed} | receipt:retry ack"
-        assert a.count("") == size
+        assert a.count("") - a.count("awaited/") == size
         // A wrong proof is another thing, and the right one ends it.
         let bad = message("6", from, q.record.seal(1, padded(text_message("six")))?)
         assert outcome(mut a, proven_by(bad, signed_for(account, account.public)?))? == "impostor | ack"

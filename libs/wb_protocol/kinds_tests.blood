@@ -74,6 +74,23 @@ test "when a message goes" {
     assert goes_at(i64.MAX, 60) == 0 && goes_at(-5, 60) == 0 && goes_at(1 << 40, u32.MAX) > 0
 }
 
+priv fn key_by(mine: bool, who: str) -> schema.MessageKey { schema.MessageKey { ID: .Some("A"), fromMe: .Some(mine), participant: if who == "" { .None } else { .Some(who.clone()) } } }
+
+test "who reacts or keeps says whose message they mean" {
+    for (mine, who, want) in [(true, "", Writer.Sender), (true, "100000000000002@lid", .Sender), (false, "100000000000002:3@lid", .Other(mina())), (false, "", .Unsaid), (false, "?", .Unsaid)] {
+        assert meaning(schema.Message { reactionMessage: .Some(schema.ReactionMessage { key: .Some(key_by(mine, who)), text: .Some("x") }) }, "") is .Said(.React { by, .. }) && by == want
+        assert meaning(schema.Message { keepInChatMessage: .Some(schema.KeepInChatMessage { key: .Some(key_by(mine, who)), keepType: .Some(1) }) }, "") is .Said(.Keep { by, .. }) && by == want
+    }
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        provide { Disk(a.disk) } { a.c.pair_up(mina_number().user, mina().user)? }
+        a.keep(a.c.finish())
+        let ben = member(a, jid("100000000000003", "lid", 0))?
+        let s = a.on(ben.sends(CREW, "1", schema.Message { reactionMessage: .Some(schema.ReactionMessage { key: .Some(key_by(false, mina_number().chat())), text: .Some("x") }) }, true)?)?
+        assert s.events.any({ e => e is .Message { said: .React { by: .Other(j), .. }, .. } && j == mina() })
+    }
+}
+
 test "how long messages live in a chat is what was said last" {
     provide { std.sys.Host } {
         let a = linked_app()?

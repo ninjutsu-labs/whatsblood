@@ -54,6 +54,8 @@ pub enum Event {
     Unreadable { id: str, chat: Jid, from: Jid, mine: bool, name: str, at: i64, why: wb_signal.SignalError, more: bool }
     /// A vote in a poll that we do not know, or that is not sealed for it. So a count may be too low.
     LostVote { id: str }
+    /// Somebody has written with the id of a message that we still wait for. It is left out.
+    Taken { id: str }
     /// Both addresses belong to the same person. A chat under the number goes on under the LID.
     Person { lid: Jid, number: Jid }
     /// Somebody we know has another phone number than before. `Person` follows and names it. The chat stays, and the old number

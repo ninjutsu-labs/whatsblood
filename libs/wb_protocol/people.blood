@@ -49,6 +49,9 @@ pub fn Client.is_me(c: Client, j: Jid) -> bool {
 /// Our own address, without the device. The LID, when we have one.
 pub fn Client.address(c: Client) -> Option<Jid> { .Some(without_device(c.device.lid ?? c.device.jid ?? return .None)) }
 
+/// What a chat or a person is called by now: the LID, as soon as it is known.
+pub fn Client.called_now(c: Client, j: Jid) -> Jid needs { Vault } fails { VaultError } { c.canonical(j)? }
+
 /// The LID for a phone number, if it is known. Every other address stays as it is.
 fn Client.canonical(c: Client, j: Jid) -> Jid needs { Vault } fails { VaultError } {
     if j.server != USER_SERVER { return j.clone() }
