@@ -553,8 +553,13 @@ priv fn Client.on_iq(mut c: Client, n: Node) needs { Vault, std.sys.Random } fai
     } else if kind == "result" && n.text("id") == .Some("wb-${c.question}") {
         c.on_result(n)?
     } else if kind == "error" && n.text("id") == .Some("wb-${c.question}") {
+        let was = c.waiting
         c.waiting = .Nothing
         c.events.push(.Refused("the server refused a request"))
+        // The next time others go up. These stay here: perhaps it has them already, and somebody uses one.
+        if was == .Upload { c.uploaded()? }
+        // Without new keys we can still read.
+        if (was == .Count || was == .Upload) && !c.ready { c.go_active() }
     } else if kind == "get" && (n.text("xmlns") == .Some("urn:xmpp:ping") || n.child("ping") is .Some(_)) {
         c.answer(n, "result", .Empty)
     }
@@ -657,19 +662,20 @@ priv fn key_node(tag: str, id: u32, public: [u8; 32]) -> Node {
     }
 }
 
-/// The keys that went up the last time, "first count", until we know that the server has them.
+/// The keys that went up the last time, "first count" for each row of numbers, until we know that the server has them.
 priv const UPLOAD_KEY: str = "upload"
 
 /// Those of them that nobody has used.
 priv fn Client.unsure_keys(c: Client) -> Vec<Node> needs { Vault } fails { VaultError } {
     let out: Vec<Node> = []
     let parts = (std.bytes.to_str(c.entry(UPLOAD_KEY)? ?? []) ?? "").split(" ")
-    if parts.len() != 2 { return out }
-    let first = std.text.parse_u64(parts[0]) ?? return out
-    let count = std.text.parse_u64(parts[1]) ?? return out
-    for i in 0..std.num.min(count, FIRST_PREKEYS.to_u64()) {
-        let id = ((first + i - 1) % 0xffffff + 1).to_u32()
-        if c.entry(prekey_key(id))? is .Some(private) { out.push(key_node("key", id, saved_pair(private)?.public)) }
+    for k in 0..parts.len() / 2 {
+        let first = std.text.parse_u64(parts[2 * k]) ?? return out
+        let count = std.text.parse_u64(parts[2 * k + 1]) ?? return out
+        for i in 0..std.num.min(count, FIRST_PREKEYS.to_u64()) {
+            let id = ((first + i - 1) % 0xffffff + 1).to_u32()
+            if c.entry(prekey_key(id))? is .Some(private) { out.push(key_node("key", id, saved_pair(private)?.public)) }
+        }
     }
     out
 }
@@ -681,19 +687,22 @@ priv fn Client.uploaded(mut c: Client) needs { Vault } fails { VaultError } {
 
 priv fn Client.upload_prekeys(mut c: Client) needs { Vault, std.sys.Random } fails { VaultError } {
     c.low = false
-    // The line may have ended before they arrived. The same ones again, so that none is left that nobody can use.
+    // The line may have ended before they arrived. The same ones again, so that none is left that nobody can use. If they had
+    // arrived after all, two people may get the same one. Then the second message cannot be read, and is asked for again.
     let keys = c.unsure_keys()?
-    if keys.is_empty() {
-        let first = c.device.next_prekey
-        // The first one of all has the number 1.
-        let count = if first == 1 { FIRST_PREKEYS } else { MORE_PREKEYS }
+    let first = c.device.next_prekey
+    // The first one of all has the number 1.
+    let wanted = if first == 1 { FIRST_PREKEYS } else { MORE_PREKEYS }.to_u64()
+    if keys.len() < wanted {
+        let count = wanted - keys.len()
+        let before = if keys.is_empty() { "" } else { "${std.bytes.to_str(c.entry(UPLOAD_KEY)? ?? []) ?? ""} " }
         for _i in 0..count {
             keys.push(c.new_prekey() ?? {
                 c.events.push(.Refused("the system gives no random numbers for new keys"))
                 return
             })
         }
-        c.put(UPLOAD_KEY, .Some(std.bytes.of_str("$first $count").clone()))
+        c.put(UPLOAD_KEY, .Some(std.bytes.of_str("$before$first $count").clone()))
         c.put(DEVICE_KEY, .Some(c.device.save()))
     }
     c.ask(.Upload, "set", "encrypt", [
