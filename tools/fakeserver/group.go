@@ -137,12 +137,9 @@ func (s *Server) SendToGroup(person int, laptop bool, text string, lost bool) er
 func (s *Server) toGroup(ctx context.Context, id string, from *contact, parts []waBinary.Node) error {
 	node := waBinary.Node{Tag: "message", Content: parts, Attrs: waBinary.Attrs{"from": groupJID, "participant": from.lid, "participant_pn": from.pn,
 		"addressing_mode": "lid", "id": id, "type": "text", "t": time.Now().Unix(), "notify": from.name}}
-	s.wait(node)
 	s.state.Sent = append(s.state.Sent, id)
-	if s.online == nil || s.state.Phase != "ready" {
-		return nil
-	}
-	return s.online.WriteNode(ctx, node)
+	s.deliver(ctx, node)
+	return nil
 }
 
 // writeAgain has a sender answer a client that could not read a message: in a
@@ -269,9 +266,6 @@ func (s *Server) ChangeGroup(what waBinary.Node) error {
 	first := s.group.members[0]
 	node := waBinary.Node{Tag: "notification", Attrs: waBinary.Attrs{"from": groupJID, "type": "w:gp2", "id": id, "participant": first.lid,
 		"participant_pn": first.pn, "notify": first.name, "t": time.Now().Unix()}, Content: []waBinary.Node{what}}
-	s.wait(node)
-	if s.online == nil || s.state.Phase != "ready" {
-		return nil
-	}
-	return s.online.WriteNode(ctx, node)
+	s.deliver(ctx, node)
+	return nil
 }

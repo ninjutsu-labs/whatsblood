@@ -644,6 +644,16 @@ func (s *Server) wait(node waBinary.Node) {
 	s.waiting = append(s.waiting, node)
 }
 
+// deliver sends a node now or, when nobody is there, at the next login. A
+// line that breaks at this moment is no error: the node waits like any other.
+// The caller holds the lock.
+func (s *Server) deliver(ctx context.Context, node waBinary.Node) {
+	s.wait(node)
+	if s.online != nil && s.state.Phase == "ready" {
+		_ = s.online.WriteNode(ctx, node)
+	}
+}
+
 // inFlight is how many nodes are sent before the client has confirmed some.
 const inFlight = 5000
 
@@ -925,14 +935,8 @@ func (s *Server) sendWith(from *contact, message *waE2E.Message, more waBinary.A
 		if s.again != nil && from == s.mina {
 			s.again[id] = message
 		}
-		s.wait(node)
 		s.state.Sent = append(s.state.Sent, id)
-		if s.online == nil || s.state.Phase != "ready" {
-			continue
-		}
-		if err = s.online.WriteNode(ctx, node); err != nil {
-			return err
-		}
+		s.deliver(ctx, node)
 	}
 	return nil
 }
