@@ -100,7 +100,9 @@ function Show-Notification([string]$exe) {
     $null = [Try.User]::ShowWindow($other.MainWindowHandle, 3) # As large as the screen.
     "before: the program has the keys: $([Try.User]::GetForegroundWindow() -eq $p.MainWindowHandle)"
     Start-Sleep -Seconds 6
-    "its name in the registry: $((Get-ItemProperty "HKCU:\Software\Classes\AppUserModelId\Whatsblood" -ErrorAction SilentlyContinue).DisplayName)"
+    $known = Get-ItemProperty "HKCU:\Software\Classes\AppUserModelId\Whatsblood" -ErrorAction SilentlyContinue
+    "its name in the registry: $($known.DisplayName)"
+    "its picture: $($known.IconUri), $(if ($known.IconUri -and (Test-Path $known.IconUri)) { (Get-Item $known.IconUri).Length } else { 'no such file' })"
     foreach ($k in @(0x5B, 0), @(0x4E, 0), @(0x4E, 2), @(0x5B, 2)) { [Try.User]::keybd_event($k[0], 0, $k[1], [UIntPtr]::Zero) }
     Start-Sleep -Seconds 3
     Save-Screen "$out\pictures\whatsblood-windows-screen-list.png"

@@ -56,6 +56,9 @@ doing nothing still 0 ms. The memory was 150 MB.
 With files, the state of the chats and the kept names merged, under a load of about 30: a chat up to 28 ms, the biggest 14 ms, a frame while
 scrolling up to 8.8 ms (600 frames), typing 1.1 ms, 150 MB. At rest one of four rounds counted 10 ms, the smallest step there is, the others 0.
 
+On Windows (the test server, 2 January) the program has 141 MB of its own. About 50 MB of that are for the coloured edges of letters
+(ClearType): with them it is 142 MB, without them 92 MB, one measurement each. Side by side the letters look equally sharp. They are still on.
+
 The two searches were that slow in the one run that also brought the file to a new version. In the run after it they took 36 ms and
 34 ms.
 
