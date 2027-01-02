@@ -23,9 +23,9 @@ priv fn Store.rows(mut s: Store) -> u64 needs { std.sys.Fs } fails { bsqlite.Err
 priv fn Store.tidy_all(mut s: Store) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
     let files: u64 = 0
     while s.is_untidy()? {
-        let g = s.gone()?
+        let g = s.gone(false)? ?? []
         files += g.len()
-        s.tidied(g)?
+        s.tidied(g, [])?
     }
     files
 }
@@ -43,7 +43,7 @@ test "a big chat that is cleared is not seen any more at once, and goes in steps
             assert s.seen("a")?.starts_with(if stars { "13 5 8 13 3 " } else { "10 2 8 10 0 " })
             assert s.seen("b")?.starts_with("10 2 8 10 ")
             assert s.rows()? == 1010 - CLEAR_MOST
-            s.tidied(s.gone()?)?
+            s.tidy_step()?
             assert s.rows()? == 1010 - 2 * CLEAR_MOST && s.is_untidy()?
         }
         s.close()

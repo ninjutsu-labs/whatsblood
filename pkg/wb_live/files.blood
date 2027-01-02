@@ -49,7 +49,7 @@ struct Files {
     /// What the window has asked for, until there is a moment to look at it.
     asked: Vec<wb_model.Command> = []
     priv pleas: u64 = 0
-    /// Not before this moment is tidied up again.
+    /// Not before this moment is a file tried again that could not be deleted.
     tidy_after: u64 = 0
 }
 

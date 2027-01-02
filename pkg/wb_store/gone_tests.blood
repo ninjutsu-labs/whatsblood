@@ -12,7 +12,14 @@ priv fn shown_photo(id: str, at: i64, path: str, small: [u8]) -> wb_model.Messag
 }
 
 priv fn Store.left(mut s: Store) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
-    std.text.join(["${g.chat} ${g.id} ${g.path}" for g in s.gone()?], "; ")
+    std.text.join(["${g.chat} ${g.id} ${g.path}" for g in s.gone(false)? ?? []], "; ")
+}
+
+fn Store.is_untidy(mut s: Store) -> bool needs { std.sys.Fs } fails { bsqlite.Error } { s.gone(false)? is .Some(_) }
+
+fn Store.tidy_step(mut s: Store) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let all = s.gone(false)? ?? []
+    s.tidied(all, [])?
 }
 
 test "what goes leaves a note about its file, and nothing else does" {
@@ -29,8 +36,8 @@ test "what goes leaves a note about its file, and nothing else does" {
             assert s.left()? == "a 1 /f/a.jpg; a 2 "
             let _ = s.commit([], [.Cleared { chat: "a", until: 12, stars: false }])?
             assert s.left()? == "a 1 /f/a.jpg; a 2 ; a 3 /f/b.jpg"
-            s.tidied(s.gone()?)?
-            while s.is_untidy()? { s.tidied([])? }
+            s.tidy_step()?
+            while s.is_untidy()? { s.tidied([], [])? }
             assert s.left()?.is_empty()
             let _ = s.commit([], [.Cleared { chat: "a", until: 20, stars: false }, .ChatGone { chat: "a" }])?
             assert s.left()? == "a 4 /f/c.jpg"
@@ -49,12 +56,44 @@ test "a file that another message shows stays, and one that came again too" {
             s.save([shown_photo("3", 12, "", [])])?
             // That of 3 is void.
             assert s.left()? == "a 1 /f/a.jpg" && s.shows("/f/a.jpg")? && !s.shows("/f/b.jpg")? && !s.shows("")?
-            s.tidied(s.gone()?)?
+            s.tidy_step()?
             let _ = s.commit([], [.Gone { chat: "a", id: "2" }])?
             assert s.left()? == "a 2 /f/a.jpg" && !s.shows("/f/a.jpg")?
             // The helper was faster than we were: this file belongs to nobody.
             let _ = s.commit([], [.FileChanged { chat: "a", id: "1", path: "/f/late.jpg", state: .Ready }])?
             assert s.left()? == "a 1 /f/late.jpg; a 2 /f/a.jpg"
+        }
+        s.close()
+        result?
+    }
+}
+
+test "files that cannot be deleted stand before nobody, and the pages are emptied all the same" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        let result = try {
+            let all = [shown_photo("$i", 10 + i, "/f/$i.jpg", []) for i in 0i64..250]
+            s.save(all.view_of())?
+            let _ = s.commit([], [.Cleared { chat: "a", until: 10 + 149, stars: false }])?
+            // None of these 150 can be deleted.
+            let steps: u64 = 0
+            while s.gone(false)? is .Some(g) { s.tidied([], g)?; steps += 1; assert steps < 20 }
+            assert count(s.db.query_params("SELECT count(*) FROM gone WHERE chat > ''", [])?, 0, 0) == 150 && count(s.db.query_params("PRAGMA freelist_count", [])?, 0, 0) + count(s.db.query_params("SELECT count(*) FROM fill", [])?, 0, 0) > 0
+            assert count(s.db.query_params("SELECT count(*) FROM gone WHERE chat = ''", [])?, 0, 0) == 0
+            // The next one goes at once, also when the others are tried again.
+            let _ = s.commit([], [.Gone { chat: "a", id: "200" }])?
+            assert s.left()? == "a 200 /f/200.jpg"
+            let mixed = s.gone(true)? ?? []
+            assert mixed.len() == GONE_MOST && mixed[0].id == "200"
+            s.tidied([mixed[0].clone()], mixed[1..])?
+            // Each has its turn.
+            let rest = s.gone(true)? ?? []
+            let twice: u64 = 0
+            for g in rest { if mixed.find_index({ x => x.id == g.id }) is .Some(_) { twice += 1 } }
+            assert rest.len() == GONE_MOST && twice == 2 * GONE_MOST - 1 - 150
+            s.tidied(rest, [])?
+            while s.gone(true)? is .Some(g) { s.tidied(g, [])? }
+            assert count(s.db.query_params("SELECT count(*) FROM gone", [])?, 0, 0) == 0
         }
         s.close()
         result?
@@ -89,7 +128,7 @@ test "previews and texts that go are written over in the file" {
             for i in 1i64..12 { gone.push(.Gone { chat: "a", id: "p$i" }) }
             for i in 0i64..12 { gone.push(.Gone { chat: "a", id: "t$i" }) }
             let _ = s.commit([], gone)?
-            while s.is_untidy()? { s.tidied(s.gone()?)? }
+            while s.is_untidy()? { s.tidy_step()? }
             let (a, b) = (traces("/t.db", small[0..200]), traces("/t.db", std.bytes.of_str(SECRET).view_of()))
             // Not always everything, see `Store.tidied`.
             assert a * 20 <= had_small && b * 20 <= had_text
