@@ -269,12 +269,19 @@ Rules:
   supports that only on macOS today.
 - The keys in that file are sealed (ChaCha20-Poly1305) under one key in a file of its own, in another folder that only the user can
   read. So a copy of the database alone, in a backup for example, is not enough to read along or to write in the user's name. Once a
-  day, at the start, everything is sealed again under a new key and the old one is removed, so what the database leaves behind in
-  its file is unreadable too. If the key is lost, the messages stay and the phone has to be linked again.
+  day, at the start or in a quiet moment, everything is sealed again under a new key and the old one is removed, so what the database
+  leaves behind in its file is unreadable too. If the key is lost, the messages stay and the phone has to be linked again.
 - What that does not help against: a program that runs as the same user, somebody who has both files, and an SSD that keeps the bytes
   of a removed file for a while. The messages themselves are not sealed.
 - Keys are saved before a message is acknowledged or sent, so a crash cannot break a chat's encryption.
-- Logs never contain message text, phone numbers or keys.
+- Logs never contain message text, names, phone numbers, ids or keys. A line can only be made of our own words, words of the protocol and
+  small numbers. The log lies beside the key, has at most about 600 KB and is never sent anywhere.
+- On Windows the folders have to lie in the person's own profile (`LOCALAPPDATA`, which is not copied to other computers): a new folder gets the
+  rights of the one above it.
+- "Unlink and delete everything here" tells WhatsApp when it can, and deletes keys, log and chats in any case, also without a network. Then
+  the person is told to remove this computer on the phone too.
+- A client can be told to only read. Then it has a list of what it may send: answers that the encryption and the server need. Everything else
+  is held back in the protocol itself, whatever the window asks for.
 
 ### When something goes wrong
 

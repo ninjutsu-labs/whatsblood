@@ -140,6 +140,17 @@ Files: `unpack.blood` (zlib in pieces), `history.blood`; fake server: a file ser
   much, most of it for the database. The hoped-for "less than 10 MB more" than the 12 MB of an idle client is not reached. Numbers in `spike-result.md`.
 - [x] The same with 2 million messages in total: time and highest memory.
 
+### 7. Before the first real account
+
+Files: `pkg/wb_live/safe.blood`, `log.blood`, `client.blood` (`read_only`, `is_harmless`).
+
+- [x] Unlink and delete everything here: with a network, without one, and when the server does not answer.
+- [x] A client that only reads. A test lists everything it has ever said. What was written before and not sent waits.
+- [x] "Delivered" is sent as `inactive`, as whatsmeow does while it is not online, so nobody sees two ticks because of us.
+- [x] A log of our own words and counts. It is read and checked after every test with the real client.
+- [x] The key for the keys changes while the program runs: after 3 quiet seconds, or without them after two days. 5,000 sessions: 160 ms.
+- [ ] Rights of the folder and the lock between two windows, tried on Windows.
+
 ## Where it can go wrong
 
 - **A store that saves changes and messages apart** breaks the promise of decision 2. The app needs one call for both.
