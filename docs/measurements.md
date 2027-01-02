@@ -50,6 +50,10 @@ frame while scrolling took 37 ms. The slowest frame of the other four was 9 ms. 
 Six more runs on the same day under a load of 50 to 70, 3600 frames in all, did not bring that frame back: the slowest took 7.4 ms.
 What caused it is not known.
 
+With the names after an @, the settings and the notifications, still on 2 January and under a load of 34 to 46 (two runs): opening a chat took
+up to 27 ms, the biggest one up to 12 ms, a frame while scrolling up to 5.9 ms of our own work (1200 frames), while typing up to 1.1 ms, and
+doing nothing still 0 ms. The memory was 150 MB.
+
 The two searches were that slow in the one run that also brought the file to a new version. In the run after it they took 36 ms and
 34 ms.
 

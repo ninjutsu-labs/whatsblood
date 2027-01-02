@@ -46,7 +46,8 @@ Choosing, pasting, dragging in and opening files, and copying the Print key's pi
 | Part | On Windows today |
 |---|---|
 | Emoji in colour | Blood draws text in one colour there. Direct2D paints each emoji into a picture (`libs/wb_windows`), and we put it between the words (`pkg/wb_app/emoji.blood`). Still in one colour: while typing in the message field, and in lines with right-to-left letters. Windows has no pictures of flags and shows two letters |
-| Notifications | Say that they do not work; `libs/wb_desktop` does them on Linux only |
+| Notifications | `libs/wb_windows` shows them through Windows itself. For that the program writes its name into the registry, `HKCU\Software\Classes\AppUserModelId\Whatsblood`; the uninstaller takes it out again |
+| Start with the computer | A line in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, only after the person switched it on in the settings; the uninstaller takes it out again |
 | Right-to-left lines | The repair in `bidi.blood` is for Linux only. Windows lays them out itself; look at the "Cousins" chat |
 | Check for a damaged file | Does not run while the app has the file open, because Windows lets nobody else in |
 
