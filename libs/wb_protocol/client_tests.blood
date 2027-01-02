@@ -409,6 +409,10 @@ fn said_line(s: Said) -> str {
         .Edit { of, text } => "edit $of $text",
         .Delete { of } => "delete $of",
         .React { to, emoji } => "react $to $emoji",
+        .Contacts { cards, quote } => "cards ${std.text.join(["${c.name}: ${std.text.join(c.phones, ", ")}" for c in cards], "; ")}${if quote is .Some(q) { " to ${q.id}" } else { "" }}",
+        .Place { name, address, lat, lon, live, quote } => "${if live { "live " } else { "" }}place $name/$address $lat $lon${if quote is .Some(q) { " to ${q.id}" } else { "" }}",
+        .Timer { seconds } => "timer $seconds",
+        .Keep { of } => "keep $of",
         .Unsupported { kind } => "<$kind>",
     }
 }
@@ -713,7 +717,7 @@ test "text, quote, reaction, edit and delete are told apart" {
             // Only a group's admin may delete what others wrote, and this is no group.
             (ordered(schema.ProtocolMessage { key: key_of("D1", false) }), ""),
             (edit_of("E1", false, "I said so"), ""),
-            (ordered(schema.ProtocolMessage { r#type: .Some(3), ephemeralExpiration: .Some(86400) }), ""),
+            (ordered(schema.ProtocolMessage { r#type: .Some(3), ephemeralExpiration: .Some(86400) }), "Mina: timer 86400"),
         ]
         for i in 0..all.len() {
             let got = outcome(mut a, message("$i", mina(), p.record.seal(4711, padded(all[i].0))?))?

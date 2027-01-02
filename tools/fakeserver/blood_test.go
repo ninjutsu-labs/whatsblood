@@ -973,6 +973,46 @@ func TestOurClientCatchesUp(t *testing.T) {
 	}
 }
 
+// Cards, places, names in a text, and messages that go by themselves.
+func TestOurClientReadsWhatComesBesideAText(t *testing.T) {
+	s := startServer(t, NoFault)
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep"))
+	chat := minaLID.String()
+	send := func(how func(*waE2E.Message) error, m *waE2E.Message) string {
+		t.Helper()
+		if err := how(m); err != nil {
+			t.Fatal(err)
+		}
+		sent := s.State().Sent
+		return sent[len(sent)-1]
+	}
+	key := func(id string) *waCommon.MessageKey {
+		return &waCommon.MessageKey{RemoteJID: &chat, FromMe: new(false), ID: &id}
+	}
+	info := &waE2E.ContextInfo{MentionedJID: []string{minaLID.String()}, ForwardingScore: new(uint32(2)), IsForwarded: new(true), Expiration: new(uint32(86400))}
+	named := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: new("Ask @" + minaLID.User + " first"), ContextInfo: info}}
+
+	first := send(s.SendFromPhone, &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{Message: named}})
+	// Nobody has heard of Mina before, so the number stands there.
+	p.wait("message " + chat + " me " + first + " Ticks.Sent Ask @+15550100002 first (names " + chat + ") (forwarded 2) (lives 86400)")
+	card := send(s.Send, &waE2E.Message{ContactMessage: &waE2E.ContactMessage{DisplayName: new("Ada"),
+		Vcard: new("BEGIN:VCARD\nVERSION:3.0\nFN:Ada\nitem1.TEL;waid=15550100007:+1 555 010 0007\nEND:VCARD")}})
+	p.wait("message " + chat + " " + chat + " " + card + " Ticks.Incoming <cards Ada +1 555 010 0007>")
+	place := send(s.Send, &waE2E.Message{LocationMessage: &waE2E.LocationMessage{DegreesLatitude: new(45.5149), DegreesLongitude: new(-25.3672), Name: new("Castle")}})
+	p.wait("message " + chat + " " + chat + " " + place + " Ticks.Incoming <place Castle 45514900 -25367200>")
+	live := send(s.Send, &waE2E.Message{LiveLocationMessage: &waE2E.LiveLocationMessage{DegreesLatitude: new(0.0), DegreesLongitude: new(1e-6)}})
+	p.wait("message " + chat + " " + chat + " " + live + " Ticks.Incoming <live place  0 1>")
+	send(s.Send, &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_EPHEMERAL_SETTING.Enum(), EphemeralExpiration: new(uint32(604800))}})
+	p.wait("vanishing " + chat + " 604800")
+	send(s.Send, &waE2E.Message{KeepInChatMessage: &waE2E.KeepInChatMessage{Key: key(first), KeepType: waE2E.KeepType_KEEP_FOR_ALL.Enum(), TimestampMS: new(int64(1))}})
+	p.wait("until " + first + " 0")
+	waitFor(t, s, "all receipts", func(st State) bool { return len(st.Delivered) == 6 })
+	if st := s.State(); len(st.Retried) != 0 {
+		t.Errorf("the client could not read %q", st.Retried)
+	}
+	p.quit()
+}
+
 // Every kind of message that a chat can hold, made by the original code.
 func TestOurClientReadsAllKinds(t *testing.T) {
 	s := startServer(t, NoFault)

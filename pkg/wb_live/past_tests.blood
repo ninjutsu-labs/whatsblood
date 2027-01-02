@@ -53,6 +53,23 @@ test "an old message looks like a new one" {
     }
 }
 
+test "an old chat knows how long its messages live, and what is known here counts more" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        provide { ShelfKeep(shared) } {
+            let _ = Keep.commit([], [], [.Chats { chats: [wb_model.Chat { id: "1@lid", name: "A", vanish: 60 }, wb_model.Chat { id: "2@lid", name: "B" }] }], [])?
+            let all = [listed("1@lid", "A", 0), listed("2@lid", "B", 0), listed("3@lid", "C", 0)]
+            for c in mut all { c.lives = 90 }
+            assert [c.vanish for c in l.chats_of(all)?] == [60, 90, 90]
+            let said: wb_protocol.Said = .Place { name: "Castle", address: "", lat: 1, lon: 2, live: false, quote: .None }
+            let m = l.past_of(at("2@lid"), wb_protocol.PastMessage { id: "A", chat: 0, from: .None, mine: false, name: "", at: 7, edited: false, progress: .Read, said, reactions: [], beside: wb_protocol.Beside { forwarded: 4 }, until: 70 })?
+            assert m.body is .Place { .. } && m.forwarded == 4 && m.until == 70
+        }
+    }
+}
+
 test "old messages wait until all new ones are here, and until nobody wants to unlink" {
     provide { std.sys.Host } {
         let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }

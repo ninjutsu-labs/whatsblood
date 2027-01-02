@@ -797,6 +797,7 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
     if titles.len() > 0 { events.append_cloned(try { renamed(titles)? } catch { why => return .Some(.Disk(why)) }) }
     for e in step.events {
         if Fact.event(e) is .Some(f) { w.note(f) }
+        if e is .Groups(groups) { events.append_cloned(try { timers(groups)? } catch { why => return .Some(.Disk(why)) }) }
         match e {
             .Codes(all) => {
                 l.coded = true
@@ -892,6 +893,7 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
                 if try { l.new_chat(e, same, titles)? } catch { why => return .Some(.Disk(why)) } is .Some(chat) { events.push(.Chats { chats: [chat] }) }
                 let shown = try { l.event_of(e, same, events)? } catch { why => return .Some(.Disk(why)) }
                 if shown is .Some(it) { events.push(it) }
+                if e is .GroupNews { chat, what: .Expires(seconds), .. } { events.push(.Vanishing { chat: chat.chat(), seconds: lifetime(seconds) }) }
                 if e is .Stopped { .. } { end = .Some(.Stopped) }
             },
         }

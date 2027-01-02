@@ -50,6 +50,8 @@ pub struct PastChat {
     pub messages: u64
     /// The phone has nothing older.
     pub complete: bool
+    /// New messages live so many seconds in it, 0 for ever.
+    pub lives: u32 = 0
 }
 
 @derive(std.Eq, std.Show, Copy)
@@ -77,6 +79,9 @@ pub struct PastMessage {
     pub edited: bool
     pub progress: Progress
     pub reactions: Vec<PastReaction>
+    pub beside: Beside = Beside {}
+    /// When it goes by itself, in seconds as `at`. 0 when it stays, also because somebody has kept it.
+    pub until: i64 = 0
 }
 
 /// What has to be known before the messages.
@@ -393,7 +398,7 @@ priv fn HistoryReader.described(mut r: HistoryReader) -> PastChat fails { Histor
     // The first is from the address book. Whoever gave the second, it was not our person.
     let self_named = name == "" && chat.server != GROUP_SERVER && (c.displayName ?? "") != ""
     if name == "" { name = (c.displayName ?? "").clone() }
-    PastChat { chat, name, self_named, unread: c.unreadCount ?? 0, other, messages: r.count, complete: c.endOfHistoryTransfer ?? false }
+    PastChat { chat, name, self_named, unread: c.unreadCount ?? 0, other, messages: r.count, complete: c.endOfHistoryTransfer ?? false, lives: c.ephemeralExpiration ?? 0 }
 }
 
 /// Looks through a whole part. Call `HistoryOutline.add` with each piece of the file.
@@ -438,7 +443,7 @@ pub fn HistoryOutline.finish(move o: HistoryOutline) -> Outline fails { HistoryE
 /// The phone notes it in place of a message that was deleted for everybody.
 priv const REVOKED: i32 = 1
 
-priv fn past_message(data: [u8], chat: u64) -> Past {
+fn past_message(data: [u8], chat: u64) -> Past {
     let .Ok(h) = try schema.HistorySyncMsg.decode(data, proto.Options {}) else { return .Nothing }
     let m = h.message ?? return .Nothing
     let key = m.key ?? return .Nothing
@@ -458,8 +463,7 @@ priv fn past_message(data: [u8], chat: u64) -> Past {
                 edited = true
                 said = .Text { text, quote: .None }
             },
-            .Said(.Delete { .. }) | .Said(.React { .. }) => return .Nothing,
-            .Said(it) => said = it,
+            .Said(it) => { if !it.is_message() { return .Nothing }; said = it },
             _ => return .Nothing,
         }
     }
@@ -470,8 +474,12 @@ priv fn past_message(data: [u8], chat: u64) -> Past {
         if !(k.fromMe ?? false) { who = .Some(without_device(person(Jid.from_chat(k.participant ?? k.remoteJID ?? "") ?? continue))) }
         if (r.text ?? "") != "" { reactions.push(PastReaction { from: who, emoji: (r.text ?? "").clone() }) }
     }
+    let more = if m.message is .Some(inner) { beside(inner) } else { Beside {} }
+    let at = (m.messageTimestamp ?? 0).to_i64()
+    let kept = if m.keepInChat is .Some(k) { (k.keepType ?? 0) == KEEP_FOR_ALL } else { false }
+    let until = if kept { 0 } else { goes_at(std.num.max(at, (m.ephemeralStartTimestamp ?? 0).to_i64()), if more.lives != 0 { more.lives } else { m.ephemeralDuration ?? 0 }) }
     .Message(PastMessage {
-        id, chat, from, mine, name: (m.pushName ?? "").clone(), at: (m.messageTimestamp ?? 0).to_i64(), said, edited, reactions
+        id, chat, from, mine, name: (m.pushName ?? "").clone(), at, said, edited, reactions, beside: more, until
         progress: match m.status ?? 2 { 0 | 1 => .Waiting, 2 => .Sent, 3 => .Delivered, _ => .Read }
     })
 }

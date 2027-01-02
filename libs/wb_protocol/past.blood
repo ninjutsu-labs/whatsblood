@@ -105,7 +105,7 @@ priv fn Client.met(mut c: Client, o: Outline) needs { Vault } fails { VaultError
     let chats: Vec<PastChat> = []
     for p in o.chats {
         if !shown(p.chat) { continue }
-        let now = PastChat { chat: c.canonical(p.chat)?, name: p.name.clone(), self_named: p.self_named, unread: p.unread, other: .None, messages: p.messages, complete: p.complete }
+        let now = PastChat { chat: c.canonical(p.chat)?, name: p.name.clone(), self_named: p.self_named, unread: p.unread, other: .None, messages: p.messages, complete: p.complete, lives: p.lives }
         if now.name == "" { if c.entry(name_key(now.chat))? is .Some(name) { now.name = (std.bytes.to_str(name) ?? "").clone(); now.self_named = true } }
         chats.push(now)
     }
@@ -148,6 +148,7 @@ priv fn Client.past(mut c: Client, o: Outline, messages: [PastMessage]) needs { 
         if o.chats[m.chat].chat.server == GROUP_SERVER { if m.from is .Some(j) { m.from = .Some(c.now_called(j, mut known)?) } }
         else { m.from = .None }
         for r in mut m.reactions { if r.from is .Some(j) { r.from = .Some(c.now_called(j, mut known)?) } }
+        for n in mut m.beside.named { n.who = c.now_called(n.who, mut known)? }
         all.push(m)
         if i + 1 < messages.len() && messages[i + 1].chat == messages[i].chat { continue }
         let chat = o.chats[messages[i].chat].chat.clone()

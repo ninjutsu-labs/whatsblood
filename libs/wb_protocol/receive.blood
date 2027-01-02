@@ -59,7 +59,7 @@ fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random } fai
         let shared = p.text("type") == .Some("skmsg")
         if shared && s.chat.server != GROUP_SERVER {
             // Status updates. Nobody can help by sending them again.
-            c.events.push(.Message { id: l.id.clone(), chat: s.chat.clone(), from: without_device(s.from), mine: s.mine, name: l.name.clone(), at: l.at, said: .Unsupported { kind: "group" } })
+            c.events.push(.Message { id: l.id.clone(), chat: s.chat.clone(), from: without_device(s.from), mine: s.mine, name: l.name.clone(), at: l.at, said: .Unsupported { kind: "group" }, beside: Beside {} })
             c.acknowledge(n)
             c.has_come(s, l.id)?
             return
@@ -155,7 +155,7 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str,
     let from = without_device(s.from)
     let strange: Said = .Unsupported { kind: if kind == "" { "unknown" } else { kind.clone() } }
     let .Ok(whole) = try schema.Message.decode(plain, proto.Options {}) else {
-        c.events.push(.Message { id: l.id.clone(), chat, from, mine: s.mine, name: l.name.clone(), at: l.at, said: strange })
+        c.events.push(.Message { id: l.id.clone(), chat, from, mine: s.mine, name: l.name.clone(), at: l.at, said: strange, beside: Beside {} })
         return
     }
     let m = whole.clone()
@@ -188,8 +188,10 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str,
         let moved = (chat.server == GROUP_SERVER || chat.server == BROADCAST_SERVER) && !s.mine && !here
         if it is .Delete { of } { if !moved { c.forget_file(chat, of, if s.mine { .None } else { .Some(from.clone()) })? } }
         if it is .File(f) { if !moved && chat.server != BROADCAST_SERVER { c.remember_file(chat, l.id, if s.mine { .None } else { .Some(from.clone()) }, f)? } }
-        let fresh = !s.mine && (it is .Text { .. } || it is .File(_) || it is .Unsupported { .. })
-        c.events.push(.Message { id: l.id.clone(), chat: chat.clone(), from, mine: s.mine, name: l.name.clone(), at: l.at, said: if moved { .Unsupported { kind: "group" } } else { it.clone() } })
+        let fresh = !s.mine && it.is_message()
+        let more = beside(m)
+        for n in mut more.named { n.who = c.canonical(n.who)? }
+        c.events.push(.Message { id: l.id.clone(), chat: chat.clone(), from, mine: s.mine, name: l.name.clone(), at: l.at, said: if moved { .Unsupported { kind: "group" } } else { it.clone() }, beside: if moved { Beside {} } else { more } })
         if fresh { c.wake_chat(chat)? }
     }
 }

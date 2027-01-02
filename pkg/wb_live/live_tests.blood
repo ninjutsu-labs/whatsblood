@@ -459,6 +459,75 @@ test "what happens in a group is a sentence with the names that a person knows" 
     }
 }
 
+test "cards, places, names in a text and the life of a message come into the window" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let one = OneStore.new(move wb_store.Store.memory()?)
+        defer OneStore.close(move one)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let device = wb_protocol.Device.create("Test")?
+        device.lid = .Some(who_is("10"))
+        let l = Live { client: wb_protocol.Client.new(move device) }
+        let none: Vec<wb_model.Event> = []
+        let (mina, team) = (who_is("20"), wb_protocol.Jid { user: "7", server: "g.us" })
+        provide { StoreKeep(one) } {
+            let _ = Keep.commit([], [], [.Chats { chats: [wb_model.Chat { id: "20@lid", name: "Mina" }, wb_model.Chat { id: "30@lid", name: "Ben Ö" }, wb_model.Chat { id: "7@g.us", name: "Team", group: true }] }], [])?
+            let named = [wb_protocol.Named { written: u.clone(), who: who_is(u) } for u in ["10", "30", "3", "40"]]
+            let text = "@30, ask @3 and @10 @30@40 @300 a@b ü@"
+            let (now, all) = l.with_names(text, named)?
+            assert now == "@Ben Ö, ask @somebody and @You @Ben Ö@somebody @300 a@b ü@"
+            assert ["${now[m.start..m.end]}=${m.person}" for m in all] == ["@Ben Ö=30@lid", "@somebody=3@lid", "@You=${wb_model.ME}", "@Ben Ö=30@lid", "@somebody=40@lid"]
+            assert wb_model.sound_mentions(now, all.clone()) == all
+            assert l.with_names("@30", [])?.0 == "@30" && l.with_names("", named)?.0 == ""
+
+            let beside = wb_protocol.Beside { named, forwarded: 2, lives: 60 }
+            let quote: Option<wb_protocol.Quoted> = .Some(wb_protocol.Quoted { id: "Q", text: "for @30", named: [wb_protocol.Named { written: "30", who: who_is("30") }] })
+            let contacts = wb_protocol.Said.Contacts { cards: [wb_protocol.Card { name: "Ada\nB", phones: ["+1 555\n01"] }], quote }
+            let place = wb_protocol.Said.Place { name: "Castle", address: "Hill", lat: 5, lon: -6, live: true, quote: .None }
+            let say = wb_protocol.Said.Text { text: "@30 hi", quote: .None }
+            let what = [("A", contacts), ("B", place), ("C", say.clone()), ("D", say), ("D", .Edit { of: "D", text: "for @10" }), ("E", .Keep { of: "C" }), ("F", .Timer { seconds: 90 })]
+            let all: Vec<wb_protocol.Event> = [.Message { id: id.clone(), chat: mina.clone(), from: mina.clone(), mine: false, name: "Mina", at: 100, said: said.clone(), beside: beside.clone() } for (id, said) in what]
+            // What a message in a group says about the whole group counts for nothing.
+            all.push(.Message { id: "G", chat: team.clone(), from: mina.clone(), mine: false, name: "Mina", at: 100, said: .Timer { seconds: 5 } })
+            assert l.save(w, step(all), mut none) is .None
+            let page = std.sync.Shared.with_mutex<wb_store.Store, Result<(Vec<wb_model.Message>, bool), bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try s.page("20@lid", "", 10) })?.0
+            assert ["${m.id} ${m.until} ${m.forwarded}" for m in page] == ["A 160 2", "B 160 2", "C 0 2", "D 160 2"]
+            assert page[0].body == .Contacts { contacts: [wb_model.Contact { name: "Ada B", phones: ["+1 555 01"] }] } && (page[0].quote ?? wb_model.Quote { id: "", name: "", text: "" }).text == "for @Ben Ö"
+            assert page[1].body == .Place { place: wb_model.Place { name: "Castle", address: "Hill", lat: 5, lon: -6, live: true } }
+            assert page[2].body == .Text { text: "@Ben Ö hi" } && page[2].mentions.len() == 1
+            assert page[3].body == .Text { text: "for @You" } && page[3].mentions[0].person == wb_model.ME
+            assert ["${c.id} ${c.vanish}" for c in Keep.chats()?] == ["20@lid 90", "30@lid 0", "7@g.us 0"]
+        }
+    } }
+}
+
+test "how long messages live in a group is what the server says" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let one = OneStore.new(move wb_store.Store.memory()?)
+        defer OneStore.close(move one)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        let none: Vec<wb_model.Event> = []
+        let team = wb_protocol.Jid { user: "7", server: "g.us" }
+        provide { StoreKeep(one) } {
+            let _ = Keep.commit([], [], [.Chats { chats: [wb_model.Chat { id: "7@g.us", name: "Team", group: true }] }], [])?
+            let all: Vec<(wb_protocol.Event, u32)> = [
+                (.Groups([wb_protocol.GroupInfo { jid: team.clone(), name: "Team", expires: 86_400 }, wb_protocol.GroupInfo { jid: wb_protocol.Jid { user: "8", server: "g.us" }, expires: 5 }]), 86_400)
+                (.GroupNews { id: "1", chat: team.clone(), by: .None, name: "", at: 5, what: .Expires(604_800) }, 604_800)
+                (.GroupNews { id: "2", chat: team.clone(), by: .None, name: "", at: 6, what: .Expires(0) }, 0)
+                (.GroupNews { id: "3", chat: team.clone(), by: .None, name: "", at: 7, what: .Expires(u64.MAX) }, 4_000_000_000)
+                (.Groups([wb_protocol.GroupInfo { jid: team.clone(), name: "Team" }]), 0)
+            ]
+            for (e, want) in all {
+                assert l.save(w, step([e.clone()]), mut none) is .None
+                let got = [c.vanish for c in Keep.chats()?]
+                assert got == [want]
+            }
+        }
+    } }
+}
+
 test "a group has its name from the first moment, and a new name changes nothing else" {
     provide { std.sys.Host } {
         let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
