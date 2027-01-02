@@ -253,6 +253,7 @@ test "Windows hears what we wrote" {
         assert read is .Some(v) && v.length_ms == 1000
         if !(std.os.target() is .Windows) { return }
         let .Some(v) = read else { return }
+        wb_windows.start_media()?
         let o = wb_windows.open_opus(move v)?
         defer o.close()
         let (got, off): (Vec<u8>, f64) = ([], 0.0)
