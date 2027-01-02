@@ -30,7 +30,7 @@ With your real WhatsApp: nothing, ha ha. But the demo mode already does a lot.
 |---|:---:|:---:|
 | Chats and groups | ✅ | 🚧 |
 | Text and emoji | ✅ | 🚧 |
-| Replies and reactions | ✅ | 🚧 |
+| Reply, react, edit, forward, star and delete | ✅ | 🚧 |
 | Look at photos, videos and files | ✅ | 🚧 |
 | Search | ✅ | 🚧 |
 | Themes: Blood, Dark, Light | ✅ | 🚧 |
