@@ -69,6 +69,44 @@ function Test-Picture([string]$exe, [string]$png, [string[]]$more = @()) {
   if ((Get-Item $png).Length -lt 100000) { throw "the picture is too small to be one" }
 }
 
+function Save-Screen([string]$png) {
+  $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $b = New-Object Drawing.Bitmap $r.Width, $r.Height
+  $g = [Drawing.Graphics]::FromImage($b)
+  $g.CopyFromScreen($r.Location, [Drawing.Point]::Empty, $r.Size)
+  $b.Save($png)
+  $g.Dispose(); $b.Dispose()
+}
+
+# A message comes while another window has the keys. Then a click where Windows shows it, at the bottom right.
+function Show-Notification([string]$exe) {
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  Add-Type -Namespace Try -Name User -MemberDefinition @"
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint how, uint x, uint y, uint data, UIntPtr more);
+"@
+  $p = Start-Process $exe -PassThru
+  Start-Sleep -Seconds 3
+  $other = Start-Process notepad -PassThru
+  try {
+    Start-Sleep -Seconds 2
+    $other.Refresh(); $p.Refresh()
+    $null = [Try.User]::SetForegroundWindow($other.MainWindowHandle)
+    "the program has the keys: $([Try.User]::GetForegroundWindow() -eq $p.MainWindowHandle)"
+    for ($i = 1; $i -le 3; $i++) { Start-Sleep -Seconds 3; Save-Screen "$out\pictures\whatsblood-windows-screen-$i.png" }
+    "its name in the registry: $((Get-ItemProperty "HKCU:\Software\Classes\AppUserModelId\Whatsblood" -ErrorAction SilentlyContinue).DisplayName)"
+    $r = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $null = [Try.User]::SetCursorPos($r.Right - 200, $r.Bottom - 80)
+    [Try.User]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    [Try.User]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Seconds 1
+    Save-Screen "$out\pictures\whatsblood-windows-screen-clicked.png"
+    "after a click on the notification the program has the keys: $([Try.User]::GetForegroundWindow() -eq $p.MainWindowHandle)"
+  } finally { foreach ($x in $other, $p) { if (-not $x.HasExited) { $x.Kill() } } }
+}
+
 function Wait-Until([string]$what, [scriptblock]$done) {
   for ($i = 0; $i -lt 60; $i++) { if (& $done) { return }; Start-Sleep -Milliseconds 500 }
   throw "after 30 seconds still not: $what"
@@ -111,6 +149,10 @@ function Invoke-Try {
   "window: '$($p.MainWindowTitle)', memory of its own: $([math]::Round($p.PrivateMemorySize64 / 1MB)) MB"
   $p.Kill()
 
+  "a notification"
+  # It only tells what it sees: whether Windows shows one depends on the computer, and a person looks at the pictures.
+  try { Show-Notification $exe } catch { "no answer: $_" }
+
   "the installer"
   $version = Get-Content "$out\pictures\version.txt" -Raw
   & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$version" "/DProgram=$exe" "/DOut=$out" tools\windows\whatsblood.iss
@@ -133,6 +175,7 @@ function Invoke-Try {
   Test-Picture "$app\whatsblood.exe" "$temp\installed.png"
   Start-Process "$app\unins000.exe" -ArgumentList $quiet
   Wait-Until "the program is gone" { -not (Test-Path $app) -and -not (Test-Path $link) }
+  if (Test-Path "HKCU:\Software\Classes\AppUserModelId\Whatsblood") { throw "removing the program left its name in the registry" }
   if (-not (Test-Path $chats)) { throw "removing the program took the chats with it" }
 }
 

@@ -43,6 +43,10 @@ Source: "{#Program}"; DestDir: "{app}"; DestName: "whatsblood.exe"; Flags: ignor
 Name: "{autoprograms}\Whatsblood"; Filename: "{app}\whatsblood.exe"
 Name: "{autodesktop}\Whatsblood"; Filename: "{app}\whatsblood.exe"; Tasks: desktopicon
 
+[Registry]
+; The program writes its name there for the notifications.
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Whatsblood"; Flags: dontcreatekey uninsdeletekey
+
 [Run]
 Filename: "{app}\whatsblood.exe"; Description: "{cm:LaunchProgram,Whatsblood}"; Flags: nowait postinstall skipifsilent
 
