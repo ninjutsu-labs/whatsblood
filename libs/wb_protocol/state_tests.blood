@@ -103,6 +103,22 @@ test "what was said about a number counts for its person, and ends there too" {
     }
 }
 
+test "who is missing in a whole address book loses the name" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let other = "100000000000008@lid"
+        let _ = a.told([called(NUMBER, "Anna"), called(other, "Ben")])?
+        let known = provide { Disk(a.disk) } { a.c.names("contact/")? }
+        a.learns()
+        // Anna is there under her LID now, and her name still lies under the number.
+        provide { Disk(a.disk) } { a.c.drop_contacts(known, [called(PERSON, "Anna")])? }
+        let step = a.c.finish()
+        assert step.events.len() == 1 && step.events[0] is .State(all) && all == [.Contact { who: Jid.from_chat(other) ?? server_jid(), name: "" }]
+        a.keep(step)
+        assert a.knows(PERSON)? == "Anna 0 0 false false" && a.knows(other)? == "nobody 0 0 false false"
+    }
+}
+
 test "the address book may know the LID before we do" {
     provide { std.sys.Host } {
         let a = new_app()?

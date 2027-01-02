@@ -491,8 +491,12 @@ priv fn Client.seal_to(mut c: Client, name: str, message: [u8]) -> Option<(str, 
     .Some(match sealed { .First(b) => ("pkmsg", b.clone()), .Later(b) => ("msg", b.clone()) })
 }
 
+/// `may_go` cannot look inside of what is encrypted, so this is decided before. A client that only reads asks for keys.
+fn phone_may_hear(read_only: bool, message: schema.ProtocolMessage) -> bool { !read_only || message.type == .Some(KEY_REQUEST) }
+
 /// Writes to our own phone. Nobody sees it there: it is a question of this device. False when it cannot go out.
 fn Client.write_to_phone(mut c: Client, message: schema.ProtocolMessage) -> bool needs { Vault, std.sys.Random } fails { VaultError } {
+    if !phone_may_hear(c.read_only, message) { return false }
     let me = without_device(c.device.jid ?? return false)
     let .Ok(id) = try new_message_id() else { return false }
     let plain = (schema.Message { protocolMessage: .Some(std.Box.new(message.clone())) }).encode()

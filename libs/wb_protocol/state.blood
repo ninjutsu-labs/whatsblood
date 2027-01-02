@@ -14,12 +14,14 @@
 namespace wb_protocol
 
 /// In the order in which they are fetched.
+/// Where the address book is.
+priv const PEOPLE: str = "critical_unblock_low"
 priv const COLLECTIONS: [str; 5] = ["critical_block", "critical_unblock_low", "regular_high", "regular", "regular_low"]
 const STATE_QUESTION: str = "wb-state-"
 /// Muted without an end.
 pub const FOREVER: i64 = 9_223_372_036_854_775_807
 /// `APP_STATE_SYNC_KEY_REQUEST` among the types of a `ProtocolMessage`.
-priv const KEY_REQUEST: i32 = 7
+const KEY_REQUEST: i32 = 7
 /// So often the phone is asked for one key.
 priv const MAX_KEY_ASKED: u8 = 5
 /// A signature at the end of each entry.
@@ -203,8 +205,9 @@ fn Client.on_state_answer(mut c: Client, n: Node) needs { Vault, std.sys.Random 
     let (version, hash) = c.collection(name)?
     match move brought {
         .Some(b) => {
-            // A whole collection that we did not ask for could bring back an old state.
-            if b.whole is .Some(_) && version > 0 { c.state_failed(name); return c.pump_state()? }
+            // A whole collection that we did not ask for could bring back an old state. But perhaps the server does not have
+            // the changes any more, and would never answer otherwise. So now we do ask for it.
+            if b.whole is .Some(_) && version > 0 { c.read_anew(name)?; return c.pump_state()? }
             b.version = version
             b.hash = hash
             c.stating.brought = .Some(move b)
@@ -274,7 +277,9 @@ priv fn Client.take_state(mut c: Client) needs { Vault, std.sys.Random } fails {
             // More that is nothing new would go on for ever.
             if !b.more || d.version == b.version { c.put(news_key(b.name), .None) }
             if d.sums_wrong > 0 { c.events.push(.StateSumWrong) }
+            let known = if b.whole is .Some(_) && b.name == PEOPLE { c.names("contact/")? } else { [] }
             c.tell_state(d.entries)?
+            c.drop_contacts(known, d.entries)?
         },
         .Err(.Disk(e)) => fail e,
         // `on_state_keys` goes on with it.
@@ -284,17 +289,21 @@ priv fn Client.take_state(mut c: Client) needs { Vault, std.sys.Random } fails {
             c.events.push(.StateKeyMissing { asked })
         },
         .Err(.Wrong) => {
-            // Once we take the whole collection anew. If that is wrong too, we leave it alone until the next news.
-            for key in c.names(seal_prefix(b.name))? { c.put(key, .None) }
-            c.put(collection_key(b.name), .None)
-            if c.entry(again_state_key(b.name))? is .Some(_) {
-                c.put(again_state_key(b.name), .None)
-                c.put(news_key(b.name), .None)
-                c.events.push(.StateWrong)
-            } else { c.put(again_state_key(b.name), .Some([1u8])) }
+            c.read_anew(b.name)?
         },
     }
     c.pump_state()?
+}
+
+/// Once we take the whole collection anew. If that is wrong too, we leave it alone until the next news.
+priv fn Client.read_anew(mut c: Client, name: str) needs { Vault } fails { VaultError } {
+    for key in c.names(seal_prefix(name))? { c.put(key, .None) }
+    c.put(collection_key(name), .None)
+    if c.entry(again_state_key(name))? is .Some(_) {
+        c.put(again_state_key(name), .None)
+        c.put(news_key(name), .None)
+        c.events.push(.StateWrong)
+    } else { c.put(again_state_key(name), .Some([1u8])) }
 }
 
 // ---- Adding up
@@ -510,6 +519,27 @@ fn Client.tell_state(mut c: Client, all: [Entry]) needs { Vault } fails { VaultE
         }
     }
     c.tell_chats(before, mut out)?
+    if !out.is_empty() { c.events.push(.State(out)) }
+}
+
+/// A whole address book does not say who is missing. Of the `known` names those go that are not in it.
+fn Client.drop_contacts(mut c: Client, known: [str], all: [Entry]) needs { Vault } fails { VaultError } {
+    if known.is_empty() { return }
+    let here: Map<str, bool> = Map.new()
+    for e in all {
+        if !e.on || e.index.len() < 2 || e.index[0] != "contact" { continue }
+        let ids: Vec<str> = [e.index[1].clone()]
+        if e.action.contactAction is .Some(a) { if a.lidJID is .Some(lid) { ids.push(lid.clone()) } }
+        for id in ids {
+            if Jid.from_chat(id) is .Some(j) { let _ = here.insert(without_device(c.canonical(person(j))?).chat(), true) }
+        }
+    }
+    let out: Vec<StateChange> = []
+    for key in known {
+        let who = Jid.from_chat(key[8..key.len()]) ?? fail VaultError.Damaged
+        // The name may still lie under the number.
+        if !here.contains(c.canonical(who)?.chat()) { c.keep_contact(who, "", mut out)? }
+    }
     if !out.is_empty() { c.events.push(.State(out)) }
 }
 

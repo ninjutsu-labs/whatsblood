@@ -430,15 +430,24 @@ func TestOurClientDoesNotBelieveAnswersThatDoNotFit(t *testing.T) {
 	x.change(chats, markEntry(minaPN, !marked))
 	x.says(stateLine(minaLID, true, "0", false, marked), stateLine(groupJID, false, "always", true, false))
 	settled("a gap", before+2)
-	// Nobody has asked for an old state, so it does not count. The next news brings all.
+	// A whole collection that nobody has asked for could be an old one. Now the client asks for it, and gets the new one.
 	before = count()
 	s.SpoilState(StateWhole)
-	x.change(chats, muteEntry(groupJID, 0))
-	settled("an old whole", before+1)
-	x.change(chats, markEntry(minaPN, marked))
 	marked = !marked
+	x.do(s.ChangeState(chats, time.Now(), false, muteEntry(groupJID, 0)))
+	x.change(chats, markEntry(minaPN, !marked))
 	x.says(stateLine(groupJID, false, "0", true, false), stateLine(minaLID, true, "0", false, marked))
-	settled("the next news", before+2)
+	settled("an old whole", before+3)
+	// Somebody has left the address book, and all that comes is a whole one without them.
+	x.change(people, contactEntry(minaPN, minaLID, "Mina from work"))
+	x.says("renamed " + minaLID.String() + " Mina from work")
+	gone := contactEntry(minaPN, minaLID, "")
+	gone.Remove = true
+	s.SpoilState(StateChanged)
+	x.do(s.ChangeState(people, time.Now(), false, gone))
+	x.do(s.Snapshot(people))
+	x.do(s.TellState(people))
+	x.says("renamed " + minaLID.String() + " +" + minaPN.User)
 }
 
 func TestOurClientDoesNotBelieveAWrongState(t *testing.T) {

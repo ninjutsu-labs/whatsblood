@@ -575,6 +575,9 @@ test "a client that only reads sends nothing that a person could see" {
         a.c.out.push(typed("presence", "available"))
         a.c.out.push(typed("receipt", "inactive"))
         assert a.c.finish().nodes == [typed("receipt", "inactive")]
+        // Nor does our own phone hear anything but the question for a key.
+        let (key, other) = (schema.ProtocolMessage { type: .Some(KEY_REQUEST) }, schema.ProtocolMessage { type: .Some(16) })
+        assert phone_may_hear(true, key) && !phone_may_hear(true, other) && !phone_may_hear(true, schema.ProtocolMessage {}) && phone_may_hear(false, other)
         // Somebody wants one of our messages again. That waits too.
         let again = a.on(wants_again(laptop(), "BEFORE", 1, []))?
         assert w.serve(mut a, again)? == ""
