@@ -94,7 +94,7 @@ priv fn Client.unreadable(mut c: Client, s: Source, n: Node, l: Letter, why: wb_
         if c.fate_of(s.chat, l.id, writer(s))? is .Some(fate) {
             c.events.push(match fate {
                 .Gone => .TakenBack { id: l.id.clone() },
-                .Deleted => .Message { id: l.id.clone(), chat: s.chat.clone(), from: without_device(s.from), mine: s.mine, name: l.name.clone(), at: l.at, said: .Delete { of: l.id.clone(), by: .Sender }, beside: Beside {} },
+                .Deleted => .Message { id: l.id.clone(), chat: s.chat.clone(), from: without_device(s.from), mine: s.mine, name: l.name.clone(), at: l.at, said: .Delete { of: l.id.clone(), by: .Sender }, beside: Beside { deleted: true } },
                 .Edited { text, named } => .Message { id: l.id.clone(), chat: s.chat.clone(), from: without_device(s.from), mine: s.mine, name: l.name.clone(), at: l.at, said: .Text { text, quote: .None }, beside: Beside { named, edited: true } },
             })
             c.acknowledge(n)
@@ -267,7 +267,7 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str,
         if it.is_message() && !moved && chat.server != BROADCAST_SERVER {
             match c.fate_of(chat, l.id, if s.mine { .None } else { .Some(from.clone()) })? {
                 .Some(.Gone) => { c.events.push(.TakenBack { id: l.id.clone() }); return },
-                .Some(.Deleted) => it = .Delete { of: l.id.clone(), by: .Sender },
+                .Some(.Deleted) => { it = .Delete { of: l.id.clone(), by: .Sender }; more = Beside { deleted: true } },
                 .Some(.Edited { text, named }) => { it = with_words(it, text); more.named = named.clone(); more.edited = true },
                 .None => (),
             }

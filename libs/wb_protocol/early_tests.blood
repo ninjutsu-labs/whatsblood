@@ -57,10 +57,11 @@ test "what was deleted or edited before it came is shown as it is now" {
                 a.keep(a.c.finish())
                 let p = peer(a, true)?
                 if at_once { a.misses(orders)? } else { for o in orders { a.misses([o.clone()])? } }
-                let before = a.count("early/")
+                let waits: fn(App) -> u64 = { a => a.count("early/") + a.count("hidden/") }
+                let before = waits(a)
                 assert heard_in(a.on(message("M", mina(), p.record.seal(4711, padded(text_message("hi")))?))?) == want
                 // It counts once.
-                assert a.count("early/") == (if want == "hi, " { before } else { before - 1 })
+                assert waits(a) == (if want == "hi, " { before } else { 0 })
                 assert heard_in(a.on(message("L", mina(), p.record.seal(4711, padded(text_message("more")))?))?) == "more, "
             }
         }
@@ -136,9 +137,15 @@ test "orders do not fill the disk, and no chat takes the room of the others" {
         assert a.count("early/5@lid ") == 2
         // Many at once, and 1000 in all. One that cannot be read goes first, and stops nothing.
         let many: Vec<Early> = []
-        for i in 0..5000u64 { many.push(Early { chat: jid("${i % 50 + 10}", "lid", 0), id: "$i", by: .Sender, fate: .Gone, at: 900 }) }
+        for i in 0..5000u64 { many.push(Early { chat: jid("${i % 50 + 10}", "lid", 0), id: "$i", by: .Sender, fate: .Deleted, at: 900 }) }
         a.misses(many)?
         assert a.count("early/") <= 1000 && a.count("early/") > 900 && !a.disk.contains("early/5@lid Y 5@lid") && a.disk.contains("early/59@lid 4999 me")
+        // What is gone for us has a room of its own, also limited.
+        for m in mut many { m.fate = .Gone }
+        let others = a.count("early/")
+        a.misses(many)?
+        a.misses([Early { chat: jid("77", "lid", 0), id: "1", by: .Sender, fate: .Gone, at: 901 }])?
+        assert a.count("early/") == others && a.count("hidden/") == 501 && a.disk.contains("hidden/77@lid 1 me")
         let crowd: Vec<Early> = []
         for i in 0..900 { crowd.push(order_for("C$i", hers, .Deleted, 901)) }
         a.misses(crowd)?
@@ -152,12 +159,47 @@ test "orders do not fill the disk, and no chat takes the room of the others" {
     }
 }
 
+priv fn in_crew(who: str, id: str, at: i64) -> Early { Early { chat: jid(CREW, "g.us", 0), id: id.clone(), by: .Other(jid(who, "lid", 0)), fate: .Deleted, at } }
+
+test "who has many orders loses them first" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let crew = jid(CREW, "g.us", 0)
+        let all: Vec<Early> = []
+        for i in 0..5i64 { all.push(in_crew("20", "$i", i)); all.push(in_crew("30", "$i", i)) }
+        a.misses(all)?
+        // Somebody else has far more, and all of theirs are newer.
+        for i in 0..1000i64 { a.misses([in_crew("40", "X$i", i + 100)])? }
+        for i in 0..5 { assert a.disk.contains("early/${crew.chat()} $i 20@lid") && a.disk.contains("early/${crew.chat()} $i 30@lid") }
+        assert a.count("early/") <= 200 && a.disk.contains("early/${crew.chat()} X999 40@lid")
+        // The same over all chats. So many at once leave room for ten, and of each person the newest stay.
+        let more: Vec<Early> = []
+        for i in 0..990u64 { let e = in_crew("40", "Y$i", 5000); e.chat = jid("${i % 6}", "g.us", 0); more.push(e) }
+        a.misses(more)?
+        assert a.count("early/") <= 1000 && a.disk.contains("early/${crew.chat()} 4 20@lid") && a.disk.contains("early/${crew.chat()} 4 30@lid")
+    }
+}
+
+test "of two orders under two names the stronger one stays" {
+    provide { std.sys.Host } {
+        for (by_number, by_lid, want) in [(Fate.Deleted, words("ho"), "delete M, "), (words("ho"), Fate.Deleted, "delete M, "), (words("newer"), words("ho"), "newer*, "), (Fate.Gone, words("ho"), "M taken back, ")] {
+            let a = linked_app()?
+            let p = peer(a, true)?
+            a.misses([Early { chat: mina_number(), id: "M", by: .Other(mina_number()), fate: by_number.clone(), at: 9 }, order_for("M", .Other(mina()), by_lid, 8)])?
+            assert a.count("early/") + a.count("hidden/") == 2
+            provide { Disk(a.disk) } { a.c.leave_number(mina_number(), mina())? }
+            a.keep(a.c.finish())
+            assert heard_in(a.on(message("M", mina(), p.record.seal(4711, padded(text_message("hi")))?))?) == want
+        }
+    }
+}
+
 test "the words of an edit go when the chat is emptied" {
     provide { std.sys.Host } {
         for whole in [false, true] {
             let a = linked_app()?
             let p = peer(a, true)?
-            a.misses([order_for("A", .Other(mina()), words("secret"), 10), order_for("B", .Other(mina()), words("later"), 11), order_for("C", .Other(mina()), .Deleted, 1)])?
+            a.misses([order_for("A", .Other(mina()), words("secret"), 10), order_for("B", .Other(mina()), words("later"), 11), order_for("C", .Other(mina()), .Deleted, 1), order_for("D", .Other(mina()), .Deleted, 11)])?
             let range = schema.SyncActionMessageRange { lastMessageTimestamp: .Some(10) }
             let e = if whole { Entry { on: true, index: ["deleteChat", mina().chat(), "0"], action: schema.SyncActionValue { deleteChatAction: .Some(schema.DeleteChatAction { messageRange: .Some(range) }) } } }
                 else { Entry { on: true, index: ["clearChat", mina().chat(), "1", "0"], action: schema.SyncActionValue { clearChatAction: .Some(schema.ClearChatAction { messageRange: .Some(range) }) } } }
@@ -165,8 +207,8 @@ test "the words of an edit go when the chat is emptied" {
             a.keep(a.c.finish())
             for (_, data) in a.disk.entries() { assert !std.text.from_utf8_lossy(data).contains("secret") }
             let told = ""
-            for id in ["A", "B", "C"] { told.push(heard_in(a.on(message(id, mina(), p.record.seal(4711, padded(text_message("hi")))?))?)) }
-            assert told == "A taken back, later*, delete C, "
+            for id in ["A", "B", "C", "D"] { told.push(heard_in(a.on(message(id, mina(), p.record.seal(4711, padded(text_message("hi")))?))?)) }
+            assert told == "A taken back, later*, C taken back, delete D, "
         }
     }
 }

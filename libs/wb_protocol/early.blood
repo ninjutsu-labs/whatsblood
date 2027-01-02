@@ -36,6 +36,8 @@ pub struct Early {
 
 /// Keeps these orders. It belongs to the step that has just ended: what it returns has to be saved with that one.
 /// When nobody says who wrote the message, the order is left out.
+///
+/// What is gone for us alone is named "hidden/", and everything else "early/". So nobody else can push out what we have said.
 pub fn Client.keep_early(mut c: Client, all: [Early]) -> Vec<Change> needs { Vault } fails { VaultError } {
     let (fresh, rooms): (Map<str, Vec<u8>>, Map<str, u64>) = (Map.new(), Map.new())
     let first = if all.len() > MAX_ORDERS { all.len() - MAX_ORDERS } else { 0 }
@@ -43,12 +45,13 @@ pub fn Client.keep_early(mut c: Client, all: [Early]) -> Vec<Change> needs { Vau
         let e = all[i]
         let by: Option<Jid> = match e.by { .Unsaid => continue, .Sender => .None, .Other(j) => if c.is_me(j) { .None } else { .Some(c.canonical(without_device(j))?) } }
         if e.fate is .Edited { text, .. } && text.len() > MAX_WORDS { continue }
-        let key = c.kept_by("early", e.chat, e.id, by)? ?? kept_as("early", e.chat, e.id, by)
+        let what = if e.fate is .Gone { "hidden" } else { "early" }
+        let key = c.kept_by(what, e.chat, e.id, by)? ?? kept_as(what, e.chat, e.id, by)
         let before: Option<Vec<u8>> = if (try fresh.get(key)) is .Ok(data) { .Some(data.clone()) } else { c.entry(key)? }
         if before is .Some(data) {
-            if Early.load(data) is .Some((old, at)) && !takes_over(old, at, e) { continue }
+            if Early.load(data) is .Some((old, at)) && !takes_over(old, at, e.fate, e.at) { continue }
         } else {
-            let room = "early/${e.chat.chat()} "
+            let room = "$what/${e.chat.chat()} "
             let many = rooms.get(room) ?? 0
             if many >= MAX_ORDERS_HERE { continue }
             let _ = rooms.insert(room, many + 1)
@@ -56,17 +59,27 @@ pub fn Client.keep_early(mut c: Client, all: [Early]) -> Vec<Change> needs { Vau
         let _ = fresh.insert(key, e.save())
     }
     // First in the chat, so that nobody takes the room of the others.
-    let new: u64 = 0
-    for (room, many) in rooms.entries() { c.make_room(room, many, MAX_ORDERS_HERE)?; new += many }
-    c.make_room("early/", new, MAX_ORDERS)?
+    for (room, many) in rooms.entries() { c.make_room(room, many, MAX_ORDERS_HERE)? }
+    for what in ["hidden/", "early/"] {
+        let new: u64 = 0
+        for (room, many) in rooms.entries() { if room.starts_with(what) { new += many } }
+        if new > 0 { c.make_room(what, new, MAX_ORDERS)? }
+    }
     for (key, data) in fresh.entries() { c.put(key, .Some(data.clone())) }
     if fresh.len() > 0 { c.early = .Some(true) }
     c.finish_more()
 }
 
-/// Whether the order `e` counts more than the one that is kept. What is deleted stays deleted.
-priv fn takes_over(old: Fate, at: i64, e: Early) -> bool {
-    match old { .Gone => false, .Deleted => e.fate is .Gone, .Edited { .. } => !(e.fate is .Edited { .. }) || e.at >= at }
+/// Whether the second order counts more than the one that is kept. What is deleted stays deleted.
+priv fn takes_over(old: Fate, at: i64, new: Fate, now: i64) -> bool {
+    match old { .Gone => false, .Deleted => new is .Gone, .Edited { .. } => !(new is .Edited { .. }) || now >= at }
+}
+
+/// Two orders for one message, which was known by two names.
+fn stronger(a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
+    let (fate, at) = Early.load(a) ?? return b.clone()
+    let (other, then) = Early.load(b) ?? return a.clone()
+    if takes_over(fate, at, other, then) { b.clone() } else { a.clone() }
 }
 
 priv fn Early.save(e: Early) -> Vec<u8> {
@@ -99,17 +112,19 @@ priv fn Early.load(data: [u8]) -> Option<(Fate, i64)> {
 /// The message is here now: what has happened to it already? `by` is `.None` when it is ours.
 fn Client.fate_of(mut c: Client, chat: Jid, id: str, by: Option<Jid>) -> Option<Fate> needs { Vault } fails { VaultError } {
     if !c.has_early()? { return .None }
-    let key = c.kept_by("early", chat, id, by)? ?? return .None
-    let data = c.entry(key)? ?? return .None
-    c.put(key, .None)
-    // Perhaps it was the last one.
-    c.early = .None
-    let (fate, _) = Early.load(data) ?? return .None
-    .Some(fate)
+    let out: Option<Fate> = .None
+    for what in ["early", "hidden"] {
+        let key = c.kept_by(what, chat, id, by)? ?? continue
+        if Early.load(c.entry(key)? ?? continue) is .Some((fate, _)) { out = .Some(fate) }
+        c.put(key, .None)
+        // Perhaps it was the last one.
+        c.early = .None
+    }
+    out
 }
 
 priv fn Client.has_early(mut c: Client) -> bool needs { Vault } fails { VaultError } {
-    let has = c.early ?? !c.names("early/")?.is_empty()
+    let has = c.early ?? (!c.names("early/")?.is_empty() || !c.names("hidden/")?.is_empty())
     c.early = .Some(has)
     has
 }
@@ -134,8 +149,9 @@ fn Client.by_now(mut c: Client, chat: Jid, move all: Vec<PastMessage>) -> Vec<Pa
     // There are many messages and few orders.
     let ids: Map<str, bool> = Map.new()
     for place in c.both_names(chat)? {
-        let start = "early/${place.chat()} "
-        for key in c.names(start)? { let _ = ids.insert(key[start.len()..key.rfind(" ") ?? continue].clone(), true) }
+        for start in ["early/${place.chat()} ", "hidden/${place.chat()} "] {
+            for key in c.names(start)? { let _ = ids.insert(key[start.len()..key.rfind(" ") ?? continue].clone(), true) }
+        }
     }
     let out: Vec<PastMessage> = []
     for m in mut all {
@@ -145,6 +161,7 @@ fn Client.by_now(mut c: Client, chat: Jid, move all: Vec<PastMessage>) -> Vec<Pa
                 .Some(.Gone) => continue,
                 .Some(.Deleted) => {
                     m.said = .Delete { of: m.id.clone(), by: .Sender }
+                    m.beside = Beside { deleted: true }
                     m.reactions = []
                     m.votes = []
                 },
@@ -161,36 +178,51 @@ fn Client.by_now(mut c: Client, chat: Jid, move all: Vec<PastMessage>) -> Vec<Pa
     out
 }
 
-/// The chat is emptied up to this time. The words of an edit go too, and its message does not come any more.
+/// The chat is emptied up to this time. What was deleted or edited until then leaves no trace there, and the words of an edit go too.
 fn Client.clear_early(mut c: Client, chat: Jid, until: i64) needs { Vault } fails { VaultError } {
     if !c.has_early()? { return }
     for place in c.both_names(chat)? {
         for key in c.names("early/${place.chat()} ")? {
-            let (fate, at) = Early.load(c.entry(key)? ?? continue) ?? continue
-            if fate is .Edited { .. } && at <= until { c.put(key, .Some((Early { chat: place.clone(), id: "", by: .Sender, fate: .Gone, at }).save())) }
+            let (_, at) = Early.load(c.entry(key)? ?? continue) ?? continue
+            if at > until { continue }
+            c.put(key, .None)
+            c.put("hidden/${key[6..]}", .Some((Early { chat: place.clone(), id: "", by: .Sender, fate: .Gone, at }).save()))
         }
     }
 }
 
-/// When so many more do not find room, the older half goes, or as many as it takes. What they are about does not come any more.
-/// Each entry is a node that says in "t" when it came.
+/// When `more` of them do not find room, about half of them go. Who has the most loses first: each person keeps the same number, the
+/// newest, so that nobody pushes out the others with many. The last word of each name says whose it is, and each
+/// entry is a node that says in "t" when it came.
 fn Client.make_room(mut c: Client, start: str, more: u64, most: u64) needs { Vault } fails { VaultError } {
     let all = c.names(start)?
     if all.len() + more <= most { return }
+    let room = std.num.min(most / 2, if more >= most { 0 } else { most - more })
     let old: Vec<(i64, str)> = []
     for key in all {
         // One that cannot be read goes first.
         let at = if (try Node.decode(c.entry(key)? ?? continue)) is .Ok(n) { std.text.parse_i64(n.text("t") ?? "") ?? -1 } else { -1 }
         old.push((at, key.clone()))
     }
-    old.sort_by({ a, b => a.0.cmp(b.0) })
-    let drop = std.num.min(old.len(), std.num.max(old.len() / 2, all.len() + more - most))
-    for i in 0..drop { c.put(old[i].1, .None) }
+    // The newest first.
+    old.sort_by({ a, b => b.0.cmp(a.0) })
+    // The second newest of somebody comes after the newest of everybody, and so on.
+    let many: Map<str, u64> = Map.new()
+    let turns: Vec<(u64, u64)> = []
+    for i in 0..old.len() {
+        let by = old[i].1[(old[i].1.rfind(" ") ?? 0)..].clone()
+        let n = many.get(by) ?? 0
+        let _ = many.insert(by, n + 1)
+        turns.push((n, i))
+    }
+    turns.sort()
+    for k in room..turns.len() { c.put(old[turns[k].1].1, .None) }
 }
 
 // ---- An admin deletes, and we do not know yet who the admins are
 
-/// Keeps the order until the server has told us about the group. Of each person one for each message.
+/// Keeps the order until the server has told us about the group. Of each person one for each message. It counts when they are an
+/// admin by then: nobody tells us who was one when they wrote it.
 fn Client.keep_asked(mut c: Client, chat: Jid, of: str, writer: Option<Jid>, s: Source, l: Letter) needs { Vault } fails { VaultError } {
     let key = kept_as("unjudged", chat, of, if s.mine { .None } else { .Some(without_device(s.from)) })
     if c.entry(key)? is .None {

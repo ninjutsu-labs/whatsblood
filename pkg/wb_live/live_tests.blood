@@ -630,7 +630,8 @@ test "an order for a message that is not here is kept, and for one that is here 
             for (e, want) in all {
                 assert l.save(w, step([e.clone()]), mut none) is .None
                 let keys = Keep.secret_keys("early/")?
-                assert keys == (if want == "" { [] } else { ["early/7@g.us $want"] })
+                keys.append_cloned(Keep.secret_keys("hidden/")?)
+                assert keys == (if want == "" { [] } else { ["${if e is .State(_) { "hidden" } else { "early" }}/7@g.us $want"] })
                 assert Keep.commit([wb_protocol.Change { key: k.clone(), value: .None } for k in keys], [], [], [])?.is_empty()
             }
             // With the same step comes the message itself, and then nothing waits.
@@ -639,11 +640,16 @@ test "an order for a message that is not here is kept, and for one that is here 
             // A chat with a friend gets its row also when the first message in it is deleted already.
             assert Keep.commit([wb_protocol.Change { key: "contact/40@lid", value: .Some(std.bytes.of_str("Anna").clone()) }], [], [], [])?.is_empty()
             assert l.new_chat(said("N", who_is("40"), .Delete { of: "OLD", by: .Sender }), [], Map.new())? is .None
-            assert l.new_chat(said("N", who_is("40"), .Delete { of: "N", by: .Sender }), [], Map.new())? is .Some(c) && c.name == "Anna"
+            let early: wb_protocol.Event = .Message { id: "N", chat: who_is("40"), from: who_is("40"), mine: false, name: "", at: 9, said: .Delete { of: "N", by: .Sender }, beside: wb_protocol.Beside { deleted: true } }
+            assert l.new_chat(early, [], Map.new())? is .Some(c) && c.name == "Anna"
+            // Anybody can send an order that names itself. It is no message.
+            let itself = said("N", who_is("40"), .Delete { of: "N", by: .Sender })
+            assert l.new_chat(itself, [], Map.new())? is .None && l.event_of(itself, [], [])? is .None
             // What the library says about a deleted or an edited one.
             let _ = heard(w)
             let edited: wb_protocol.Event = .Message { id: "E", chat: team.clone(), from: mina.clone(), mine: false, name: "", at: 9, said: .Text { text: "new", quote: .None }, beside: wb_protocol.Beside { edited: true } }
-            let shown = [l.event_of(in_team("D", mina, .Delete { of: "D", by: .Sender }), [], [])?, l.event_of(edited, [], [])?]
+            let deleted: wb_protocol.Event = .Message { id: "D", chat: team.clone(), from: mina.clone(), mine: false, name: "", at: 9, said: .Delete { of: "D", by: .Sender }, beside: wb_protocol.Beside { deleted: true } }
+            let shown = [l.event_of(deleted, [], [])?, l.event_of(edited, [], [])?]
             assert shown[0] is .Some(.Arrived { message }) && message.body is .Deleted && message.from == "20@lid"
             assert shown[1] is .Some(.Arrived { message }) && message.edited && message.body == .Text { text: "new" }
         }

@@ -297,6 +297,8 @@ priv fn put_all(mut db: bsqlite.Database, messages: [wb_model.Message]) -> Was n
         }
         if clearing { finish_clearing(mut db, messages[i].chat, first_row(messages[i].at))? }
         put(mut db, messages[i], chat, .None)?
+        // It was deleted before it came, and answers to it may be here already.
+        if messages[i].body is .Deleted { unquote(mut db, messages[i].chat, messages[i].id)? }
         let best = newest.get(messages[i].chat) catch { NotFound {} => i }
         if messages[i].at >= messages[best].at { let _ = newest.insert(messages[i].chat.clone(), i) }
     }
