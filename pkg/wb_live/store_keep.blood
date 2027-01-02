@@ -17,6 +17,14 @@ pub layer StoreKeep(shared: std.sync.Shared<std.sync.Mutex<wb_store.Store>>): Ke
         let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Option<str>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.author(chat, id)? } })
         try { got? } catch { e => fail fault(e) }
     }
+    fn unread_after(chat: str, ids: [str]) -> Option<u64> fails { wb_protocol.VaultError } {
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<wb_model.Message>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.page(chat, "", 200)?.0 } })
+        others_after(try { got? } catch { e => fail fault(e) }, ids)
+    }
+    fn chats() -> Vec<wb_model.Chat> fails { wb_protocol.VaultError } {
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<wb_model.Chat>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.chats()? } })
+        try { got? } catch { e => fail fault(e) }
+    }
     fn commit(secrets: [wb_protocol.Change], same: [SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let all: Vec<wb_store.Secret> = []
         for c in secrets { all.push(wb_store.Secret { key: c.key.clone(), value: c.value.clone() }) }

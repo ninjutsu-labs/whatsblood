@@ -1,0 +1,52 @@
+// Copyright (c) 2021 Tulir Asokan
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// Ported from whatsmeow, receipt.go at commit 64f7de68a738.
+
+/// Receipts of others: how far a message has come.
+namespace wb_protocol
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Reached {
+    /// It is on a device of this person.
+    Delivered
+    Read
+    /// A voice note was listened to.
+    Played
+}
+
+/// One receipt can be about so many messages. The server sends far fewer.
+priv const MAX_IDS: u64 = 10_000
+
+/// Nobody has signed a receipt: the server could invent one. So it changes ticks and counts and nothing else.
+fn Client.on_receipt(mut c: Client, n: Node) needs { Vault } fails { VaultError } {
+    c.acknowledge(n)
+    let from = n.address("from") ?? return
+    let group = from.server == GROUP_SERVER
+    if !group && from.server != USER_SERVER && from.server != LID_SERVER { return }
+    let who = if group { n.address("participant") ?? return } else { from.clone() }
+    let mine = c.is_me(who)
+    // "inactive" comes from a device at which nobody is, and WhatsApp's own apps do not show it. "sender" comes from
+    // our own other devices.
+    let how: Reached = match n.text("type") ?? "" {
+        "" | "delivery" => .Delivered,
+        "read" => .Read,
+        "read-self" => if mine { .Read } else { return },
+        "played" => .Played,
+        _ => return,
+    }
+    let chat = if !group && mine { n.address("recipient") ?? from.clone() } else { from.clone() }
+    chat = c.canonical(without_device(chat))?
+    let ids: Vec<str> = [n.text("id") ?? return]
+    if n.child("list") is .Some(list) { if list.content is .Nodes(all) {
+        for item in all { if item.tag == "item" && ids.len() < MAX_IDS { if item.text("id") is .Some(id) { ids.push(id) } } }
+    } }
+    if mine {
+        if how == .Read { c.events.push(.ReadHere { chat, ids }) }
+        return
+    }
+    c.events.push(.Receipt { chat, who: c.canonical(without_device(who))?, ids, how, at: std.text.parse_i64(n.text("t") ?? "") ?? 0 })
+}

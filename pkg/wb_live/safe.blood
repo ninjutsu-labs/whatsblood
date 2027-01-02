@@ -10,8 +10,11 @@
 /// are gone: an SSD may keep them for a while.
 namespace wb_live
 
+@derive(Copy)
 pub struct SafeKey {
     priv number: u64
+    /// When it was made, in seconds since 1970.
+    priv made: i64
     priv key: [u8; 32]
 }
 
@@ -30,9 +33,13 @@ pub enum SafeFault {
 
 /// Names the key file that counts, and proves that it is the right one. This entry is not a secret.
 const WHICH: str = "safe"
+/// A part of the history while it is read, as it came from the server. The key for it is a secret.
+const PART: str = "part"
 priv const PROOF: str = "whatsblood"
 /// The age in seconds at which a key is changed.
 const DAY: i64 = 86_400
+/// Seconds until the next try, after the key could not be changed.
+priv const RETRY_CHANGE: i64 = 3600
 
 priv fn file_of(dir: str, number: u64) -> str { std.path.join(dir, "key-$number") }
 
@@ -94,7 +101,7 @@ priv fn make(dir: str, number: u64, now: i64) -> SafeKey needs { std.sys.Fs, std
         if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
         std.sys.Fs.write(path, random)?
     } catch { _ => fail SafeFault.Disk }
-    SafeKey { number, key }
+    SafeKey { number, made: now, key }
 }
 
 priv fn mark(k: SafeKey) -> wb_protocol.Change needs { std.sys.Random } fails { SafeFault } {
@@ -134,15 +141,26 @@ pub fn SafeKey.open(dir: str, now: i64) -> SafeKey needs { Keep, std.sys.Fs, std
     if !(std.sys.Fs.exists(path) catch { _ => fail SafeFault.Disk }) { fail SafeFault.Gone }
     let saved = std.sys.Fs.read(path) catch { _ => fail SafeFault.Disk }
     if saved.len() != 40 || data.len() < 8 { fail SafeFault.Gone }
-    let k = SafeKey { number, key: wb_signal.key32(saved[0..32]) ?? fail SafeFault.Gone }
+    let k = SafeKey { number, made: number_from(saved[32..40]).to_i64(), key: wb_signal.key32(saved[0..32]) ?? fail SafeFault.Gone }
     if unseal(k, WHICH, data[8..data.len()]) is .None { fail SafeFault.Gone }
-    let age = now - number_from(saved[32..40]).to_i64()
+    if k.left(now) > 0 { tidy(dir, number); return k }
+    renew(k, dir, now)?
+}
+
+/// Seconds until the key is to be changed. Negative when it should have been changed long ago.
+priv fn SafeKey.left(k: SafeKey, now: i64) -> i64 {
+    let age = now - k.made
     // A clock that was wrong once must not keep a key for ever.
-    if age < DAY && age > -DAY { tidy(dir, number); return k }
+    if age <= -DAY { 0 } else { DAY - age }
+}
+
+/// Gives the new key, or the old one when it still counts, for example because the disk is full. Fails when nobody
+/// knows which of them counts; `open` finds it out.
+priv fn renew(k: SafeKey, dir: str, now: i64) -> SafeKey needs { Keep, std.sys.Fs, std.sys.Random } fails { SafeFault } {
+    let before = try { Keep.secret(WHICH)? } catch { _ => fail SafeFault.Disk }
     match try change(k, dir, now) {
         .Ok(new) => new,
-        // The old one still counts, for example when the disk is full.
-        .Err(_) => if (try { Keep.secret(WHICH)? } catch { _ => fail SafeFault.Disk }) == .Some(data) { k } else { fail SafeFault.Disk },
+        .Err(_) => if (try { Keep.secret(WHICH)? } catch { _ => fail SafeFault.Disk }) == before { k } else { fail SafeFault.Disk },
     }
 }
 
@@ -169,13 +187,64 @@ pub fn start_over(dir: str) needs { Keep, std.sys.Fs } fails { SafeFault } {
     for name in names()? { all.push(wb_protocol.Change { key: name.clone(), value: .None }) }
     try { let _ = Keep.commit(all, [], [])? } catch { _ => fail SafeFault.Disk }
     tidy(dir, 0)
+    std.sys.Fs.remove(std.path.join(dir, PART)) ?? ()
+}
+
+/// The key that counts now. The client works with it, and changes it once a day.
+pub struct KeyRing {
+    priv key: SafeKey
+    /// A change has failed in the middle, and nobody knows which key counts.
+    priv unsure: bool = false
+    /// After a change that failed, the next try is not before this second.
+    priv not_before: i64 = 0
+}
+
+pub fn KeyRing.new(key: SafeKey) -> KeyRing { KeyRing { key } }
+
+priv fn key_of(ring: std.sync.Shared<std.sync.Mutex<KeyRing>>) -> SafeKey { std.sync.Shared.with_mutex<KeyRing, SafeKey>(ring, |mut r: KeyRing| { r.key }) }
+
+/// Changes the key while the client runs. `now` is in seconds since 1970.
+service Locksmith {
+    /// Seconds until the key is to be changed. Less than -DAY: do not wait for a quiet moment any more.
+    fn left(now: i64) -> i64;
+    /// True when there is a new key now.
+    fn change(now: i64) -> bool fails { SafeFault };
+    /// Before each connection: finds out which key counts, if that is not known.
+    fn settle(now: i64) fails { SafeFault };
+}
+
+layer KeySmith(ring: std.sync.Shared<std.sync.Mutex<KeyRing>>, dir: str): Locksmith needs { Keep, std.sys.Fs, std.sys.Random } {
+    fn left(now: i64) -> i64 {
+        std.sync.Shared.with_mutex<KeyRing, i64>(ring, |mut r: KeyRing| {
+            // After a failure too, a clock that was set back must not stop it for ever.
+            let wait = if r.not_before - now > RETRY_CHANGE { 0 } else { r.not_before - now }
+            let left = r.key.left(now)
+            if wait > 0 { std.num.max(left, wait) } else { left }
+        })
+    }
+    fn change(now: i64) -> bool fails { SafeFault } {
+        let old = key_of(ring)
+        let got = try renew(old, dir, now)
+        std.sync.Shared.with_mutex<KeyRing, ()>(ring, |mut r: KeyRing| {
+            match got {
+                .Ok(new) => { r.not_before = if new.number == old.number { now + RETRY_CHANGE } else { 0 }; r.key = new },
+                .Err(_) => r.unsure = true,
+            }
+        })
+        got?.number != old.number
+    }
+    fn settle(now: i64) fails { SafeFault } {
+        if !std.sync.Shared.with_mutex<KeyRing, bool>(ring, |mut r: KeyRing| { r.unsure }) { return }
+        let found = SafeKey.open(dir, now)?
+        std.sync.Shared.with_mutex<KeyRing, ()>(ring, |mut r: KeyRing| { r.key = found; r.unsure = false })
+    }
 }
 
 /// Puts the seal between the client and the place where things are kept.
-pub layer SealedKeep(k: SafeKey): Keep needs { Keep, std.sys.Random } {
+pub layer SealedKeep(ring: std.sync.Shared<std.sync.Mutex<KeyRing>>): Keep needs { Keep, std.sys.Random } {
     fn secret(key: str) -> Option<Vec<u8>> fails { wb_protocol.VaultError } {
         let sealed = Keep.secret(key)? ?? return .None
-        .Some(unseal(k, key, sealed) ?? fail wb_protocol.VaultError.Damaged)
+        .Some(unseal(key_of(ring), key, sealed) ?? fail wb_protocol.VaultError.Damaged)
     }
     fn secret_keys(prefix: str) -> Vec<str> fails { wb_protocol.VaultError } {
         let all = Keep.secret_keys(prefix)?
@@ -183,8 +252,11 @@ pub layer SealedKeep(k: SafeKey): Keep needs { Keep, std.sys.Random } {
         all
     }
     fn author(chat: str, id: str) -> Option<str> fails { wb_protocol.VaultError } { Keep.author(chat, id)? }
+    fn unread_after(chat: str, ids: [str]) -> Option<u64> fails { wb_protocol.VaultError } { Keep.unread_after(chat, ids)? }
+    fn chats() -> Vec<wb_model.Chat> fails { wb_protocol.VaultError } { Keep.chats()? }
     fn commit(secrets: [wb_protocol.Change], same: [SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let all: Vec<wb_protocol.Change> = []
+        let k = key_of(ring)
         for c in secrets {
             let value: Option<Vec<u8>> = .None
             if c.value is .Some(v) { value = .Some(try { seal(k, c.key, v)? } catch { _ => fail wb_protocol.VaultError.Unreadable }) }
@@ -197,12 +269,13 @@ pub layer SealedKeep(k: SafeKey): Keep needs { Keep, std.sys.Random } {
 /// Runs until `Wire.hang_up`, or until only a person can help: `News.Stopped` comes then. Without a
 /// linked device it shows QR codes once. It never begins to link by itself after that.
 ///
-/// `dir` is a folder for the key alone, not the one of the database, and one that only the user can
+/// `dir` is a folder for the key and for files that are there for a while, not the one of the database, and one that only the user can
 /// read: on Windows below the user's own AppData.
 pub fn run_sealed(w: Wire, t: Target, dir: str)
-    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
     let over = try { w.work_sealed(t, dir)? } catch {
         e => {
+            w.note(Fact.safe(e))
             let text = match e {
                 .Gone => "The key for the link with your phone is missing or broken. Your messages are still here, but this device has to be linked again.",
                 .Disk => "The chats cannot be saved or read. Is the disk full?",
@@ -212,26 +285,40 @@ pub fn run_sealed(w: Wire, t: Target, dir: str)
             w.tell(.Trouble { text })
             if e is .Gone { w.tell(.Linked { link: .LoggedOut }) }
             // What was written meanwhile cannot even be saved.
-            let rest: Vec<wb_model.Command> = []
-            let _ = w.asks.drain(mut rest)
-            for c in rest { w.failed(c) }
-            true
+            w.drop_asks({ c => w.failed(c) })
+            .GaveUp
         },
     }
-    if over { let _ = w.news.try_send(.Stopped) }
+    w.write_down(dir)
+    if over is .Unlinked { phone_knows } { let _ = w.news.try_send(.Unlinked { phone_knows }) }
+    if !(over is .HungUp) { let _ = w.news.try_send(.Stopped) }
 }
 
-/// True when it has given up, false when the window has hung up.
-priv fn Wire.work_sealed(w: Wire, t: Target, dir: str) -> bool
-    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } fails { SafeFault } {
+priv fn Wire.work_sealed(w: Wire, t: Target, dir: str) -> Over
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } fails { SafeFault } {
     // Two of them would change the key under each other, and use the same message keys twice.
     make_folder(dir)?
     let fd = std.sys.Fs.open(std.path.join(dir, "lock"), .ReadWriteCreate) catch { _ => fail SafeFault.Disk }
     defer std.sys.Fs.close(move fd) ?? ()
     try { std.sys.Fs.lock(fd, .ExclusiveNonBlocking)? } catch { e => fail if e.kind == .WouldBlock { SafeFault.Busy } else { SafeFault.Disk } }
+    w.note(Fact.begin(!(names() ?? []).is_empty(), t))
     let k = SafeKey.open(dir, std.time.wall_ns() / 1_000_000_000)?
-    let over = provide { SealedKeep(k) } { w.work(t) }
+    let ring = std.sync.Shared.new_mutex<KeyRing>(KeyRing.new(k))
+    defer std.sync.Shared.release_mutex<KeyRing>(move ring)
+    // The locksmith sees what is really in the store, the client sees it unsealed.
+    let over = provide { KeySmith(ring, dir) } { provide { SealedKeep(ring) } { w.work(t, dir) } }
+    if over is .Unlinked { .. } { start_over(dir)?; return over }
     // When the link has ended, nothing may be left that opens the old pages. If this fails, `open` does it.
     if (names() ?? ["?"]).is_empty() { start_over(dir) ?? () }
     over
+}
+
+/// Deletes the chats in `store` and the folder `dir` with the keys: everything that is here. Close the store and
+/// end the client first. It may be called again after it failed or was cut off.
+pub fn delete_all(store: str, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // The keys first: then nobody can go on with this link, whatever happens next. The store last: what
+    // lies beside it belongs to it, and must not meet a new one.
+    for path in [dir.clone(), "$store-wal", "$store-shm", "$store-journal", store.clone()] {
+        if std.sys.Fs.exists(path)? { std.sys.Fs.remove_tree(path)? }
+    }
 }

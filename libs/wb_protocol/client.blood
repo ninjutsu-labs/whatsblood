@@ -18,6 +18,7 @@ priv const MAX_RETRIES: u64 = 4
 /// For so many unreadable messages we count the retries. Then the counting starts anew.
 priv const MAX_COUNTED: u64 = 1000
 
+@derive(std.Eq, std.Show)
 pub enum Event {
     /// Show these as a QR code, one after the other: each is good for about 20 seconds, the first for 60.
     Codes(Vec<str>)
@@ -74,6 +75,24 @@ pub enum Event {
     /// So it gets one now. That proves nothing about its sender, and no receipt ever does: the server
     /// can make them up.
     Repeated(str)
+    /// The phone has a part of the history for us: see `Client.history`.
+    History
+    /// Where files are fetched from. Any of them will do. None when the server has refused.
+    MediaHosts(Vec<str>)
+    /// Chats as the phone knows them. Nothing in them is new.
+    PastChats(Vec<PastChat>)
+    /// What people call themselves. It names those who have no name yet.
+    Names(Vec<(Jid, str)>)
+    /// Old messages of one chat. Some of them may be here already.
+    Past { chat: Jid, messages: Vec<PastMessage> }
+    /// All of a part is saved. So much of the history is here, in percent, as the phone counts.
+    PartSaved { progress: u32 }
+    /// A part could not be read. The phone was asked to send it again, or with `lost` we have given up.
+    PartBroken { lost: bool }
+    /// Messages of ours have reached this person, or were read. Believe it only for messages that are really ours.
+    Receipt { chat: Jid, who: Jid, ids: Vec<str>, how: Reached, at: i64 }
+    /// The person has read these on the phone or another device, and with them everything before.
+    ReadHere { chat: Jid, ids: Vec<str> }
     /// The server or the phone does not want us, or we do not trust its answer.
     Refused(str)
     /// The server does not let us in, and trying again by ourselves makes it worse. Only a person may
@@ -93,6 +112,9 @@ enum Waiting {
 
 pub struct Client {
     pub device: Device
+    /// Only reads. It writes nothing that a person could see or that changes the account: see `is_harmless`.
+    /// It is not saved, so set it after each `new` and `open`.
+    pub read_only: bool = false
     /// What this step changes. It is not on the disk yet.
     priv changes: Map<str, Option<Vec<u8>>>
     priv retries: Map<str, u64>
@@ -177,7 +199,32 @@ pub fn Client.finish(mut c: Client) -> Step {
     let changes: Vec<Change> = []
     for (key, value) in c.changes.entries() { changes.push(Change { key: key.clone(), value: value.clone() }) }
     c.changes = Map.new()
-    Step { changes, events: std.mem.replace(mut c.events, []), nodes: std.mem.replace(mut c.out, []) }
+    let nodes = may_go(c.read_only, std.mem.replace(mut c.out, []))
+    Step { changes, events: std.mem.replace(mut c.events, []), nodes }
+}
+
+/// Whatever the rest of this library does, now or later: a client that only reads sends nothing else.
+fn may_go(read_only: bool, move all: Vec<Node>) -> Vec<Node> {
+    if read_only { all.retain({ n => is_harmless(n) }) }
+    all
+}
+
+/// What a client that only reads may send. A list of what is allowed, so that something new is not.
+fn is_harmless(n: Node) -> bool {
+    let kind = n.text("type") ?? ""
+    if n.tag == "ack" { return true }
+    // That a message has arrived, and nothing about reading it or listening to it.
+    if n.tag == "receipt" { return match kind { "inactive" | "sender" | "peer_msg" | "retry" | "hist_sync" | "server-error" => true, _ => false } }
+    if n.tag != "iq" { return false }
+    // Answers to the server.
+    if kind == "result" || kind == "error" { return true }
+    match n.text("xmlns") ?? "" {
+        // Our own keys, that we are there, where files are, and a sign of life.
+        "encrypt" | "passive" | "w:m" | "w:p" => true,
+        // The person has asked to end the link.
+        "md" => n.child("remove-companion-device") is .Some(_),
+        _ => false,
+    }
 }
 
 /// Sends a question and remembers which answer we wait for.
@@ -298,7 +345,9 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
         c.on_repeat(n)?
     } else if n.tag == "ack" {
         if n.text("class") == .Some("message") { c.on_ack(n)? }
-    } else if n.tag == "receipt" || n.tag == "notification" || n.tag == "call" {
+    } else if n.tag == "receipt" {
+        c.on_receipt(n)?
+    } else if n.tag == "notification" || n.tag == "call" {
         c.acknowledge(n)
     }
 }
@@ -322,6 +371,8 @@ priv fn Client.on_iq(mut c: Client, n: Node) needs { Vault, std.sys.Random } fai
         c.events.push(.Codes(codes))
     } else if n.child("pair-success") is .Some(success) {
         c.on_linked(n, success)
+    } else if (n.text("id") ?? "").starts_with(MEDIA_QUESTION) {
+        c.events.push(.MediaHosts(media_hosts(n)))
     } else if (kind == "result" || kind == "error") && c.on_answer(n)? {
         ()
     } else if kind == "result" && n.text("id") == .Some("wb-${c.question}") {

@@ -273,6 +273,44 @@ priv fn take_node(data: [u8], mut at: u64, depth: u64) -> Node fails { BadNode }
     node
 }
 
+/// What sort of thing a node is, for a log: "message text, enc pkmsg". It has only words that the protocol itself
+/// uses and short numbers, so no name, address, id or text gets in, whatever the server sends.
+@derive(std.Eq)
+pub struct Kind { priv text: str }
+
+impl std.Show for Kind {
+    fn show(x: Self, mut s: str) { s.push(x.text) }
+}
+
+pub fn Node.kind(n: Node) -> Kind {
+    let text = n.words()
+    let parts: Vec<str> = []
+    if n.content is .Nodes(all) {
+        for p in all {
+            let words = p.words()
+            if parts.len() < 4 && !parts.contains(words) { parts.push(words) }
+        }
+    }
+    for p in parts { text.push(", $p") }
+    Kind { text }
+}
+
+priv fn Node.words(n: Node) -> str {
+    let out = harmless_word(n.tag)
+    for a in n.attrs {
+        if !(match a.key { "type" | "xmlns" | "class" | "code" | "error" | "reason" => true, _ => false }) { continue }
+        out.push(" ${if a.value is .Text(t) { harmless_word(t) } else { "?" }}")
+    }
+    out
+}
+
+priv fn harmless_word(s: str) -> str {
+    let number = s.len() > 0 && s.len() <= 4
+    for b in std.bytes.of_str(s) { if b < '0' || b > '9' { number = false } }
+    let ours = match s { "md" | "pair-device" | "pair-device-sign" | "pair-success" | "ref" | "conflict" | "replaced" | "device_removed" | "ib" | "dirty" | "hist_sync" | "server-error" | "peer_msg" => true, _ => false }
+    if number || ours || token_code(s) is .Some(_) { s.clone() } else { "?" }
+}
+
 /// Reads a decrypted frame: a byte that says whether the rest is compressed, then one node.
 pub fn Node.decode(data: [u8]) -> Node fails { BadNode } {
     if data.len() == 0 { fail BadNode { at: 0 } }

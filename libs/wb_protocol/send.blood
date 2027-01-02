@@ -20,6 +20,8 @@ pub struct Outgoing {
 /// Why a message could not be sent.
 @derive(std.Eq, std.Show)
 pub enum NotSent {
+    /// This client only reads. Nothing was saved.
+    ReadOnly
     /// The server knows no device of this person: perhaps the number is not on WhatsApp.
     Nobody
     /// No device gave us keys that we can trust.
@@ -118,6 +120,10 @@ priv fn Client.saved_message(c: Client, key: str) -> Option<schema.SavedMessage>
 /// the message is in it, and goes out as soon as we are logged in. `Sent` or `NotSent` follows. The same
 /// id a second time does nothing.
 pub fn Client.send(mut c: Client, to: Jid, id: str, what: Outgoing) -> Step needs { Vault, std.sys.Random } fails { VaultError } {
+    if c.read_only {
+        c.events.push(.NotSent { id: id.clone(), chat: to.clone(), why: .ReadOnly })
+        return c.finish()
+    }
     try { c.queue(to, id, what)? } catch { e => { c.undo(); fail e } }
     c.finish()
 }
@@ -155,7 +161,7 @@ priv fn Client.queue(mut c: Client, to: Jid, id: str, what: Outgoing) needs { Va
 /// Does all that can be done without an answer from the server. One question at a time, so that the
 /// messages leave in their order.
 fn Client.pump(mut c: Client) needs { Vault, std.sys.Random } fails { VaultError } {
-    if !c.ready { return }
+    if !c.ready || c.read_only { return }
     let i: u64 = 0
     while i < c.desk.errands.len() {
         if c.desk.inquiry is .Some(_) { return }

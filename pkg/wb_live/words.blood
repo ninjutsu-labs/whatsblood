@@ -1,6 +1,10 @@
 /// Between the words of the protocol and the words of the window.
 namespace wb_live
 
+/// A name that people have given themselves. The mark tells it from a name of the phone's address book: anybody can
+/// call themselves like a friend of ours or a bank. WhatsApp marks it in the same way.
+fn self_named(name: str) -> str { if name.is_empty() { "" } else { "~$name" } }
+
 /// What the window shows for an event, if anything.
 /// `same` and `before` are what this step has found out and the store does not know yet.
 fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson], before: [wb_model.Event]) -> Option<wb_model.Event> needs { Keep } fails { wb_protocol.VaultError } {
@@ -11,13 +15,13 @@ fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson], before: [wb_
             let place = name_now(chat, same)
             let who = if mine { wb_model.ME.clone() } else { name_now(from, same) }
             let m = wb_model.Message {
-                id: id.clone(), chat: place.clone(), from: who.clone(), name: if mine { "You" } else { name.clone() }, at, body: .Unsupported
+                id: id.clone(), chat: place.clone(), from: who.clone(), name: if mine { "You" } else { self_named(name) }, at, body: .Unsupported
                 ticks: if mine { .Sent } else { .Incoming }
             }
             match said {
                 .Text { text, quote } => {
                     m.body = .Text { text: text.clone() }
-                    if quote is .Some(q) { m.quote = .Some(l.quote_of(q, from, name)) }
+                    if quote is .Some(q) { m.quote = .Some(l.quote_of(q, from, m.name)) }
                 },
                 .Unsupported { .. } => (),
                 .React { to, emoji } => return .Some(.Reacted { chat: place, id: to.clone(), from: who, emoji: emoji.clone() }),
@@ -35,7 +39,7 @@ fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson], before: [wb_
         },
         // Something was written here, and it will not come any more.
         .Unreadable { id, chat, from, mine, name, at, more: false, .. } => .Some(.Arrived { message: wb_model.Message {
-            id: id.clone(), chat: name_now(chat, same), from: if mine { wb_model.ME.clone() } else { name_now(from, same) }, name: name.clone(), at, body: .Unsupported
+            id: id.clone(), chat: name_now(chat, same), from: if mine { wb_model.ME.clone() } else { name_now(from, same) }, name: if mine { "You" } else { self_named(name) }, at, body: .Unsupported
         } }),
         .Untrusted { from, .. } => .Some(.Trouble { text: "${from.user} has a new security key, so messages from and to this contact wait. Is it a new phone?" }),
         .Impostor { from, .. } => .Some(.Trouble {
@@ -46,13 +50,14 @@ fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson], before: [wb_
         .Moved { number, .. } => .Some(.Trouble { text: "The phone number +${number.user} belongs to another person now. Their messages come in a chat of their own." }),
         .Refused(why) => .Some(.Trouble { text: "WhatsApp refused: $why" }),
         .Stopped { reason, seconds } => .Some(.Trouble { text: if reason == "402" { "WhatsApp has locked this account for ${seconds / 3600 + 1} hours. Whatsblood has stopped and does not try again by itself." } else { "WhatsApp does not let Whatsblood in (reason $reason). It has stopped and does not try again by itself." } }),
+        .PartBroken { lost: true } => .Some(.Trouble { text: "Some of your old messages could not be read. They are still on your phone." }),
         .Sent { id, chat, .. } => .Some(.Ticked { chat: name_now(chat, same), id: id.clone(), ticks: .Sent }),
         .NotSent { id, chat, .. } => .Some(.Ticked { chat: name_now(chat, same), id: id.clone(), ticks: .Failed }),
         _ => .None,
     }
 }
 
-priv fn wrote(who: str, chat: str, id: str, same: [SamePerson], before: [wb_model.Event]) -> bool needs { Keep } fails { wb_protocol.VaultError } {
+fn wrote(who: str, chat: str, id: str, same: [SamePerson], before: [wb_model.Event]) -> bool needs { Keep } fails { wb_protocol.VaultError } {
     for e in before { if e is .Arrived { message } { if message.chat == chat && message.id == id { return message.from == who } } }
     if Keep.author(chat, id)? is .Some(author) { return author == who }
     for s in same {
@@ -60,6 +65,37 @@ priv fn wrote(who: str, chat: str, id: str, same: [SamePerson], before: [wb_mode
         if Keep.author(s.number, id)? is .Some(author) { return author == (if who == s.lid { s.number.clone() } else { who.clone() }) }
     }
     false
+}
+
+/// How many messages are still unread when these were read, with what this step brings. `.None` when nobody knows.
+fn unread_after(chat: str, ids: [str], same: [SamePerson], before: [wb_model.Event]) -> Option<u64> needs { Keep } fails { wb_protocol.VaultError } {
+    let fresh: u64 = 0
+    for i in 0..before.len() {
+        if before[before.len() - 1 - i] is .Arrived { message } {
+            if message.chat != chat { continue }
+            if among(ids, message.id) { return .Some(fresh) }
+            if message.ticks == .Incoming { fresh += 1 }
+        }
+    }
+    if Keep.unread_after(chat, ids)? is .Some(n) { return .Some(n + fresh) }
+    for s in same { if s.lid == chat { if Keep.unread_after(s.number, ids)? is .Some(n) { return .Some(n + fresh) } } }
+    .None
+}
+
+priv fn among(ids: [str], id: str) -> bool {
+    for i in ids { if i == id { return true } }
+    false
+}
+
+/// In `all`, oldest first: how many messages of others come after the newest of `ids`.
+pub fn others_after(all: [wb_model.Message], ids: [str]) -> Option<u64> {
+    let count: u64 = 0
+    for i in 0..all.len() {
+        let m = all[all.len() - 1 - i]
+        if among(ids, m.id) { return .Some(count) }
+        if m.ticks == .Incoming { count += 1 }
+    }
+    .None
 }
 
 /// The quoted message with the address of its writer, as WhatsApp wants it.
@@ -70,12 +106,12 @@ priv fn Live.reply_to(l: Live, chat: str, q: wb_model.Quote) -> wb_protocol.Quot
 }
 
 /// The name of a chat or a person after this step, which may have brought the LID.
-priv fn name_now(chat: wb_protocol.Jid, same: [SamePerson]) -> str {
+fn name_now(chat: wb_protocol.Jid, same: [SamePerson]) -> str {
     for s in same { if s.number == chat.chat() { return s.lid.clone() } }
     chat.chat()
 }
 
-priv fn Live.quote_of(l: Live, q: wb_protocol.Quoted, from: wb_protocol.Jid, name: str) -> wb_model.Quote {
+fn Live.quote_of(l: Live, q: wb_protocol.Quoted, from: wb_protocol.Jid, name: str) -> wb_model.Quote {
     let mine = match q.from { .Some(j) => l.client.is_me(j), .None => false }
     let who = if mine { "You" } else if q.from is .Some(j) { if j.user == from.user { name.clone() } else { j.user.clone() } } else { "" }
     wb_model.Quote { id: q.id.clone(), name: who, text: q.text.clone(), mine }

@@ -18,7 +18,7 @@ WAWebProtobufsWa6.ClientPayload.UserAgent.AppVersion: primary secondary tertiary
 WAWebProtobufsWa6.ClientPayload.DevicePairingRegistrationData: eRegid eKeytype eIdent eSkeyID eSkeyVal eSkeySig buildHash deviceProps
 WACompanionReg.DeviceProps: os version platformType requireFullSync historySyncConfig
 WACompanionReg.DeviceProps.AppVersion: primary secondary tertiary
-WACompanionReg.DeviceProps.HistorySyncConfig: fullSyncDaysLimit fullSyncSizeMbLimit storageQuotaMb inlineInitialPayloadInE2EeMsg
+WACompanionReg.DeviceProps.HistorySyncConfig: fullSyncDaysLimit fullSyncSizeMbLimit storageQuotaMb inlineInitialPayloadInE2EeMsg supportCallLogHistory supportBotUserAgentChatHistory supportCagReactionsAndPolls supportBizHostedMsg supportRecentSyncChunkMessageCountTuning supportHostedGroupMsg supportFbidBotChatHistory supportMessageAssociation supportGroupHistory thumbnailSyncDaysLimit supportManusHistory supportHatchHistory
 WAAdv.ADVDeviceIdentity: rawID timestamp keyIndex accountType deviceType
 WAAdv.ADVSignedDeviceIdentity: details accountSignatureKey accountSignature deviceSignature
 WAAdv.ADVSignedDeviceIdentityHMAC: details HMAC accountType
@@ -44,3 +44,6 @@ WAWebProtobufsHistorySync.Pushname: ID pushname
 WAWebProtobufsHistorySync.PhoneNumberToLIDMapping: pnJID lidJID
 WAWebProtobufsWeb.WebMessageInfo: key message messageTimestamp status participant pushName messageStubType ephemeralStartTimestamp ephemeralDuration reactions
 WAWebProtobufsWeb.Reaction: key text senderTimestampMS
+
+# Asking the phone to upload a file again
+WAMmsRetry.ServerErrorReceipt: stanzaID

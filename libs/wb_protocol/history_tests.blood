@@ -1,0 +1,265 @@
+namespace wb_protocol
+
+const MEDIA_KEY: [u8; 32] = [42; 32]
+const ANNA: str = "100000000000002@lid"
+const TEAM: str = "120363000000000001@g.us"
+
+fn said_in(chat: str, id: str, text: str, at: u64) -> schema.WebMessageInfo {
+    schema.WebMessageInfo {
+        key: .Some(schema.MessageKey { remoteJID: .Some(chat.clone()), fromMe: .Some(false), ID: .Some(id.clone()) })
+        message: .Some(schema.Message { conversation: .Some(text.clone()) }), messageTimestamp: .Some(at)
+    }
+}
+
+priv fn packed_message(m: schema.WebMessageInfo) -> Vec<u8> {
+    (schema.Conversation { messages: [schema.HistorySyncMsg { message: .Some(m.clone()) }] }).encode()
+}
+
+/// Puts a field with a length in front of its value.
+priv fn field(number: u64, value: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for v in [number * 8 + 2, value.len()] {
+        let n = v
+        while n >= 128 { out.push((n % 128 + 128).to_u8()); n = n / 128 }
+        out.push(n.to_u8())
+    }
+    out.push_bytes(value)
+    out
+}
+
+/// The file as the phone makes it, and what it says about it.
+fn sealed_part(plain: [u8]) -> (HistoryPart, Vec<u8>) fails { std.NotFound } {
+    let all = wb_signal.hkdf_sha256(MEDIA_KEY, [], std.bytes.of_str("WhatsApp History Keys"), 112)
+    let iv: [u8; 16] = [0; 16]
+    for i in 0..16 { iv[i] = all[i] }
+    let file = wb_signal.aes_cbc_encrypt(wb_signal.key32(all[16..48]) ?? [0; 32], iv, std.compress.deflate.deflate_zlib(plain))
+    let signed = iv.to_vec()
+    signed.push_bytes(file)
+    let mac = wb_signal.hmac_sha256(all[48..80], signed)
+    file.push_bytes(mac[0..10])
+    let part = HistoryPart.from("PART", schema.HistorySyncNotification {
+        fileEncSHA256: .Some(wb_signal.sha256(file).to_vec()), mediaKey: .Some(MEDIA_KEY.to_vec()), directPath: .Some("/v/history?ccb=1")
+        syncType: .Some(3), chunkOrder: .Some(2), progress: .Some(40)
+    })
+    (part ?? fail std.NotFound {}, file)
+}
+
+priv fn line(m: PastMessage, o: Outline) -> str {
+    let who = if m.mine { "me" } else { match m.from { .Some(j) => j.user.clone(), .None => "-" } }
+    let out = "${o.chats[m.chat].chat.user} $who ${m.id} ${m.at} ${m.progress} "
+    match m.said { .Text { text, .. } => out.push(text), .Delete { .. } => out.push("DELETED"), .Unsupported { kind } => out.push("<$kind>"), other => out.push("$other") }
+    if m.edited { out.push(" (edited)") }
+    for r in m.reactions { out.push(" +${r.emoji} ${match r.from { .Some(j) => j.user.clone(), .None => "me" }}") }
+    out
+}
+
+priv fn checked(p: HistoryPart, file: [u8], mut dice: std.rand.Rng) -> bool {
+    let c = p.check()
+    let at: u64 = 0
+    while at < file.len() {
+        let n = std.num.min(file.len() - at, dice.below(3000) + 1)
+        c.add(file[at..at + n])
+        at += n
+    }
+    c.good()
+}
+
+/// The next piece of random size, and whether it is the last one.
+priv fn piece(file: [u8], mut at: u64, mut dice: std.rand.Rng) -> (Vec<u8>, bool) {
+    let n = std.num.min(file.len() - at, dice.below(3000))
+    let out = file[at..at + n].to_vec()
+    at += n
+    (out, at == file.len())
+}
+
+/// Reads a whole part in pieces of random size, without checking it first.
+priv fn read_all(p: HistoryPart, file: [u8], mut dice: std.rand.Rng) -> Result<(Outline, Vec<str>), HistoryError> {
+    try {
+        let first = p.outline()
+        let at: u64 = 0
+        loop {
+            let (data, last) = piece(file, mut at, mut dice)
+            first.add(data, last)?
+            if last { break }
+        }
+        let o = first.finish()?
+        let r = p.reader()
+        let out: Vec<str> = []
+        let counted: u64 = 0
+        at = 0
+        loop {
+            match r.next()? {
+                .More => {
+                    let (data, last) = piece(file, mut at, mut dice)
+                    r.add(data, last)?
+                },
+                .End => break,
+                .Message(m) => { out.push(line(m, o)); counted += 1 },
+                .Nothing => counted += 1,
+                _ => (),
+            }
+        }
+        // The place to go on after a crash is a number of messages.
+        assert counted == o.messages
+        (o, out)
+    }
+}
+
+test "a part gives chats, people, names and every kind of message" {
+    let mine = said_in(ANNA, "M1", "from me", 1000)
+    mine.key = .Some(schema.MessageKey { remoteJID: .Some(ANNA), fromMe: .Some(true), ID: .Some("M1") })
+    mine.status = .Some(4)
+    mine.reactions = [
+        schema.Reaction { key: .Some(schema.MessageKey { remoteJID: .Some(ANNA), fromMe: .Some(false), ID: .Some("R1") }), text: .Some("👍") }
+        schema.Reaction { key: .Some(schema.MessageKey { remoteJID: .Some(ANNA), fromMe: .Some(true), ID: .Some("R2") }), text: .Some("❤️") }
+        schema.Reaction { key: .Some(schema.MessageKey { remoteJID: .Some(ANNA), fromMe: .Some(true), ID: .Some("R3") }), text: .Some("") }
+    ]
+    let gone = said_in(ANNA, "M3", "", 1003)
+    gone.message = .None
+    gone.messageStubType = .Some(1)
+    let notice = said_in(ANNA, "M4", "", 1004)
+    notice.messageStubType = .Some(40)
+    let strange = said_in(ANNA, "M5", "", 1005)
+    strange.message = .Some(schema.Message {})
+    let old = schema.ProtocolMessage {
+        key: .Some(schema.MessageKey { remoteJID: .Some(ANNA), fromMe: .Some(true), ID: .Some("M6") }), r#type: .Some(14)
+        editedMessage: .Some(std.Box.new(schema.Message { conversation: .Some("better") }))
+    }
+    let edited = said_in(ANNA, "OTHER", "", 1006)
+    edited.message = .Some(schema.Message { protocolMessage: .Some(std.Box.new(old)) })
+    let in_team = said_in(TEAM, "G1", "hi all", 2000)
+    in_team.participant = .Some("100000000000003:4@lid")
+    let sync = schema.HistorySync {
+        syncType: .Some(3)
+        conversations: [
+            schema.Conversation {
+                ID: .Some(ANNA), name: .Some("Anna"), unreadCount: .Some(3), pnJID: .Some("15550100002@s.whatsapp.net"), endOfHistoryTransfer: .Some(true)
+                messages: [schema.HistorySyncMsg { message: .Some(m.clone()) } for m in [mine, said_in(ANNA, "M2", "to me", 1001), gone, notice, strange, edited]]
+            }
+            schema.Conversation { ID: .Some(TEAM), displayName: .Some("Team"), messages: [schema.HistorySyncMsg { message: .Some(in_team) }] }
+            schema.Conversation { ID: .Some("15550100009@s.whatsapp.net") }
+        ]
+        pushnames: [schema.Pushname { ID: .Some("100000000000003@lid"), pushname: .Some("Boris") }]
+        phoneNumberToLidMappings: [schema.PhoneNumberToLIDMapping { pnJID: .Some("15550100003@s.whatsapp.net"), lidJID: .Some("100000000000003@lid") }]
+    }
+    let (p, file) = sealed_part(sync.encode())?
+    let dice = std.rand.seeded(1)
+    assert checked(p, file, mut dice)
+    let (o, all) = read_all(p, file, mut dice)?
+    let want: Vec<str> = [
+        "100000000000002 me M1 1000 Progress.Read from me +👍 100000000000002 +❤️ me"
+        "100000000000002 - M2 1001 Progress.Sent to me"
+        "100000000000002 - M3 1003 Progress.Sent DELETED"
+        "100000000000002 - M5 1005 Progress.Sent <unknown>"
+        "100000000000002 - M6 1006 Progress.Sent better (edited)"
+        "120363000000000001 100000000000003 G1 2000 Progress.Sent hi all"
+    ]
+    assert std.text.join(all, "\n") == std.text.join(want, "\n")
+    let chats = ["${c.chat.chat()} ${c.name} ${c.unread} ${c.messages} ${c.complete}" for c in o.chats]
+    assert chats == ["$ANNA Anna 3 6 true", "$TEAM Team 0 1 false", "15550100009@s.whatsapp.net  0 0 false"]
+    let people = ["${a.user}=${b.user}" for (a, b) in o.people]
+    assert people == ["100000000000002=15550100002", "100000000000003=15550100003"]
+    assert o.names.len() == 1 && o.names[0].1 == "Boris"
+}
+
+test "every message comes out once, however the file is cut and ordered" (seed: u64) {
+    let dice = std.rand.seeded(seed)
+    let plain: Vec<u8> = []
+    let want: Vec<str> = []
+    for c in 0..dice.below(6) {
+        let chat = "10000000000001$c@lid"
+        let inner: Vec<u8> = []
+        // Protobuf allows any order, and a field that nobody knows.
+        let named = (schema.Conversation { ID: .Some(chat.clone()), name: .Some("Chat $c") }).encode()
+        let early = dice.below(2) == 0
+        if early { inner.push_bytes(named) }
+        for i in 0..dice.below(200) {
+            let text = "text $i ${if dice.below(20) == 0 { std.text.repeat("long ", dice.below(3000)) } else { "" }}"
+            inner.push_bytes(packed_message(said_in(chat, "ID$c-$i", text, 1000 + i)))
+            want.push("10000000000001$c - ID$c-$i ${1000 + i} Progress.Sent $text")
+            if dice.below(30) == 0 { inner.push_bytes(field(99, [1, 2, 3])) }
+        }
+        if !early { inner.push_bytes(named) }
+        plain.push_bytes(field(2, inner))
+        if dice.below(3) == 0 { plain.push_bytes(field(77, [0; 50])) }
+    }
+    let (p, file) = sealed_part(plain)?
+    assert checked(p, file, mut dice)
+    let (_, all) = read_all(p, file, mut dice)?
+    assert all == want
+    // One wrong bit anywhere, one byte less or more: this is not the file.
+    let at = dice.below(file.len())
+    let bad = file.clone()
+    bad[at] = bad[at] ^ 1
+    assert !checked(p, bad, mut dice) && !checked(p, file[0..file.len() - 1], mut dice)
+    bad = file.clone()
+    bad.push(0)
+    assert !checked(p, bad, mut dice)
+}
+
+test "a part that lies about itself is an error and never a crash" (seed: u64) {
+    let dice = std.rand.seeded(seed)
+    let good = field(2, (schema.Conversation { ID: .Some(ANNA), messages: [schema.HistorySyncMsg { message: .Some(said_in(ANNA, "$i", "text", i)) } for i in 0u64..20] }).encode())
+    for _ in 0..3 {
+        let at = dice.below(good.len())
+        if dice.below(3) == 0 { good.truncate(at + 1) } else { good[at] = dice.below(256).to_u8() }
+    }
+    let (p, file) = sealed_part(good)?
+    let _ = read_all(p, file, mut dice)
+    let (q, noise) = sealed_part([dice.below(256).to_u8() for _ in 0..dice.below(400)])?
+    let _ = read_all(q, noise, mut dice)
+    // And a file that nobody has checked.
+    let _ = read_all(p, [dice.below(256).to_u8() for _ in 0..dice.below(400)], mut dice)
+}
+
+test "one thing that is far too big is left out, and the rest comes" {
+    let huge = said_in(ANNA, "BIG", std.text.repeat("x", 9_000_000), 2)
+    let inner = packed_message(said_in(ANNA, "A", "before", 1))
+    inner.push_bytes(packed_message(huge))
+    inner.push_bytes(packed_message(said_in(ANNA, "B", "after", 3)))
+    inner.push_bytes((schema.Conversation { ID: .Some(ANNA) }).encode())
+    let (p, file) = sealed_part(field(2, inner))?
+    let dice = std.rand.seeded(7)
+    let (o, all) = read_all(p, file, mut dice)?
+    assert all == ["100000000000002 - A 1 Progress.Sent before", "100000000000002 - B 3 Progress.Sent after"] && o.messages == 3
+}
+
+test "a part is kept until it is saved, and says where its file is" {
+    let (p, _) = sealed_part([])?
+    p.done = 77
+    let q = HistoryPart.load("PART", p.save())?
+    assert q.save() == p.save() && q.done == 77 && q.kind == 3 && q.chunk == 2 && q.progress == 40
+    let hash = std.enc.base64_str(p.hash, .Url)
+    assert q.address() == .Some("/v/history?ccb=1&hash=$hash&mms-type=md-msg-hist&__wa-mms=")
+    // Nobody may send us to another server, or without the key.
+    let n = schema.HistorySyncNotification { fileEncSHA256: .Some(MEDIA_KEY.to_vec()), mediaKey: .Some(MEDIA_KEY.to_vec()), directPath: .Some("@evil.example/x") }
+    assert HistoryPart.from("X", n) is .None
+    n.directPath = .Some("/x")
+    assert HistoryPart.from("X", n) is .Some(_)
+    n.mediaKey = .Some(MEDIA_KEY[0..31].to_vec())
+    assert HistoryPart.from("X", n) is .None
+}
+
+test "a small part comes inside of the message" {
+    let sync = schema.HistorySync { conversations: [schema.Conversation { ID: .Some(ANNA), messages: [schema.HistorySyncMsg { message: .Some(said_in(ANNA, "A", "small", 1)) }] }] }
+    let n = schema.HistorySyncNotification { initialHistBootstrapInlinePayload: .Some(std.compress.deflate.deflate_zlib(sync.encode())) }
+    let p = HistoryPart.from("PART", n) ?? fail std.NotFound {}
+    let dice = std.rand.seeded(3)
+    let (_, all) = read_all(p, p.contents(), mut dice)?
+    assert p.address() is .None && all == ["100000000000002 - A 1 Progress.Sent small"]
+}
+
+test "the hash and the signature of a file both have to be right" {
+    let (p, file) = sealed_part(b"whatever")?
+    let dice = std.rand.seeded(1)
+    assert checked(p, file, mut dice)
+    // Another signature, and the phone has announced the hash of exactly this.
+    let forged = file.clone()
+    forged[forged.len() - 1] ^= 1
+    let q = p.clone()
+    q.hash = wb_signal.sha256(forged)
+    assert !checked(q, forged, mut dice)
+    // The right signature, and another hash.
+    q.hash = wb_signal.sha256(b"other")
+    assert !checked(q, file, mut dice)
+}

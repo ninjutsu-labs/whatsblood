@@ -25,8 +25,8 @@ keep the event `Unsupported`. Groups and media come next, and both build on task
    loses a message, and never uses a key twice.
 3. **Keys are read from disk when needed**, through a service `Vault`. Thousands of sessions do not belong in memory. A read that
    fails is an error, never "there is no session".
-4. **History never lies in memory as a whole.** The encrypted file goes to disk. First pass: check hash and MAC. Second pass: decrypt,
-   unpack and read in pieces of 64 KB. Blood can only unpack a whole stream at once, so we write a small unpacker.
+4. **History never lies in memory as a whole.** The encrypted file goes to disk. First pass: check hash and MAC. Then decrypt, unpack and
+   read in pieces. Blood unpacks a stream in pieces only for gzip, so `unpack.blood` dresses zlib data up as gzip.
 5. **Phone number and hidden number (LID) are one person.** Sessions live under the LID as soon as it is known, as in whatsmeow. Without
    this, a contact's second address is refused today.
 
@@ -47,12 +47,16 @@ pub fn Client.on_node(mut c: Client, n: Node, now: i64) -> Step needs { Vault, s
 pub fn Client.send(mut c: Client, to: Jid, id: str, body: Outgoing, now: i64) -> Step needs { Vault, std.sys.Random } fails { VaultError }
 pub fn Client.mark_read(mut c: Client, chat: Jid, ids: [str], now: i64) -> Step needs { Vault } fails { VaultError }
 
-pub fn HistoryFile.check(mut h: HistoryFile, piece: [u8])            // first pass
-pub fn HistoryFile.checked(h: HistoryFile) -> bool
-pub fn HistoryReader.feed(mut h: HistoryReader, piece: [u8]) -> Vec<Past> fails { HistoryError }   // second pass
+pub fn Client.history(c: Client) -> Vec<HistoryPart> needs { Vault } fails { VaultError }   // what the phone has announced
+pub fn HistoryPart.check(p: HistoryPart) -> HistoryCheck       // first pass: is it the right file?
+pub fn HistoryPart.outline(p: HistoryPart) -> HistoryOutline   // second pass: who is who, which chats; `Client.meet` saves that
+pub fn HistoryPart.reader(p: HistoryPart) -> HistoryReader     // third pass: the messages; `Client.keep_past` saves some hundred
+pub fn Client.part_saved(mut c: Client, p: HistoryPart) -> Step needs { Vault } fails { VaultError }
+pub fn Client.part_broken(mut c: Client, p: HistoryPart) -> Step needs { Vault, std.sys.Random } fails { VaultError }   // asks the phone again
 ```
 
-Keys in the vault: `device`, `session/<address>`, `owner/<identity key>`, `prekey/<number>`, `lid/<number>`, `outbox/<id>`, `history/<id>`.
+Keys in the vault: `device`, `session/<address>`, `owner/<identity key>`, `prekey/<number>`, `lid/<number>`, `outbox/<id>`, `history/<id>`,
+`name/<address>`, `again/history`.
 The device is a protobuf of our own, in `schema/saved.proto`. A session has a short binary format that begins with its version
 (`wb_signal`, `Record.save`), because `wb_signal` knows no protobuf schema.
 
@@ -106,8 +110,10 @@ Files: `send.blood`; fake server: several devices for each contact, device lists
 
 Files: `receipt.blood`.
 
-- [ ] Incoming: delivered and read, one or many ids in one node. A tick never goes back.
-- [ ] Outgoing: read, grouped by sender. Read on my phone clears the count here.
+- [x] Incoming: delivered and read, one or many ids in one node. A tick never goes back, and only messages that are really mine get one.
+- [x] Read on my phone: the count here is what came after that.
+- [ ] Outgoing: read, grouped by sender.
+- [ ] In groups: when everybody has it, or has read it.
 - [ ] The app can switch read receipts off, and then none goes out.
 
 ### 5b. Catching up after a pause
@@ -127,13 +133,25 @@ We ask for the fullest history that whatsmeow knows how to ask for. The docs say
 
 Files: `unpack.blood` (zlib in pieces), `history.blood`; fake server: a file server on the same port and made-up history of any size.
 
-- [ ] `unpack.blood` gives the same bytes as Go for random data, in random pieces. Damaged data is an error and never a crash.
-- [ ] `HistoryReader` gives at most 500 messages at a time, with chat names, unread counts and the LID list.
-- [ ] A damaged or shortened file is refused **before** the first message is shown, and the phone is asked to send it again.
-- [ ] `history/<id>` keeps how far we are. Stopped at any point, it goes on and has every message once.
+- [x] `unpack.blood` gives the same bytes as Go for random data, in random pieces. Damaged data is an error and never a crash.
+- [x] `HistoryReader` gives at most 500 messages at a time, with chat names, unread counts and the LID list.
+- [x] A damaged or shortened file is refused **before** the first message is shown, and the phone is asked to send it again.
+- [x] `history/<id>` keeps how far we are. Stopped at any point, it goes on and has every message once.
 - [ ] Older messages of one chat on request (`PEER_DATA_OPERATION`, 50 at a time), and "there is nothing older".
-- [ ] Measured: a part with 100,000 messages needs less than 10 MB more memory. The speed goes into `spike-result.md`.
-- [ ] The same with 2 million messages in total: time and highest memory.
+- [x] Measured: the memory does not grow with the history. 32 MB with 100,000 messages and with 2 million. Catching up with 20,000 messages needs as
+  much, most of it for the database. The hoped-for "less than 10 MB more" than the 12 MB of an idle client is not reached. Numbers in `spike-result.md`.
+- [x] The same with 2 million messages in total: time and highest memory.
+
+### 7. Before the first real account
+
+Files: `pkg/wb_live/safe.blood`, `log.blood`, `client.blood` (`read_only`, `is_harmless`).
+
+- [x] Unlink and delete everything here: with a network, without one, and when the server does not answer.
+- [x] A client that only reads. A test lists everything it has ever said. What was written before and not sent waits.
+- [x] "Delivered" is sent as `inactive`, as whatsmeow does while it is not online, so nobody sees two ticks because of us.
+- [x] A log of our own words and counts. It is read and checked after every test with the real client.
+- [x] The key for the keys changes while the program runs: after 3 quiet seconds, or without them after two days. 5,000 sessions: 160 ms.
+- [x] Rights of the folder and the lock between two windows, tried on Windows.
 
 ## Where it can go wrong
 

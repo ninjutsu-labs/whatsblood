@@ -1,0 +1,524 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// What a part of the history is, where it lies and how it is encrypted follows whatsmeow, message.go and download.go at commit
+// 64f7de68a738.
+
+/// Old messages, as the phone sends them: in parts, each of them one file. A part can hold hundreds of
+/// thousands of messages, so nothing here holds one as a whole.
+///
+/// 1. `HistoryPart.check` reads the encrypted file once: is it the one that our phone has made?
+/// 2. `HistoryPart.outline` reads it again and keeps only who is who and which chats there are. Now it is
+///    sure that all of it can be read, and the names are known before the first message.
+/// 3. `HistoryPart.reader` gives the messages.
+namespace wb_protocol
+
+/// One part, as our own phone has announced it.
+pub struct HistoryPart {
+    /// The message that brought it.
+    pub id: str
+    /// What this part is for, and its place. Nobody can rely on the order.
+    pub kind: i32
+    pub chunk: u32
+    /// How much of the history we have after this part, in percent, as the phone sees it.
+    pub progress: u32
+    priv path: str
+    priv hash: [u8; 32]
+    priv key: [u8; 32]
+    /// A small part comes along with the message.
+    priv inside: Vec<u8>
+    /// So many messages of it are saved.
+    pub done: u64
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub enum HistoryError { Damaged, TooMuch }
+
+/// What a part says about one chat.
+@derive(std.Eq, std.Show)
+pub struct PastChat {
+    pub chat: Jid
+    /// As in the contacts of the phone, or the subject of a group. Often empty.
+    pub name: str
+    /// The name is not from there: this person has chosen it, and anybody can choose any name.
+    pub self_named: bool = false
+    pub unread: u32
+    /// The other address of the same person, when the phone knows it.
+    pub other: Option<Jid>
+    /// So many messages of this chat are in the part.
+    pub messages: u64
+    /// The phone has nothing older.
+    pub complete: bool
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Progress { Waiting, Sent, Delivered, Read }
+
+@derive(std.Eq, std.Show)
+pub struct PastReaction {
+    /// `.None` when it is ours.
+    pub from: Option<Jid>
+    pub emoji: str
+}
+
+@derive(std.Eq, std.Show)
+pub struct PastMessage {
+    pub id: str
+    /// The place of its chat in `Outline.chats`.
+    pub chat: u64
+    /// Who wrote it in a group. `.None` in every other chat.
+    pub from: Option<Jid>
+    pub mine: bool
+    pub name: str
+    pub at: i64
+    /// `.Delete` when it was deleted for everybody.
+    pub said: Said
+    pub edited: bool
+    pub progress: Progress
+    pub reactions: Vec<PastReaction>
+}
+
+/// What has to be known before the messages.
+pub struct Outline {
+    pub chats: Vec<PastChat>
+    /// The LID and the phone number of one person each.
+    pub people: Vec<(Jid, Jid)>
+    /// What people call themselves.
+    pub names: Vec<(Jid, str)>
+    pub messages: u64
+}
+
+/// A part unpacks to less than this, or it is made to fill the memory or the disk.
+priv const MAX_PART: u64 = 8_000_000_000
+/// A single message, name or chat is never so big. It is left out, and the rest goes on.
+priv const MAX_ITEM: u64 = 8_000_000
+/// A part says at most this much about its chats and people. They lie in memory.
+priv const MAX_LISTED: u64 = 300_000
+/// The file ends with so much of its MAC.
+priv const MAC: u64 = 10
+/// So much is unpacked at once.
+priv const UNPACK: u64 = 65_536
+
+// ---- What the phone announces
+
+/// `.None` when it says nothing about where the file is.
+fn HistoryPart.from(id: str, h: schema.HistorySyncNotification) -> Option<HistoryPart> {
+    let inside = (h.initialHistBootstrapInlinePayload ?? []).clone()
+    let hash: [u8; 32] = [0; 32]
+    let key: [u8; 32] = [0; 32]
+    if inside.is_empty() {
+        hash = wb_signal.key32(h.fileEncSHA256 ?? return .None) ?? return .None
+        key = wb_signal.key32(h.mediaKey ?? return .None) ?? return .None
+        // It becomes a part of an address, and nobody else may choose the server.
+        if !(h.directPath ?? "").starts_with("/") { return .None }
+    }
+    .Some(HistoryPart {
+        id: id.clone(), kind: h.syncType ?? 0, chunk: h.chunkOrder ?? 0, progress: std.num.min(h.progress ?? 0, 100), path: (h.directPath ?? "").clone()
+        hash, key, inside, done: 0
+    })
+}
+
+fn HistoryPart.save(p: HistoryPart) -> Vec<u8> {
+    (schema.SavedHistory {
+        kind: p.kind, chunk: p.chunk, progress: p.progress, path: p.path.clone(), hash: p.hash.to_vec(), key: p.key.to_vec(), inside: p.inside.clone()
+        done: p.done
+    }).encode()
+}
+
+fn HistoryPart.load(id: str, data: [u8]) -> HistoryPart fails { VaultError } {
+    let s = try { schema.SavedHistory.decode(data, proto.Options {})? } catch { _ => fail VaultError.Damaged }
+    HistoryPart {
+        id: id.clone(), kind: s.kind, chunk: s.chunk, progress: s.progress, path: s.path.clone()
+        hash: wb_signal.key32(s.hash) ?? fail VaultError.Damaged, key: wb_signal.key32(s.key) ?? fail VaultError.Damaged
+        inside: s.inside.clone(), done: s.done
+    }
+}
+
+/// Where the file lies on each of the media servers, and `.None` when there is nothing to fetch.
+pub fn HistoryPart.address(p: HistoryPart) -> Option<str> {
+    if !p.inside.is_empty() { return .None }
+    let join = if p.path.contains("?") { "&" } else { "?" }
+    .Some("${p.path}${join}hash=${std.enc.base64_str(p.hash, .Url)}&mms-type=md-msg-hist&__wa-mms=")
+}
+
+/// The small part that came along with the message, instead of a file.
+pub fn HistoryPart.contents(p: HistoryPart) -> [u8] from { p } { p.inside }
+
+priv struct FileKeys { iv: [u8; 16], cipher: [u8; 32], mac: [u8; 32] }
+
+priv fn HistoryPart.keys(p: HistoryPart) -> FileKeys {
+    let all = wb_signal.hkdf_sha256(p.key, [], std.bytes.of_str("WhatsApp History Keys"), 112)
+    let out = FileKeys { iv: [0; 16], cipher: [0; 32], mac: [0; 32] }
+    for i in 0..16 { out.iv[i] = all[i] }
+    for i in 0..32 { out.cipher[i] = all[16 + i]; out.mac[i] = all[48 + i] }
+    std.mem.volatile_zero(mut all)
+    out
+}
+
+/// What the phone needs to see that we have its key and want the file again.
+fn HistoryPart.plea(p: HistoryPart) -> Option<(Vec<u8>, Vec<u8>)> needs { std.sys.Random } {
+    let iv: Option<Vec<u8>> = try wb_signal.random_bytes(12)
+    let nonce = iv ?? return .None
+    let key = wb_signal.hkdf_sha256(p.key, [], std.bytes.of_str("WhatsApp Media Retry Notification"), 32)
+    let out = std.bytes.Bytes.new()
+    let text = (schema.ServerErrorReceipt { stanzaID: .Some(p.id.clone()) }).encode()
+    try { std.crypto.aes_gcm_seal(key, nonce, std.bytes.of_str(p.id), text, mut out)? } catch { std.crypto.AeadError.InvalidKeyLength | std.crypto.AeadError.InvalidNonceLength | std.crypto.AeadError.InputTooLong | std.crypto.AeadError.BadTag => return .None }
+    .Some((out.view_of().to_vec(), nonce))
+}
+
+// ---- Is it the right file?
+
+pub struct HistoryCheck {
+    priv sum: std.crypto.Sha256
+    priv mac: std.crypto.HmacSha256
+    /// The last bytes so far. They may be the MAC.
+    priv tail: Vec<u8> = []
+    priv hash: [u8; 32]
+}
+
+pub fn HistoryPart.check(p: HistoryPart) -> HistoryCheck {
+    let k = p.keys()
+    let mac = std.crypto.HmacSha256.new(k.mac)
+    mac.update(k.iv)
+    HistoryCheck { sum: std.crypto.Sha256.new(), mac: move mac, hash: p.hash }
+}
+
+pub fn HistoryCheck.add(mut c: HistoryCheck, piece: [u8]) {
+    c.sum.update(piece)
+    c.tail.push_bytes(piece)
+    if c.tail.len() <= MAC { return }
+    let ready = c.tail.len() - MAC
+    c.mac.update(c.tail[0..ready])
+    c.tail = c.tail[ready..c.tail.len()].to_vec()
+}
+
+/// Was this the whole file, just as our phone has made it?
+pub fn HistoryCheck.good(move c: HistoryCheck) -> bool {
+    let HistoryCheck { sum, mac, tail, hash } = move c
+    let mac = mac.finish()
+    std.crypto.ct_eq(sum.finish(), hash) && std.crypto.ct_eq(tail, mac[0..MAC])
+}
+
+// ---- Reading
+
+pub struct HistoryReader {
+    /// `.None` for a small part, which is not encrypted once more.
+    priv cipher: Option<wb_signal.CbcReader>
+    /// Encrypted bytes that wait: an unfinished block, and what may be the last block and the MAC.
+    priv sealed: Vec<u8> = []
+    priv unpacker: Unpacker
+    /// The unpacked bytes from `at` on are still to be read.
+    priv plain: Vec<u8> = []
+    priv at: u64 = 0
+    /// So much of an item that is left out is still to come.
+    priv skip: u64 = 0
+    /// Inside of a chat, and so much of it is still to come.
+    priv inside: bool = false
+    priv left: u64 = 0
+    /// What the chat says about itself, without its messages.
+    priv about: Vec<u8> = []
+    priv count: u64 = 0
+    /// The number of the chat.
+    priv chat: u64 = 0
+    priv listed: u64 = 0
+    /// Without the messages.
+    priv only_outline: bool
+    priv last: bool = false
+    /// The end was reached, and all was well.
+    priv whole: bool = false
+}
+
+/// What the reader finds next.
+pub enum Past {
+    Message(PastMessage)
+    Chat(PastChat)
+    Person { lid: Jid, number: Jid }
+    Name { who: Jid, name: str }
+    /// Something that we do not understand or need. It counts as a message all the same.
+    Nothing
+    /// Give the next piece.
+    More
+    End
+}
+
+/// A reader for the messages. Only for a file that `check` found good.
+pub fn HistoryPart.reader(p: HistoryPart) -> HistoryReader { p.begin(false) }
+
+priv fn HistoryPart.begin(p: HistoryPart, only_outline: bool) -> HistoryReader {
+    let k = p.keys()
+    let cipher: Option<wb_signal.CbcReader> = .None
+    if p.inside.is_empty() { cipher = .Some(wb_signal.CbcReader.new(k.cipher, k.iv)) }
+    HistoryReader { cipher, unpacker: Unpacker.new(MAX_PART), only_outline }
+}
+
+/// Takes the next piece of the file, in order. `last` with the last one, which may be empty.
+pub fn HistoryReader.add(mut r: HistoryReader, piece: [u8], last: bool) fails { HistoryError } {
+    r.last = last
+    if r.cipher is .None { return r.unpack(piece)? }
+    r.sealed.push_bytes(piece)
+    let keep = MAC + 16
+    if last && (r.sealed.len() < keep || (r.sealed.len() - MAC) % 16 != 0) { fail HistoryError.Damaged }
+    let ready = if last { r.sealed.len() - MAC } else { r.sealed.len().saturating_sub(keep) / 16 * 16 }
+    let clear: Vec<u8> = []
+    if r.cipher is .Some(c) {
+        let now = c.clone()
+        now.read(r.sealed[0..ready], mut clear)
+        r.cipher = .Some(now)
+    }
+    r.sealed = r.sealed[ready..r.sealed.len()].to_vec()
+    if last {
+        let pad = clear[clear.len() - 1].to_u64()
+        if pad == 0 || pad > 16 { fail HistoryError.Damaged }
+        clear.truncate(clear.len() - pad)
+    }
+    r.unpack(clear)?
+}
+
+priv fn trouble(e: UnpackError) -> HistoryError { match e { .Damaged => .Damaged, .TooMuch => .TooMuch } }
+
+priv fn HistoryReader.unpack(mut r: HistoryReader, data: [u8]) fails { HistoryError } {
+    try { r.unpacker.add(data, UNPACK, mut r.plain)? } catch { e => fail trouble(e) }
+}
+
+/// Unpacks a little more. False when that needs the next piece.
+priv fn HistoryReader.pull(mut r: HistoryReader) -> bool fails { HistoryError } {
+    if r.at > 0 && r.at >= r.plain.len() / 2 {
+        r.plain = r.plain[r.at..r.plain.len()].to_vec()
+        r.at = 0
+    }
+    if try { r.unpacker.more(UNPACK, mut r.plain)? } catch { e => fail trouble(e) } { return true }
+    if r.last && !r.whole {
+        try { r.unpacker.finish()? } catch { e => fail trouble(e) }
+        r.whole = true
+    }
+    false
+}
+
+/// The number at `at`, and the place after it. `.None` when its end is still to come.
+priv fn HistoryReader.number(r: HistoryReader, at: u64) -> Option<(u64, u64)> fails { HistoryError } {
+    let out: u64 = 0
+    for i in 0u64..10 {
+        if at + i >= r.plain.len() { return .None }
+        let b = r.plain[at + i].to_u64()
+        if i == 9 && b > 1 { fail HistoryError.Damaged }
+        out = out | (b % 128) << (7 * i).to_u32()
+        if b < 128 { return .Some((out, at + i + 1)) }
+    }
+    fail HistoryError.Damaged
+}
+
+@derive(Copy)
+priv struct Field { field: u64, wire: u64, from: u64, size: u64 }
+
+/// The next field: its value lies at `from` and has `size` bytes, which may still be to come.
+priv fn HistoryReader.item(r: HistoryReader) -> Option<Field> fails { HistoryError } {
+    let (tag, at) = r.number(r.at)? ?? return .None
+    let (field, wire) = (tag / 8, tag % 8)
+    if field == 0 { fail HistoryError.Damaged }
+    match wire {
+        0 => {
+            let (_, end) = r.number(at)? ?? return .None
+            .Some(Field { field, wire, from: at, size: end - at })
+        },
+        1 => .Some(Field { field, wire, from: at, size: 8 }),
+        5 => .Some(Field { field, wire, from: at, size: 4 }),
+        2 => {
+            let (size, from) = r.number(at)? ?? return .None
+            if size > MAX_PART { fail HistoryError.Damaged }
+            .Some(Field { field, wire, from, size })
+        },
+        _ => fail HistoryError.Damaged,
+    }
+}
+
+priv const CONVERSATIONS: u64 = 2
+priv const PUSHNAMES: u64 = 7
+priv const MAPPINGS: u64 = 15
+/// In a chat.
+priv const MESSAGES: u64 = 2
+
+/// Reads on to the next thing worth telling.
+pub fn HistoryReader.next(mut r: HistoryReader) -> Past fails { HistoryError } {
+    loop {
+        let here = r.plain.len() - r.at
+        if r.skip > 0 {
+            let n = std.num.min(r.skip, here)
+            r.skip -= n
+            r.at += n
+            if r.skip > 0 && !r.pull()? { return r.dry()? }
+            continue
+        }
+        if r.inside && r.left == 0 {
+            r.inside = false
+            r.chat += 1
+            return .Chat(r.described()?)
+        }
+        let found: Option<Field> = .None
+        if here > 0 { found = r.item()? }
+        let it = found ?? {
+            if !r.pull()? { return r.dry()? }
+            continue
+        }
+        let total = it.from - r.at + it.size
+        if r.inside {
+            if total > r.left { fail HistoryError.Damaged }
+        } else if it.field == CONVERSATIONS && it.wire == 2 {
+            r.at = it.from
+            r.inside = true
+            r.left = it.size
+            r.about = []
+            r.count = 0
+            continue
+        }
+        let message = r.inside && it.field == MESSAGES && it.wire == 2
+        if it.size > MAX_ITEM || (message && r.only_outline) {
+            r.at = it.from
+            r.skip = it.size
+            if r.inside { r.left -= total }
+            if message {
+                r.count += 1
+                if !r.only_outline { return .Nothing }
+            }
+            continue
+        }
+        if total > here {
+            if !r.pull()? { return r.dry()? }
+            continue
+        }
+        let start = r.at
+        r.at += total
+        if r.inside {
+            r.left -= total
+            if message {
+                r.count += 1
+                return past_message(r.plain[it.from..it.from + it.size], r.chat)
+            }
+            r.about.push_bytes(r.plain[start..r.at])
+            if r.about.len() > MAX_ITEM { fail HistoryError.TooMuch }
+            continue
+        }
+        if it.wire != 2 || (it.field != PUSHNAMES && it.field != MAPPINGS) { continue }
+        r.list()?
+        let value = r.plain[it.from..it.from + it.size]
+        if it.field == PUSHNAMES {
+            let .Ok(p) = try schema.Pushname.decode(value, proto.Options {}) else { continue }
+            if Jid.from_chat(p.ID ?? "") is .Some(who) { return .Name { who: without_device(who), name: (p.pushname ?? "").clone() } }
+            continue
+        }
+        let .Ok(m) = try schema.PhoneNumberToLIDMapping.decode(value, proto.Options {}) else { continue }
+        if two_names(m.pnJID, m.lidJID) is .Some((number, lid)) { return .Person { lid, number } }
+    }
+}
+
+/// Nothing more can be read without the next piece, or ever.
+priv fn HistoryReader.dry(r: HistoryReader) -> Past fails { HistoryError } {
+    if !r.whole { return .More }
+    if r.inside || r.skip > 0 || r.at < r.plain.len() { fail HistoryError.Damaged }
+    .End
+}
+
+priv fn HistoryReader.list(mut r: HistoryReader) fails { HistoryError } {
+    r.listed += 1
+    if r.listed > MAX_LISTED { fail HistoryError.TooMuch }
+}
+
+priv fn two_names(number: Option<str>, lid: Option<str>) -> Option<(Jid, Jid)> {
+    let a = person(Jid.from_chat(number ?? return .None) ?? return .None)
+    let b = person(Jid.from_chat(lid ?? return .None) ?? return .None)
+    if a.server != USER_SERVER || b.server != LID_SERVER { return .None }
+    .Some((without_device(a), without_device(b)))
+}
+
+priv fn HistoryReader.described(mut r: HistoryReader) -> PastChat fails { HistoryError } {
+    r.list()?
+    let c = try { schema.Conversation.decode(r.about, proto.Options {})? } catch { _ => fail HistoryError.Damaged }
+    let chat = without_device(person(Jid.from_chat(c.ID ?? "") ?? fail HistoryError.Damaged))
+    let other: Option<Jid> = .None
+    for name in [c.pnJID.clone(), c.lidJID.clone()] {
+        if name is .Some(text) { if Jid.from_chat(text) is .Some(j) { if person(j) != chat { other = .Some(without_device(person(j))) } } }
+    }
+    let name = (c.name ?? "").clone()
+    if name == "" { name = (c.displayName ?? "").clone() }
+    PastChat { chat, name, unread: c.unreadCount ?? 0, other, messages: r.count, complete: c.endOfHistoryTransfer ?? false }
+}
+
+/// Looks through a whole part. Call `HistoryOutline.add` with each piece of the file.
+pub struct HistoryOutline {
+    priv reader: HistoryReader
+    priv out: Outline
+}
+
+pub fn HistoryPart.outline(p: HistoryPart) -> HistoryOutline {
+    HistoryOutline { reader: p.begin(true), out: Outline { chats: [], people: [], names: [], messages: 0 } }
+}
+
+pub fn HistoryOutline.add(mut o: HistoryOutline, piece: [u8], last: bool) fails { HistoryError } {
+    o.reader.add(piece, last)?
+    loop {
+        match o.reader.next()? {
+            .More | .End => return,
+            .Chat(c) => {
+                o.out.messages += c.messages
+                if c.other is .Some(other) {
+                    if c.chat.server == LID_SERVER && other.server == USER_SERVER { o.out.people.push((c.chat.clone(), other.clone())) }
+                    if c.chat.server == USER_SERVER && other.server == LID_SERVER { o.out.people.push((other.clone(), c.chat.clone())) }
+                }
+                o.out.chats.push(c)
+            },
+            .Person { lid, number } => o.out.people.push((lid, number)),
+            .Name { who, name } => if name != "" { o.out.names.push((who, name)) },
+            .Message(_) | .Nothing => (),
+        }
+    }
+}
+
+/// After the last piece. Fails when anything in the part cannot be read.
+pub fn HistoryOutline.finish(move o: HistoryOutline) -> Outline fails { HistoryError } {
+    let HistoryOutline { reader, out } = move o
+    if !reader.whole { fail HistoryError.Damaged }
+    out
+}
+
+// ---- One message
+
+/// The phone notes it in place of a message that was deleted for everybody.
+priv const REVOKED: i32 = 1
+
+priv fn past_message(data: [u8], chat: u64) -> Past {
+    let .Ok(h) = try schema.HistorySyncMsg.decode(data, proto.Options {}) else { return .Nothing }
+    let m = h.message ?? return .Nothing
+    let key = m.key ?? return .Nothing
+    let id = (key.ID ?? return .Nothing).clone()
+    let mine = key.fromMe ?? false
+    let from: Option<Jid> = .None
+    if !mine { if Jid.from_chat(m.participant ?? key.participant ?? "") is .Some(j) { from = .Some(without_device(person(j))) } }
+    let edited = false
+    let said: Said = .Unsupported { kind: "unknown" }
+    if (m.messageStubType ?? 0) == REVOKED { said = .Delete { of: id.clone() } }
+    else if (m.messageStubType ?? 0) != 0 { return .Nothing }
+    else {
+        match meaning(m.message ?? return .Nothing, "") {
+            .Said(.Edit { of, text }) => {
+                // The phone keeps only the last version, and it has the name of the first one.
+                id = of.clone()
+                edited = true
+                said = .Text { text, quote: .None }
+            },
+            .Said(.Delete { .. }) | .Said(.React { .. }) => return .Nothing,
+            .Said(it) => said = it,
+            _ => return .Nothing,
+        }
+    }
+    let reactions: Vec<PastReaction> = []
+    for r in m.reactions {
+        let k = r.key ?? continue
+        let who: Option<Jid> = .None
+        if !(k.fromMe ?? false) { who = .Some(without_device(person(Jid.from_chat(k.participant ?? k.remoteJID ?? "") ?? continue))) }
+        if (r.text ?? "") != "" { reactions.push(PastReaction { from: who, emoji: (r.text ?? "").clone() }) }
+    }
+    .Message(PastMessage {
+        id, chat, from, mine, name: (m.pushName ?? "").clone(), at: (m.messageTimestamp ?? 0).to_i64(), said, edited, reactions
+        progress: match m.status ?? 2 { 0 | 1 => .Waiting, 2 => .Sent, 3 => .Delivered, _ => .Read }
+    })
+}

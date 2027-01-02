@@ -151,3 +151,27 @@ test "XEdDSA refuses a public key in another spelling" {
         assert !xeddsa_verify(other, b"text", signature)
     }
 }
+
+test "what is decrypted in pieces is the same as the whole" (seed: u64) {
+    let dice = std.rand.seeded(seed)
+    let key: [u8; 32] = [0; 32]
+    let iv: [u8; 16] = [0; 16]
+    for i in 0..32 { key[i] = dice.below(256).to_u8() }
+    for i in 0..16 { iv[i] = dice.below(256).to_u8() }
+    let plain: Vec<u8> = []
+    for _i in 0..dice.below(5000) { plain.push(dice.below(256).to_u8()) }
+    let sealed = aes_cbc_encrypt(key, iv, plain)
+    let r = CbcReader.new(key, iv)
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    while at < sealed.len() {
+        // Whole blocks, as the reader wants them.
+        let n = std.num.min(sealed.len() - at, (dice.below(40) + 1) * 16)
+        r.read(sealed[at..at + n], mut out)
+        at += n
+    }
+    // The filling at the end is left to the caller.
+    let fill = out[out.len() - 1].to_u64()
+    assert fill >= 1 && fill <= 16
+    assert out[0..out.len() - fill].to_vec() == plain
+}

@@ -43,6 +43,11 @@ test "the pauses grow, and longer when the server does not want us" {
     assert refused == [1, 16, 512, 900, 900]
 }
 
+test "a file that cannot be fetched is tried less and less often" {
+    let all: Vec<u64> = [load_pause(n) for n in 0..8]
+    assert all == [0, 2, 8, 32, 128, 512, 900, 900]
+}
+
 test "a message that is never confirmed is given up before the client gives up itself" {
     let p = Patience {}
     for i in 1u64..5 {
@@ -113,6 +118,20 @@ layer ShelfKeep(shared: std.sync.Shared<std.sync.Mutex<Shelf>>): Keep {
             .None
         })
     }
+    fn unread_after(chat: str, ids: [str]) -> Option<u64> {
+        std.sync.Shared.with_mutex<Shelf, Option<u64>>(shared, |mut s: Shelf| {
+            let all: Vec<wb_model.Message> = []
+            for e in s.events { if e is .Arrived { message } { if message.chat == chat { all.push(message.clone()) } } }
+            others_after(all, ids)
+        })
+    }
+    fn chats() -> Vec<wb_model.Chat> {
+        std.sync.Shared.with_mutex<Shelf, Vec<wb_model.Chat>>(shared, |mut s: Shelf| {
+            let out: Vec<wb_model.Chat> = []
+            for e in s.events { if e is .Chats { chats } { for c in chats { out.retain({ x => x.id != c.id }); out.push(c.clone()) } } }
+            out
+        })
+    }
     fn commit(secrets: [wb_protocol.Change], _same: [SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let full = std.sync.Shared.with_mutex<Shelf, bool>(shared, |mut s: Shelf| {
             if s.full { return true }
@@ -137,8 +156,11 @@ fn heard(w: Wire) -> str {
             .Event(.Deleted { chat, id }) => out.push("$chat $id deleted, "),
             .Event(.Trouble { .. }) => out.push("trouble, "),
             .Event(.Linked { link }) => out.push("$link, "),
+            .Event(.Ticked { id, ticks, .. }) => out.push("$id $ticks, "),
+            .Event(.Unread { chat, count }) => out.push("$chat unread $count, "),
             .Same(s) => out.push("${s.number} is ${s.lid}, "),
             .CatchingUp { done, total } => out.push("$done of $total, "),
+            .Unlinked { phone_knows } => out.push("unlinked $phone_knows, "),
             _ => out.push("?, "),
         }
     }
@@ -181,11 +203,101 @@ test "what cannot be saved is shown as failed, and nothing else is" {
             defer std.sync.Shared.release_mutex<Shelf>(move shared)
             provide { ShelfKeep(shared) } {
                 // No device is linked here, so without a full disk it fails for another reason, and is kept.
-                w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None })
+                w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false })
             }
             let told = heard(w)
-            assert told == (if full { "trouble, 1@lid A Ticks.Failed, " } else { "1@lid A Ticks.Waiting, ?, " })
+            assert told == (if full { "trouble, 1@lid A Ticks.Failed, " } else { "1@lid A Ticks.Waiting, A Ticks.Failed, " })
             assert std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.steps }) == (if full { 0 } else { 1 })
+        }
+    }
+}
+
+test "a client that only reads keeps nothing for the day on which it may write" {
+    provide { std.sys.Host } {
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true })
+        }
+        assert heard(w) == "1@lid A Ticks.Failed, " && std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.steps }) == 0
+    }
+}
+
+test "the log has our own words only" {
+    let who = wb_protocol.Jid.from_chat("15550101234@s.whatsapp.net") ?? return
+    let secret = "15550101234 Mina hello"
+    let told = ""
+    let all: Vec<wb_protocol.Event> = [
+        .Codes(["code one"]), .Behind(7), .Impostor { id: secret.clone(), from: who.clone() }, .Unproven { id: secret.clone(), from: who.clone() }, .NotSigned { device: who.clone() },
+        .Unreadable { id: secret.clone(), chat: who.clone(), from: who.clone(), mine: false, name: secret.clone(), at: 1, why: .BadMac, more: true }, .Untrusted { id: secret.clone(), from: who.clone() },
+        .Moved { number: who.clone(), lid: who.clone() }, .NotSent { id: secret.clone(), chat: who.clone(), why: .Refused(secret.clone()) }, .NotSent { id: secret.clone(), chat: who.clone(), why: .Refused("463") },
+        .WrongName { id: secret.clone(), from: who.clone(), owner: secret.clone() }, .Repeated(secret.clone()), .MediaHosts([secret.clone()]), .Names([(who.clone(), secret.clone())]),
+        .Refused(secret.clone()), .Refused("15550101234"), .Stopped { reason: secret.clone(), seconds: 60 }, .Stopped { reason: "402", seconds: 60 },
+        .Message { id: secret.clone(), chat: who.clone(), from: who.clone(), mine: false, name: secret.clone(), at: 1, said: .Text { text: secret.clone(), quote: .None } },
+    ]
+    for e in all { if Fact.event(e) is .Some(f) { told.push("${f.line()}; ") } }
+    assert told == "1 codes; 7 waiting; an impostor; a device without a proof; a device that is not signed; unreadable, bad mac, asked again; a new identity key; a number has moved to another person; not sent, refused with ?; not sent, refused with 463; a wrong name; a message came twice; 1 hosts for files; history, 1 names; refused, ?; refused, ?; stopped, ?, for 60 s; stopped, 402, for 60 s; "
+    let kinds: Vec<wb_protocol.Kind> = []
+    for i in 0..3 {
+        let n = wb_protocol.Node { tag: if i == 2 { secret.clone() } else { "message" }, attrs: [
+            wb_protocol.Attr { key: "type", value: .Text(if i == 2 { secret.clone() } else { "text" }) },
+            wb_protocol.Attr { key: "notify", value: .Text(secret.clone()) },
+        ] }
+        kinds.push(n.kind())
+    }
+    let line = (Fact.nodes(true, kinds) ?? return).line()
+    assert line == "heard 2 message text; 1 ? ?"
+}
+
+test "the log is not longer than it has to be" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let w = Wire.new()
+        defer Wire.release(move w)
+        std.sys.Fs.make_dir_all("/d")?
+        for _ in 0..30 {
+            for i in 0..1000 { w.note(Fact.dial(i)) }
+            w.write_down("/d")
+        }
+        let new = std.sys.Fs.read("/d/log")?.len()
+        let old = std.sys.Fs.read("/d/log-old")?.len()
+        assert new > 0 && new < 400_000 && old > 300_000 && old < 400_000
+        let text = std.bytes.to_str(std.sys.Fs.read("/d/log")?) ?? ""
+        assert text.ends_with("Z dial, after 999 that did not last\n") && text.split("\n").len() % 1000 == 1
+        // Without a folder there is no log, and no harm.
+        w.note(Fact.dial(1))
+        w.write_down("/nowhere")
+    } }
+}
+
+test "a tick counts only for my own message, and reading on the phone leaves what came later unread" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let lid = wb_protocol.Jid { user: "1", server: "lid" }
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        let text: wb_protocol.Said = .Text { text: "x", quote: .None }
+        let mine: wb_protocol.Event = .Message { id: "MINE", chat: lid.clone(), from: lid.clone(), mine: true, name: "", at: 1, said: text.clone() }
+        let receipt: wb_protocol.Event = .Receipt { chat: lid.clone(), who: lid.clone(), ids: ["MINE", "THEIRS", "NOWHERE"], how: .Read, at: 1 }
+        let none: Vec<wb_model.Event> = []
+        provide { ShelfKeep(shared) } {
+            // All in one step, and once more when it is saved already.
+            assert l.save(w, step([said("THEIRS", lid, text), mine, receipt.clone()]), mut none) is .None
+            assert heard(w) == "1@lid THEIRS Ticks.Incoming, 1@lid MINE Ticks.Sent, MINE Ticks.Read, "
+            assert l.save(w, step([receipt]), mut none) is .None && heard(w) == "MINE Ticks.Read, "
+            // Read up to B, while D comes in the same moment.
+            assert l.save(w, step([said("A", lid, text), said("B", lid, text), said("C", lid, text)]), mut none) is .None
+            let _ = heard(w)
+            // What I write myself is not unread.
+            assert l.save(w, step([.Message { id: "MINE2", chat: lid.clone(), from: lid.clone(), mine: true, name: "", at: 1, said: text.clone() }]), mut none) is .None
+            let _ = heard(w)
+            assert l.save(w, step([said("D", lid, text), .ReadHere { chat: lid.clone(), ids: ["A", "B"] }]), mut none) is .None
+            assert heard(w) == "1@lid D Ticks.Incoming, 1@lid unread 2, "
+            assert l.save(w, step([said("E", lid, text), .ReadHere { chat: lid.clone(), ids: ["E"] }, .ReadHere { chat: lid, ids: ["NOWHERE"] }]), mut none) is .None
+            assert heard(w) == "1@lid E Ticks.Incoming, 1@lid unread 0, "
         }
     }
 }
