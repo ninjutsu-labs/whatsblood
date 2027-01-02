@@ -2,9 +2,10 @@ namespace wb_app
 
 priv fn link_key(name: str) -> ui.Id { ui.key("window").child("link page").child("card").child(name) }
 
-test "the first code is good for a minute, the later ones for 20 seconds" {
-    assert code_at(3, 0) == .Some(0) && code_at(3, 59_999) == .Some(0) && code_at(3, 60_000) == .Some(1) && code_at(3, 80_000) == .Some(2)
-    assert code_at(3, 100_000) is .None && code_at(0, 0) is .None
+test "the first of six codes is good for a minute, the later ones and all of a shorter set for 20 seconds" {
+    assert code_at(6, 0) == .Some(0) && code_at(6, 59_999) == .Some(0) && code_at(6, 60_000) == .Some(1) && code_at(6, 80_000) == .Some(2) && code_at(6, 159_999) == .Some(5)
+    assert code_at(6, 160_000) is .None && code_at(0, 0) is .None
+    assert code_at(5, 19_999) == .Some(0) && code_at(5, 20_000) == .Some(1) && code_at(5, 99_999) == .Some(4) && code_at(5, 100_000) is .None
 }
 
 test "a code on screen changes with the time, is too old in the end, and goes away when the phone has read it" {
@@ -12,9 +13,9 @@ test "a code on screen changes with the time, is too old in the end, and goes aw
     s.now_ms = 1_000_000
     s.linking.agreed = true
     s.take(.Codes { codes: [wb_model.Code { text: "one" }, wb_model.Code { text: "two" }] })
-    assert s.linking.page == .Code && s.code_now() is .Some(c) && c.text == "one" && s.link_due() == .Some(1_060_000)
-    s.now_ms += 60_000
-    assert !s.link_turn() && s.code_now() is .Some(c) && c.text == "two" && s.link_due() == .Some(1_080_000)
+    assert s.linking.page == .Code && s.code_now() is .Some(c) && c.text == "one" && s.link_due() == .Some(1_020_000)
+    s.now_ms += 20_000
+    assert !s.link_turn() && s.code_now() is .Some(c) && c.text == "two" && s.link_due() == .Some(1_040_000)
     s.now_ms += 20_000
     assert s.link_turn() && s.linking.page == .Old && s.code_now() is .None && s.model.codes.is_empty()
     s.update(.Link { it: .Again })
@@ -41,8 +42,8 @@ test "a clock that was set back does not keep a code for hours" {
     s.take(.Codes { codes: [wb_model.Code { text: "one" }] })
     s.now_ms = 1_000_000
     let _ = s.link_turn()
-    assert s.link_due() == .Some(1_060_000)
-    s.now_ms = 1_060_000
+    assert s.link_due() == .Some(1_020_000)
+    s.now_ms = 1_020_000
     assert s.link_turn() && s.linking.page == .Old
 }
 
@@ -454,7 +455,7 @@ test "codes with a new secret take the place of the old ones, and no minute begi
     s.linking.page = .Waiting
     s.take(.Codes { codes: [wb_model.Code { text: "one" }, wb_model.Code { text: "two" }, wb_model.Code { text: "three" }] })
     let began = s.linking.since
-    s.now_ms += FIRST_MS + 1000
+    s.now_ms += LATER_MS + 1000
     assert s.code_now() is .Some(c) && c.text == "two"
     s.take(.Codes { codes: [wb_model.Code { text: "new one" }, wb_model.Code { text: "new two" }, wb_model.Code { text: "new three" }] })
     assert s.linking.since == began && s.linking.page is .Code
@@ -473,8 +474,9 @@ test "codes with a new secret take the place of the old ones, and no minute begi
 
 priv fn ask_for_passkey(mut b: Bench) needs { std.sys.Fs, ui.WindowHost } {
     b.d.a.state.linking.agreed = true
-    b.d.a.state.linking.page = .Code
-    b.d.a.state.take(.Codes { codes: [] })
+    b.d.a.state.linking.page = .Waiting
+    // The codes are still on the screen when the server asks. No phone has linked, so nobody says that they are over.
+    b.d.a.state.take(.Codes { codes: [wb_model.Code { text: "one" }] })
     b.d.a.state.take(.Halted { why: .NeedsPasskey })
     b.d.a.state.hear(.Stopped)
     b.d.scene.invalidate()
@@ -512,7 +514,6 @@ test "what was wrong with one phone is forgotten when another one has linked, an
     s.take(.Trouble { text: "This phone cannot link devices." })
     // The codes go on, for another phone.
     assert s.linking.page is .Code && !s.model.trouble.is_empty()
-    // They end like this too when nobody has linked.
     s.take(.Codes { codes: [] })
     assert !s.model.trouble.is_empty()
     s.take(.Linked { link: .Connected })

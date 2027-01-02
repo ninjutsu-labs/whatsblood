@@ -81,15 +81,19 @@ pub struct Linking {
 
 /// The first code is good for a minute, the later ones for 20 seconds each.
 priv const FIRST_MS: i64 = 60_000
+/// Only when there are so many. With fewer the phone has had some already, and each one is good for the shorter time.
+priv const WHOLE_SET: u64 = 6
 priv const LATER_MS: i64 = 20_000
 /// So long the demo pretends that chats come.
 priv const DEMO_MS: i64 = 8_000
 /// The code with its border is about this large, in points of a screen with twice the usual sharpness.
 priv const CODE_PIXELS: u64 = 584
 
+priv fn first_ms(count: u64) -> i64 { if count >= WHOLE_SET { FIRST_MS } else { LATER_MS } }
+
 /// Which code is good now. `.None` when all are too old.
 pub fn code_at(count: u64, age: i64) -> Option<u64> {
-    let k: u64 = if age < FIRST_MS { 0 } else { 1 + ((age - FIRST_MS) / LATER_MS).to_u64() }
+    let k: u64 = if age < first_ms(count) { 0 } else { 1 + ((age - first_ms(count)) / LATER_MS).to_u64() }
     if k < count { .Some(k) } else { .None }
 }
 
@@ -115,7 +119,7 @@ fn State.link_hears(mut s: State, codes: bool) {
     // While codes are shown WhatsApp may ask for a new secret in them. They take the place of the old ones, and the time goes on.
     if !(s.linking.page is .Code) { s.linking.since = s.now_ms }
     s.linking.page = if s.model.codes.is_empty() { .None } else { .Code }
-    // Linked, or it has ended without that. Whoever links again reads it again.
+    // A phone has read one. Whoever links again reads the page before it again.
     if s.model.codes.is_empty() {
         s.linking.agreed = false
         // Until here there was a connection, whatever the client called it.
@@ -141,7 +145,7 @@ pub fn State.link_due(s: State) -> Option<i64> {
     if s.linking.plays_since > 0 { return .Some(s.now_ms + DEMO_MS / 50) }
     if !(s.linking.page is .Code) { return .None }
     let .Some(k) = code_at(s.model.codes.len(), std.num.max<i64>(s.now_ms - s.linking.since, 0)) else { return .Some(s.now_ms) }
-    .Some(s.linking.since + FIRST_MS + k.to_i64() * LATER_MS)
+    .Some(s.linking.since + first_ms(s.model.codes.len()) + k.to_i64() * LATER_MS)
 }
 
 /// The demo's own page can be left. With a real account only when there are chats behind it, and nothing is going on.
