@@ -12,7 +12,7 @@ pub fn exec_line(program: str) -> Option<str> {
     .Some("\"${word.replace("\\", "\\\\")}\"")
 }
 
-/// Whether it starts at login. `settings` is the folder for settings, such as `~/.config`.
+/// Whether it starts at login. Not when the program it names is gone, because then no desktop starts it. `settings` is the folder for settings, such as `~/.config`.
 pub fn starts_at_login(settings: str, id: str) -> bool needs { std.sys.Fs } {
     let text: Option<str> = try std.sys.Fs.read_text(login_file(settings, id))
     let .Some(lines) = text else { return false }
@@ -20,6 +20,11 @@ pub fn starts_at_login(settings: str, id: str) -> bool needs { std.sys.Fs } {
         // So some desktops switch it off.
         let plain = line.trim().replace(" ", "").lower()
         if plain == "hidden=true" || plain == "x-gnome-autostart-enabled=false" { return false }
+        if line.starts_with("TryExec=") {
+            let program = line.replace("TryExec=", "").replace("\\\\", "\\")
+            let there = try std.sys.Fs.exists(program)
+            if there is .Ok(yes) && !yes { return false }
+        }
     }
     true
 }
@@ -35,5 +40,5 @@ pub fn start_at_login(settings: str, id: str, name: str, on: bool) needs { std.s
     let program = std.sys.Fs.read_link("/proc/self/exe") catch { std.sys.IoError { .. } => fail bad(sorry) }
     let .Some(exec) = exec_line(program) else { fail bad(sorry) }
     std.sys.Fs.make_dir_all(std.path.join(settings, "autostart")) catch { std.sys.IoError { .. } => fail bad(sorry) }
-    std.sys.Fs.write(file, std.bytes.of_str("[Desktop Entry]\nType=Application\nName=${name}\nExec=${exec}\nTerminal=false\n")) catch { std.sys.IoError { .. } => fail bad(sorry) }
+    std.sys.Fs.write(file, std.bytes.of_str("[Desktop Entry]\nType=Application\nName=${name}\nExec=${exec}\nTryExec=${program.replace("\\", "\\\\")}\nTerminal=false\n")) catch { std.sys.IoError { .. } => fail bad(sorry) }
 }

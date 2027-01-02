@@ -19,9 +19,15 @@ priv fn value_of(key: str, name: str) -> Vec<u8> needs { Win } {
     out
 }
 
-pub fn starts_at_login(name: str) -> bool needs { Win } {
+/// Not when the program it names is gone, because then Windows starts nothing.
+pub fn starts_at_login(name: str) -> bool needs { Win, std.sys.Fs } {
     if !(std.os.target() is .Windows) { return false }
-    if value_of(RUN, name).is_empty() { return false }
+    let line = value_of(RUN, name)
+    if line.is_empty() { return false }
+    let units: Vec<u16> = [line[i * 2].to_u16() | (line[i * 2 + 1].to_u16() << 8) for i in 0..line.len() / 2]
+    units.retain(|u| u != 0 && u != 0x22)
+    let program = std.sys.utf16_to_utf8(units) catch { std.sys.Utf16Invalid => return false }
+    if (try std.sys.Fs.exists(program)) is .Ok(there) && !there { return false }
     // An odd first byte means "off".
     let switched = value_of(SWITCHED, name)
     switched.is_empty() || switched[0] & 1 == 0

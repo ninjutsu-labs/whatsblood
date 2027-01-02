@@ -26,16 +26,16 @@ pub fn show_notes(s: Session, app: str, icon: str, notes: std.sync.Channel<Note>
     loop {
         let note = notes.recv() catch { std.sync.ChannelClosed => return }
         if note.title.is_empty() { continue }
-        // The service can be started anew meanwhile. What got no answer is asked once more, of the new one.
+        // The service can be started anew meanwhile. What it never got is asked once more, of the new one.
         let left = try { with_bus(s, app, icon, note, notes, clicks, bell)? }
         if left is .Ok(.Some(again)) && !again.title.is_empty() { let _ = try { with_bus(s, app, icon, again, notes, clicks, bell)? } }
     }
 }
 
-/// An answer of the service: to which question, and the number in it, 0 for none.
-priv struct Said { to: u32, number: u32 }
+/// An answer: to which question, and the number in it, 0 for none. `gone` comes from the bus: the service is not there any more.
+priv struct Said { to: u32, number: u32, gone: bool }
 
-/// Until the channel is closed or the service is silent. Gives back what got no answer.
+/// Until the channel is closed or the service is gone. Gives back what it did not get any more.
 priv fn with_bus(s: Session, app: str, icon: str, first: Note, notes: std.sync.Channel<Note>, clicks: std.sync.Channel<bool>, bell: std.os.Fd) -> Option<Note> needs { std.sys.Unix, std.sys.Net, std.tasks.Tasks } fails { Trouble } {
     let b = Bus.of(s)?
     let (able, desktop) = match (try b.greet_notes()) {
@@ -48,7 +48,7 @@ priv fn with_bus(s: Session, app: str, icon: str, first: Note, notes: std.sync.C
     defer std.sync.Channel.release(move ids)
     scope {
         let ears = fork { hear(fd, early, desktop, ids, clicks, bell) }
-        let left = talk(fd, serial, app, icon, able, first, notes, ids)
+        let left = talk(fd, serial, desktop, app, icon, able, first, notes, ids)
         std.tasks.Task.cancel(move ears)
         left
     }
@@ -66,27 +66,34 @@ priv fn Bus.greet_notes(mut b: Bus) -> (Able, str) needs { std.sys.Net } fails {
     (able, b.owner_of(NOTES)?)
 }
 
-priv fn talk(fd: std.os.Fd, from: u32, app: str, icon: str, able: Able, first: Note, notes: std.sync.Channel<Note>, ids: std.sync.Channel<Said>) -> Option<Note> needs { std.sys.Net } {
-    let (serial, shown) = (from, 0u32)
+/// Everything goes to `desktop`, this one service, and never to one that took its place: that one knows none of our numbers.
+priv fn talk(fd: std.os.Fd, from: u32, desktop: str, app: str, icon: str, able: Able, first: Note, notes: std.sync.Channel<Note>, ids: std.sync.Channel<Said>) -> Option<Note> needs { std.sys.Net } {
+    let (serial, shown, asked) = (from, 0u32, 0u32)
     let next = first.clone()
     loop {
         serial += 1
-        let bytes = if next.title.is_empty() { closing(serial, shown) } else { calling(serial, "Notify", note_body(next, app, icon, able, shown)) }
+        // An answer that came after we had stopped waiting for it.
+        while ids.try_recv() is .Ok(x) { if x.to == asked { shown = x.number } }
+        let bytes = if next.title.is_empty() { closing(serial, desktop, shown) } else { calling(serial, desktop, "Notify", note_body(next, app, icon, able, shown)) }
         if !next.title.is_empty() || shown != 0 {
             let sent = try std.sys.Net.send(fd, bytes.view_of())
             if sent is .Err(_) { return .Some(next) }
         }
         if !next.title.is_empty() {
-            // A service that says nothing for so long is asked anew with the next one.
+            asked = serial
             loop {
-                let .Ok(x) = ids.recv_timeout(ANSWER_NS) else { return .Some(next) }
+                // It may be shown all the same, so it is not asked for again.
+                let .Ok(x) = ids.recv_timeout(ANSWER_NS) else { break }
                 // Others are late, or answer something else.
-                if x.to == serial { shown = x.number; break }
+                if x.to != serial { continue }
+                if x.gone { return .Some(next) }
+                shown = x.number
+                break
             }
         } else { shown = 0 }
         next = notes.recv() catch { std.sync.ChannelClosed => {
             // The program ends, and a click would reach nobody.
-            if shown != 0 { let _ = try std.sys.Net.send(fd, closing(serial + 1, shown).view_of()) }
+            if shown != 0 { let _ = try std.sys.Net.send(fd, closing(serial + 1, desktop, shown).view_of()) }
             return .None
         } }
     }
@@ -94,10 +101,10 @@ priv fn talk(fd: std.os.Fd, from: u32, app: str, icon: str, able: Able, first: N
 
 priv const ANSWER_NS: u64 = 5_000_000_000
 
-priv fn calling(serial: u32, member: str, move body: Vec<Value>) -> Vec<u8> {
-    Message { kind: CALL, serial, to: NOTES.clone(), path: NOTES_PATH.clone(), face: NOTES.clone(), member: member.clone(), body: move body }.to_bytes()
+priv fn calling(serial: u32, desktop: str, member: str, move body: Vec<Value>) -> Vec<u8> {
+    Message { kind: CALL, serial, to: desktop.clone(), path: NOTES_PATH.clone(), face: NOTES.clone(), member: member.clone(), body: move body }.to_bytes()
 }
-priv fn closing(serial: u32, shown: u32) -> Vec<u8> { calling(serial, "CloseNotification", [.Num { x: shown }]) }
+priv fn closing(serial: u32, desktop: str, shown: u32) -> Vec<u8> { calling(serial, desktop, "CloseNotification", [.Num { x: shown }]) }
 
 priv fn note_body(n: Note, app: str, icon: str, able: Able, shown: u32) -> Vec<Value> {
     let hints: Vec<Value> = [option("category", .Text { x: "im.received" })]
@@ -116,10 +123,12 @@ priv fn hear(fd: std.os.Fd, early: std.bytes.Bytes, desktop: str, ids: std.sync.
     let shown: Option<u32> = .None
     loop {
         let m = read_message(fd, mut into) catch { Trouble { .. } => { std.sync.Channel.close(ids); return } }
+        // The bus answers in place of a service that is gone.
+        if m.kind == ERROR && m.from == BUS { let _ = ids.try_send(Said { to: m.answers, number: 0, gone: true }); continue }
         if m.from != desktop { continue }
         let number: Option<u32> = if !m.body.is_empty() && m.body[0] is .Num { x } { .Some(x) } else { .None }
-        if m.kind == ERROR { let _ = ids.try_send(Said { to: m.answers, number: 0 }) }
-        else if m.kind == REPLY { if number is .Some(x) { shown = number; let _ = ids.try_send(Said { to: m.answers, number: x }) } }
+        if m.kind == ERROR { let _ = ids.try_send(Said { to: m.answers, number: 0, gone: false }) }
+        else if m.kind == REPLY { if number is .Some(x) { shown = number; let _ = ids.try_send(Said { to: m.answers, number: x, gone: false }) } }
         else if m.kind == SIGNAL && m.face == NOTES && m.member == "ActionInvoked" && number is .Some(_) && number == shown {
             let _ = clicks.try_send(true)
             let _ = try std.sys.Net.send(bell, [1u8][..])

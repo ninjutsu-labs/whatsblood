@@ -110,7 +110,7 @@ priv fn Bus.greet(mut b: Bus) needs { std.sys.Net } fails { Trouble } {
     if !hello.is_empty() && hello[0] is .Text { x } { b.name = x.clone() }
 }
 
-priv const BUS: str = "org.freedesktop.DBus"
+const BUS: str = "org.freedesktop.DBus"
 
 /// The next message of the bus, whatever it is.
 priv fn Bus.read(mut b: Bus) -> Message needs { std.sys.Net } fails { Trouble } { read_message(b.fd, mut b.into)? }

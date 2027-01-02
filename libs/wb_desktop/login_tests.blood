@@ -23,6 +23,9 @@ test "it is switched on and off, and what the desktop wrote counts" {
             assert !starts_at_login(dir, "app")
             start_at_login(dir, "app", "App", true)?
             assert starts_at_login(dir, "app")
+            // The folder of the program was moved.
+            std.sys.Fs.write(file, std.bytes.of_str(text.replace("\nTryExec=", "\nTryExec=/moved")))?
+            assert !starts_at_login(dir, "app")
             start_at_login(dir, "app", "App", false)?
         }
         assert !starts_at_login(dir, "app")

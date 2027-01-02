@@ -190,8 +190,11 @@ function Invoke-Try {
   $files = (Get-ChildItem $app -Recurse -File | Sort-Object Name).Name -join " "
   if ($files -ne "unins000.dat unins000.exe whatsblood.exe") { throw "other files were installed: $files" }
   Test-Picture "$app\whatsblood.exe" "$temp\installed.png"
+  $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+  Set-ItemProperty $run -Name Whatsblood -Value "`"$app\whatsblood.exe`""
   Start-Process "$app\unins000.exe" -ArgumentList $quiet
   Wait-Until "the program is gone" { -not (Test-Path $app) -and -not (Test-Path $link) }
+  if ((Get-Item $run).GetValue("Whatsblood")) { throw "removing the program left it starting with the computer" }
   if (Test-Path "HKCU:\Software\Classes\AppUserModelId\Whatsblood") { throw "removing the program left its name in the registry" }
   if (-not (Test-Path $chats)) { throw "removing the program took the chats with it" }
 }
