@@ -1,0 +1,151 @@
+/// When to come again after a connection that did not last, and when only a person may start the next one.
+namespace wb_live
+
+/// The longest pause in seconds: when nobody can be reached at all, when the server says no, and for all else.
+const LONGEST_PAUSE: u64 = 60
+const LONGEST_REFUSED: u64 = 900
+const LONGEST_SHORT: u64 = 300
+/// After so many of them in a row only a person may try again. It counts on when a message was given up in between: nobody knows
+/// that the message was the reason.
+const MAX_REFUSED: u64 = 5
+const MAX_UNCLEAR: u64 = 10
+/// And after so many seconds in which the server let us in and no connection held.
+const MAX_CUT: u64 = 12 * 3600
+/// Between two connections that were cut lies no more than this. What is longer was sleep.
+priv const LONGEST_GAP: i64 = 600
+/// So often a message goes out without an answer. Less often than `MAX_REFUSED`, as the message may be the reason.
+priv const MAX_SILENT: u64 = 3
+/// A connection that held for so long sets everything back.
+const HELD: u64 = 60 * SECOND
+/// And after so long the next one comes at once.
+const STEADY: u64 = 600 * SECOND
+/// A person ends a pause at once, but no more often than this, in seconds.
+const CLICKS: u64 = 10
+
+/// What a connection that did not last counts as.
+@derive(Copy, std.Eq, std.Show)
+enum Went {
+    /// The server has said no.
+    Refused
+    /// The server was there, and the line ended before the login without a word.
+    Unclear
+    /// The server has let us in, or has trouble of its own.
+    Cut
+    /// No way to the server, or somebody there who is not the server.
+    Away
+}
+
+/// How the last connections went.
+struct Patience {
+    /// Connections in a row that did not last.
+    tries: u64 = 0
+    /// Since the last one that held: how often the server has said no, how often it is not clear, and for how many seconds
+    /// it has let us in and nothing held.
+    refused: u64 = 0
+    unclear: u64 = 0
+    cut: u64 = 0
+    priv last: Went = .Away
+    /// When the last one ended, in seconds since 1970.
+    priv at: i64 = 0
+    /// The message that the server has not confirmed, and on how many connections in a row.
+    priv silent: str = ""
+    priv times: u64 = 0
+}
+
+/// `held` is how long we were logged in, in nanoseconds. `answered` is whether the server has said anything after the
+/// handshake. `open` is the message that had no answer when the connection broke.
+fn Patience.count(mut p: Patience, held: u64, went: Went, answered: bool, open: Option<str>, now: i64) {
+    p.tries = if held >= STEADY { 0 } else { p.tries + 1 }
+    if held >= HELD { p.set_back() } else {
+        match went {
+            .Refused => p.refused += 1,
+            .Unclear => p.unclear += 1,
+            .Cut => if p.last is .Cut && now > p.at { p.cut += std.num.min(now - p.at, LONGEST_GAP).to_u64() },
+            .Away => (),
+        }
+    }
+    p.last = went
+    p.at = now
+    match open {
+        .Some(id) => {
+            p.times = if id == p.silent { p.times + 1 } else { 1 }
+            p.silent = id.clone()
+        },
+        .None => if answered { p.times = 0 },
+    }
+}
+
+fn Patience.set_back(mut p: Patience) {
+    p.refused = 0
+    p.unclear = 0
+    p.cut = 0
+}
+
+/// A person wants the next try now.
+fn Patience.click(mut p: Patience) {
+    p.set_back()
+    p.tries = 0
+}
+
+/// Why only a person may start the next try, if it is so.
+fn Patience.stops(p: Patience) -> Option<wb_model.Halt> {
+    if p.refused >= MAX_REFUSED { return .Some(.Refused) }
+    if p.unclear >= MAX_UNCLEAR || p.cut >= MAX_CUT { .Some(.Unclear) } else { .None }
+}
+
+/// Seconds until the next try, without the part that is left to chance.
+fn Patience.pause(p: Patience) -> u64 {
+    pause_after(p.tries, if p.last is .Away { LONGEST_PAUSE } else if p.refused > 0 { LONGEST_REFUSED } else { LONGEST_SHORT })
+}
+
+/// Somebody was there, so the person hears when the next try comes.
+fn Patience.met_somebody(p: Patience) -> bool { !(p.last is .Away) }
+
+/// The message to give up, once. It may be what the server ends the connection for, and then nothing else
+/// would ever get through.
+fn Patience.hopeless(mut p: Patience) -> Option<str> {
+    if p.times < MAX_SILENT { return .None }
+    p.times = 0
+    .Some(p.silent.clone())
+}
+
+/// Seconds to wait before the next try, without the part that is left to chance.
+fn pause_after(tries: u64, longest: u64) -> u64 {
+    if tries == 0 { return 0 }
+    if tries > 10 { longest } else { std.num.min(1u64 << (tries - 1), longest) }
+}
+
+// ---- Over a restart ----
+
+/// The entry of a linked device. It goes with the link.
+const PATIENCE: str = "patience"
+
+/// What is worth keeping: who closes the program and opens it again does not get around a refusal.
+fn Patience.save(p: Patience) -> Option<Vec<u8>> {
+    if p.refused == 0 && p.unclear == 0 && p.cut == 0 { return .None }
+    let all: Vec<wb_protocol.Attr> = []
+    for (name, n) in [("tries", p.tries), ("refused", p.refused), ("unclear", p.unclear), ("cut", p.cut), ("t", std.num.max(p.at, 0).to_u64())] {
+        all.push(wb_protocol.Attr { key: name.clone(), value: .Text("$n") })
+    }
+    .Some((wb_protocol.Node { tag: "patience", attrs: all }).encode())
+}
+
+priv fn wb_protocol.Node.number(n: wb_protocol.Node, name: str) -> u64 { std.text.parse_u64(n.text(name) ?? "") ?? 0 }
+
+/// Begins anew when it is damaged.
+fn Patience.load(data: [u8]) -> Patience {
+    let .Ok(n) = try wb_protocol.Node.decode(data) else { return Patience {} }
+    let p = Patience { refused: n.number("refused"), unclear: n.number("unclear"), cut: n.number("cut"), at: std.num.min(n.number("t"), 1 << 40).to_i64() }
+    // After a bad network the person who opens the program does not wait.
+    if p.refused > 0 || p.unclear > 0 {
+        p.tries = n.number("tries")
+        p.last = if p.refused > 0 { .Refused } else { .Unclear }
+    }
+    p
+}
+
+/// Seconds that are left of the last pause. A clock that was changed makes it no longer.
+fn Patience.left(p: Patience, now: i64) -> u64 {
+    let pause = p.pause().to_i64()
+    std.num.max(std.num.min(p.at + pause - now, pause), 0).to_u64()
+}

@@ -298,8 +298,10 @@ pub enum Halt {
     Outdated
     /// Another program uses this link now.
     Replaced
-    /// The server has refused again and again, or for a reason of its own.
+    /// The server has said no again and again.
     Refused
+    /// The connection does not hold, and the server has not said why.
+    Unclear
     /// The key for the link is lost. The messages are still here.
     KeyLost
     /// Somebody has linked another account than the one that the chats here belong to. Nothing of it was saved, and the link was

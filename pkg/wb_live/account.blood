@@ -13,8 +13,9 @@ namespace wb_live
 pub fn run_account(w: Wire, one: OneStore, t: Target, dir: str) -> bool
     needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
     let now = t.clone()
+    let clicked = false
     loop {
-        let over = provide { StoreKeep(one) } { w.run(now, dir) }
+        let over = provide { StoreKeep(one) } { w.run(now, clicked, dir) }
         match over {
             .HungUp => return false,
             .Unlinked { .. } => return true,
@@ -30,6 +31,7 @@ pub fn run_account(w: Wire, one: OneStore, t: Target, dir: str) -> bool
             },
             .End => return false,
         }
+        clicked = true
         // What nobody can read any more stands in the way of a new link. It goes when the person wants one, and not before.
         if over is .KeyLost && now.agreed { provide { StoreKeep(one) } { start_over(dir) ?? () } }
     }

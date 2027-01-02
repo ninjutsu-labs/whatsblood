@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,7 +16,6 @@ func TestOurClientStopsAndSaysWhy(t *testing.T) {
 	for want, answer := range map[string]waBinary.Attrs{
 		"halted Halt.Banned { seconds: 7200 }": {"reason": "402", "expire": "7200"},
 		"halted Halt.Outdated":                 {"reason": "405"},
-		"halted Halt.Refused":                  {"reason": "418"},
 		"halted Halt.LoggedOut":                {"reason": "403"},
 	} {
 		t.Run(answer["reason"].(string), func(t *testing.T) {
@@ -32,24 +32,100 @@ func TestOurClientStopsAndSaysWhy(t *testing.T) {
 	}
 }
 
-// A server that ends the line after each login is asked five times, and then
-// only a person goes on.
+// A server that says no is asked five times. Then only a person goes on, also
+// after the program was closed and opened again.
 func TestOurClientStopsAfterFiveRefusals(t *testing.T) {
 	s := startServer(t, NoFault)
-	file := filepath.Join(t.TempDir(), "keep")
-	p := linkProbe(t, s, file)
-	p.quit()
+	file := filepath.Join(t.TempDir(), "keep.db")
+	linkProbe(t, s, file, "--read-only").quit()
 	waitFor(t, s, "the goodbye", inPhase("closed"))
-	s.RefuseLogins(nil, nil, nil, nil, nil, nil, nil)
-	p = startProbe(t, s, file)
+	no := waBinary.Attrs{"reason": "418"}
+	s.RefuseLogins(no, no, no, no, no, no)
+	// Closed after two of them: the pause and the count go on.
+	p := stays(t, s, file)
+	before := s.State().Dials
+	waitFor(t, s, "two refusals", func(State) bool { return s.refusals() == 4 })
+	p.wait("link Link.Connecting")
+	time.Sleep(300 * time.Millisecond)
+	p.quit()
+	p = stays(t, s, file)
 	p.waitLong("halted Halt.Refused", time.Minute)
 	p.wait("stopped")
-	s.lock.Lock()
-	left := len(s.noLogin)
-	s.lock.Unlock()
-	if left != 2 {
-		t.Errorf("the client came %d times", 7-left)
+	if n := s.State().Dials - before; s.refusals() != 1 || n > 5 {
+		t.Errorf("the client came %d times", n)
 	}
+	p.quit()
+	p = stays(t, s, file)
+	p.wait("halted Halt.Refused")
+	p.wait("stopped")
+	time.Sleep(time.Second)
+	if s.refusals() != 1 {
+		t.Error("the client came again after a new start")
+	}
+	// One more no is not the sixth, but the first.
+	p.say("start")
+	p.waitLong("link Link.Connected", 20*time.Second)
+	if s.refusals() != 0 {
+		t.Error("the click has done nothing")
+	}
+}
+
+// A line that is cut after each login is a bad network: the client never stops,
+// says when it comes again, and a click ends the pause.
+func TestOurClientGoesOnWithABadNetwork(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	linkProbe(t, s, file, "--read-only").quit()
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	s.RefuseLogins(nil, nil, nil, nil, nil, nil)
+	p := stays(t, s, file)
+	// After 1, 2 and 4 seconds comes one of 8, and the next one is of 1 again.
+	p.waitLong("pause", 20*time.Second)
+	p.waitLong("pause", 20*time.Second)
+	clicked := time.Now()
+	p.say("start")
+	for {
+		line := p.next()
+		if strings.HasPrefix(line, "halted") || line == "stopped" {
+			t.Fatalf("it stopped: %q", line)
+		}
+		if line == "link Link.Connected" {
+			break
+		}
+	}
+	if d := time.Since(clicked); d > 7*time.Second {
+		t.Errorf("connected %v after the click", d)
+	}
+	if s.refusals() != 0 {
+		t.Errorf("%d cuts are left", s.refusals())
+	}
+}
+
+// What ends before the login without a word is not clear. It counts apart.
+func TestOurClientDoesNotKnowWhyItIsSilent(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep")
+	linkProbe(t, s, file).quit()
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	s.RefuseLogins(Silence, nil, waBinary.Attrs{"reason": "503"})
+	p := startProbe(t, s, file)
+	p.waitLong("link Link.Connected", 20*time.Second)
+	log, err := os.ReadFile(filepath.Join(keysOf(file), "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for want, n := range map[string]int{"counts as unclear": 1, "counts as a line that was cut": 2, "counts as a refusal": 0} {
+		if got := strings.Count(string(log), want); got != n {
+			t.Errorf("%q is %d times in the log, not %d", want, got, n)
+		}
+	}
+}
+
+// refusals is how many answers of RefuseLogins are left.
+func (s *Server) refusals() int {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	return len(s.noLogin)
 }
 
 // A wrong clock is named, whether the certificate shows it or the login, and the
