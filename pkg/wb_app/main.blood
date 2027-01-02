@@ -41,6 +41,7 @@ pub fn main() -> u8 {
         defer hang_bell(move bell, move heard)
         let ear = wb_windows.Ear.new()
         let session = wb_desktop.Session.here()
+        let cache = folders(std.os.target() is .Windows).cache
         scope {
             let now = std.time.wall_ns() / 1_000_000_000
             if !option(args, "--store").is_empty() { make_private(option(args, "--store")) }
@@ -49,7 +50,7 @@ pub fn main() -> u8 {
             let errands = fork { run_errands(line, session) }
             let looks = fork { run_glances(line) }
             let films = fork { run_films(line) }
-            let signs = fork { run_signs(session, line, bell, ear) }
+            let signs = fork { run_signs(session, cache, line, bell, ear) }
             let busy = fork { if args.contains("--grow") { keep_busy(line, now) } }
             let code = run(args, line, heard, ear)
             line.hang_up()
@@ -80,18 +81,18 @@ priv fn hang_bell(move a: Option<std.os.Fd>, move b: Option<std.os.Fd>) needs { 
 }
 
 /// Shows notifications until the window hangs up.
-priv fn run_signs(s: wb_desktop.Session, l: Line, bell: Option<std.os.Fd>, ear: Option<wb_windows.Ear>) needs { std.sys.Unix, std.sys.Net, std.tasks.Tasks, wb_windows.Win } {
-    if ear is .Some(e) { on_windows_signs(l, e) }
-    if bell is .Some(b) { wb_desktop.show_notes(s, words.APP, "whatsblood", l.signs, l.clicks, b) }
+priv fn run_signs(s: wb_desktop.Session, cache: str, l: Line, bell: Option<std.os.Fd>, ear: Option<wb_windows.Ear>) needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.tasks.Tasks, wb_windows.Win } {
+    if ear is .Some(e) { on_windows_signs(cache, l, e) }
+    if bell is .Some(b) { wb_desktop.show_notes(s, words.APP, badge_file(cache), l.signs, l.clicks, b) }
     std.sync.Channel.close(l.clicks)
 }
 
-priv fn on_windows_signs(l: Line, ear: wb_windows.Ear) needs { wb_windows.Win } {
+priv fn on_windows_signs(cache: str, l: Line, ear: wb_windows.Ear) needs { std.sys.Fs, wb_windows.Win } {
     loop {
         let note = l.signs.recv() catch { std.sync.ChannelClosed => return }
         if note.title.is_empty() { continue }
         // A Windows that shows none is no reason to trouble anybody.
-        let toasts = wb_windows.Toasts.new(words.APP) catch { wb_windows.Trouble { .. } => continue }
+        let toasts = wb_windows.Toasts.new(words.APP, badge_file(cache)) catch { wb_windows.Trouble { .. } => continue }
         let next = note.clone()
         loop {
             let _ = try toasts.show(wb_windows.Toast { title: next.title.clone(), body: next.body.clone(), loud: next.loud }, ear)

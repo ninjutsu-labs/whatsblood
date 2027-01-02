@@ -37,6 +37,7 @@ pub fn start_at_login(settings: str, id: str, name: str, on: bool) needs { std.s
         std.sys.Fs.remove(file) catch { std.sys.IoError { .. } => fail bad(sorry) }
         return
     }
+    // Inside an AppImage this is another path at every start. When we build one, the variable APPIMAGE names the right one.
     let program = std.sys.Fs.read_link("/proc/self/exe") catch { std.sys.IoError { .. } => fail bad(sorry) }
     let .Some(exec) = exec_line(program) else { fail bad(sorry) }
     std.sys.Fs.make_dir_all(std.path.join(settings, "autostart")) catch { std.sys.IoError { .. } => fail bad(sorry) }

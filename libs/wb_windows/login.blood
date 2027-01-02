@@ -6,7 +6,7 @@ priv const RUN: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 /// Where Windows writes what the person switched off on that page.
 priv const SWITCHED: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
 /// HKEY_CURRENT_USER.
-priv const PERSON: u64 = 0xffff_ffff_8000_0001
+const PERSON: u64 = 0xffff_ffff_8000_0001
 
 /// A value from the registry, or nothing.
 priv fn value_of(key: str, name: str) -> Vec<u8> needs { Win } {

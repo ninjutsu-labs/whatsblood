@@ -36,7 +36,7 @@ priv fn hears() needs { Win, Other } {
 }
 
 priv fn shows() needs { Win } fails { Trouble } {
-    let s = Toasts.new("wb_windows test")?
+    let s = Toasts.new("wb_windows test", "")?
     let .Some(e) = Ear.new() else { s.close(); return }
     for loud in [false, true] {
         match (try s.show(Toast { title: "Mina", body: "<hi> & 🦇\nsecond line", loud }, e)) {

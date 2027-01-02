@@ -33,6 +33,8 @@ class Notes(dbus.service.Object):
     def Notify(self, app, replaces, icon, title, body, actions, hints, timeout):
         seen.append("shown")
         print(f"shown: {title!s}: {body!s}", flush=True)
+        with open(str(icon), "rb") as picture:
+            assert picture.read(4) == b"\x89PNG", icon
         if len(seen) == 1:
             GLib.timeout_add(300, lambda: self.ActionInvoked(5, "default"))
         return dbus.UInt32(5)

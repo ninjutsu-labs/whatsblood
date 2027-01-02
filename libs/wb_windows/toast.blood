@@ -126,21 +126,24 @@ priv fn face_of(object: u64, name: Vec<u8>) -> u64 needs { Win } {
 priv fn let_go(object: u64) needs { Win } { if object != 0 { let _ = Win.plain(slot(object, 2), object) } }
 
 /// Gets ready to show notifications as `app`, the name that stands on them. Windows wants to know that name first: it goes into the
-/// person's own part of the registry, where it changes nothing but this.
-pub fn Toasts.new(app: str) -> Toasts needs { Win } fails { Trouble } {
+/// person's own part of the registry, where it changes nothing but this. `picture` is a PNG file that stands beside it, or empty.
+pub fn Toasts.new(app: str, picture: str) -> Toasts needs { Win } fails { Trouble } {
     if !(std.os.target() is .Windows) { fail Trouble { text: "Only Windows has these notifications." } }
-    toasts(app)?
+    toasts(app, picture)?
 }
 
-priv fn toasts(app: str) -> Toasts needs { Win } fails { Trouble } {
+priv fn toasts(app: str, picture: str) -> Toasts needs { Win } fails { Trouble } {
     let _ = Win.start(0, 0)
     let key = wide("Software\\Classes\\AppUserModelId\\${app}")
-    let value = wide("DisplayName")
-    let name: Vec<u8> = []
-    for c in wide(app) { name.append_move(bytes_of(c.to_u64(), 2)) }
     let put = named("advapi32.dll", "RegSetKeyValueW")
-    // HKEY_CURRENT_USER, and "a text".
-    if put == 0 || Win.registry(put, 0xffff_ffff_8000_0001, key.view_of(), value.view_of(), 1, name.view_of(), name.len().to_u32()) != 0 { fail failed("name", 0) }
+    if put == 0 { fail failed("name", 0) }
+    for (what, text) in [("DisplayName", app.clone()), ("IconUri", picture.clone())] {
+        if text.is_empty() { continue }
+        let bytes: Vec<u8> = []
+        for c in wide(text) { bytes.append_move(bytes_of(c.to_u64(), 2)) }
+        // 1 is "a text". Without the picture there is still the name.
+        if Win.registry(put, PERSON, key.view_of(), wide(what).view_of(), 1, bytes.view_of(), bytes.len().to_u32()) != 0 && what == "DisplayName" { fail failed("name", 0) }
+    }
     let (string, string_gone) = (named("combase.dll", "WindowsCreateString"), named("combase.dll", "WindowsDeleteString"))
     let (factory_of, make) = (named("combase.dll", "RoGetActivationFactory"), named("combase.dll", "RoActivateInstance"))
     if string == 0 || string_gone == 0 || factory_of == 0 || make == 0 { fail failed("functions", 0) }
