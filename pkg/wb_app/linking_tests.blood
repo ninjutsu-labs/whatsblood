@@ -540,3 +540,24 @@ test "whoever does not go on with linking is told the same as before" {
         assert s.linking.halt == .Some(before) && s.linking.page is .None && !s.linking.agreed
     }
 }
+
+test "new codes are on the screen in the turn in which they come, because nothing may wake the window after it" {
+    provide { std.sys.Host, ui.WindowHost, wb_windows.Win, std.Unsafe } {
+        let b = bench()?
+        let line = Line.new()
+        defer Line.release(move line)
+        b.d.account = true
+        b.d.a.state.demo = false
+        b.d.a.state.linking.agreed = true
+        b.d.a.state.linking.page = .Waiting
+        for name in ["one", "two"] {
+            let _ = line.told.try_send(.Event(.Codes { codes: [wb_model.Code { text: name.clone() }] }))
+            let _ = b.d.turn(mut b.sh, line)
+            assert b.d.a.code is .Some(_) && b.d.code_shown is .Some(c) && c.text == name
+        }
+        // And they are gone in the turn in which a phone has read one.
+        let _ = line.told.try_send(.Event(.Codes { codes: [] }))
+        let _ = b.d.turn(mut b.sh, line)
+        assert b.d.a.code is .None
+    }
+}
