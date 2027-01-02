@@ -81,6 +81,15 @@ type stateOf struct {
 	p *probe
 }
 
+// crash kills the client when the server has all its confirmations. What is not
+// confirmed comes again after the next start, and would be counted twice.
+func (x stateOf) crash() {
+	x.t.Helper()
+	waitFor(x.t, x.s, "all to be confirmed", func(State) bool { return x.s.Waiting() == 0 })
+	x.p.kill()
+	waitFor(x.t, x.s, "the client to be gone", inPhase("closed"))
+}
+
 func (x stateOf) do(err error) {
 	x.t.Helper()
 	if err != nil {
@@ -186,8 +195,7 @@ func TestOurClientReadsTheState(t *testing.T) {
 	x.says(stateLine(groupJID, false, "0", false, false))
 
 	// Away while the phone writes more than fits in one answer.
-	x.p.kill()
-	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	x.crash()
 	for i := range 2*patchesAtOnce + 1 {
 		x.do(s.ChangeState(people, now, false, contactEntry(minaPN, minaLID, fmt.Sprintf("Mina %d", i))))
 	}
@@ -203,8 +211,7 @@ func TestOurClientReadsTheState(t *testing.T) {
 
 	// Nothing is asked without news.
 	asked := s.State().StateAsked
-	x.p.kill()
-	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	x.crash()
 	x.p = startProbe(t, s, file, "--read-only")
 	x.p.wait("link Link.Connected")
 
@@ -255,9 +262,8 @@ func TestOurClientDoesNotBelieveAForgedEntry(t *testing.T) {
 			if line := x.p.wait("message"); !strings.HasSuffix(line, "hello") {
 				t.Errorf("got %q", line)
 			}
-			if log := logOf(t, file); !strings.Contains(log, "does not add up") {
-				t.Error("it says nothing about it")
-			}
+			// The log is written after the window has heard of the message.
+			waitFor(t, s, "a word about it", func(State) bool { return strings.Contains(logOf(t, file), "does not add up") })
 		})
 	}
 }
@@ -294,8 +300,7 @@ func TestTheStateComesWithoutOneFile(t *testing.T) {
 			if got := s.State().Fetched; got != len(troubles) {
 				t.Errorf("fetched %d times, not %d", got, len(troubles))
 			}
-			x.p.kill()
-			waitFor(t, s, "the client to be gone", inPhase("closed"))
+			x.crash()
 			x.p = startProbe(t, s, file, "--read-only")
 			// Nothing to see in the window yet: there is no chat with her.
 			waitFor(t, s, "the client to take it in", func(State) bool { return strings.Count(logOf(t, file), "changes of the state") == 2 })
@@ -331,14 +336,18 @@ func TestThePhoneIsAskedFiveTimesForAKey(t *testing.T) {
 	s.NewStateKey()
 	x.change(chats, archiveEntry(groupJID, false))
 	waitFor(t, s, "the first question", func(st State) bool { return len(st.KeysAsked) == 1 })
-	for range 6 {
-		asked := s.State().StateAsked
-		x.p.kill()
-		waitFor(t, s, "the client to be gone", inPhase("closed"))
+	// Each start asks once more, and then no more. It is killed when that is
+	// through: a question counts before it is sent, so an earlier end loses one.
+	refused := func() int { return strings.Count(logOf(t, file), "not asked again") }
+	for start := 2; start <= 7; start++ {
+		x.crash()
+		before := refused()
 		x.p = startProbe(t, s, file, "--read-only")
-		waitFor(t, s, "the question for the state", func(st State) bool { return st.StateAsked > asked })
-		x.do(s.SendText("hello"))
-		x.p.wait("message")
+		if start <= 5 {
+			waitFor(t, s, fmt.Sprint("question ", start), func(st State) bool { return len(st.KeysAsked) == start })
+		} else {
+			waitFor(t, s, "the client to ask no more", func(State) bool { return refused() > before })
+		}
 	}
 	if got := len(s.State().KeysAsked); got != 5 {
 		t.Errorf("the phone was asked %d times", got)
@@ -444,9 +453,7 @@ func TestOurClientDoesNotBelieveAnswersThatDoNotFit(t *testing.T) {
 	before = count()
 	x.change(chats, markEntry(minaPN, !marked))
 	settled("behind", before+2)
-	if log := logOf(t, file); strings.Count(log, "the state read anew has version 1, and it was ") != 1 {
-		t.Error("the log does not say that the state is older")
-	}
+	waitFor(t, s, "a word about it", func(State) bool { return strings.Count(logOf(t, file), "the state read anew has version 1, and it was ") == 1 })
 	marked = !marked
 	x.change(chats, markEntry(minaPN, !marked))
 	waitFor(t, s, "the rest", func(st State) bool { return st.StateAsked >= before+5 })
@@ -516,8 +523,7 @@ func TestOurClientDoesNotBelieveAWrongState(t *testing.T) {
 	x.change(chats, pinEntry(minaPN, false))
 	settled("refused", before+6)
 	s.SpoilState(StateEndless)
-	x.p.kill()
-	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	x.crash()
 	x.p = startProbe(t, s, file, "--read-only")
 	settled("endless", before+7)
 	x.change(chats, markEntry(minaPN, false))
