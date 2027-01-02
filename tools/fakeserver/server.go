@@ -917,6 +917,18 @@ func (s *Server) sendWith(from *contact, message *waE2E.Message, more waBinary.A
 // SendReceipt has Mina tell that our messages have arrived (kind "") or were
 // read. With ofMine the person has read Mina's messages on the phone.
 func (s *Server) SendReceipt(kind string, ofMine bool, ids ...string) error {
+	if ofMine {
+		return s.receipt(waBinary.Attrs{"from": s.me.lid, "recipient": minaLID}, kind, ids)
+	}
+	return s.receipt(waBinary.Attrs{"from": minaLID}, kind, ids)
+}
+
+// SendGroupReceipt has a member of the group tell the same.
+func (s *Server) SendGroupReceipt(person int, kind string, ids ...string) error {
+	return s.receipt(waBinary.Attrs{"from": groupJID, "participant": memberLID(person)}, kind, ids)
+}
+
+func (s *Server) receipt(attrs waBinary.Attrs, kind string, ids []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
 	defer cancel()
 	s.lock.Lock()
@@ -924,10 +936,7 @@ func (s *Server) SendReceipt(kind string, ofMine bool, ids ...string) error {
 	if s.online == nil || s.state.Phase != "ready" {
 		return fmt.Errorf("no client is ready (phase %s)", s.state.Phase)
 	}
-	attrs := waBinary.Attrs{"from": minaLID, "id": ids[0], "t": time.Now().Unix()}
-	if ofMine {
-		attrs["from"], attrs["recipient"] = s.me.lid, minaLID
-	}
+	attrs["id"], attrs["t"] = ids[0], time.Now().Unix()
 	if kind != "" {
 		attrs["type"] = kind
 	}
