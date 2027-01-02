@@ -204,7 +204,7 @@ priv fn formed_piece(a: Scenery, mut v: ui.View<Msg>, key: str, p: Piece, w: f32
         if !p.link.is_empty() { v.col("under", ui.Box { w: .Fill, h: .Fill, justify: .End }, |mut v| { v.rect("l", ui.Box { style: st_line, w: .Fill, h: .Fixed(1.0) }) }) }
     })
     if !p.link.is_empty() { v.on_click(.OpenLink { address: p.link.clone() }); v.describe_label(p.link) }
-    if !p.person.is_empty() && a.state.model.chat_at(p.person) is .Some(_) { v.on_click(.OpenChat { id: p.person.clone() }); v.describe_label(p.text) }
+    if !p.person.is_empty() && a.state.model.chat_at(p.person) is .Some(_) { v.on_click(.OpenChat { id: p.person.clone() }); v.describe_label(a.state.member_name(p.person) ?? p.text) }
 }
 
 priv fn draw_line(a: Scenery, mut v: ui.View<Msg>, line: [Piece], width: f32, size: f32, color: ui.Color, accent: ui.Color, bold: bool) {
@@ -341,7 +341,7 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
         }
     }
     g.need(proof_of(s.draft, g.on), 15.0, mut out)
-    if s.calling is .Some(c) && s.room is .Some(i) { for k in c.rows { if k < i.members.len() { g.need(call_name(i.members[k]), 14.5, mut out) } } }
+    if s.calling is .Some(c) { for id in c.rows { if s.member_name(id) is .Some(name) { g.need(name, 14.5, mut out) } } }
     if s.page_open || s.over is .Stars {
         if s.page.info is .Some(info) {
             g.need(cut_signs(info.about, SIGNS_MOST), 14.0, mut out)

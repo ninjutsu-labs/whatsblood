@@ -5,12 +5,13 @@ pub struct Calling {
     /// Where the "@" and the caret stand in the draft.
     pub at: u64
     pub caret: u64
-    /// Those who fit, by their place among the members.
-    pub rows: Vec<u64>
+    /// Those who fit, by their id. The list of the members can change meanwhile.
+    pub rows: Vec<str>
     pub lit: u64 = 0
 }
 
 /// Somebody who was chosen. Whether they are named is seen from the text: who deletes a letter of the name takes it back.
+@derive(Eq, Show)
 pub struct Named { pub chat: str, pub person: str, pub name: str }
 
 priv const CALL_ROWS: u64 = 5
@@ -29,11 +30,11 @@ pub fn State.look_for_call(mut s: State, caret: u64) {
     s.call_shut = .None
     let wanted = s.draft[at + 1..caret].lower()
     if wanted.starts_with(" ") { return }
-    let rows: Vec<u64> = []
+    let rows: Vec<str> = []
     for i in 0..info.members.len() {
         if rows.len() == CALL_ROWS { break }
         let name = call_name(info.members[i]).lower()
-        if !info.members[i].me && (name.starts_with(wanted) || name.contains(" ${wanted}")) { rows.push(i) }
+        if !info.members[i].me && (name.starts_with(wanted) || name.contains(" ${wanted}")) { rows.push(info.members[i].id.clone()) }
     }
     if rows.is_empty() { return }
     let lit = if old is .Some(o) && o.rows == rows { o.lit } else { 0 }
@@ -53,12 +54,10 @@ pub fn State.call_close(mut s: State) { if std.mem.replace(mut s.calling, .None)
 
 pub fn State.call_take(mut s: State, row: Option<u64>) {
     let .Some(c) = std.mem.replace(mut s.calling, .None) else { return }
-    let .Some(info) = s.room else { return }
     let k = row ?? c.lit
-    if k >= c.rows.len() || c.rows[k] >= info.members.len() { return }
-    let m = info.members[c.rows[k]]
-    let name = call_name(m)
-    let person = m.id.clone()
+    if k >= c.rows.len() { return }
+    let person = c.rows[k].clone()
+    let .Some(name) = s.member_name(person) else { return }
     s.call(person, name)
     s.asks.push(.Replace { from: c.at, to: c.caret, text: "@${name} " })
     s.asks.push(.FocusText)
@@ -67,6 +66,20 @@ pub fn State.call_take(mut s: State, row: Option<u64>) {
 fn State.call(mut s: State, person: str, name: str) {
     let chat = s.model.current.clone()
     if s.named.find_index({ n => n.chat == chat && n.person == person && n.name == name }) is .None { s.named.push(Named { chat, person: person.clone(), name: name.clone() }) }
+}
+
+/// The name of a member of the open group. Nothing for anybody else.
+pub fn State.member_name(s: State, id: str) -> Option<str> {
+    let name = s.room_names.get(id) catch { NotFound {} => return .None }
+    .Some(name.clone())
+}
+
+/// Forgets who was chosen for words that are gone. The words below a file can still become the draft again.
+fn State.keep_named(mut s: State) {
+    if !s.tray.files.is_empty() { return }
+    let (here, draft) = (s.model.current.clone(), s.draft.clone())
+    s.named.retain({ n => n.chat != here || draft.contains("@${n.name}") })
+    if s.call_shut is .Some(at) && (at >= draft.len() || draft.byte(at) != '@') { s.call_shut = .None }
 }
 
 /// Who is named in what I am sending.
@@ -83,19 +96,17 @@ fn State.call_again(mut s: State, m: wb_model.Message, text: str) {
 fn call_rows(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     let s = a.state
     let .Some(c) = s.calling else { return }
-    let .Some(info) = s.room else { return }
     let st = v.style(ui.Style { bg: .Some(t.side), radius: 12.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(6.0) })
     v.col("call", ui.Box { style: st, w: .Fixed(300.0), h: .Hug }, |mut v| {
         for k in 0..c.rows.len() {
-            if c.rows[k] >= info.members.len() { continue }
-            let m = info.members[c.rows[k]]
+            let .Some(name) = s.member_name(c.rows[k]) else { continue }
             let st_row = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(8.0, 0.0), bg: if k == c.lit { Option<ui.Color>.Some(t.hover) } else { .None }, hover_bg: .Some(t.hover) })
             v.row_ix(k, ui.Box { style: st_row, w: .Fill, h: .Fixed(38.0), gap: 10.0, align: .Center }, |mut v| {
-                avatar(mut v, m.id, m.name, 28.0)
-                words_line(a, mut v, "name", call_name(m), .Fill, 220.0, 20.0, 14.5, t.text, false)
+                avatar(mut v, c.rows[k], name, 28.0)
+                words_line(a, mut v, "name", name, .Fill, 220.0, 20.0, 14.5, t.text, false)
             })
             v.on_click(.CallTake { row: .Some(k) })
-            v.describe_label(m.name)
+            v.describe_label(name)
         }
     })
 }

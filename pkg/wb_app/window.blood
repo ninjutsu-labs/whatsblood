@@ -380,7 +380,7 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .ShowFile { path, foreign } => d.errands.push(.Show { path: path.clone(), foreign: foreign || d.came_in(path) })
             .OpenFile { path, foreign } => d.errands.push(.Open { path: path.clone(), foreign: foreign || d.came_in(path) })
             .SaveHabit { text } => { if !d.habit_file.is_empty() { let _ = try std.sys.Fs.write(d.habit_file, std.bytes.of_str(text)) } }
-            .SavePrefs { text } => { if !d.prefs_file.is_empty() { std.sys.Fs.write(d.prefs_file, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_LOOK) } } }
+            .SavePrefs { text } => { if !d.prefs_file.is_empty() { std.sys.Fs.write(d.prefs_file, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_PREFS) } } }
             .SaveLook { look } => {
                 if !d.look_file.is_empty() {
                     std.sys.Fs.write(d.look_file, std.bytes.of_str(look.word())) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_LOOK) }

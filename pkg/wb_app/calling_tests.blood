@@ -2,7 +2,7 @@
 namespace wb_app
 
 priv fn call_row(k: u64) -> ui.Id { ui.key("window").child("parts").child("main").child("compose").child("call").index(k) }
-priv fn names_of(b: Bench) -> Vec<str> { if b.d.a.state.calling is .Some(c) && b.d.a.state.room is .Some(i) { [i.members[k].id.clone() for k in c.rows] } else { [] } }
+priv fn names_of(b: Bench) -> Vec<str> { if b.d.a.state.calling is .Some(c) { c.rows.clone() } else { [] } }
 
 test "an @ offers the members, Enter and a click write the name, and who is named goes along" {
     provide { std.sys.Host, ui.WindowHost } {
@@ -92,12 +92,103 @@ test "a name is a run of its own, a form goes on over it, and signs in it mean n
 test "a click on a name opens the chat with them" {
     provide { std.sys.Host, ui.WindowHost } {
         let b = bench()?
-        let m = wb_model.Message { id: "n", chat: "owls", from: "mina", name: "Mina", at: START / 1000, body: .Text { text: "Ask @Grandma" }, mentions: [wb_model.Mention { start: 4, end: 12, person: "grandma" }] }
+        b.d.a.state.take(.Chats { chats: [wb_model.Chat { id: "owls", name: "Night Owls", group: true }, wb_model.Chat { id: "mina", name: "Mina" }] })
+        let m = wb_model.Message { id: "n", chat: "owls", from: "vlad", name: "Vlad", at: START / 1000, body: .Text { text: "Ask @Mina" }, mentions: [wb_model.Mention { start: 4, end: 9, person: "mina" }] }
         b.d.a.state.take(.Arrived { message: m })
         b.d.a.state.update(.Newest)
         b.d.scene.invalidate()
         b.settle()
         b.click(row_bubble(b.d.a.state.model.messages.len() - 1).child("textbox").index(0).child("w1"))
-        assert b.d.a.state.model.current == "grandma"
+        assert b.d.a.state.model.current == "mina"
     }
+}
+
+priv fn group_of(people: Vec<(str, str)>) -> wb_model.Event {
+    .Info { info: wb_model.Info { chat: "g", may_write: true, members: [wb_model.Member { id: p.0.clone(), name: p.1.clone() } for p in people] } }
+}
+
+priv fn in_g() -> State {
+    let s = State.new(.Blood, true)
+    s.take(.Chats { chats: [wb_model.Chat { id: "g", name: "G", group: true }] })
+    s.update(.OpenChat { id: "g" })
+    s.take(group_of([("a", "Ann"), ("b", "Bo")]))
+    s
+}
+
+priv fn choose(mut s: State, text: str) {
+    s.draft = text.clone()
+    s.update(.Typed)
+    s.look_for_call(text.len())
+    s.call_take(.None)
+}
+
+test "somebody who joins while the choice is open does not take the place of the chosen one" {
+    let s = in_g()
+    s.draft = "@an"
+    s.look_for_call(3)
+    s.take(group_of([("z", "Zed"), ("a", "Ann"), ("b", "Bo")]))
+    s.call_take(.None)
+    assert s.asks.contains(.Replace { from: 0, to: 3, text: "@Ann " })
+    assert [n.person.clone() for n in s.named] == ["a"]
+}
+
+test "a name counts only for the draft in which it was chosen" {
+    let s = in_g()
+    choose(mut s, "@an")
+    s.draft = "@Ann "
+    s.update(.Typed)
+    assert s.mentions_in(s.draft).len() == 1
+    // Cleared by hand, and written again without choosing.
+    s.draft = ""
+    s.update(.Typed)
+    s.draft = "@Ann"
+    s.update(.Typed)
+    assert s.mentions_in(s.draft).is_empty()
+    // What is chosen in the draft does not count in a message that is being changed, nor the other way round.
+    choose(mut s, "@an")
+    s.draft = "@Ann "
+    s.take(.Arrived { message: wb_model.Message { id: "m", chat: "g", from: wb_model.ME.clone(), name: "You", at: s.now_ms / 1000, body: .Text { text: "hi @Bo" }, ticks: .Sent, mentions: [wb_model.Mention { start: 3, end: 6, person: "b" }] } })
+    s.act("m", .Edit)
+    assert s.mentions_in("@Ann @Bo") == [wb_model.Mention { start: 5, end: 8, person: "b" }]
+    s.update(.Back)
+    assert s.draft == "@Ann " && s.mentions_in("@Ann @Bo") == [wb_model.Mention { start: 0, end: 4, person: "a" }]
+}
+
+test "an @ that was closed with Escape is asked about again when the field was empty in between" {
+    let s = in_g()
+    s.draft = "@"
+    s.look_for_call(1)
+    s.call_close()
+    s.look_for_call(1)
+    assert s.calling is .None
+    s.draft = ""
+    s.update(.Typed)
+    s.draft = "@"
+    s.update(.Typed)
+    s.look_for_call(1)
+    assert s.calling is .Some(_)
+}
+
+test "a name of somebody who is not in the group stays plain text" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let m = wb_model.Message { id: "n", chat: "owls", from: "mina", name: "Mina", at: START / 1000, body: .Text { text: "Ask @Vlad" }, mentions: [wb_model.Mention { start: 4, end: 9, person: "grandma" }] }
+        b.d.a.state.take(.Arrived { message: m })
+        b.d.a.state.update(.Newest)
+        b.d.scene.invalidate()
+        b.settle()
+        assert b.d.scene.rect_of(row_bubble(b.d.a.state.model.messages.len() - 1).child("textbox").index(0).child("w1")) is .None
+    }
+}
+
+test "the last state of a chat is not shown when it is opened again" {
+    let s = in_g()
+    s.prefs.online = true
+    s.take(.Chats { chats: [wb_model.Chat { id: "g", name: "G", group: true }, wb_model.Chat { id: "p", name: "P" }] })
+    s.update(.OpenChat { id: "p" })
+    s.take(.Seen { chat: "p", online: true, at: 0 })
+    assert s.seen_line() == words.IS_ONLINE
+    s.update(.OpenChat { id: "g" })
+    s.update(.OpenChat { id: "p" })
+    assert s.seen_line() == ""
 }

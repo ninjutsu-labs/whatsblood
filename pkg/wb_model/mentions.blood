@@ -15,9 +15,12 @@ pub const MENTIONS_MOST: u64 = 200
 
 priv fn letter_begins(text: str, at: u64) -> bool { at == text.len() || (at < text.len() && text.byte(at) & 0xc0u8 != 0x80u8) }
 
+/// A name longer than this, in bytes, is none.
+priv const NAME_MOST: u64 = 300
+
 /// The places that fit this text, in order. They come from others, and one that is wrong is left out.
 pub fn sound_mentions(text: str, all: Vec<Mention>) -> Vec<Mention> {
-    let sorted = [m.clone() for m in all if m.start < m.end && m.end <= text.len() && text.byte(m.start) == '@' && letter_begins(text, m.end)]
+    let sorted = [m.clone() for m in all if is_sound(text, m)]
     sorted.sort_by({ a, b => a.start.cmp(b.start) })
     let out: Vec<Mention> = []
     let free: u64 = 0
@@ -27,6 +30,12 @@ pub fn sound_mentions(text: str, all: Vec<Mention>) -> Vec<Mention> {
         out.push(m.clone())
     }
     out
+}
+
+priv fn is_sound(text: str, m: Mention) -> bool {
+    // More than the "@" alone, and in one line.
+    if m.start >= m.end || m.end > text.len() || m.end - m.start < 2 || m.end - m.start > NAME_MOST || text.byte(m.start) != '@' || !letter_begins(text, m.end) { return false }
+    !text[m.start..m.end].contains("\n")
 }
 
 /// Where the names of these people, as (id, name), stand in the text behind an "@". The longest name that fits counts. Of

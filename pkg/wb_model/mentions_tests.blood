@@ -16,6 +16,6 @@ test "places of others that do not fit the text are left out" {
     let text = "a @Ünal b @Bo"
     assert sound_mentions(text, [spot(11, 14), spot(2, 8)]) == [spot(2, 8), spot(11, 14)]
     // Not at an "@", in the middle of a letter, over the end, backwards, empty, over another.
-    for (start, end) in [(0u64, 3u64), (2, 4), (11, 15), (8, 2), (2, 2), (11, 18446744073709551615)] { assert sound_mentions(text, [spot(start, end)]).is_empty() }
+    for (start, end) in [(0u64, 3u64), (2, 3), (2, 4), (11, 15), (8, 2), (2, 2), (11, 18446744073709551615)] { assert sound_mentions(text, [spot(start, end)]).is_empty() }
     assert sound_mentions(text, [spot(2, 8), spot(2, 14)]).len() == 1
 }

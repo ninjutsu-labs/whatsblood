@@ -82,7 +82,8 @@ test "on every screen everything that Tab finds can be pressed and does somethin
                 for e in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] { b.d.scene.input_with(mut b.d.a, e, draw, on) }
                 pressed += 1
                 if was == (b.told(), b.d.scene.focused()) { dead.push("${name} ${k}: ${r.x.to_i64()},${r.y.to_i64()} ${r.w.to_i64()}x${r.h.to_i64()}\n") }
-                b.settle()
+                // Only drawn and not carried out, or it would write files.
+                for _ in 0..2 { let _ = b.d.step(mut b.sh) }
             }
         }
         // A text field that has the keys already may do nothing.

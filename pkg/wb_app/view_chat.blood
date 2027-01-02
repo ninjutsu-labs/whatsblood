@@ -121,9 +121,9 @@ priv fn body(a: Scenery, m: wb_model.Message, mine: bool, t: Theme, mut v: ui.Vi
         visible = reorder(visible, layout_here(), a.text_w() - 2.0) { line => v.measure_text(line, font(15.0, ui.FACE_REGULAR)) }
     }
     if runs_left(caption) { st_text = v.style(ui.Style { font: ui.Font { align: .Right, ..font(15.0, ui.FACE_REGULAR) }, color: .Some(t.text) }) }
-    // A name that is cut is none.
+    // A name that is cut is none, and one of somebody who is not here. In a line of both directions the places are others.
     let end = if cut { visible.len() - "…".len() } else { visible.len() }
-    let names = [x.clone() for x in m.mentions if x.end <= end]
+    let names = [x.clone() for x in m.mentions if x.end <= end && !has_rtl(visible) && (x.person == wb_model.ME || a.state.room_names.contains(x.person))]
     if !named_box(a, mut v, "textbox", visible, names, a.text_w() - 4.0, 15.0, t.text, if mine { t.text } else { t.accent_text }) {
         v.col("textbox", ui.Box { w: .Hug, h: .Hug, max_w: a.text_w() }, |mut v| { v.text("text", visible, st_text) })
     }
@@ -467,6 +467,7 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                 v.scroll("keys", ui.Box { w: .Fill, h: .Fixed(std.num.min<f32>(SHORTCUTS.len.to_f32() * 27.0, v.vp().h - 120.0)) }, |mut v| {
                     for k in 0..SHORTCUTS.len {
                         let (key, what) = SHORTCUTS[k]
+                        if !a.state.prefs.enter_sends { if key == "Enter" { key = "Ctrl+Enter" } else if key == "Shift+Enter" { key = "Enter" } }
                         v.row_ix(k, ui.Box { w: .Fill, h: .Fixed(27.0), align: .Center }, |mut v| {
                             v.text_box("k", key, .Fixed(190.0), .Hug, st_key)
                             v.text("w", what, st_what)

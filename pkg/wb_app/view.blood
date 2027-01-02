@@ -354,6 +354,8 @@ priv fn keys(s: State, mut v: ui.View<Msg>) {
         v.key(letter('0'), ui.Mods {}, .ZoomBy { by: 0.0 })
     }
     v.key(letter('+'), cmd, .Prefs { it: .SizeBy { by: 1 } })
+    // On many keyboards the plus needs Shift.
+    v.key(letter('+'), ui.Mods { shift: true, ..cmd }, .Prefs { it: .SizeBy { by: 1 } })
     v.key(letter('='), cmd, .Prefs { it: .SizeBy { by: 1 } })
     v.key(letter('-'), cmd, .Prefs { it: .SizeBy { by: -1 } })
     v.key(letter('0'), cmd, .Prefs { it: .SizeBy { by: 0 } })
