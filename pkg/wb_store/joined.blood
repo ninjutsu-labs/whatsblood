@@ -21,6 +21,9 @@ priv fn join(mut db: bsqlite.Database, chat: str, was: str) needs { std.sys.Fs }
     let _ = db.exec_params("UPDATE also SET chat = ? WHERE chat = ?", [t(chat), t(was)])?
     let _ = db.exec_params("DELETE FROM also WHERE was = ?", [t(chat)])?
     let _ = db.exec_params("INSERT OR REPLACE INTO also VALUES (?, ?)", [t(was), t(chat)])?
+    // What is being cleared goes on under the new name.
+    let _ = db.exec_params("INSERT OR IGNORE INTO clearing SELECT ?, stars, edge FROM clearing WHERE chat = ?", [t(chat), t(was)])?
+    let _ = db.exec_params("DELETE FROM clearing WHERE chat = ?", [t(was)])?
     let ask = "SELECT rowid, name, last, last_at, last_ticks, unread FROM chat WHERE id = ?"
     let old = db.query_params(ask, [t(was)])?
     if old.is_empty() { return }
@@ -42,7 +45,7 @@ priv fn join(mut db: bsqlite.Database, chat: str, was: str) needs { std.sys.Fs }
             let kept = message_at(mut db, there)?
             kept.absorb(m)
             put(mut db, kept, int(new, 0, 0), .Some(there))?
-            erase(mut db, row)?
+            erase(mut db, [row])?
             if m.from != wb_model.ME { twice += 1 }
         } else { put(mut db, m, int(new, 0, 0), .Some(row))? }
     }

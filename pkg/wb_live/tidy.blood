@@ -4,6 +4,8 @@
 namespace wb_live
 
 /// A file that somebody has open cannot be deleted everywhere. Then it is tried again after this time.
+/// Between two steps, so that the window gets its turn with the database.
+const TIDY_PAUSE: u64 = SECOND / 50
 /// So many steps of it are done before a connection.
 const TIDY_MOST: u64 = 50
 priv const TIDY_AGAIN: u64 = 60 * SECOND

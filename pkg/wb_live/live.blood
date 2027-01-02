@@ -508,7 +508,7 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
         if l.get_files(mut f, mut line, w, gets) is .Some(end) { return end }
         if l.digest(mut d, mut line, w, loads) is .Some(end) { return end }
         if l.tidy(mut f, w) is .Some(end) { return end }
-        let wake = if l.untidy { std.sys.Clock.now() } else { std.num.min(d.wakes(), f.wakes(l)) }
+        let wake = if l.untidy { std.sys.Clock.now() + TIDY_PAUSE } else { std.num.min(d.wakes(), f.wakes(l)) }
         if l.leaving > 0 { wake = l.leaving } else {
             match l.change_key(w, d) {
                 .Ok(next) => wake = std.num.min(wake, next),

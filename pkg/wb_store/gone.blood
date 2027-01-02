@@ -18,13 +18,6 @@ priv const FILL_MOST: u64 = 2000
 /// What fits into a page of its own. The rest of a page is for SQLite.
 priv const IN_A_PAGE: u64 = 4092
 
-/// Notes that this message goes, in the same step in which it does. So a crash forgets nothing. Without a file the
-/// note has no name, and only says that there are pages to empty.
-priv fn note_gone(mut db: bsqlite.Database, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let _ = db.exec_params("INSERT OR REPLACE INTO gone SELECT chat, id, ifnull(path, '') FROM msg WHERE n = ? AND file IS NOT NULL", [.Int(row)])?
-    let _ = db.exec("INSERT OR IGNORE INTO gone VALUES ('', '', '')")?
-}
-
 /// A file has come for a message that is gone by now.
 fn note_file(mut db: bsqlite.Database, chat: str, id: str, path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
     let _ = db.exec_params("INSERT OR REPLACE INTO gone VALUES (?, ?, ?)", [t(chat), t(id), t(path)])?
@@ -33,17 +26,23 @@ fn note_file(mut db: bsqlite.Database, chat: str, id: str, path: str) needs { st
 /// Writes zeros over a text, of the same length, so that they come to lie in the same place.
 fn blank(column: str) -> str { "$column = substr(hex(zeroblob(length(CAST($column AS BLOB)))), 1, length(CAST($column AS BLOB)))" }
 
-/// Takes a message away for good: notes it, and writes over what it said.
-fn wipe(mut db: bsqlite.Database, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
-    note_gone(mut db, row)?
-    let _ = db.exec_params("UPDATE look SET small = zeroblob(length(small)), wave = zeroblob(length(wave)) WHERE msg = ?", [.Int(row)])?
-    let _ = db.exec_params("UPDATE msg SET ${blank("text")} WHERE n = ?", [.Int(row)])?
-    let _ = db.exec_params("UPDATE msg SET ${blank("file")} WHERE n = ? AND file IS NOT NULL", [.Int(row)])?
-    let _ = db.exec_params("UPDATE msg SET ${blank("q_text")} WHERE n = ? AND q_text IS NOT NULL", [.Int(row)])?
+/// For messages that go for good, before they are erased. Writes over what they said, and notes that they go, in the same
+/// step in which they do. So a crash forgets nothing. Without a file the note has no name, and only says that there are
+/// pages to empty.
+fn wipe(mut db: bsqlite.Database, all: [i64]) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if all.is_empty() { return }
+    let _ = db.exec("INSERT OR IGNORE INTO gone VALUES ('', '', '')")?
+    for row in all {
+        let _ = db.exec_params("INSERT OR REPLACE INTO gone SELECT chat, id, ifnull(path, '') FROM msg WHERE n = ? AND file IS NOT NULL", [.Int(row)])?
+        let _ = db.exec_params("UPDATE look SET small = zeroblob(length(small)), wave = zeroblob(length(wave)) WHERE msg = ?", [.Int(row)])?
+        let _ = db.exec_params("UPDATE msg SET ${blank("text")}, ${blank("file")}, ${blank("q_text")} WHERE n = ?", [.Int(row)])?
+    }
 }
 
 /// Whether `tidied` has something to do. Cheap enough to ask at every turn.
-pub fn Store.is_untidy(mut s: Store) -> bool needs { std.sys.Fs } fails { bsqlite.Error } { !s.db.query_params("SELECT 1 FROM gone LIMIT 1", [])?.is_empty() }
+pub fn Store.is_untidy(mut s: Store) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    !s.db.query_params("SELECT 1 FROM gone LIMIT 1", [])?.is_empty() || !s.db.query_params("SELECT 1 FROM clearing LIMIT 1", [])?.is_empty()
+}
 
 /// Messages with a file that are gone. Delete the files, and then say so with `tidied`.
 pub fn Store.gone(mut s: Store) -> Vec<Gone> needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -63,12 +62,13 @@ pub fn Store.shows(mut s: Store, path: str) -> bool needs { std.sys.Fs } fails {
     !s.db.query_params("SELECT 1 FROM msg INDEXED BY msg_path WHERE path = ? AND path > '' LIMIT 1", [t(path)])?.is_empty()
 }
 
-/// The files of `done` are deleted. Empties some of the free pages, and the log beside the file when that was all.
+/// The files of `done` are deleted. Goes on with what is being cleared, and then empties some of the free pages, and the log beside the file when that was all.
 /// Call it until `is_untidy` says no.
 pub fn Store.tidied(mut s: Store, done: [Gone]) needs { std.sys.Fs } fails { bsqlite.Error } {
     let over = false
     s.db.transaction({ mut db =>
         for g in done { let _ = db.exec_params("DELETE FROM gone WHERE chat = ? AND id = ?", [t(g.chat), t(g.id)])? }
+        if clear_some(mut db)? { return }
         if !db.query_params("SELECT 1 FROM gone WHERE chat > '' LIMIT 1", [])?.is_empty() { return }
         // What is free is used first. So whoever takes all free pages for zeros has written over them. What can
         // stay is a copy in the gap of a page that is in use, where a full page was divided or a line has moved: the
