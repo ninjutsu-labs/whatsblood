@@ -186,6 +186,9 @@ pub const CUT_MS: i64 = 3000
 /// There is no connection for a while now, and the client goes on trying.
 pub fn State.is_cut(s: State) -> bool { s.lost_at != 0 && !s.is_halted() && (s.now_ms < s.lost_at || s.now_ms >= s.lost_at + CUT_MS) }
 
+/// When the window has to say so, if it has not yet.
+pub fn State.cut_due(s: State) -> Option<i64> { if s.lost_at == 0 || s.is_halted() || s.is_cut() { .None } else { .Some(s.lost_at + CUT_MS) } }
+
 /// The client is not at it, so "trying again" would not be true.
 pub fn State.is_halted(s: State) -> bool { s.linking.halt is .Some(why) && !(why is .WrongClock { .. }) }
 

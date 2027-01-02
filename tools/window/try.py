@@ -143,7 +143,7 @@ class Story:
         time.sleep(4)
         ms = (used() - before) * 1000 // os.sysconf("SC_CLK_TCK")
         self.say(f"{what}, at rest for 4 s: {ms} ms of work")
-        if ms > 100:
+        if ms > 20:
             self.wrong(f"{what} does not rest")
 
     def memory(self):

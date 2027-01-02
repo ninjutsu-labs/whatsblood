@@ -241,11 +241,12 @@ test "a short break of the connection is no word worth, a longer one is, and a h
     s.now_ms = 12_999
     // Each new try says it again. The time goes on from the first.
     s.take(.Linked { link: .Connecting })
-    assert !s.is_cut()
+    assert !s.is_cut() && s.cut_due() == .Some(13_000)
     s.now_ms = 13_000
-    assert s.is_cut()
+    assert s.is_cut() && s.cut_due() is .None
     s.take(.Halted { why: .Refused })
-    assert !s.is_cut()
+    // Nothing to wait for: the window would never rest.
+    assert !s.is_cut() && s.cut_due() is .None
     s.take(.Linked { link: .Connected })
     assert !s.is_cut() && s.lost_at == 0
     // The clock was put back meanwhile.
