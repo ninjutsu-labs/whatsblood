@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -86,6 +87,17 @@ func TestOurClientCountsVotes(t *testing.T) {
 	if line := p.next(); line != "message "+chat+" "+chat+" "+last+" Ticks.Incoming so?" {
 		t.Errorf("after the wrong votes came %q", line)
 	}
+	// The vote is here before its poll, which has the number after the vote.
+	var number int
+	if _, err := fmt.Sscanf(last, "FAKE%06d", &number); err != nil {
+		t.Fatal(err)
+	}
+	early := fmt.Sprintf("FAKE%06d", number+2)
+	send(s.Send, vote(t, s.mina, poll, early, minaLID, true, "never"))
+	if id := send(s.Send, poll); id != early {
+		t.Fatalf("the poll has the name %s, and the vote is for %s", id, early)
+	}
+	p.wait("voted " + early + " " + chat + " ~Mina [2]")
 	if st := s.State(); len(st.Retried) != 0 {
 		t.Errorf("the client could not read %q", st.Retried)
 	}

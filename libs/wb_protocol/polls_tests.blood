@@ -149,3 +149,62 @@ test "an old poll brings its votes, and new ones are read" {
         assert votes_told(a.on(message("1", mina(), p.record.seal(4711, padded(ballot("P", mina_number().chat(), mina_number().chat(), ["now"], 9)))?))?) == "100000000000002: vote P [0] 9, "
     }
 }
+
+test "a vote that comes before its poll is counted when the poll is here" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let p = peer(a, true)?
+        let hers = mina().chat()
+        for (i, chosen, at) in [(1u64, "now", 5i64), (2, "later", 7), (3, "now", 6)] { assert votes_told(a.on(message("$i", mina(), p.record.seal(4711, padded(ballot("P", hers, hers, [chosen.clone()], at)))?))?) == "lost $i, " }
+        // Of each person the newest one.
+        assert a.count("vote/") == 1
+        a.restart()?
+        let s = a.on(message("P", mina(), p.record.seal(4711, padded(asked()))?))?
+        assert votes_told(s) == "100000000000002: poll When? now/later 1 to Q, 100000000000002: vote P [1] 7, " && a.count("vote/") == 0
+        assert s.events.any({ e => e is .Message { id: "2", mine: false, from, said: .Vote { .. }, .. } && from == mina() })
+        // One that is not sealed for this poll still waits, and goes when the poll goes.
+        let _ = a.on(message("4", mina(), p.record.seal(4711, padded(ballot("Q", hers, "100000000000009@lid", ["now"], 9)))?))?
+        assert votes_told(a.on(message("Q", mina(), p.record.seal(4711, padded(asked()))?))?) == "100000000000002: poll When? now/later 1 to Q, " && a.count("vote/") == 1
+        a.keep(provide { Disk(a.disk) } { a.c.drop_files([(mina(), "Q", .Unsaid)])? })
+        assert a.count("vote/") == 0
+        // Nobody fills the disk with them.
+        let long = ballot("L", hers, hers, ["now"], 9)
+        let u = (long.pollUpdateMessage ?? schema.PollUpdateMessage {}).clone()
+        u.vote = .Some(schema.PollEncValue { encPayload: .Some([0u8; 3000].to_vec()), encIV: .Some([1u8; 12].to_vec()) })
+        long.pollUpdateMessage = .Some(u)
+        let _ = a.on(message("5", mina(), p.record.seal(4711, padded(long))?))?
+        assert a.count("vote/") == 0
+        let one = ballot("E", hers, hers, ["now"], 9)
+        for i in 0..1000 { let _ = a.disk.insert("vote/$hers ${i + 5000} $hers", (Node { tag: "vote", attrs: [attr("t", "${i + 1}")], content: .Bytes((one.pollUpdateMessage ?? schema.PollUpdateMessage {}).encode()) }).encode()) }
+        let _ = a.on(message("6", mina(), p.record.seal(4711, padded(one))?))?
+        assert a.count("vote/") == 501 && a.disk.contains("vote/$hers 5500 $hers") && !a.disk.contains("vote/$hers 5499 $hers")
+    }
+}
+
+test "a vote in a group, or of mine, waits for the poll of the right person" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let (m, ben) = (member(a, mina())?, member(a, jid("100000000000003", "lid", 0))?)
+        let (who, theirs) = (mina().chat(), "100000000000003@lid")
+        assert votes_told(a.on(ben.sends(CREW, "1", ballot("P", who, theirs, ["now"], 5), true)?)?) == "lost 1, "
+        // Somebody else asks with the same id.
+        let false_one = schema.Message { messageContextInfo: .Some(schema.MessageContextInfo { messageSecret: .Some([9u8; 32].to_vec()) }), ..asked() }
+        assert votes_told(a.on(ben.sends(CREW, "P", false_one, false)?)?) == "$CREW: poll When? now/later 1 to Q, "
+        let s = a.on(m.sends(CREW, "P", asked(), true)?)?
+        assert votes_told(s) == "$CREW: poll When? now/later 1 to Q, $CREW: vote P [0] 5, "
+        assert s.events.any({ e => e is .Message { from, mine: false, said: .Vote { by: .Some(j), .. }, .. } && j == mina() && from.user == "100000000000003" })
+        // Mine, from my phone, and the poll comes with old messages.
+        let phone = own_peer(a, a.account.clone())?
+        let me = without_device(a.c.device.lid ?? mina())
+        let sent = schema.Message { deviceSentMessage: .Some(std.Box.new(schema.DeviceSentMessage { destinationJID: .Some(who.clone()), message: .Some(std.Box.new(ballot("O", who, me.chat(), ["later"], 8))) })) }
+        assert votes_told(a.on(with(message("2", me, phone.record.seal(1, padded(sent))?), address("recipient", mina())))?) == "lost 2, "
+        let old = said_in(who, "O", "", 1000)
+        old.message = .Some(asked())
+        let .Message(past) = past_message((schema.HistorySyncMsg { message: .Some(old) }).encode(), 0) else { assert false; return }
+        let o = Outline { chats: [PastChat { chat: mina(), name: "", unread: 0, other: .None, messages: 1, complete: true }], people: [], names: [], messages: 1 }
+        let part = HistoryPart.from("P", schema.HistorySyncNotification { initialHistBootstrapInlinePayload: .Some([1]) }) ?? { assert false; return }
+        let step = provide { Disk(a.disk) } { a.c.keep_past(mut part, o, [past], 1)? }
+        assert step.events.len() == 2 && step.events[0] is .Past { .. } && votes_told(step) == "100000000000002: vote O [1] 8, "
+        assert step.events[1] is .Message { mine: true, .. }
+    }
+}

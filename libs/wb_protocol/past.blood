@@ -164,7 +164,9 @@ priv fn Client.past(mut c: Client, o: Outline, messages: [PastMessage]) needs { 
         for m in now {
             if m.said is .Poll(q) { c.remember_poll(place, m.id, if m.mine { .None } else { .Some((m.from ?? place).clone()) }, q)? }
         }
-        c.events.push(.Past { chat: place, messages: now })
+        let polls = [m.id.clone() for m in now if m.said is .Poll(_)]
+        c.events.push(.Past { chat: place.clone(), messages: now })
+        for id in polls { c.open_early(place, id)? }
     }
 }
 

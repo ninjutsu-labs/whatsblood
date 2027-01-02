@@ -95,6 +95,11 @@ func (s *Server) direct(ctx context.Context, from *contact, message *waE2E.Messa
 // SendToGroup has one device of a member write. With lost the client is not
 // given the key of this device, though the device believes so.
 func (s *Server) SendToGroup(person int, laptop bool, text string, lost bool) error {
+	return s.WriteToGroup(person, laptop, &waE2E.Message{Conversation: &text}, lost)
+}
+
+// WriteToGroup is the same with any message. Only a text can be sent again.
+func (s *Server) WriteToGroup(person int, laptop bool, message *waE2E.Message, lost bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
 	defer cancel()
 	s.lock.Lock()
@@ -118,7 +123,7 @@ func (s *Server) SendToGroup(person int, laptop bool, text string, lost bool) er
 		}
 	}
 	s.group.told[from] = true
-	plain, err := proto.Marshal(&waE2E.Message{Conversation: &text})
+	plain, err := proto.Marshal(message)
 	if err != nil {
 		return err
 	}
@@ -129,7 +134,7 @@ func (s *Server) SendToGroup(person int, laptop bool, text string, lost bool) er
 	parts = append(parts, waBinary.Node{Tag: "enc", Attrs: waBinary.Attrs{"v": "2", "type": "skmsg"}, Content: sealed.SignedSerialize()})
 	s.lastID++
 	id := fmt.Sprintf("FAKE%06d", s.lastID)
-	s.group.written[id] = groupMessage{from, text}
+	s.group.written[id] = groupMessage{from, message.GetConversation()}
 	return s.toGroup(ctx, id, from, parts)
 }
 

@@ -68,7 +68,7 @@ test "a vote in a group counts only when it is sealed for the group" {
         assert votes_told(a.on(m.sends(CREW, "1", ballot("P", who, who, ["now"], 5), false)?)?) == "$CREW: vote P [0] 5, "
         // The server says that this belongs to the group, and nobody else does.
         let n = message("2", mina(), m.peer.record.seal(4711, padded(ballot("P", who, who, ["later"], 6)))?)
-        assert votes_told(a.on(in_group(CREW, "2", mina(), match n.content { .Nodes(all) => all.clone(), _ => [] }))?) == "lost 2, "
+        assert votes_told(a.on(in_group(CREW, "2", mina(), match n.content { .Nodes(all) => all.clone(), _ => [] }))?) == "lost 2, " && a.count("vote/") == 0
     }
 }
 
@@ -505,5 +505,57 @@ test "no question stays when nothing waits and the known key is still in use" {
         let _ = a.on(two.writes(CREW, "4", "my new phone", true)?)?
         let _ = a.on(old.writes(CREW, "5", "still me", true)?)?
         assert a.count("doubted/") == 1
+    }
+}
+
+/// Deletes message 1, which somebody else has written.
+priv fn takes_away(whose: Jid) -> schema.Message {
+    ordered(schema.ProtocolMessage { key: .Some(schema.MessageKey { ID: .Some("1"), fromMe: .Some(false), participant: .Some(whose.chat()) }), r#type: .Some(0) })
+}
+
+test "an admin deletes what others wrote, and nobody else does" {
+    provide { std.sys.Host } {
+        let boss = jid("100000000000003", "lid", 0)
+        // Who the server names as what, and whether the deletion counts. Without an answer about the group nobody is an admin.
+        let cases: Vec<(Vec<GroupMember>, bool)> = [
+            ([], false), ([GroupMember { jid: boss.clone() }, GroupMember { jid: mina(), role: .Owner }], false), ([GroupMember { jid: boss.clone(), role: .Admin }], true), ([GroupMember { jid: boss.clone(), role: .Owner }], true)
+            ([GroupMember { jid: jid("100000000000077", "lid", 0), number: .Some(jid("15550100003", "s.whatsapp.net", 0)), role: .Admin }], true)
+        ]
+        for (members, counts) in cases {
+            let a = linked_app()?
+            provide { Disk(a.disk) } { a.c.pair_up("15550100003", boss.user)?; a.c.pair_up(mina_number().user, mina().user)? }
+            a.keep(a.c.finish())
+            if !members.is_empty() {
+                a.c.keep_crowd(GroupInfo { jid: jid(CREW, "g.us", 0), members: members.clone() })
+                a.keep(a.c.finish())
+            }
+            let (m, ben) = (member(a, mina())?, member(a, boss)?)
+            let _ = a.on(m.sends(CREW, "1", with_picture(picture("/v/a", [1])), true)?)?
+            let s = a.on(ben.sends(CREW, "2", takes_away(mina()), true)?)?
+            assert s.events.any({ e => e is .Message { said: .Delete { of: "1", by: .Other(j) }, .. } && j == mina() }) == counts
+            assert s.events.any({ e => e is .NoAdmin { id: "2" } }) != counts && a.count("file/") == (if counts { 0 } else { 1 })
+        }
+        // One of mine, from my phone, which is an admin or not, and whoever is named by the number is the same person.
+        for leads in [false, true] {
+            let a = linked_app()?
+            let me = without_device(a.c.device.lid ?? mina())
+            provide { Disk(a.disk) } { a.c.pair_up(mina_number().user, mina().user)? }
+            a.c.keep_crowd(GroupInfo { jid: jid(CREW, "g.us", 0), members: [GroupMember { jid: me.clone(), role: if leads { .Admin } else { .Member } }, GroupMember { jid: boss.clone(), role: .Admin }] })
+            a.keep(a.c.finish())
+            let (m, ben, phone) = (member(a, mina())?, member(a, boss)?, own_peer(a, a.account.clone())?)
+            let _ = a.on(m.sends(CREW, "1", with_picture(picture("/v/a", [1])), true)?)?
+            let hers = "file/$CREW@g.us 1 ${mina().chat()}"
+            let _ = a.disk.insert("file/$CREW@g.us 1 me", (a.disk.get(hers)?).clone())
+            let sent = schema.Message { deviceSentMessage: .Some(std.Box.new(schema.DeviceSentMessage { destinationJID: .Some("$CREW@g.us"), message: .Some(std.Box.new(takes_away(mina_number()))) })) }
+            let s = a.on(message("2", me, phone.record.seal(1, padded(sent))?))?
+            assert s.events.any({ e => e is .Message { mine: true, said: .Delete { by: .Other(j), .. }, .. } && j == mina() }) == leads && a.disk.contains(hers) != leads
+            // Only mine goes when an admin names me.
+            let _ = a.on(ben.sends(CREW, "3", takes_away(me), true)?)?
+            assert !a.disk.contains("file/$CREW@g.us 1 me") && a.disk.contains(hers) != leads
+        }
+        // Alone with somebody there are no admins.
+        let a = linked_app()?
+        let p = peer(a, true)?
+        assert a.on(message("2", mina(), p.record.seal(4711, padded(takes_away(boss)))?))?.events.any({ e => e is .NoAdmin { .. } })
     }
 }
