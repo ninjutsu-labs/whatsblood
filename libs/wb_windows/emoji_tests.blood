@@ -61,7 +61,8 @@ shareable extern service Used {
 }
 
 priv fn used() -> i64 needs { Used } {
-    let all: Vec<u8> = bytes_of(80, 80)
+    let all: Vec<u8> = bytes_of(80, 4)
+    all.append_move([0 for _ in 0..76])
     let _ = Used.memory(Used.program(), mut all[..], 80)
     (number(all.view_of(), 72, 8) / 1_000_000).to_i64()
 }

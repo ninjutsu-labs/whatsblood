@@ -31,7 +31,7 @@ pub struct Shot { pub at_ms: i64, pub w: u32, pub h: u32, pub pixels: Vec<u8> }
 pub struct Film {
     pub w: u32 = 0
     pub h: u32 = 0
-    /// How far the pictures have to be turned to the right: 0, 90, 180 or 270.
+    /// How far the pictures have to be turned to the left: 0, 90, 180 or 270.
     pub turn: u32 = 0
     pub length_ms: i64 = 0
     /// No sound in the file, or nothing that could play it.

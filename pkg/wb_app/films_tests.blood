@@ -136,24 +136,28 @@ test "the thread plays a real film on Windows, and elsewhere says at once that i
         defer Line.release(move l)
         scope {
             let t = fork { run_films(l) }
-            let _ = l.films.try_send(.Play { serial: 7, path: "libs/wb_windows/samples/turned.mp4", w: 1280, h: 1280 })
-            let first = l.film_news.recv() catch { std.sync.ChannelClosed => (0u64, FilmNews.Broken) }
-            assert first.0 == 7
-            if first.1 is .Ready { length_ms, .. } {
+            // Taken with the telephone held sideways, once to each side: upright they are higher than wide. In the first red
+            // is on the left and blue on the right, as ffmpeg shows it too.
+            for (serial, name, red_left) in [(7u64, "turned.mp4", true), (8, "turned-right.mp4", false)] {
+                let _ = l.films.try_send(.Play { serial, path: "libs/wb_windows/samples/${name}", w: 1280, h: 1280 })
+                let first = l.film_news.recv() catch { std.sync.ChannelClosed => (0u64, FilmNews.Broken) }
+                assert first.0 == serial
+                let .Ready { length_ms, .. } = first.1 else { assert first.1 is .Broken; continue }
                 assert length_ms >= 1900 && length_ms <= 2200
                 let s = l.film_shots.recv() catch { std.sync.ChannelClosed => FilmShot { serial: 0, at_ms: 0, w: 0, h: 0, pixels: [] } }
-                // It was taken with the telephone held sideways: upright it is higher than wide, red on the left.
-                assert s.serial == 7 && s.w == 240 && s.h == 320
+                assert s.serial == serial && s.w == 240 && s.h == 320
                 let right = (s.w.to_u64() - 1) * 4
-                assert s.pixels[0] > 200 && s.pixels[2] < 60 && s.pixels[right + 2] > 200
+                let (red, blue) = if red_left { (0u64, right) } else { (right, 0u64) }
+                assert s.pixels[red] > 200 && s.pixels[red + 2] < 60 && s.pixels[blue + 2] > 200 && s.pixels[blue] < 60
                 // Behind the last picture there is none to show, and still the film ends. Twice, as after another jump there.
                 for _ in 0..2 {
                     let _ = l.films.try_send(.Jump { to_ms: length_ms })
                     let _ = l.films.try_send(.Go { on: true })
                     let end = l.film_news.recv_timeout(10_000_000_000)
-                    assert end is .Ok(e) && e.0 == 7 && e.1 is .Ended
+                    assert end is .Ok(e) && e.0 == serial && e.1 is .Ended
                 }
-            } else { assert first.1 is .Broken }
+                while l.film_shots.try_recv() is .Ok(_) {}
+            }
             let _ = l.films.try_send(.Stop)
             l.hang_up()
             let _ = std.tasks.Task.join(move t)

@@ -1,6 +1,6 @@
 /// The samples are made by: ffmpeg -f lavfi -i color=red:s=320x120:r=10:d=2 -f lavfi -i color=blue:s=320x120:r=10:d=2
 /// -f lavfi -i sine=440:d=2 -filter_complex "[0][1]vstack" -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 32k film.mp4,
-/// and turned.mp4 from it with: -display_rotation 90 -i film.mp4 -c copy
+/// and from it turned.mp4 with: -display_rotation 90 -i film.mp4 -c copy, and turned-right.mp4 with -90
 namespace wb_windows
 
 test "the beat of a film goes on, rests and goes on from there" {
@@ -81,6 +81,9 @@ test "Windows plays a film: picture after picture, jumps, and says what it canno
         // Either Windows turned it or it says how far we have to.
         assert (t.w == 320 && side.turn % 180 == 90) || (t.w == 240 && side.turn == 0)
         side.close()
+        let other = open_film("${at}/turned-right.mp4", 1280, 720)?
+        assert other.turn == (360 - side.turn) % 360
+        other.close()
         for name in ["missing.mp4", "sound.mp3", "voice.ogg"] { assert (try open_film("${at}/${name}", 1280, 720)) is .Err(_) }
     }
 }
