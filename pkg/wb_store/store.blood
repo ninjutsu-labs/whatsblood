@@ -87,9 +87,10 @@ priv const STEP_7: str = "
     CREATE INDEX named_msg ON named (msg)
 "
 
-/// Messages that are gone and what is still to be done for them, see `Store.gone`. `fill` is empty but for a moment.
+/// Messages that are gone and what is still to be done for them, see `Store.gone`. `stuck` is how often a file could not be
+/// deleted. `fill` is empty but for a moment.
 priv const STEP_8: str = "
-    CREATE TABLE gone (chat TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (chat, id)) WITHOUT ROWID;
+    CREATE TABLE gone (chat TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, stuck INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (chat, id)) WITHOUT ROWID;
     CREATE TABLE fill (x BLOB NOT NULL);
     CREATE TABLE clearing (chat TEXT NOT NULL, stars INTEGER NOT NULL, edge INTEGER NOT NULL, PRIMARY KEY (chat, stars)) WITHOUT ROWID;
     CREATE INDEX msg_path ON msg (path) WHERE path > ''

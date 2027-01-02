@@ -20,7 +20,7 @@ priv const IN_A_PAGE: u64 = 4092
 
 /// A file has come for a message that is gone by now.
 fn note_file(mut db: bsqlite.Database, chat: str, id: str, path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let _ = db.exec_params("INSERT OR REPLACE INTO gone VALUES (?, ?, ?)", [t(chat), t(id), t(path)])?
+    let _ = db.exec_params("INSERT OR REPLACE INTO gone(chat, id, path) VALUES (?, ?, ?)", [t(chat), t(id), t(path)])?
 }
 
 /// Writes zeros over a text, of the same length, so that they come to lie in the same place.
@@ -31,29 +31,31 @@ fn blank(column: str) -> str { "$column = substr(hex(zeroblob(length(CAST($colum
 /// pages to empty.
 fn wipe(mut db: bsqlite.Database, all: [i64]) needs { std.sys.Fs } fails { bsqlite.Error } {
     if all.is_empty() { return }
-    let _ = db.exec("INSERT OR IGNORE INTO gone VALUES ('', '', '')")?
+    let _ = db.exec("INSERT OR IGNORE INTO gone(chat, id, path) VALUES ('', '', '')")?
     for row in all {
-        let _ = db.exec_params("INSERT OR REPLACE INTO gone SELECT chat, id, ifnull(path, '') FROM msg WHERE n = ? AND file IS NOT NULL", [.Int(row)])?
+        let _ = db.exec_params("INSERT OR REPLACE INTO gone(chat, id, path) SELECT chat, id, ifnull(path, '') FROM msg WHERE n = ? AND file IS NOT NULL", [.Int(row)])?
         let _ = db.exec_params("UPDATE look SET small = zeroblob(length(small)), wave = zeroblob(length(wave)) WHERE msg = ?", [.Int(row)])?
         let _ = db.exec_params("UPDATE msg SET ${blank("text")}, ${blank("file")}, ${blank("q_text")} WHERE n = ?", [.Int(row)])?
     }
 }
 
-/// Whether `tidied` has something to do. Cheap enough to ask at every turn. While a chat is being cleared there is always a
-/// note: each step leaves the one without a name, and only the last of `tidied` takes it away.
-pub fn Store.is_untidy(mut s: Store) -> bool needs { std.sys.Fs } fails { bsqlite.Error } { !s.db.query_params("SELECT 1 FROM gone LIMIT 1", [])?.is_empty() }
-
-/// Messages with a file that are gone. Delete the files, and then say so with `tidied`.
-pub fn Store.gone(mut s: Store) -> Vec<Gone> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rows = s.db.query_params("SELECT chat, id, path FROM gone WHERE chat > '' LIMIT ?", [n(GONE_MOST)])?
+/// Messages with a file that are gone, `.None` when nothing is to be done. Delete the files, and then say so with `tidied`. Empty
+/// while there is only something to do in the database. With `again` come those too whose files could not be deleted before, the
+/// most hopeless ones last.
+/// While a chat is being cleared there is always a note: each step leaves the one without a name, and only the last of `tidied`
+/// takes it away.
+pub fn Store.gone(mut s: Store, again: bool) -> Option<Vec<Gone>> needs { std.sys.Fs } fails { bsqlite.Error } {
+    if s.db.query_params("SELECT 1 FROM gone LIMIT 1", [])?.is_empty() { return .None }
+    let rows = s.db.query_params("SELECT chat, id, path FROM gone WHERE chat > '' AND (stuck = 0 OR ?) ORDER BY stuck LIMIT ?", [n(if again { 1 } else { 0 }), n(GONE_MOST)])?
     let out: Vec<Gone> = []
     for r in 0..rows.len() {
         let g = Gone { chat: word(rows, r, 0), id: word(rows, r, 1), path: word(rows, r, 2) }
         // It has come again, for example with old messages, and needs its key. The same file comes to lie under the same name.
-        let again = !s.db.query_params("SELECT 1 FROM msg WHERE chat = ? AND id = ? AND file IS NOT NULL", [t(g.chat), t(g.id)])?.is_empty()
-        if again { let _ = s.db.exec_params("DELETE FROM gone WHERE chat = ? AND id = ?", [t(g.chat), t(g.id)])? } else { out.push(move g) }
+        let back = !s.db.query_params("SELECT 1 FROM msg WHERE chat = ? AND id = ? AND file IS NOT NULL", [t(g.chat), t(g.id)])?.is_empty()
+        if back { let _ = s.db.exec_params("DELETE FROM gone WHERE chat = ? AND id = ?", [t(g.chat), t(g.id)])? } else { out.push(move g) }
     }
-    out
+    if out.is_empty() && s.db.query_params("SELECT 1 FROM gone WHERE stuck = 0 LIMIT 1", [])?.is_empty() { return .None }
+    .Some(out)
 }
 
 /// Whether a message shows the file at this path. The same picture in two chats is one file.
@@ -61,14 +63,16 @@ pub fn Store.shows(mut s: Store, path: str) -> bool needs { std.sys.Fs } fails {
     !s.db.query_params("SELECT 1 FROM msg INDEXED BY msg_path WHERE path = ? AND path > '' LIMIT 1", [t(path)])?.is_empty()
 }
 
-/// The files of `done` are deleted. Goes on with what is being cleared, and then empties some of the free pages, and the log
-/// beside the file when that was all. Call it until `is_untidy` says no.
-pub fn Store.tidied(mut s: Store, done: [Gone]) needs { std.sys.Fs } fails { bsqlite.Error } {
+/// The files of `done` are deleted, and those of `stuck` could not be: nothing else waits for them. Goes on with what is being
+/// cleared, and then empties some of the free pages, and the log beside the file when that was all. Call it until `gone` has
+/// nothing more.
+pub fn Store.tidied(mut s: Store, done: [Gone], stuck: [Gone]) needs { std.sys.Fs } fails { bsqlite.Error } {
     let over = false
     s.db.transaction({ mut db =>
         for g in done { let _ = db.exec_params("DELETE FROM gone WHERE chat = ? AND id = ?", [t(g.chat), t(g.id)])? }
+        for g in stuck { let _ = db.exec_params("UPDATE gone SET stuck = stuck + 1 WHERE chat = ? AND id = ?", [t(g.chat), t(g.id)])? }
         if clear_some(mut db)? { return }
-        if !db.query_params("SELECT 1 FROM gone WHERE chat > '' LIMIT 1", [])?.is_empty() { return }
+        if !db.query_params("SELECT 1 FROM gone WHERE chat > '' AND stuck = 0 LIMIT 1", [])?.is_empty() { return }
         // What is free is used first. So whoever takes all free pages for zeros has written over them. What can
         // stay is a copy in the gap of a page that is in use, where a full page was divided or a line has moved: the
         // last line of a chat, for example, until the next one is written over it. Only writing the whole file anew
@@ -77,7 +81,7 @@ pub fn Store.tidied(mut s: Store, done: [Gone]) needs { std.sys.Fs } fails { bsq
         if free > 0 { let _ = db.exec("INSERT INTO fill VALUES (zeroblob(${std.num.min<u64>(free, FILL_MOST) * IN_A_PAGE}))")? }
         if free <= FILL_MOST {
             let _ = db.exec("DELETE FROM fill")?
-            let _ = db.exec("DELETE FROM gone")?
+            let _ = db.exec("DELETE FROM gone WHERE chat = ''")?
             over = true
         }
     })?

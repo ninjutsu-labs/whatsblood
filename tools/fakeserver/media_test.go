@@ -201,6 +201,22 @@ func TestFilesGoWithTheirMessage(t *testing.T) {
 	x.do(s.Send(&waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Key: &waCommon.MessageKey{RemoteJID: proto.String(minaLID.String()), FromMe: proto.Bool(true), ID: &third},
 		Type: waE2E.ProtocolMessage_REVOKE.Enum()}}))
 	left("the third", 1, 1, dir)
+	// Something in the place of a file that cannot be deleted. All others go, and
+	// the pages are emptied.
+	stuck, path := get(noise(5000, 6))
+	x.do(os.Remove(path))
+	x.do(os.MkdirAll(filepath.Join(path, "x"), 0o700))
+	x.change(actions, forMeEntry(minaPN, stuck))
+	x.p.wait("gone " + stuck)
+	next, _ := get(noise(5000, 7))
+	x.change(actions, forMeEntry(minaPN, next))
+	waitFor(t, s, "only the stuck one to be left", func(State) bool {
+		n, other := -1, -1
+		_ = db.QueryRow("SELECT (SELECT count(*) FROM gone WHERE stuck > 0), (SELECT count(*) FROM gone WHERE stuck = 0)").Scan(&n, &other)
+		return n == 1 && other == 0
+	})
+	left("the one after it", 2, 2, dir)
+	x.do(os.RemoveAll(path))
 	// Cut off before it has deleted anything. The other one shows a file from
 	// somewhere else, as one that a person has sent.
 	fourth, path := get(noise(5000, 4))
@@ -210,7 +226,7 @@ func TestFilesGoWithTheirMessage(t *testing.T) {
 	x.do(err)
 	_, err = rw.Exec("UPDATE msg SET path = ? WHERE id = ?", theirs, fifth)
 	x.do(err)
-	_, err = rw.Exec("INSERT INTO gone SELECT chat, id, path FROM msg WHERE id IN (?, ?)", fourth, fifth)
+	_, err = rw.Exec("INSERT INTO gone(chat, id, path) SELECT chat, id, path FROM msg WHERE id IN (?, ?)", fourth, fifth)
 	x.do(err)
 	_, err = rw.Exec("DELETE FROM msg WHERE id IN (?, ?)", fourth, fifth)
 	x.do(err)
