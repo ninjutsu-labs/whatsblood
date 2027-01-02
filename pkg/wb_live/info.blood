@@ -7,7 +7,8 @@ namespace wb_live
 fn no_to(c: wb_model.Command, why: wb_model.Why, text: str) -> Option<wb_model.Event> {
     match c {
         .NewChat { serial, .. } | .NewGroup { serial, .. } => .Some(.Opened { serial, chat: "", why }),
-        .AddMembers { serial, .. } | .RemoveMember { serial, .. } | .SetAdmin { serial, .. } | .Rename { serial, .. } | .SetAbout { serial, .. } | .Leave { serial, .. } => .Some(.Done { serial, why }),
+        .AddMembers { serial, .. } | .RemoveMember { serial, .. } | .SetAdmin { serial, .. } | .Rename { serial, .. } | .SetAbout { serial, .. } | .Leave { serial, .. }
+        | .Pin { serial, .. } | .Mute { serial, .. } | .Archive { serial, .. } | .Mark { serial, .. } | .ClearChat { serial, .. } | .DropChat { serial, .. } => .Some(.Done { serial, why }),
         .Fetch { chat, id } => .Some(.FileChanged { chat: chat.clone(), id: id.clone(), path: "", state: .Failed }),
         .AskPeople { serial } => .Some(.People { serial, people: [] }),
         .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Edit { .. } | .Delete { .. } | .Star { .. } | .SendPoll { .. } | .Vote { .. } | .SetVanish { .. } | .Forward { .. } => .Some(.Trouble { text: text.clone() }),

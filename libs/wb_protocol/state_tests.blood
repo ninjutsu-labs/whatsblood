@@ -109,6 +109,8 @@ test "a name or an address that cannot be read does not stop the address book" {
         let _ = a.told([called(PERSON, "Anna")])?
         let _ = a.disk.insert("contact/nobody", std.bytes.of_str("x").clone())
         let _ = a.disk.insert("contact/$PERSON", [0xFFu8, 0xFE])
+        // It is read from the disk, as after a new start.
+        a.c.saving = Map.new()
         let known = provide { Disk(a.disk) } { a.c.names("contact/")? }
         let other = "100000000000008@lid"
         provide { Disk(a.disk) } {
