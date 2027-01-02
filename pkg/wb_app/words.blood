@@ -68,6 +68,7 @@ pub const RECORD_GONE: str = "The microphone is gone. What you said until then i
 pub const STORAGE: str = "Storage"
 pub const NO_FILES: str = "No downloaded files."
 pub const SWEEP_PART: str = "Some files could not be removed."
+pub const NOT_ALL_GONE: str = "Not everything could be deleted. Please delete the folder of Whatsblood by hand."
 pub const SWEEP_NOT: str = "Nothing was removed, because it is not known which files still wait to be sent."
 pub const SWEEP: str = "Remove files"
 pub const SWEEP_REALLY: str = "Really remove them"

@@ -1,0 +1,37 @@
+/// The real account in the window: the thread that has the store, with the client beside it. The demo uses nothing of this.
+namespace wb_app
+
+/// Whether this version can link a phone. Off on main: then `--account` only says so, and the client is not in the program at all.
+pub const CAN_LINK: bool = false
+
+/// Like `keep_history`, with the client over the same store. The client starts when the chats can be read, and with a file that is
+/// damaged or from a newer version it never does. `t.agreed` has to be false: only a click may say yes, and it is good for one start.
+///
+/// When the person has ended the link, everything goes: the store is closed, then the files are deleted, and the window hears
+/// whether that worked.
+pub fn keep_account(path: str, l: Line, now: i64, files: str, calm_ns: u64, w: wb_live.Wire, t: wb_live.Target, keys: str)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
+    let (opened, keeper) = open_history(path, l, now, files, calm_ns)
+    let k = move keeper
+    match move opened {
+        .None => answer_without(l)
+        .Some(s) => {
+            let one = wb_live.OneStore.new(move s)
+            let over = scope {
+                let client = fork {
+                    let ended = (try l.listed.recv()) is .Ok(_) && wb_live.run_account(w, one, t, keys)
+                    if ended { let _ = l.asks.try_send(.Over) }
+                    ended
+                }
+                k.work(one, l, calm_ns)
+                w.hang_up()
+                std.tasks.Task.join(move client) is .Ok(ended) && ended
+            }
+            wb_live.OneStore.close(move one)
+            if !over { return }
+            let gone = try wb_live.delete_all(path, keys)
+            l.say([.Chats { chats: [] }, .Trouble { text: if gone is .Ok(_) { "" } else { words.NOT_ALL_GONE } }], false)
+            answer_without(l)
+        }
+    }
+}

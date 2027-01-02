@@ -1,0 +1,129 @@
+/// The thread with the store and the client, without any server. As long as nobody has said yes, nothing may even look for one.
+namespace wb_app
+
+/// A computer without a network. Whoever looks for a server is counted.
+priv layer NoNet(looked: std.sync.Channel<str>): http.HostLookup {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } { let _ = looked.try_send(host.clone()); fail http.FetchError.NoAddress { host: host.clone() } }
+}
+
+priv const NOWHERE: str = "wss://whatsblood.invalid/ws"
+
+priv fn nowhere() -> wb_live.Target { wb_live.Target { url: NOWHERE, root: [0; 32], read_only: true, agreed: false } }
+
+/// What the client says until it stops.
+priv fn until_stopped(w: wb_live.Wire) -> Vec<wb_live.News> {
+    let all: Vec<wb_live.News> = []
+    while w.news.recv_timeout(20_000_000_000) is .Ok(n) {
+        let last = n is .Stopped
+        all.push(move n)
+        if last { break }
+    }
+    all
+}
+
+/// The next events, also when nobody asked for them.
+priv fn next_events(l: Line) -> Vec<wb_model.Event> {
+    let got = l.answers.recv() catch { std.sync.ChannelClosed => return [] }
+    let Answer { events, .. } = move got
+    events
+}
+
+priv fn asks_to_link(news: [wb_live.News]) -> bool {
+    for n in news { if n is .ToLink { return true } }
+    false
+}
+
+test "without a yes the client looks for no server, and the chats are there all the same" {
+    provide { std.sys.Host, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let path = std.path.join(home.path(), "one.db")
+        let keys = std.path.join(home.path(), "keys")
+        filled(path)?
+        let looked = std.sync.Channel.new<str>(0)
+        defer std.sync.Channel.release(move looked)
+        let l = Line.new()
+        defer Line.release(move l)
+        let w = wb_live.Wire.new()
+        defer wb_live.Wire.release(move w)
+        provide { NoNet(looked) } { scope {
+            let t = fork { keep_account(path, l, 0, "", 0, w, nowhere(), keys) }
+            let first = answer(l)
+            assert first.len() == 1 && first[0] is .Chats { chats } && chats.len() == 1
+            let news = until_stopped(w)
+            assert asks_to_link(news) && looked.len() == 0
+            // The store answers while the client is there.
+            ask(l, .Open { chat: "a" })
+            assert !answer(l).is_empty()
+            // "Try again" is no yes.
+            w.start(false)
+            let _ = until_stopped(w)
+            assert looked.len() == 0
+            // With a yes it does look, so the lines above say something.
+            w.start(true)
+            assert looked.recv_timeout(20_000_000_000) is .Ok(host) && host == "whatsblood.invalid"
+            l.hang_up()
+            let _ = std.tasks.Task.join(move t)
+        } }
+        assert std.sys.Fs.exists(path)?
+    }
+}
+
+test "over a damaged file the client never starts, also when somebody says yes" {
+    provide { std.sys.Host, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let path = std.path.join(home.path(), "bad.db")
+        let keys = std.path.join(home.path(), "keys")
+        std.sys.Fs.write(path, std.bytes.of_str("this is no database, only some text that somebody put here by accident"))?
+        let looked = std.sync.Channel.new<str>(0)
+        defer std.sync.Channel.release(move looked)
+        let l = Line.new()
+        defer Line.release(move l)
+        let w = wb_live.Wire.new()
+        defer wb_live.Wire.release(move w)
+        provide { NoNet(looked) } { scope {
+            let t = fork { keep_account(path, l, 0, "", 0, w, nowhere(), keys) }
+            let first = answer(l)
+            assert first.len() == 1 && first[0] is .Trouble { .. }
+            w.start(true)
+            ask(l, .Search { serial: 1, text: "bat" })
+            assert !answer(l).is_empty()
+            l.hang_up()
+            let _ = std.tasks.Task.join(move t)
+        } }
+        assert looked.len() == 0 && w.news.len() == 0 && !std.sys.Fs.exists(keys)?
+    }
+}
+
+test "after the end of the link everything is gone, and the window hears it" {
+    provide { std.sys.Host, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let path = std.path.join(home.path(), "one.db")
+        let keys = std.path.join(home.path(), "keys")
+        filled(path)?
+        std.sys.Fs.make_dir_all("$path-files")?
+        std.sys.Fs.write(std.path.join("$path-files", "photo"), std.bytes.of_str("bat"))?
+        let looked = std.sync.Channel.new<str>(0)
+        defer std.sync.Channel.release(move looked)
+        let l = Line.new()
+        defer Line.release(move l)
+        let w = wb_live.Wire.new()
+        defer wb_live.Wire.release(move w)
+        provide { NoNet(looked) } { scope {
+            let t = fork { keep_account(path, l, 0, "", 0, w, nowhere(), keys) }
+            let _ = answer(l)
+            let _ = until_stopped(w)
+            w.unlink()
+            let end = next_events(l)
+            assert end.len() == 2 && end[0] is .Chats { chats } && chats.is_empty() && end[1] is .Trouble { text } && text.is_empty()
+            // Questions after that still get an answer.
+            ask(l, .Search { serial: 1, text: "bat" })
+            assert !answer(l).is_empty()
+            l.hang_up()
+            let _ = std.tasks.Task.join(move t)
+        } }
+        assert !std.sys.Fs.exists(path)? && !std.sys.Fs.exists("$path-files")? && !std.sys.Fs.exists(keys)? && looked.len() == 0
+    }
+}
