@@ -303,15 +303,17 @@ pub fn State.pass_on(mut s: State) {
         return
     }
     // Somebody can be blocked on the phone after they were chosen here.
+    let went = false
     for to in s.passing.to.clone() {
         if s.not_to(to) { continue }
+        went = true
         for m in all { s.out.push(.Forward { chat: m.chat.clone(), id: m.id.clone(), to: to.clone(), new_id: s.new_id() }) }
     }
     s.over = .None
     s.picked = .None
     s.chosen = ""
     s.passing = Passing {}
-    s.say(words.FORWARDED)
+    if went { s.say(words.FORWARDED) }
     s.asks.push(.FocusText)
 }
 

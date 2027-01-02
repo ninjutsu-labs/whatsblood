@@ -80,16 +80,24 @@ test "a vote, another try, a change, taking back, a voice note and a chat that w
     let all = [Msg.Poll { it: .Choose { id: "p", option: 0 } }, .Retry { id: "f" }, .Send, .Typed, .Page { it: .Vanish { seconds: 86_400 } }, .ChatDo { id: "a", what: .Vanish { seconds: 86_400 } }]
     s.take(.Blocked { people: ["a"] })
     s.out.clear()
+    // It had begun before, so the end of it would be told.
+    s.typing = true
     for m in all { s.update(m.clone()) }
+    s.stop_typing()
     s.over = .Delete { ids: ["m"] }
     assert !s.can_take_back(["m"])
     s.update(.DeleteNow { for_all: true })
     let _ = s.recordings.insert("a", Recording { ms: 5000, path: "/v.ogg" })
     s.update(.Voice { it: .Send })
     s.open("b")
-    s.over = .Forward { ids: ["m"] }
+    s.take(.History { chat: "b", messages: [wb_model.Message { id: "n", chat: "b", from: "b", name: "B", at: 1, body: .Text { text: "hi" } }], more: false })
+    s.over = .Forward { ids: ["n"] }
+    s.passing.to = ["a"]
+    s.update(.PassOn)
+    assert sent_any(s) == 0 && s.notice == words.you_blocked("A")
+    s.over = .Forward { ids: ["n"] }
     s.passing.to = ["a", "b"]
     s.update(.PassOn)
-    assert sent_any(s) == 0 || (sent_any(s) == 1 && s.out.find_index({ c => c is .Forward { to, .. } && to == "b" }) is .Some(_))
+    assert sent_any(s) == 1 && s.out.find_index({ c => c is .Forward { to, .. } && to == "b" }) is .Some(_)
     assert !s.chat_acts("a").contains(.Ask { step: .Vanish })
 }
