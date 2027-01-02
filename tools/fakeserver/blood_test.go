@@ -131,6 +131,26 @@ func (p *probe) ends() {
 	}
 }
 
+// quit ends the client and waits until its process is gone. Only then nobody
+// else uses its files: while the client closes its store, it locks out
+// everybody, and the server has heard the goodbye long before.
+func (p *probe) quit() {
+	p.t.Helper()
+	p.say("quit")
+	timeout := time.After(waitTime)
+	for {
+		select {
+		case _, open := <-p.lines:
+			if !open {
+				p.ends()
+				return
+			}
+		case <-timeout:
+			p.t.Fatal("the client does not end")
+		}
+	}
+}
+
 func (p *probe) say(line string) {
 	p.t.Helper()
 	if _, err := io.WriteString(p.in, line+"\n"); err != nil {
@@ -227,11 +247,8 @@ func TestOurClientLinksReadsAndWrites(t *testing.T) {
 	if took := time.Since(begin); took > time.Second {
 		t.Errorf("the answer took %s", took)
 	}
-	p.say("quit")
+	p.quit()
 	waitFor(t, s, "the goodbye", inPhase("closed"))
-	if err := p.cmd.Wait(); err != nil {
-		t.Errorf("the client ended with %v", err)
-	}
 }
 
 // The client is killed again and again while messages come in and go out.
@@ -413,7 +430,7 @@ func TestOurClientOnlyReads(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("the client has said %q", got)
 	}
-	p.say("quit")
+	p.quit()
 	waitFor(t, s, "the goodbye", inPhase("closed"))
 	checkPast(t, file, past)
 }
