@@ -52,6 +52,41 @@ test "signs that stand alone stay what they are, and nobody's text is taken for 
     assert put("<!-- x -->\nold\nword <!-- /x -->\n", "x", "new") is .None
 }
 
+const COUNT: str = "<!-- percent -->\nold\n<!-- /percent -->\n"
+const WEB: str = "<!-- percent -->\n<!-- /percent -->\n<!-- themes -->\n<!-- /themes -->\n<!-- talk -->\n<!-- /talk -->\n"
+
+/// A folder with these three files. An empty text: the file is not there.
+priv fn folder(readme: str, list: str, web: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/r/docs")?
+    for (name, text) in [("README.md", readme.clone()), ("docs/features.md", list.clone()), ("docs/index.html", web.clone())] {
+        if !text.is_empty() { std.sys.Fs.write("/r/$name", std.bytes.of_str(text))? }
+    }
+}
+
+test "the numbers come into all three files, and a second time there is nothing to do" {
+    provide { std.sys.MemFs } {
+        folder(COUNT, "<!-- percent -->\n$LIST", WEB)?
+        let (good, said) = renew("/r", true)
+        assert !good && said.contains("README.md, docs/features.md, docs/index.html")
+        assert std.sys.Fs.read_text("/r/README.md")? == COUNT
+        assert renew("/r", false).0
+        assert std.sys.Fs.read_text("/r/README.md")?.contains("**100 %**") && std.sys.Fs.read_text("/r/docs/index.html")?.contains(TALK[0].1)
+        assert renew("/r", true).0
+    }
+}
+
+test "without a list, or with a place missing, it is NOT OK and nothing is written" {
+    for (list, web) in [("", WEB), ("<!-- percent -->\n<!-- /percent -->\n", WEB), ("<!-- percent -->\n$LIST", "no place")] {
+        provide { std.sys.MemFs } {
+            folder(COUNT, list, web)?
+            let (good, said) = renew("/r", false)
+            assert !good && said.starts_with("NOT OK: ") && said.contains(", fix: ")
+            assert std.sys.Fs.read_text("/r/README.md")? == COUNT && std.sys.Fs.read_text("/r/docs/index.html")? == web
+            assert std.sys.Fs.exists("/r/docs/features.md")? == !list.is_empty()
+        }
+    }
+}
+
 fn told(mut page: Page, kind: u32, i: u32) -> str {
     page.hear(kind, i, 0.0, 0.0)
     std.mem.replace(mut page.out, "")

@@ -15,27 +15,38 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc } {
         let args = std.os.args()
         if args.is_empty() { say("NOT OK: no folder, fix: blood run wb_page.main -- . [--check]"); return 1 }
-        let check = args.contains("--check")
-        let parts = match read(text_of("${args[0]}/docs/features.md")) {
-            .Ok(p) => p
-            .Err(line) => { say("NOT OK: cannot read the line '$line', fix: four signs as in the legend of docs/features.md"); return 1 }
-        }
-        if parts.is_empty() { say("NOT OK: no features in ${args[0]}/docs/features.md, fix: call it in the folder of the repository"); return 1 }
-        let old: Vec<str> = []
-        for (name, mark, text) in [("README.md", "percent", table(parts)), ("docs/features.md", "percent", table(parts)), ("docs/index.html", "percent", bags(parts)), ("docs/index.html", "themes", themes()), ("docs/index.html", "talk", talk())] {
-            let path = "${args[0]}/$name"
-            let was = text_of(path)
-            let .Some(now) = put(was, mark, text) else { say("NOT OK: $name has no place for $mark, fix: one pair of <!-- $mark --> and <!-- /$mark -->"); return 1 }
-            if now == was { continue }
-            if !old.contains(name) { old.push(name.clone()) }
-            if !check { std.sys.Fs.write(path, std.bytes.of_str(now)) catch { std.sys.IoError { .. } => { say("NOT OK: cannot write $name, fix: may you write there, and is there room"); return 1 } } }
-        }
-        let n = 0u64
-        for p in parts { n += p.features.len() }
-        let names = ""
-        for name in old { if !names.is_empty() { names.push(", ") }; names.push(name) }
-        if check && !old.is_empty() { say("NOT OK: old numbers or texts in $names, fix: blood run wb_page.main -- ."); return 1 }
-        say(if old.is_empty() { "OK: $n features, the numbers are right, next: nothing" } else { "OK: $n features counted, next: commit" })
-        0
+        let (good, verdict) = renew(args[0], args.contains("--check"))
+        say(verdict)
+        if good { 0 } else { 1 }
     }
+}
+
+/// Whether all is well, and what to say. Nothing is written before everything is known to be good.
+fn renew(folder: str, check: bool) -> (bool, str) needs { std.sys.Fs } {
+    let parts = match read(text_of("$folder/docs/features.md")) {
+        .Ok(p) => p
+        .Err(line) => return (false, "NOT OK: cannot read the line '$line', fix: four signs as in the legend of docs/features.md")
+    }
+    if parts.is_empty() { return (false, "NOT OK: no features in $folder/docs/features.md, fix: call it in the folder of the repository") }
+    let old: Vec<(str, str)> = []
+    let places: Vec<(str, Vec<(str, str)>)> = [("README.md", [("percent", table(parts))]), ("docs/features.md", [("percent", table(parts))]), ("docs/index.html", [("percent", bags(parts)), ("themes", themes()), ("talk", talk())])]
+    for (name, marks) in places {
+        let was = text_of("$folder/$name")
+        let now = was.clone()
+        for (mark, text) in marks {
+            let .Some(next) = put(now, mark, text) else { return (false, "NOT OK: $name has no place for $mark, fix: one pair of <!-- $mark --> and <!-- /$mark -->") }
+            now = next
+        }
+        if now != was { old.push((name.clone(), now)) }
+    }
+    let n = 0u64
+    for p in parts { n += p.features.len() }
+    if old.is_empty() { return (true, "OK: $n features, the numbers are right, next: nothing") }
+    let names = ""
+    for o in old { if !names.is_empty() { names.push(", ") }; names.push(o.0) }
+    if check { return (false, "NOT OK: old numbers or texts in $names, fix: blood run wb_page.main -- .") }
+    for (name, now) in old {
+        std.sys.Fs.write("$folder/$name", std.bytes.of_str(now)) catch { std.sys.IoError { .. } => return (false, "NOT OK: cannot write $name, fix: may you write there, and is there room") }
+    }
+    (true, "OK: $n features counted, next: commit")
 }
