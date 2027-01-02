@@ -75,6 +75,20 @@ test "a folder for the files that leads elsewhere, or that others could open, is
         assert private_folder(real) is .Ours && std.sys.Fs.stat(real)?.mode & 0o777 == 0o700
         // The folders above may be links: many keep their files on another disk.
         assert private_folder(std.path.join(link, "one.db-files")) is .Ours
+        // A whole home that is a link, and the folders in it are not there yet.
+        let (moved, house) = (home.join("moved home")?, home.join("home")?)
+        std.sys.Fs.make_dir_all(moved)?
+        std.sys.Fs.symlink(moved, house)?
+        let demo = files_folder("", std.path.join(house, ".cache/wb"))
+        assert private_folder(demo) is .Ours && private_folder(demo) is .Ours
+        assert std.sys.Fs.stat(std.path.join(moved, ".cache/wb/demo"))?.mode & 0o777 == 0o700
+        // One file, whether one comes by the link or not.
+        let seat = take_seat(std.path.join(house, "chats.db"))
+        let same = take_seat(std.path.join(moved, "chats.db"))
+        let (first, second) = (seat is .Ours { .. }, same is .Taken { .. })
+        same.leave()
+        seat.leave()
+        assert first && second
         std.sys.Fs.write(file, [1u8])?
         assert private_folder(file) is .Missing
         // One that nobody may open, as somebody else's often is, is told apart by its owner.
@@ -169,20 +183,22 @@ test "what the start does after a look at the lock and at the folder" {
     }
     assert after_folder(.Ours, "/f") == .Go { say: "" }
     for f in [Folder.Open, .Missing] { assert after_folder(f, "/f") is .Go { say } && say.contains("/f") }
-    for f in [Folder.Link, .Foreign] { assert after_folder(f, "/f") is .Stop { why } && why.contains("/f") }
+    for f in [Folder.Link, .Foreign] { assert after_folder(f, "/f") is .Stop { why } && why.contains("/f") && why.contains("--store") }
 }
+
+priv const LONG_PATH: str = "/home/somebody/a rather long name of a folder/and another one inside it/and one more/chats.db-files"
 
 test "the reason why nothing starts stands there whole, with one button" {
     provide { std.sys.Host, ui.WindowHost } {
-        for why in [words.OPEN_ALREADY.clone(), words.folder_link("/home/somebody/a rather long name of a folder/and another one/chats.db-files")] {
-            let scene = ui.Scene.open<Msg>(64, 440.0, 190.0)
+        for why in [words.OPEN_ALREADY.clone(), words.folder_link(LONG_PATH), words.folder_foreign(LONG_PATH)] {
+            let scene = ui.Scene.open<Msg>(64, REASON_W, REASON_H)
             defer scene.close()
             let sh = ui.Window.headless(.Dark)
             for _ in 0..2 { let _ = scene.step_host_with(why, mut sh, { text, mut v => reason(text, Look.Blood.theme(), mut v) }) }
             let (button, text) = (ui.key("reason").child("ok"), ui.key("reason").child("why"))
-            assert scene.rect_of(button) is .Some(b) && b.y + b.h <= 190.0
-            assert scene.rect_of(text) is .Some(r) && r.w <= 392.0 && r.h > 0.0
-            let .Some(r) = scene.rect_of(button) else { return }
+            let .Some(r) = scene.rect_of(button) else { assert false; return }
+            assert r.y + r.h <= REASON_H
+            assert scene.rect_of(text) is .Some(w) && w.w <= REASON_W - 48.0 && w.h > 0.0 && w.y + w.h <= r.y
             let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
             let pressed = ""
             for e in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] {

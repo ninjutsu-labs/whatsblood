@@ -83,6 +83,8 @@ pub enum Folder {
 /// link. So nobody can put another one there in between.
 pub fn private_folder(path: str) -> Folder needs { std.sys.Fs, std.os.Libc, WinStart } {
     if std.os.target() is .Windows {
+        // Only real links say where they lead. A folder that OneDrive keeps says nothing, and is fine.
+        if (try std.sys.Fs.read_link(path)) is .Ok(_) { return .Link }
         // The folder of a person is theirs alone there, and a new folder has the rights of the one around it.
         return if (try std.sys.Fs.make_dir_all(path)) is .Ok(_) { .Ours } else { .Missing }
     }
@@ -211,8 +213,12 @@ pub fn explain(why: str, look: Look) needs { std.sys.Stdio, WinStart, ui.WindowH
     cannot_start(why)
     if std.os.target() is .Windows { return }
     let t = look.theme()
-    let _ = ui.run(words.APP, 440.0, 190.0, why.clone(), { text, mut v => reason(text, t, mut v) }, { mut _text, move _msg, move cmds => { cmds.quit(); move cmds } })
+    let _ = ui.run(words.APP, REASON_W, REASON_H, why.clone(), { text, mut v => reason(text, t, mut v) }, { mut _text, move _msg, move cmds => { cmds.quit(); move cmds } })
 }
+
+/// Room for a long path too.
+const REASON_W: f32 = 480.0
+const REASON_H: f32 = 280.0
 
 fn reason(why: str, t: Theme, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { bg: .Some(t.side), pad: ui.Insets.all(24.0) })

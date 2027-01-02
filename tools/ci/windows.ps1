@@ -180,6 +180,36 @@ function Test-Second([string]$exe) {
   $third.WaitForExit()
 }
 
+# The folder for the files must not be a link itself: then a window says why nothing starts, and nothing is made. A link further up, like a
+# user folder that was moved, is fine.
+function Test-Link([string]$exe) {
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  Add-Type -Namespace Try -Name Box -MemberDefinition @"
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr w, System.Text.StringBuilder name, int most);
+"@
+  New-Item -ItemType Directory -Force "$temp\elsewhere", "$temp\moved" | Out-Null
+  New-Item -ItemType Junction -Path "$temp\linked.db-files" -Target "$temp\elsewhere" | Out-Null
+  $p = Start-Process $exe -ArgumentList "--store", "`"$temp\linked.db`"" -PassThru
+  Start-Sleep -Seconds 3
+  $p.Refresh()
+  $class = New-Object System.Text.StringBuilder 100
+  $null = [Try.Box]::GetClassName($p.MainWindowHandle, $class, 100)
+  "a folder that is a link: window '$($p.MainWindowTitle)' of the kind $class"
+  Save-Screen "$out\pictures\whatsblood-windows-screen-link.png"
+  $ended = $p.HasExited
+  if (-not $ended) { $p.Kill(); $p.WaitForExit() }
+  # #32770 is the kind of every message box.
+  if ($ended -or "$class" -ne "#32770") { throw "no window says that the folder is a link" }
+  if (Test-Path "$temp\linked.db") { throw "chats were made although the program did not start" }
+
+  New-Item -ItemType Junction -Path "$temp\profile" -Target "$temp\moved" | Out-Null
+  $before = $env:LOCALAPPDATA
+  $env:LOCALAPPDATA = "$temp\profile"
+  try { Test-Picture $exe "$temp\moved.png" } finally { $env:LOCALAPPDATA = $before }
+  if (-not (Test-Path "$temp\moved\Whatsblood\cache\demo")) { throw "a moved user folder was not used" }
+  "a link further up is fine"
+}
+
 function Wait-Until([string]$what, [scriptblock]$done) {
   for ($i = 0; $i -lt 60; $i++) { if (& $done) { return }; Start-Sleep -Milliseconds 500 }
   throw "after 30 seconds still not: $what"
@@ -231,6 +261,9 @@ function Invoke-Try {
 
   "a second start"
   Test-Second $exe
+
+  "links"
+  Test-Link $exe
 
   "a notification"
   # It only tells what it sees: whether Windows shows one depends on the computer, and a person looks at the pictures.

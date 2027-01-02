@@ -364,8 +364,10 @@ pub const OK: str = "OK"
 pub const OPEN_ALREADY: str = "Whatsblood is open already, with the same chats. Please use that window."
 pub fn no_folder(path: str) -> str { "Cannot write to the folder ${path}; files will not open." }
 pub const NO_LOCK: str = "This disk cannot tell whether another window has the same chats open. Please open only one."
-pub fn folder_link(path: str) -> str { "Whatsblood did not start, because the folder for your files leads to another place: ${path}" }
-pub fn folder_foreign(path: str) -> str { "Whatsblood did not start, because the folder for your files belongs to another user of this computer: ${path}" }
+/// A way that always works, for whoever wanted the files on another disk.
+priv const OTHER_DISK: str = "To keep your chats on another disk, put all of them there: start Whatsblood with --store and the name of a file on that disk."
+pub fn folder_link(path: str) -> str { "Whatsblood did not start, because the folder for your files is a link to another place: ${path}\n\nPlease remove the link. ${OTHER_DISK}" }
+pub fn folder_foreign(path: str) -> str { "Whatsblood did not start, because the folder for your files belongs to another user of this computer: ${path}\n\n${OTHER_DISK}" }
 pub fn others_can_read(path: str) -> str { "Other users of this computer may be able to read ${path}: its rights could not be changed." }
 
 pub fn to_whom(files: u64, name: str) -> str { "${files} ${if files == 1 { "file" } else { "files" }} for ${name}" }

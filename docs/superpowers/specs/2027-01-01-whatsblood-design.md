@@ -294,8 +294,8 @@ Rules:
   after the user confirms.
 - Started twice with the same chats: one file has one window. On Windows the second start brings the first window to the front, elsewhere it
   says that Whatsblood is open already. The system holds the lock, so a crash keeps nobody out.
-- The folder for the files of the chats (`<store>-files`) is itself a link, or belongs to another user: the program does not start and says why, with
-  the path. The folders above it may be links. To keep the files on another disk, put the whole store there with `--store`.
+- The folder for the files of the chats (`<store>-files`) is itself a link, or belongs to another user: the program does not start and says why in
+  a window, with the path. The folders above it may be links, and OneDrive may keep them. To keep the files on another disk, put the whole store there with `--store`.
 - WhatsApp rejects our version: show a clear message with a link to the releases page; do not retry in a loop.
 
 ### What Blood lacks for us
