@@ -10,7 +10,7 @@ priv fn orderly(read_only: bool) -> App needs { std.sys.Random } fails { wb_sign
     a.c.device.jid = .Some(Jid { user: "15550100001", server: USER_SERVER, device: 7 })
     a.c.device.lid = .Some(Jid { user: "100000000000001", server: LID_SERVER, device: 7 })
     a.c.read_only = read_only
-    a.c.keep_crowd(GroupInfo { jid: CHOIR, name: "Choir", about: "old", about_id: "D1", members: [GroupMember { jid: lid_of(1), role: .Owner }, GroupMember { jid: lid_of(2) }, GroupMember { jid: lid_of(9) }] })
+    a.c.keep_crowd(GroupInfo { jid: CHOIR, name: "Choir", about: "old", members: [GroupMember { jid: lid_of(1), role: .Owner }, GroupMember { jid: lid_of(2) }, GroupMember { jid: lid_of(9) }] })
     a.keep(a.c.finish())
     a
 }
@@ -59,6 +59,8 @@ test "what the server answers to a change of a group counts at once, for each of
             (Order.Add { group: CHOIR, people: [lid_of(4)] }, "add", "error", failed("419"), "7 - Hindrance.Full; 1**29")
             (Order.Remove { group: CHOIR, who: lid_of(2) }, "remove", "result", about_them("remove", [(2, "")]), "7 - ok; 1**9")
             (Order.Remove { group: CHOIR, who: lid_of(2) }, "remove", "result", about_them("remove", [(2, "403")]), "7 - Hindrance.NotAllowed; 1**29")
+            (Order.Remove { group: CHOIR, who: lid_of(2) }, "remove", "result", about_them("remove", []), "7 - Hindrance.Other; 1**29")
+            (Order.Lead { group: CHOIR, who: lid_of(9), on: true }, "promote", "result", about_them("promote", []), "7 - Hindrance.Other; 1**29")
             (Order.Remove { group: CHOIR, who: lid_of(2) }, "remove", "result", [], "7 - Hindrance.Other; 1**29")
             (Order.Lead { group: CHOIR, who: lid_of(9), on: true }, "promote", "result", about_them("promote", [(9, "")]), "7 - ok; 1**29*")
             (Order.Lead { group: CHOIR, who: lid_of(9), on: false }, "demote", "error", failed("401"), "7 - Hindrance.NotAllowed; 1**29")
@@ -68,7 +70,6 @@ test "what the server answers to a change of a group counts at once, for each of
             let a = orderly(false)?
             let step = a.orders(7, what)?
             assert step.nodes.len() == 1 && step.events.is_empty() && step.nodes[0].text("type") == .Some("set") && step.nodes[0].child(tag) is .Some(_)
-            let _ = dbg("$tag $kind $want")
             assert a.hears(reply(step.nodes[0], kind, answer))? == want
             // The same answer again is no answer to anything.
             assert !a.hears(reply(step.nodes[0], kind, answer))?.contains("7 ")
@@ -76,19 +77,33 @@ test "what the server answers to a change of a group counts at once, for each of
     }
 }
 
-test "a new description names the one before, and nobody is named twice" {
+priv fn described(group: Jid, id: str) -> Vec<Node> {
+    let all: Vec<Node> = [Node { tag: "participant", attrs: [address("jid", lid_of(1))] }]
+    if !id.is_empty() { all.push(Node { tag: "description", attrs: [attr("id", id)], content: .Nodes([Node { tag: "body", content: .Bytes(std.bytes.of_str("before").clone()) }]) }) }
+    [Node { tag: "group", attrs: [attr("id", group.user), attr("subject", "x")], content: .Nodes(all) }]
+}
+
+test "a new description names the one that the server has now, and nobody is named twice" {
     provide { std.sys.Host } {
         let a = orderly(false)?
-        let before = "D1"
-        for about in ["new", "", "newer"] {
-            let n = a.orders(1, .Describe { group: CHOIR, about: about.clone() })?.nodes[0].clone()
-            let d = n.child("description") ?? fail VaultError.Damaged
-            assert (d.text("prev") ?? "") == before && (d.text("delete") is .Some(_)) == about.is_empty()
-            let _ = a.on(reply(n, "result", []))?
-            let g = a.choir()?
-            assert g.about == about && g.about_id == (if about.is_empty() { "" } else { d.text("id") ?? "?" })
-            before = g.about_id
+        for (about, before) in [("new", "D1"), ("", "D2"), ("newer", "")] {
+            let question = a.orders(1, .Describe { group: CHOIR, about: about.clone() })?.nodes[0].clone()
+            assert question.text("type") == .Some("get") && question.child("query") is .Some(_)
+            let s = a.on(reply(question, "result", described(CHOIR, before)))?
+            assert s.nodes.len() == 1 && s.events.is_empty() && s.nodes[0].text("type") == .Some("set")
+            let d = s.nodes[0].child("description") ?? fail VaultError.Damaged
+            assert (d.text("prev") ?? "") == before && (d.text("delete") is .Some(_)) == about.is_empty() && !(d.text("id") ?? "").is_empty()
+            assert a.hears(reply(s.nodes[0], "result", []))? == "1 - ok; 1**29" && a.choir()?.about == about
         }
+        // No answer, one about another group, and a no to each half.
+        let refusals: Vec<(str, Vec<Node>, str)> = [("result", [], "1 - Hindrance.Other; 1**29"), ("result", described(Jid { user: "7", server: GROUP_SERVER }, "D1"), "1 - Hindrance.Other; 1**29"), ("error", failed("403"), "1 - Hindrance.NotAllowed; 1**29")]
+        for (kind, answer, want) in refusals {
+            let question = a.orders(1, .Describe { group: CHOIR, about: "x" })?.nodes[0].clone()
+            assert a.hears(reply(question, kind, answer))? == want
+        }
+        let question = a.orders(1, .Describe { group: CHOIR, about: "x" })?.nodes[0].clone()
+        let second = a.on(reply(question, "result", described(CHOIR, "D1")))?.nodes[0].clone()
+        assert a.hears(reply(second, "error", failed("409")))? == "1 - Hindrance.Other; 1**29" && a.choir()?.about == "newer"
         // Myself, the same person twice, and a device of them.
         let n = a.orders(1, .Make { name: "x", people: [lid_of(1), lid_of(2), lid_of(2), Jid { device: 3, ..lid_of(2) }] })?.nodes[0].clone()
         let people: u64 = 0
@@ -116,9 +131,37 @@ test "a number leads to the chat of its person, and never to somebody else's" {
             if known is .Some(lid) { a.c.pair_up(number.user, lid.user); a.keep(a.c.finish()) }
             let n = a.orders(3, .Find { number: number.user.clone() })?.nodes[0].clone()
             assert n.text("xmlns") == .Some("usync") && n.text("type") == .Some("get")
-            let _ = dbg("$kind $want")
             assert a.hears(reply(n, "result", about_number(attrs, kind)))?.starts_with(if want.is_empty() { "3 - Hindrance.NotThere; " } else { "3 $want ok; " })
         }
+    }
+}
+
+test "a number joins nobody who has another one, and the server may write it in its own way" {
+    provide { std.sys.Host } {
+        let (number, other, same) = (Jid { user: "15550100005", server: USER_SERVER }, Jid { user: "15550100006", server: USER_SERVER }, Jid { user: "155550100005", server: USER_SERVER })
+        let a = orderly(false)?
+        a.c.pair_up(other.user, lid_of(6).user)
+        a.keep(a.c.finish())
+        let n = a.orders(3, .Find { number: number.user.clone() })?.nodes[0].clone()
+        assert a.hears(reply(n, "result", about_number([address("jid", lid_of(6)), address("pn_jid", number)], "in")))?.starts_with("3 ${number.chat()} ok; ")
+        provide { Disk(a.disk) } { assert a.c.number_of(lid_of(6))? == .Some(other.clone()) && a.c.canonical(other)? == lid_of(6) && a.c.canonical(number)? == number }
+        // The one that the server names is joined, and not the one that was typed.
+        let n = a.orders(4, .Find { number: number.user.clone() })?.nodes[0].clone()
+        assert a.hears(reply(n, "result", about_number([address("jid", lid_of(5)), address("pn_jid", same)], "in")))?.starts_with("4 ${lid_of(5).chat()} ok; ")
+        provide { Disk(a.disk) } { assert a.c.number_of(lid_of(5))? == .Some(same) && a.c.canonical(number)? == number }
+    }
+}
+
+test "an answer about a group that is older than our own change does not undo it" {
+    provide { std.sys.Host } {
+        let a = orderly(false)?
+        a.c.ask_group(CHOIR, Node { tag: "query" })
+        let question = a.c.finish()
+        a.keep(question)
+        let n = a.orders(1, .Name { group: CHOIR, name: "Band" })?.nodes[0].clone()
+        assert a.hears(reply(n, "result", []))?.starts_with("1 - ok; ") && a.choir()?.name == "Band"
+        let _ = a.on(reply(question.nodes[0], "result", described(CHOIR, "D1")))?
+        assert a.choir()?.name == "Band" && a.choir()?.about == "before"
     }
 }
 

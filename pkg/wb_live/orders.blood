@@ -2,7 +2,7 @@
 /// and every one of them gets its answer, also when the line breaks.
 namespace wb_live
 
-/// The window waits for the answer to this.
+/// The window waits for the answer to this. It never uses a `serial` twice.
 struct OpenOrder {
     command: wb_model.Command
     serial: u64
@@ -60,11 +60,30 @@ priv fn order_in(c: wb_model.Command) -> Option<wb_protocol.Order> {
 /// Sends such a command, or says at once that it cannot be.
 fn Live.give_order(mut l: Live, c: wb_model.Command, serial: u64) -> (wb_protocol.Step, Vec<wb_model.Event>) needs { Keep, std.sys.Clock, std.sys.Random } fails { wb_protocol.VaultError } {
     let nothing = wb_protocol.Step { changes: [], events: [], nodes: [] }
-    if !l.ready { return (nothing, told_no(c, .Offline)) }
-    let what = order_in(c) ?? return (nothing, told_no(c, .NotThere))
-    let step = provide { KeepVault } { l.client.order(serial, what)? }
-    l.orders.push(OpenOrder { command: c.clone(), serial, at: std.sys.Clock.now() })
-    (step, [])
+    // It stays open until its answer is saved, also when the answer is a no right away.
+    let open = OpenOrder { command: c.clone(), serial, at: std.sys.Clock.now() }
+    let what: Option<wb_protocol.Order> = if l.ready { order_in(c) } else { .None }
+    if what is .Some(it) {
+        let step = provide { KeepVault } { l.client.order(serial, it)? }
+        l.orders.push(open)
+        return (step, [])
+    }
+    l.orders.push(open)
+    (nothing, told_no(c, if l.ready { .NotThere } else { .Offline }))
+}
+
+/// These answers are saved, and the window hears them now.
+fn Live.orders_done(mut l: Live, events: [wb_model.Event]) {
+    for e in events {
+        let it = match e { .Opened { serial, .. } | .Done { serial, .. } => serial, _ => continue }
+        l.orders.retain({ o => o.serial != it })
+    }
+}
+
+/// What this command has brought could not be saved. An open order hears that when the connection ends, which is now.
+fn Live.not_saved(l: Live, w: Wire, c: wb_model.Command) needs { std.sys.Clock } {
+    if serial_of(c) is .Some(it) { if l.orders.find_index({ o => o.serial == it }) is .Some(_) { return } }
+    w.failed(c, .Other)
 }
 
 fn told_no(c: wb_model.Command, why: wb_model.Why) -> Vec<wb_model.Event> { match no_to(c, why) { .Some(e) => [e], .None => [] } }
@@ -80,7 +99,6 @@ fn Live.order_told(mut l: Live, serial: u64, chat: Option<wb_protocol.Jid>, why:
     if chat is .Some(j) { if l.row_for(j, same, titles, true)? is .Some(row) { out.push(.Chats { chats: [row] }) } }
     let at = l.orders.find_index({ o => o.serial == serial }) ?? return out
     let command = l.orders[at].command.clone()
-    let _ = l.orders.remove(at) ?? return out
     let people: Vec<wb_model.Refusal> = [wb_model.Refusal { person: name_now(r.0, same), why: why_not(r.1) } for r in refused]
     let answer: wb_model.Why = match why { .Some(h) => why_not(h), .None => .Nothing }
     if command is .NewChat { .. } || command is .NewGroup { .. } {

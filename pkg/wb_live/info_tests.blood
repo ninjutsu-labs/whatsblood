@@ -63,7 +63,7 @@ test "the page comes again when something in it changes, and only then" {
         defer Wire.release(move w)
         let l = me_here(true)?
         let none: Vec<wb_model.Event> = []
-        let news: fn(str) -> wb_protocol.Event = { chat => .GroupNews { id: "B/0", chat: wb_protocol.Jid { user: chat.clone(), server: "g.us" }, by: .None, name: "", at: 6, what: .About { text: "x", id: "" } } }
+        let news: fn(str) -> wb_protocol.Event = { chat => .GroupNews { id: "B/0", chat: wb_protocol.Jid { user: chat.clone(), server: "g.us" }, by: .None, name: "", at: 6, what: .About("x") } }
         provide { ShelfKeep(shared) } {
             assert l.save(w, step([news("7")]), mut none) is .None && !heard(w).contains("page")
             let (_, told) = l.order(.AskInfo { chat: "7@g.us" })?

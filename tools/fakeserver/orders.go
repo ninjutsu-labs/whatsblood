@@ -45,6 +45,15 @@ func (s *Server) MakePrivate(who types.JID, code string) {
 	s.orders.private[who] = code
 }
 
+// DescribeForOthers has another admin change the description of the last group
+// that the client has made, and nobody tells the client.
+func (s *Server) DescribeForOthers(text string) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	g := s.orders.groups[len(s.orders.groups)-1]
+	g.about, g.aboutID = text, "OTHERS"
+}
+
 // OrdersTaken tells what the client has asked for, in this order.
 func (s *Server) OrdersTaken() []string {
 	s.lock.Lock()

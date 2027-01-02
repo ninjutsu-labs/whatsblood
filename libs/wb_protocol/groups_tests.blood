@@ -255,7 +255,7 @@ priv fn news_of(s: Step) -> str {
             .Made => "made", .Ended => "ended", .Joined => "joined", .Left => "left"
             .Added(all) => "added${people_line(all)}", .Removed(all) => "removed${people_line(all)}"
             .Promoted(all) => "made admin${people_line(all)}", .Demoted(all) => "no admin${people_line(all)}"
-            .Named(t) => "name $t", .About { text, id } => "about $text${if id.is_empty() { "" } else { " ($id)" }}", .OnlyAdminsWrite(on) => "write $on", .OnlyAdminsChange(on) => "change $on", .OnlyAdminsAdd(on) => "add $on"
+            .Named(t) => "name $t", .About(t) => "about $t", .OnlyAdminsWrite(on) => "write $on", .OnlyAdminsChange(on) => "change $on", .OnlyAdminsAdd(on) => "add $on"
             .Expires(seconds) => "expires $seconds", .Picture(on) => "picture $on"
         }} ")
     } }

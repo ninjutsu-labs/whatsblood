@@ -27,8 +27,6 @@ pub struct GroupInfo {
     pub jid: Jid
     pub name: str = ""
     pub about: str = ""
-    /// Who changes the description has to name the one before.
-    pub about_id: str = ""
     pub members: Vec<GroupMember> = []
     pub only_admins_write: bool = false
     /// Only admins may change the name, the picture and the description.
@@ -56,7 +54,7 @@ pub enum GroupNews {
     Promoted(Vec<GroupMember>)
     Demoted(Vec<GroupMember>)
     Named(str)
-    About { text: str, id: str }
+    About(str)
     OnlyAdminsWrite(bool)
     OnlyAdminsChange(bool)
     OnlyAdminsAdd(bool)
@@ -125,7 +123,7 @@ fn Client.wonder(mut c: Client, group: Jid) needs { Vault } fails { VaultError }
     c.ask_group(group, Node { tag: "query", attrs: [attr("request", "interactive")] })
 }
 
-priv fn Client.ask_group(mut c: Client, to: Jid, what: Node) {
+fn Client.ask_group(mut c: Client, to: Jid, what: Node) {
     c.question += 1
     let id = "$GROUP_QUESTION${c.question}"
     let _ = c.asking.asked.insert(to.user.clone(), true)
@@ -225,7 +223,7 @@ priv fn what_happened(n: Node, by: Option<Jid>, known: [GroupMember]) -> Option<
             })
         },
         "subject" => .Some(.Named(n.text("subject") ?? return .None)),
-        "description" => if n.child("delete") is .Some(_) { .Some(.About { text: "", id: "" }) } else { .Some(.About { text: about_in(n) ?? return .None, id: n.text("id") ?? "" }) },
+        "description" => if n.child("delete") is .Some(_) { .Some(.About("")) } else { .Some(.About(about_in(n) ?? return .None)) },
         "announcement" => .Some(.OnlyAdminsWrite(true)),
         "not_announcement" => .Some(.OnlyAdminsWrite(false)),
         "locked" => .Some(.OnlyAdminsChange(true)),
@@ -248,7 +246,7 @@ fn GroupInfo.change(mut g: GroupInfo, what: GroupNews, by: Option<Jid>) {
         .Demoted(all) => for m in all { g.set_role(m.jid, .Member) },
         .Ended => g.members = [],
         .Named(t) => g.name = t.clone(),
-        .About { text, id } => { g.about = text.clone(); g.about_id = id.clone() },
+        .About(t) => g.about = t.clone(),
         .OnlyAdminsWrite(on) => g.only_admins_write = on,
         .OnlyAdminsChange(on) => g.only_admins_change = on,
         .OnlyAdminsAdd(on) => g.members_add = !on,
@@ -300,7 +298,7 @@ fn GroupInfo.read(n: Node) -> Option<GroupInfo> {
     if n.content is .Nodes(all) {
         for child in all {
             match child.tag {
-                "description" => { g.about = about_in(child) ?? ""; g.about_id = child.text("id") ?? "" },
+                "description" => g.about = about_in(child) ?? "",
                 "announcement" => g.only_admins_write = true,
                 "locked" => g.only_admins_change = true,
                 "member_add_mode" => g.members_add = all_may_add(child),
@@ -322,7 +320,7 @@ priv fn GroupInfo.node(g: GroupInfo) -> Node {
         if m.role != .Member { attrs.push(attr("type", if m.role == .Owner { "superadmin" } else { "admin" })) }
         all.push(Node { tag: "participant", attrs })
     }
-    if !g.about.is_empty() { all.push(Node { tag: "description", attrs: [attr("id", g.about_id)], content: .Nodes([Node { tag: "body", content: .Bytes(std.bytes.of_str(g.about).clone()) }]) }) }
+    if !g.about.is_empty() { all.push(Node { tag: "description", content: .Nodes([Node { tag: "body", content: .Bytes(std.bytes.of_str(g.about).clone()) }]) }) }
     if g.only_admins_write { all.push(Node { tag: "announcement" }) }
     if g.only_admins_change { all.push(Node { tag: "locked" }) }
     if g.members_add { all.push(Node { tag: "member_add_mode", content: .Bytes(std.bytes.of_str("all_member_add").clone()) }) }

@@ -62,6 +62,7 @@ func TestOurClientLooksAfterGroups(t *testing.T) {
 	x.crash()
 	x.p = startProbe(t, s, file)
 	x.p.wait("link Link.Connected")
+	s.DescribeForOthers("Sundays")
 	ask("about "+chat+" Fridays", "done 7 Why.Nothing")
 	s.Refuse("403")
 	ask("rename "+chat+" Nope", "done 6 Why.NotAllowed")

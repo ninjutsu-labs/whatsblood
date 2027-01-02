@@ -43,8 +43,8 @@ fn is_order(id: str) -> bool { id.starts_with(ORDER_QUESTION) }
 priv struct OpenOrder {
     serial: u64
     what: Order
-    /// The id that a new description gets. The next change has to name it.
-    mark: str = ""
+    /// The server has said what the description is now, and has the new one.
+    described: bool = false
 }
 
 /// The orders of this connection that have no answer yet.
@@ -87,7 +87,9 @@ priv fn Client.put_order(mut c: Client, serial: u64, what: Order) needs { Vault,
                 tag: "usync"
                 attrs: [attr("sid", id), attr("mode", "query"), attr("last", "true"), attr("index", "0"), attr("context", "interactive")]
                 content: .Nodes([
-                    Node { tag: "query", content: .Nodes([Node { tag: "contact", attrs: [attr("addressing_mode", "lid")] }]) }
+                    Node { tag: "query", content: .Nodes([
+                        Node { tag: "contact", attrs: [attr("addressing_mode", "lid")] }, Node { tag: "business", content: .Nodes([Node { tag: "verified_name" }]) }, Node { tag: "disappearing_mode" }, Node { tag: "username" }
+                    ]) }
                     Node { tag: "list", content: .Nodes([Node { tag: "user", content: .Nodes([Node { tag: "contact", content: .Bytes(std.bytes.of_str("$number@c.us").clone()) }]) }]) }
                 ])
             }]) })
@@ -106,20 +108,33 @@ priv fn Client.put_order(mut c: Client, serial: u64, what: Order) needs { Vault,
         .Remove { group, who } => (group.clone(), Node { tag: "remove", content: .Nodes(c.named_people([who.clone()], false)?) }),
         .Lead { group, who, on } => (group.clone(), Node { tag: if on { "promote" } else { "demote" }, content: .Nodes(c.named_people([who.clone()], false)?) }),
         .Name { group, name } => (group.clone(), Node { tag: "subject", content: .Bytes(std.bytes.of_str(name).clone()) }),
-        .Describe { group, about } => {
-            open.mark = new_mark() ?? {
-                c.events.push(.Ordered { serial, chat: .None, why: .Some(.Other), refused: [] })
-                return
-            }
-            let attrs: Vec<Attr> = [attr("id", open.mark)]
-            if c.group(group)? is .Some(g) && !g.about_id.is_empty() { attrs.push(attr("prev", g.about_id)) }
-            if about.is_empty() { attrs.push(attr("delete", "true")) }
-            (group.clone(), Node { tag: "description", attrs, content: if about.is_empty() { .Empty } else { .Nodes([Node { tag: "body", content: .Bytes(std.bytes.of_str(about).clone()) }]) } })
+        .Describe { group, .. } => {
+            // A new description has to name the one before, and another admin may have changed it just now.
+            c.out.push(Node { tag: "iq", attrs: [attr("id", id), attr("xmlns", "w:g2"), attr("type", "get"), address("to", group)], content: .Nodes([Node { tag: "query", attrs: [attr("request", "interactive")] }]) })
+            let _ = c.orders.open.insert(id, open)
+            return
         },
         .Leave { group } => (everything, Node { tag: "leave", content: .Nodes([Node { tag: "group", attrs: [address("id", group)] }]) }),
     }
     c.out.push(Node { tag: "iq", attrs: [attr("id", id), attr("xmlns", "w:g2"), attr("type", "set"), address("to", to)], content: .Nodes([content]) })
     let _ = c.orders.open.insert(id, open)
+}
+
+/// The second half of a new description, now that we know the one before. False when it cannot be.
+priv fn Client.describe(mut c: Client, n: Node, move open: OpenOrder, group: Jid, about: str) -> bool needs { std.sys.Random } {
+    let now = GroupInfo.read(n.child("group") ?? return false) ?? return false
+    if now.jid != group { return false }
+    let attrs: Vec<Attr> = [attr("id", new_mark() ?? return false)]
+    let before = ((n.child("group") ?? return false).child("description") ?? Node { tag: "" }).text("id") ?? ""
+    if !before.is_empty() { attrs.push(attr("prev", before)) }
+    if about.is_empty() { attrs.push(attr("delete", "true")) }
+    let text: Content = if about.is_empty() { .Empty } else { .Nodes([Node { tag: "body", content: .Bytes(std.bytes.of_str(about).clone()) }]) }
+    c.question += 1
+    let id = "$ORDER_QUESTION${c.question}"
+    c.out.push(Node { tag: "iq", attrs: [attr("id", id), attr("xmlns", "w:g2"), attr("type", "set"), address("to", group)], content: .Nodes([Node { tag: "description", attrs, content: text }]) })
+    open.described = true
+    let _ = c.orders.open.insert(id, open)
+    true
 }
 
 priv fn new_mark() -> Option<str> needs { std.sys.Random } {
@@ -143,7 +158,7 @@ priv fn Client.named_people(c: Client, people: [Jid], numbers: bool) -> Vec<Node
 }
 
 /// The answer to an order. What has changed counts at once: the notice about it may come later, or not at all.
-fn Client.on_order_answer(mut c: Client, n: Node) needs { Vault } fails { VaultError } {
+fn Client.on_order_answer(mut c: Client, n: Node) needs { Vault, std.sys.Random } fails { VaultError } {
     let open = c.orders.open.remove(n.text("id") ?? "") ?? return
     let serial = open.serial
     let (chat, why, refused): (Option<Jid>, Option<Hindrance>, Vec<(Jid, Hindrance)>) = (.None, .None, [])
@@ -182,7 +197,10 @@ fn Client.on_order_answer(mut c: Client, n: Node) needs { Vault } fails { VaultE
             if why is .None { c.change_crowd(group, if on { .Promoted(all) } else { .Demoted(all) })? }
         },
         .Name { group, name } => c.change_crowd(group, .Named(name.clone()))?,
-        .Describe { group, about } => c.change_crowd(group, .About { text: about.clone(), id: if about.is_empty() { "" } else { open.mark.clone() } })?,
+        .Describe { group, about } => if open.described { c.change_crowd(group, .About(about.clone()))? } else {
+            if c.describe(n, open.clone(), group, about) { return }
+            why = .Some(.Other)
+        },
         .Leave { group } => if c.group(group)? is .Some(g) {
             for m in g.members { if c.is_me(m.jid) { c.change_crowd(group, .Removed([m.clone()]))?; break } }
         },
@@ -206,10 +224,12 @@ priv fn refused_in(n: Node) -> Vec<(Jid, Hindrance)> {
     out
 }
 
-/// Somebody refused inside a group means that we may not do it, and not that they are private.
+/// Somebody refused inside a group means that we may not do it, and not that they are private. An answer that names nobody
+/// proves nothing.
 priv fn first_refusal(n: Option<Node>) -> Option<Hindrance> {
-    let all = refused_in(n ?? return .Some(.Other))
-    if all.is_empty() { return .None }
+    let answer = n ?? return .Some(.Other)
+    let all = refused_in(answer)
+    if all.is_empty() { return if members_in(answer).is_empty() { .Some(.Other) } else { .None } }
     .Some(if all[0].1 == .Private { .NotAllowed } else { all[0].1 })
 }
 
@@ -219,16 +239,20 @@ priv fn Client.found(mut c: Client, n: Node, number: str) -> Option<Jid> needs {
     let .Nodes(users) = list.content else { return .None }
     for u in users {
         if u.tag != "user" || (u.child("contact") ?? continue).text("type") != .Some("in") { continue }
-        let asked = Jid { user: number.clone(), server: USER_SERVER }
-        let who = without_device(u.address("jid") ?? u.address("pn_jid") ?? continue)
-        if who.server == LID_SERVER {
-            if c.canonical(asked)? == who { return .Some(who) }
-            // We know somebody else with this number, or this person is known under another one. Then the number counts.
-            if c.canonical(asked)? == asked && c.may_pair(asked, who)? { c.pair_up(number, who.user); return .Some(who) }
-            return .Some(c.canonical(asked)?)
-        }
+        if u.address("jid") is .None && u.address("pn_jid") is .None { continue }
         // Some countries write one number in two ways, and the server knows which one it is.
-        return if who.server == USER_SERVER { .Some(c.canonical(who)?) } else { .None }
+        let asked = Jid { user: number.clone(), server: USER_SERVER }
+        let named = without_device(u.address("pn_jid") ?? asked)
+        let theirs = if named.server == USER_SERVER { named } else { asked }
+        let known = c.canonical(theirs)?
+        let who = without_device(u.address("jid") ?? theirs)
+        if who.server != LID_SERVER || known == who { return .Some(known) }
+        // What we knew before wins: this number may have another person already, and this person another number. Then the
+        // number counts, and nobody is joined.
+        let other = c.number_of(who)?
+        if known != theirs || !c.may_pair(theirs, who)? || (other is .Some(_) && other != .Some(theirs.clone())) { return .Some(known) }
+        c.pair_up(theirs.user, who.user)
+        return .Some(who)
     }
     .None
 }
