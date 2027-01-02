@@ -86,6 +86,12 @@ test "a chat can go, come again and get another name while it is being cleared" 
             let _ = s.commit([], [.Cleared { chat: "a@lid", until: 9000, stars: true }, .Cleared { chat: "a@lid", until: 7100, stars: false }])?
             let _ = s.tidy_all()?
             assert s.seen("a@lid")?.starts_with("2 2 0 2 2 ") && s.rows()? == 4
+            // Twice, and the second time up to a later moment, before the first is through.
+            s.save(many("n", 7001, 7601).view_of())?
+            let _ = s.commit([], [.Cleared { chat: "n", until: 8450, stars: false }, .Cleared { chat: "n", until: 8590, stars: false }])?
+            assert s.seen("n")?.starts_with("10 2 8 10 ")
+            let _ = s.tidy_all()?
+            assert s.seen("n")?.starts_with("10 2 8 10 ") && s.rows()? == 12
         }
         s.close()
         result?

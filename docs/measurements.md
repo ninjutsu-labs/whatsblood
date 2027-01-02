@@ -136,6 +136,18 @@ search asks the newest month first and stops when it has enough.
 
 **Price:** the file has 923 MB for 2 million messages (631 MB with the simpler text). Saving makes about 8,000 messages a second.
 
+## Clearing a chat
+
+With the real client against our own server, on a busy computer (a load of 37), a chat with one person:
+
+| Messages | not seen any more after | gone from the file after | a new message meanwhile: middle, 95 %, worst |
+|---|---|---|---|
+| 20,000 | 27 ms | 1.2 s | 12, 13, 14 ms |
+| 100,000 | 87 ms | 6.7 s | 13, 15, 24 ms |
+
+**How:** the chat hides everything up to the last cleared message at once. The messages then go 200 at a time, each step with its
+own save and a pause after it, and after a new start it goes on where it was.
+
 ## The check of the file
 
 Opening reads only what is needed (0.4 to 15 ms). Blood's normal opening reads the whole file, 0.5 to 3 s. So the full check runs

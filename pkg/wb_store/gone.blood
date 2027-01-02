@@ -39,10 +39,9 @@ fn wipe(mut db: bsqlite.Database, all: [i64]) needs { std.sys.Fs } fails { bsqli
     }
 }
 
-/// Whether `tidied` has something to do. Cheap enough to ask at every turn.
-pub fn Store.is_untidy(mut s: Store) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
-    !s.db.query_params("SELECT 1 FROM gone LIMIT 1", [])?.is_empty() || !s.db.query_params("SELECT 1 FROM clearing LIMIT 1", [])?.is_empty()
-}
+/// Whether `tidied` has something to do. Cheap enough to ask at every turn. While a chat is being cleared there is always a
+/// note: each step leaves the one without a name, and only the last of `tidied` takes it away.
+pub fn Store.is_untidy(mut s: Store) -> bool needs { std.sys.Fs } fails { bsqlite.Error } { !s.db.query_params("SELECT 1 FROM gone LIMIT 1", [])?.is_empty() }
 
 /// Messages with a file that are gone. Delete the files, and then say so with `tidied`.
 pub fn Store.gone(mut s: Store) -> Vec<Gone> needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -62,8 +61,8 @@ pub fn Store.shows(mut s: Store, path: str) -> bool needs { std.sys.Fs } fails {
     !s.db.query_params("SELECT 1 FROM msg INDEXED BY msg_path WHERE path = ? AND path > '' LIMIT 1", [t(path)])?.is_empty()
 }
 
-/// The files of `done` are deleted. Goes on with what is being cleared, and then empties some of the free pages, and the log beside the file when that was all.
-/// Call it until `is_untidy` says no.
+/// The files of `done` are deleted. Goes on with what is being cleared, and then empties some of the free pages, and the log
+/// beside the file when that was all. Call it until `is_untidy` says no.
 pub fn Store.tidied(mut s: Store, done: [Gone]) needs { std.sys.Fs } fails { bsqlite.Error } {
     let over = false
     s.db.transaction({ mut db =>
