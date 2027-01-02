@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -304,7 +305,23 @@ func TestMeasureClear(t *testing.T) {
 	begin := time.Now()
 	x.change(actions, clearEntry(where[0], time.Unix(1_900_000_000, 0), false))
 	x.p.waitLong("cleared", time.Minute)
-	t.Logf("%d messages are gone after %v, highest memory %s", count, time.Since(begin).Round(time.Millisecond), memory(t, x.p.cmd.Process.Pid))
+	hidden := time.Since(begin)
+	// New messages go on while the rest is cleared behind the scenes.
+	db, err := sql.Open("sqlite", "file:"+file+"?mode=ro")
+	x.do(err)
+	defer func() { _ = db.Close() }()
+	var took []time.Duration
+	for left := 1; left > 0; {
+		start := time.Now()
+		x.do(s.SendText("new"))
+		x.p.waitLong("message", time.Minute)
+		took = append(took, time.Since(start))
+		_ = db.QueryRow("SELECT (SELECT count(*) FROM clearing) + (SELECT count(*) FROM gone)").Scan(&left)
+	}
+	slices.Sort(took)
+	ms := time.Millisecond
+	t.Logf("%d messages are not seen any more after %v, and gone after %v. Meanwhile %d new ones, the middle %v, 95 %% within %v, the worst %v. Highest memory %s", count,
+		hidden.Round(ms), time.Since(begin).Round(ms), len(took), took[len(took)/2].Round(ms), took[len(took)*95/100].Round(ms), took[len(took)-1].Round(ms), memory(t, x.p.cmd.Process.Pid))
 }
 
 // WB_MEASURE_STUCK=1 go test -run MeasureStuck -v . tells when a file server
