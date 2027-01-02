@@ -18,6 +18,8 @@ pub struct Scenery {
     pub fulls: Map<str, Picture> = Map.new<str, Picture>()
     /// The small ones below it.
     pub strip: Map<str, Picture> = Map.new<str, Picture>()
+    /// The newest picture of the film that plays.
+    pub film: Option<Picture> = .None
     /// Small pictures of the files that wait to be sent, and the chosen one in large.
     pub thumbs: Map<u64, Picture> = Map.new<u64, Picture>()
     pub big: Option<(u64, Picture)> = .None
@@ -295,6 +297,7 @@ priv fn keys(mut v: ui.View<Msg>, reading: bool, files: bool, photo: bool) {
     if photo {
         v.key(.Left, ui.Mods {}, .StepPhoto { by: -1 })
         v.key(.Right, ui.Mods {}, .StepPhoto { by: 1 })
+        v.key(letter(' '), ui.Mods {}, .PlayFilm)
         v.key(letter('+'), ui.Mods {}, .ZoomBy { by: 1.5 })
         v.key(letter('='), ui.Mods {}, .ZoomBy { by: 1.5 })
         v.key(letter('-'), ui.Mods {}, .ZoomBy { by: 1.0 / 1.5 })

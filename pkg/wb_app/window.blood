@@ -21,6 +21,7 @@ pub struct Desk {
     pub copy: str = ""
     /// Files to look at, and how many of these looks are not back yet.
     pub glances: Vec<Glance> = []
+    pub film_asks: Vec<FilmAsk> = []
     pub looking: u64 = 0
     /// The files of the tray whose pictures were asked for.
     priv asked: Set<u64> = Set.new<u64>()
@@ -308,6 +309,13 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             }
             .OpenWebsite => d.errands.push(.Website)
             .Copy { text } => d.copy = text.clone()
+            .StartFilm => {
+                if d.a.state.film is .Some(f) && d.path_of(f.id) is .Some(path) {
+                    let px = d.a.glyphs.scale * d.a.glyphs.width
+                    d.film_asks.push(.Play { serial: f.serial, path, w: px.to_u64(), h: px.to_u64() })
+                }
+            }
+            .Film { ask } => d.film_asks.push(ask.clone())
             .FocusSearch => {}
             .FocusText => { d.to_text = true; d.to_find = false }
             .FocusFind => { d.to_find = true; d.to_text = false }
@@ -344,6 +352,7 @@ pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind
     d.serve()
     d.errands_(sh, l)
     d.exchange_looks(mut sh, l)
+    d.show_film(mut sh, l)
     d.talk()
     d.exchange(l)
     d.photos(mut sh)

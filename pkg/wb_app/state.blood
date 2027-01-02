@@ -30,6 +30,9 @@ pub enum Ask {
     SaveFile { path: str, name: str, foreign: bool }
     ShowFile { path: str, foreign: bool }
     OpenFile { path: str, foreign: bool }
+    /// Starts the film of `State.film`.
+    StartFilm
+    Film { ask: FilmAsk }
     SaveLook { look: Look }
     /// Our own page, in the browser.
     OpenWebsite
@@ -58,6 +61,10 @@ pub enum Msg {
     /// To an older (1) or a newer (-1) message that was found.
     StepFound { by: i64 }
     CloseFind
+    PlayFilm
+    JumpFilm { part: f32 }
+    /// In the program that the system has for it.
+    OpenOutside { id: str }
     /// Opens the chat of a search result.
     OpenHit { index: u64 }
     Send
@@ -135,6 +142,11 @@ pub struct State {
     /// Of the open photo.
     pub zoom: Zoom = Zoom {}
     pub hold: Option<Hold> = .None
+    /// Videos play in the viewer, which needs Windows. Elsewhere another program plays them.
+    pub plays: bool = false
+    pub film: Option<Playing> = .None
+    /// How many films were started, so that news of an older one is known as such.
+    pub films: u64 = 0
     /// Files to be sent with the next Send, and those that wait in other chats.
     pub tray: Tray = Tray {}
     pub trays: Map<str, Tray> = Map.new<str, Tray>()
@@ -439,7 +451,7 @@ priv fn my_reaction(m: wb_model.Message) -> str {
     ""
 }
 
-priv fn State.press(mut s: State, id: str) {
+fn State.press(mut s: State, id: str) {
     let .Some(i) = s.model.message_at(id) else { return }
     let .Some(f) = wb_model.file_of(s.model.messages[i].body) else { return }
     let (state, path) = (f.state, f.path.clone())
@@ -450,7 +462,11 @@ priv fn State.press(mut s: State, id: str) {
         .Loading => {}
         .Ready => {
             if s.model.messages[i].body is .Photo { .. } { s.show_photo(id) }
-            else { s.asks.push(.OpenFile { path, foreign: s.model.messages[i].from != wb_model.ME }) }
+            else if s.plays && s.model.messages[i].body is .Video { .. } {
+                // The press on the video in the chat is the press on "play".
+                s.show_photo(id)
+                s.play()
+            } else { s.asks.push(.OpenFile { path, foreign: s.model.messages[i].from != wb_model.ME }) }
         }
     }
 }
@@ -471,13 +487,13 @@ pub fn State.show_photo(mut s: State, id: str) {
     s.hold = .None
 }
 
-/// The next photo of the open chat in that direction, among the loaded messages.
+/// The next photo or film of the open chat in that direction, among the loaded messages.
 pub fn State.next_photo(s: State, id: str, by: i64) -> Option<str> {
     let i = s.model.message_at(id)?
     loop {
         if (by < 0 && i == 0) || (by > 0 && i + 1 >= s.model.messages.len()) { return .None }
         if by < 0 { i -= 1 } else { i += 1 }
-        if s.model.messages[i].body is .Photo { .. } { return .Some(s.model.messages[i].id.clone()) }
+        if s.model.messages[i].body is .Photo { .. } || (s.plays && s.model.messages[i].body is .Video { .. }) { return .Some(s.model.messages[i].id.clone()) }
     }
 }
 
@@ -513,6 +529,14 @@ pub fn State.update(mut s: State, move msg: Msg) {
         }
         .Find { text } => s.find(text)
         .StepFound { by } => s.step_found(by)
+        .PlayFilm => s.play()
+        .JumpFilm { part } => s.jump_film(part)
+        .OpenOutside { id } => {
+            let .Some(i) = s.model.message_at(id) else { return }
+            if !has_file(s.model.messages[i]) { return }
+            let .Some(f) = wb_model.file_of(s.model.messages[i].body) else { return }
+            s.asks.push(.OpenFile { path: f.path.clone(), foreign: s.model.messages[i].from != wb_model.ME })
+        }
         .CloseFind => { s.finding = .None; s.asks.push(.FocusText) }
         .OpenHit { index } => {
             if index >= s.model.hits.len() { return }
@@ -573,6 +597,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .ShowPhoto { id } => s.show_photo(id)
         .Touch { what, x, y, frame } => { if s.over is .Photo { .. } { s.touch(what, x, y, frame) } }
         .ZoomBy { by } => {
+            if s.over is .Photo { id } && s.is_film(id) { return }
             let k = between(s.zoom.k * by, 1.0, ZOOM_MOST)
             s.zoom = if k == 1.0 { Zoom {} } else { Zoom { k, x: s.zoom.x * k / s.zoom.k, y: s.zoom.y * k / s.zoom.k } }
         }

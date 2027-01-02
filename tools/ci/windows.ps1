@@ -77,9 +77,11 @@ function Wait-Until([string]$what, [scriptblock]$done) {
 function Invoke-Try {
   $exe = "$out\whatsblood-windows-x64-portable.exe"
   Test-Picture $exe "$out\pictures\whatsblood-windows.png"
+  # A server comes without what plays videos; every Windows at home has it.
+  $null = Install-WindowsFeature Server-Media-Foundation
   # The emoji come from Windows itself, so somebody should see them.
   Test-Picture $exe "$out\pictures\whatsblood-windows-emoji.png" @("--over", "emoji")
-  foreach ($name in "files", "sending", "hanging", "photo", "find", "about", "license") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name) }
+  foreach ($name in "files", "sending", "hanging", "photo", "film", "find", "about", "license") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name) }
   # Blood orders Hebrew and Arabic differently on each system, so somebody should see them too.
   Test-Picture $exe "$out\pictures\whatsblood-windows-names.png" @("--over", "names", "--chat", "cousins")
 

@@ -44,6 +44,7 @@ pub fn main() -> u8 {
             let health = fork { keep_health(option(args, "--store"), line) }
             let errands = fork { run_errands(line, session) }
             let looks = fork { run_glances(line) }
+            let films = fork { run_films(line) }
             let busy = fork { if args.contains("--grow") { keep_busy(line, now) } }
             let code = run(args, line)
             line.hang_up()
@@ -52,6 +53,7 @@ pub fn main() -> u8 {
             let _ = std.tasks.Task.join(move history)
             let _ = std.tasks.Task.join(move health)
             let _ = std.tasks.Task.join(move looks)
+            let _ = std.tasks.Task.join(move films)
             let _ = std.tasks.Task.join(move busy)
             code
         }
@@ -99,6 +101,7 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     if stored { d.first_chat(chat, line) }
     d.a.logo = logo(mut sh)
     d.a.glyphs.on = std.os.target() is .Windows
+    d.a.state.plays = std.os.target() is .Windows
     let start: Option<i64> = try std.num.parse_i64(option(args, "--pace"))
     if start is .Some(at) { d.pace(mut sh, line, at); return 0 }
     if shot.is_empty() { d.target = wb_windows.Target.new(wb_windows.window_called(words.APP)) }
@@ -129,6 +132,8 @@ priv fn Desk.rest(d: Desk) -> u64 {
     // An answer of the database is a matter of milliseconds.
     if d.owed > 0 { return 2 }
     if d.looking > 0 { return 8 }
+    // The next picture of a film, or the first one after the start or a jump.
+    if d.a.state.film is .Some(f) && !f.broken && (f.going || !f.ready) { return 4 }
     if d.away > 0 { return 60 }
     let now = d.a.state.now_ms
     let wake = now - now % 60_000 + 60_000
@@ -202,6 +207,22 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
             d.a.state.update(.Find { text: "the" })
             let _ = d.turn(mut sh, line)
             while d.owed > 0 { std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 }); let _ = d.turn(mut sh, line) }
+        }
+        // A film, half a second after its start. Where the system cannot play it, the viewer says so.
+        "film" => {
+            let id = "film"
+            let path = std.path.join(d.files, "howling.avi")
+            if (try wb_demo.build_file("howling.avi")) is .Ok(bytes) { let _ = try std.sys.Fs.write(path, bytes) }
+            let file = wb_model.File { name: "howling.avi", path, mime: "video/x-msvideo", state: .Ready, bytes: 3_200_000, width: 320, height: 240, seconds: 4 }
+            d.a.state.take(.Arrived { message: wb_model.Message { id: id.clone(), chat: d.a.state.model.current.clone(), from: "wolf", name: "Wolfgang", at: d.a.state.now_ms / 1000, body: .Video { file, caption: "Best moment of last month" }, ticks: .Incoming } })
+            d.a.state.plays = true
+            d.a.state.update(.Press { id })
+            for _ in 0..600 {
+                let _ = d.turn(mut sh, line)
+                if d.a.state.film is .Some(f) && (f.broken || f.at_ms >= 500) { break }
+                std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
+            }
+            d.a.state.update(.PlayFilm)
         }
         "photo" | "zoom" => {
             let id = ""

@@ -57,6 +57,12 @@ pub fn Zoom.hits(z: Zoom, x: f32, y: f32, f: Frame) -> bool {
 /// What the mouse does in the viewer. `x` and `y` are counted from the middle.
 pub fn State.touch(mut s: State, what: Touch, x: f32, y: f32, f: Frame) {
     s.zoom = s.zoom.held(f)
+    if s.over is .Photo { id } && s.is_film(id) {
+        // A film is not enlarged. A click on it reaches it itself, one beside it closes the viewer.
+        if what is .Down { s.hold = .Some(Hold { x0: x, y0: y, x, y, moved: false }) }
+        if what is .Up && std.mem.replace(mut s.hold, .None) is .Some(_) { s.update(.Back) }
+        return
+    }
     match what {
         .Wheel { dy } => s.zoom = s.zoom.toward(between(1.0 - dy / 300.0, 0.5, 2.0), x, y, f)
         .Down => s.hold = .Some(Hold { x0: x, y0: y, x, y, moved: false })
@@ -100,18 +106,23 @@ pub fn Desk.viewer_photos(mut d: Desk, mut sh: ui.Window) needs { ui.WindowHost 
     let px = sh.pixel_size()
     let room = Place.Full { w: std.num.max<f32>(px.w.to_f32(), 800.0), h: std.num.max<f32>(px.h.to_f32(), 600.0) }
     let .Some(i) = d.a.state.model.message_at(want) else { return }
+    if d.a.state.is_film(want) { d.beside(near, beside, want, room); return }
     if wb_model.file_of(d.a.state.model.messages[i].body) is .Some(f) && f.state is .Remote { d.a.state.update(.Press { id: want.clone() }) }
     d.ask_full(want, if d.a.state.zoom.k > 1.0 { Place.Full { w: 4096.0, h: 4096.0 } } else { room })
-    if !d.a.fulls.contains(want) { return }
+    if d.a.fulls.contains(want) { d.beside(near, beside, want, room) }
+}
+
+/// The small photos of the strip, and the large ones to the left and right. Nothing of a film.
+priv fn Desk.beside(mut d: Desk, near: Vec<str>, beside: Vec<str>, want: str, room: Place) {
     for id in near {
-        if d.a.strip.contains(id) { continue }
+        if d.a.strip.contains(id) || d.a.state.is_film(id) { continue }
         if d.path_of(id) is .Some(path) { d.decode(id, path, .Strip) }
     }
-    for id in beside { if id != want { d.ask_full(id, room) } }
+    for id in beside { if id != want && !d.a.state.is_film(id) { d.ask_full(id, room) } }
 }
 
 /// Where the file of this message lies, if it is here. A file that broke is shown as broken.
-priv fn Desk.path_of(d: Desk, id: str) -> Option<str> {
+fn Desk.path_of(d: Desk, id: str) -> Option<str> {
     let m = d.a.state.model.messages[d.a.state.model.message_at(id)?]
     let f = wb_model.file_of(m.body)?
     if has_file(m) || f.state is .Failed { .Some(f.path.clone()) } else { .None }
@@ -139,7 +150,7 @@ priv fn Scenery.frame(a: Scenery, id: str, room_w: f32, room_h: f32) -> Frame {
 priv fn viewer(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
     let white = ui.Color.from_rgb(0xffffff, 1.0)
     let soft = ui.Color.from_rgb(0xffffff, 0.75)
-    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.97)), clip_children: true })
+    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)), clip_children: true })
     let st_text = ink(mut v, 15.0, white, false)
     let room = v.vp()
     let st_bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 12.0) })
@@ -147,6 +158,7 @@ priv fn viewer(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
     let z = a.state.zoom.held(f)
     v.stack("photo", ui.Box { w: .Fill, h: .Fill }, |mut v| {
         v.col("viewer", ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+            if a.state.is_film(id) { film_view(a, id, room.w - 48.0, room.h - 2.0 * BARS, t, mut v); return }
             let (have, broken) = match a.full(id) {
                 .Some(p) => (Option<ui.ImageId>.Some(p.image), p.image.is_none())
                 // The small one from the conversation is there at once. The large one takes its place.
@@ -169,7 +181,7 @@ priv fn viewer(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
                 _ => .None
             }
             match what {
-                .Some(what) => .Send(Msg.Touch { what, x: e.x - e.rect.x - e.rect.w / 2.0, y: e.y - e.rect.y - e.rect.h / 2.0, frame: f })
+                .Some(what) => .Send(Msg.Touch { what, x: e.x - e.rect.w / 2.0, y: e.y - e.rect.h / 2.0, frame: f })
                 .None => .Pass
             }
         }
@@ -197,7 +209,10 @@ priv fn viewer(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
                 icon_button(mut v, "close", words.CLOSE, .Close, 40.0, t, white, .Back)
             })
             v.rect("gap", ui.Box { w: .Fill, h: .Fill })
-            v.col("foot", ui.Box { w: .Fill, h: .Hug, align: .Center }, |mut v| { photo_strip(a, id, room.w, white, mut v) })
+            v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                film_bar(a, id, room.w, t, mut v)
+                photo_strip(a, id, room.w, white, mut v)
+            })
         })
     })
 }
@@ -205,7 +220,7 @@ priv fn viewer(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
 /// The words below the photo and the small photos around it.
 priv fn photo_strip(a: Scenery, id: str, room: f32, white: ui.Color, mut v: ui.View<Msg>) {
     let near = a.state.photos_near(id, STRIP)
-    let caption = match a.state.model.message_at(id) { .Some(i) => match a.state.model.messages[i].body { .Photo { caption, .. } => wb_model.one_line(start_of(caption, 300)), _ => "" }, .None => "" }
+    let caption = match a.state.model.message_at(id) { .Some(i) => match a.state.model.messages[i].body { .Photo { caption, .. } | .Video { caption, .. } => wb_model.one_line(start_of(caption, 300)), _ => "" }, .None => "" }
     if near.len() < 2 && caption.is_empty() { return }
     let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.from_rgb(0x000000, 0.45)), radius: 12.0 })
     v.col("strip", ui.Box { style: st, w: .Hug, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
@@ -221,9 +236,10 @@ priv fn photo_strip(a: Scenery, id: str, room: f32, white: ui.Color, mut v: ui.V
                         bg: .Some(ui.Color.from_rgb(0xffffff, 0.12)), opacity: if here { 1.0 } else { 0.7 }, hover_opacity: .Some(1.0) })
                     v.row_ix(k, ui.Box { style: st_tile, w: .Fixed(STRIP_SIDE), h: .Fixed(STRIP_SIDE), align: .Center, justify: .Center }, |mut v| {
                         if a.small(near[k]) is .Some(p) && !p.image.is_none() { v.image("i", ui.Size.new(STRIP_SIDE - 4.0, STRIP_SIDE - 4.0), p.image) }
+                        else if a.state.is_film(near[k]) { icon(mut v, "film", .Play, 22.0, white) }
                     })
                     v.on_click(.ShowPhoto { id: near[k].clone() })
-                    v.describe_label(words.PHOTO)
+                    v.describe_label(if a.state.is_film(near[k]) { words.VIDEO } else { words.PHOTO })
                 }
             })
         }

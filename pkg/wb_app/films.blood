@@ -1,0 +1,240 @@
+/// Videos in the viewer, on Windows, which decodes them itself. A thread of its own plays, and the window shows the newest
+/// picture it got. Nothing of a video is decoded before a person presses play, because it may come from anybody.
+namespace wb_app
+
+@derive(Eq, Show)
+pub enum FilmAsk {
+    Play { serial: u64, path: str, w: u64, h: u64 }
+    Go { on: bool }
+    Jump { to_ms: i64 }
+    Stop
+}
+
+/// What the thread says about the film number `serial`.
+@derive(Copy, Eq)
+pub enum FilmNews {
+    Ready { length_ms: i64, silent: bool }
+    Ended
+    /// It cannot be played here. Another program may do better.
+    Broken
+}
+
+pub struct FilmShot { pub serial: u64, pub at_ms: i64, pub w: u32, pub h: u32, pub pixels: Vec<u8> }
+
+/// The film that is open in the viewer.
+@derive(Eq, Show)
+pub struct Playing {
+    pub id: str
+    pub serial: u64
+    pub going: bool = true
+    pub ready: bool = false
+    pub ended: bool = false
+    pub broken: bool = false
+    pub silent: bool = false
+    pub at_ms: i64 = 0
+    pub length_ms: i64 = 0
+}
+
+/// Pictures that wait for the window. More would only take memory: the window shows the newest.
+pub const SHOTS: u64 = 2
+/// A film is never decoded larger than this.
+priv const FILM_W: u64 = 1280
+priv const FILM_H: u64 = 1280
+/// A picture that is this late is left out, unless none was shown for a while.
+priv const LATE: i64 = 120
+
+pub fn run_films(l: Line) needs { std.sys.Clock, wb_windows.Win } {
+    let next: Option<FilmAsk> = .None
+    loop {
+        let ask = match std.mem.replace(mut next, .None) { .Some(a) => move a, .None => l.films.recv() catch { std.sync.ChannelClosed => return } }
+        if move ask is .Play { serial, path, w, h } {
+            match try play_film(l, serial, path, w, h) {
+                .Ok(after) => next = move after
+                .Err(_) => { let _ = l.film_news.try_send((serial, FilmNews.Broken)) }
+            }
+        }
+    }
+}
+
+/// Milliseconds on a clock that nobody sets, so that a film does not jump when the computer corrects its time.
+priv fn wall() -> i64 { (std.perf.now_ns() / 1_000_000).to_i64() }
+
+/// Plays one film until somebody stops it or wants another one, which it gives back.
+priv fn play_film(l: Line, serial: u64, path: str, w: u64, h: u64) -> Option<FilmAsk> needs { std.sys.Clock, wb_windows.Win } fails { wb_windows.Trouble } {
+    if !(std.os.target() is .Windows) { fail wb_windows.Trouble { text: "Windows only" } }
+    let f = wb_windows.open_film(path, std.num.min<u64>(w, FILM_W), std.num.min<u64>(h, FILM_H))?
+    defer f.close()
+    let _ = l.film_news.try_send((serial, FilmNews.Ready { length_ms: f.length_ms, silent: f.silent }))
+    let next = f.shot()?
+    // The first picture after the start or a jump is shown at once, also while the film rests.
+    let at_once = true
+    let shown = wall()
+    f.go(shown)
+    loop {
+        let now = wall()
+        f.feed(now)?
+        if next is .Some(s) && (at_once || (f.going() && s.at_ms <= f.now(now))) {
+            if at_once || f.now(now) - s.at_ms < LATE || now - shown > 2 * LATE {
+                shown = now
+                let way: u8 = match f.turn { 90 => 6, 180 => 3, 270 => 8, _ => 1 }
+                let p = turned(image.Image { w: s.w, h: s.h, pixels: s.pixels.clone() }, way)
+                let _ = l.film_shots.try_send(FilmShot { serial, at_ms: s.at_ms, w: p.w, h: p.h, pixels: move p.pixels })
+            }
+            at_once = false
+            next = f.shot()?
+            if next is .None { let _ = l.film_news.try_send((serial, FilmNews.Ended)); f.rest(wall()) }
+        }
+        // Until the next picture is due. Asleep when nothing moves.
+        let wait: i64 = if !f.going() { 60_000 } else if next is .Some(s) { std.num.max<i64>(0, std.num.min<i64>(s.at_ms - f.now(wall()), 100)) } else { 100 }
+        let ask = match l.films.recv_timeout((wait * 1_000_000).to_u64()) {
+            .Ok(a) => move a
+            .Err(e) => { if e is .Closed { return .None }; continue }
+        }
+        match move ask {
+            .Go { on } => if on { f.go(wall()) } else { f.rest(wall()) }
+            .Jump { to_ms } => {
+                f.jump(to_ms, wall())?
+                next = f.shot()?
+                at_once = true
+            }
+            .Stop => return .None
+            .Play { serial, path, w, h } => return .Some(.Play { serial, path, w, h })
+        }
+    }
+    .None
+}
+
+fn State.is_film(s: State, id: str) -> bool { s.model.message_at(id) is .Some(i) && s.model.messages[i].body is .Video { .. } }
+
+/// Play, rest, go on, or begin again: what the button, the space bar and a click on the picture do.
+pub fn State.play(mut s: State) {
+    let .Photo { id } = s.over else { return }
+    let id = id.clone()
+    if !s.is_film(id) { return }
+    if s.film is .Some(f) && f.id == id && !f.broken {
+        let now = f.clone()
+        if now.ended { s.asks.push(.Film { ask: .Jump { to_ms: 0 } }); now.at_ms = 0 }
+        now.going = now.ended || !now.going
+        now.ended = false
+        s.asks.push(.Film { ask: .Go { on: now.going } })
+        s.film = .Some(move now)
+        return
+    }
+    let .Some(i) = s.model.message_at(id) else { return }
+    if !has_file(s.model.messages[i]) { s.press(id); return }
+    s.films += 1
+    s.film = .Some(Playing { id, serial: s.films })
+    s.asks.push(.StartFilm)
+}
+
+/// To a place in the film, from 0 at its start to 1 at its end.
+pub fn State.jump_film(mut s: State, part: f32) {
+    let .Some(f) = s.film else { return }
+    if !f.ready || f.broken || f.length_ms <= 0 { return }
+    let to_ms = (between(part, 0.0, 1.0) * f.length_ms.to_f32()).to_i64()
+    let now = Playing { at_ms: to_ms, ended: false, ..f.clone() }
+    // After its end the film rests, so it has to be told to go on.
+    if f.ended { s.asks.push(.Film { ask: .Go { on: true } }); now.going = true }
+    s.film = .Some(move now)
+    s.asks.push(.Film { ask: .Jump { to_ms } })
+}
+
+pub fn State.film_news(mut s: State, serial: u64, news: FilmNews) {
+    let .Some(f) = s.film else { return }
+    if f.serial != serial { return }
+    let now = f.clone()
+    match news {
+        .Ready { length_ms, silent } => { now.ready = true; now.length_ms = length_ms; now.silent = silent }
+        .Ended => { now.ended = true; now.going = false; now.at_ms = now.length_ms }
+        .Broken => { now.broken = true; now.going = false }
+    }
+    s.film = .Some(move now)
+}
+
+/// Stops a film that is not on screen any more, hands over what was asked, and takes the newest picture in.
+pub fn Desk.show_film(mut d: Desk, mut sh: ui.Window, l: Line) needs { ui.WindowHost } {
+    let here = d.a.state.film is .Some(f) && d.a.state.over == .Photo { id: f.id.clone() }
+    if !here && d.a.state.film is .Some(_) {
+        d.a.state.film = .None
+        d.film_asks.push(.Stop)
+        let_go(mut sh, std.mem.replace(mut d.a.film, .None))
+        d.scene.invalidate()
+    }
+    let asks = std.mem.replace(mut d.film_asks, [])
+    for x in move asks { let _ = l.films.try_send(move x) }
+    while l.film_news.try_recv() is .Ok((serial, news)) { d.a.state.film_news(serial, news); d.scene.invalidate() }
+    while l.film_shots.try_recv() is .Ok(s) { d.took_shot(move s, mut sh) }
+}
+
+pub fn Desk.took_shot(mut d: Desk, move s: FilmShot, mut sh: ui.Window) needs { ui.WindowHost } {
+    let .Some(f) = d.a.state.film else { return }
+    if f.serial != s.serial { return }
+    d.a.state.film = .Some(Playing { at_ms: s.at_ms, ..f.clone() })
+    let (w, h) = (s.w.to_f32(), s.h.to_f32())
+    let image = if d.a.film is .Some(p) && p.w == w && p.h == h && !p.image.is_none() { sh.replace_image(p.image, s.pixels.view_of(), s.w.to_u64(), s.h.to_u64()) }
+        else { let_go(mut sh, std.mem.replace(mut d.a.film, .None)); sh.upload_image(s.pixels.view_of(), s.w.to_u64(), s.h.to_u64()) }
+    d.a.film = .Some(Picture { image, w, h })
+    d.scene.invalidate()
+}
+
+/// The film in the middle of the viewer, or what to do to see it.
+priv fn film_view(a: Scenery, id: str, room_w: f32, room_h: f32, t: Theme, mut v: ui.View<Msg>) {
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let .Some(i) = a.state.model.message_at(id) else { return }
+    let .Some(file) = wb_model.file_of(a.state.model.messages[i].body) else { return }
+    if a.state.film is .Some(f) && f.id == id && !f.broken {
+        if a.film is .Some(p) && !p.image.is_none() {
+            let size = fit_up(p.w, p.h, room_w, room_h)
+            v.image("film", size, p.image)
+            v.on_click(.PlayFilm)
+            v.describe_label(if f.going { words.FILM_REST } else { words.FILM_PLAY })
+        } else { v.text("t", words.LOADING, ink(mut v, 15.0, white, false)) }
+        return
+    }
+    let broken = a.state.film is .Some(f) && f.broken
+    v.col("still", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }, |mut v| {
+        if !broken { icon_button(mut v, "play", words.FILM_PLAY, .Play, 88.0, t, white, .PlayFilm) }
+        v.text("name", shown(wb_model.safe_name(file.name)), ink(mut v, 15.0, white, false))
+        let about = if broken { words.FILM_BROKEN } else if file.state is .Loading { words.LOADING } else { "${wb_model.length_label(file.seconds)} · ${wb_model.size_label(file.bytes)}" }
+        v.text("about", about, ink(mut v, 13.0, ui.Color.from_rgb(0xffffff, 0.75), false))
+        if broken { word_button(mut v, "outside", words.PLAY, true, t, .OpenOutside { id: id.clone() }) }
+    })
+}
+
+/// As large as the room, but at most twice its own size.
+pub fn fit_up(w: f32, h: f32, room_w: f32, room_h: f32) -> ui.Size {
+    if w <= 0.0 || h <= 0.0 { return ui.Size.new(0.0, 0.0) }
+    let k = std.num.min<f32>(std.num.min<f32>(room_w / w, room_h / h), 2.0)
+    ui.Size.new(w * k, h * k)
+}
+
+/// The button, the time and the bar to jump.
+priv fn film_bar(a: Scenery, id: str, room: f32, t: Theme, mut v: ui.View<Msg>) {
+    let .Some(f) = a.state.film else { return }
+    if f.id != id || !f.ready || f.broken { return }
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 4.0), bg: .Some(ui.Color.from_rgb(0x000000, 0.45)), radius: 12.0 })
+    let st_time = ink(mut v, 13.0, white, false)
+    v.row("bar", ui.Box { style: st, w: .Hug, h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+        icon_button(mut v, "play", if f.going { words.FILM_REST } else { words.FILM_PLAY }, if f.going { .Rest } else { .Play }, 36.0, t, white, .PlayFilm)
+        v.text("at", wb_model.length_label((f.at_ms / 1000).to_u32()), st_time)
+        let wide = std.num.max<f32>(std.num.min<f32>(room - 320.0, 560.0), 120.0)
+        let part = if f.length_ms > 0 { between(f.at_ms.to_f32() / f.length_ms.to_f32(), 0.0, 1.0) } else { 0.0 }
+        // Higher than it looks, so that it is easy to hit.
+        v.row("way", ui.Box { w: .Fixed(wide), h: .Fixed(24.0), align: .Center }, |mut v| {
+            let st_done = v.style(ui.Style { bg: .Some(white), radius: 2.0 })
+            let st_rest = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 0.3)), radius: 2.0 })
+            v.rect("done", ui.Box { style: st_done, w: .Fixed(wide * part), h: .Fixed(4.0) })
+            v.rect("rest", ui.Box { style: st_rest, w: .Fixed(wide * (1.0 - part)), h: .Fixed(4.0) })
+        })
+        v.on_input_masked(ui.InputMask.of(.Down)) { move e =>
+            match e.kind {
+                .Down { button, .. } => if button is .Left { .Send(Msg.JumpFilm { part: e.x / e.rect.w }) } else { .Pass }
+                _ => .Pass
+            }
+        }
+        v.describe_label(words.FILM_WAY)
+        v.text("length", wb_model.length_label((f.length_ms / 1000).to_u32()), st_time)
+        if f.silent { v.text("silent", words.FILM_SILENT, ink(mut v, 12.5, ui.Color.from_rgb(0xffffff, 0.75), false)) }
+    })
+}

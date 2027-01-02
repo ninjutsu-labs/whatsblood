@@ -2,7 +2,7 @@
 namespace wb_app
 
 @derive(Copy, Eq, Show)
-pub enum Icon { Chats, Theme, Keys, Search, Plus, Smile, Send, Close, Again, Save, Folder, Reply, File, Photo, Play, Sound, Down, Up, Left, Right, Clock, Alert, Info, Tick, Ticks }
+pub enum Icon { Chats, Theme, Keys, Search, Plus, Smile, Send, Close, Again, Save, Folder, Reply, File, Photo, Play, Rest, Sound, Down, Up, Left, Right, Clock, Alert, Info, Tick, Ticks }
 
 priv fn stroke(mut c: ui.canvas.Ctx, k: f32, ink: ui.Color, width: f32, points: [(f32, f32)]) {
     let st = ui.canvas.StrokeStyle { width, ink }
@@ -80,6 +80,7 @@ priv fn paint(mut c: ui.canvas.Ctx, icon: Icon, size: f32, ink: ui.Color) {
             stroke(mut c, k, ink, w, [(4.0, 18.0), (10.0, 13.0), (13.0, 15.5), (16.5, 11.0), (20.0, 15.0)])
         }
         .Play => c.tri_solid(ui.canvas.Pt { x: 8.0 * k, y: 5.0 * k }, ui.canvas.Pt { x: 19.0 * k, y: 12.0 * k }, ui.canvas.Pt { x: 8.0 * k, y: 19.0 * k }, ink, 0u32)
+        .Rest => { for x in [8.5f32, 15.5] { stroke(mut c, k, ink, w * 2.0, [(x, 6.0), (x, 18.0)]) } }
         .Sound => {
             for (x, h) in [(4.0f32, 3.0f32), (8.0, 7.0), (12.0, 4.5), (16.0, 8.0), (20.0, 3.0)] {
                 stroke(mut c, k, ink, w, [(x, 12.0 - h), (x, 12.0 + h)])

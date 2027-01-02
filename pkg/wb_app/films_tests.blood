@@ -1,0 +1,150 @@
+/// Films in the viewer. What only Windows can do is played by the test, so that everything around it is tested here.
+namespace wb_app
+
+priv fn viewer_part() -> ui.Id { ui.key("window").child("photo") }
+priv fn film_bar_id() -> ui.Id { viewer_part().child("edges").child("foot").child("bar") }
+priv fn play_id() -> ui.Id { viewer_part().child("viewer").child("still").child("play") }
+
+/// A chat with a photo, a film and a photo, as on Windows.
+priv fn film_bench() -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+    let b = bench()?
+    b.d.a.state.plays = true
+    for id in ["f1", "f2"] {
+        let file = wb_model.File { name: "howling.avi", path: "/howling.avi", mime: "video/x-msvideo", state: .Ready, bytes: 3_200_000, width: 320, height: 240, seconds: 4 }
+        b.d.a.state.take(.Arrived { message: wb_model.Message { id: id.clone(), chat: "owls", from: "mina", name: "Mina", at: START / 1000, body: .Video { file, caption: "Listen!" }, ticks: .Incoming } })
+    }
+    b.d.scene.invalidate()
+    b.settle()
+    b
+}
+
+priv fn shot(serial: u64, at_ms: i64) -> FilmShot { FilmShot { serial, at_ms, w: 4, h: 2, pixels: [200 for _ in 0..32] } }
+
+priv fn film_of(b: Bench) -> Playing { if b.d.a.state.film is .Some(f) { f.clone() } else { Playing { id: "", serial: 0 } } }
+
+priv fn Bench.news(mut b: Bench, serial: u64, news: FilmNews) needs { std.sys.Fs, ui.WindowHost } {
+    b.d.a.state.film_news(serial, news)
+    b.d.scene.invalidate()
+    b.settle()
+}
+
+test "a press on a video plays it in the viewer, and the space bar, the button and a click rest it" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = film_bench()?
+        b.d.a.state.update(.Press { id: "f1" })
+        b.settle()
+        assert b.d.a.state.over == .Photo { id: "f1" }
+        assert b.d.film_asks.len() == 1 && b.d.film_asks[0] is .Play { path, serial, .. } && path == "/howling.avi" && serial == film_of(b).serial
+        let n = film_of(b).serial
+        b.news(n, .Ready { length_ms: 4000, silent: false })
+        b.d.took_shot(shot(n, 1000), mut b.sh)
+        b.settle()
+        assert film_of(b).at_ms == 1000 && film_of(b).going
+        b.d.film_asks = []
+        b.put(.Key { key: letter(' ') })
+        assert !film_of(b).going && b.d.film_asks == [FilmAsk.Go { on: false }]
+        b.click(film_bar_id().child("play"))
+        assert film_of(b).going
+        // A click in the middle of the bar jumps there.
+        b.d.film_asks = []
+        b.click(film_bar_id().child("way"))
+        assert film_of(b).at_ms >= 1900 && film_of(b).at_ms <= 2100 && b.d.film_asks[0] is .Jump { to_ms } && to_ms == film_of(b).at_ms
+        // At the end it begins again from the start.
+        b.news(n, .Ended)
+        assert !film_of(b).going && film_of(b).at_ms == 4000
+        b.d.film_asks = []
+        b.click(film_bar_id().child("play"))
+        assert film_of(b).going && film_of(b).at_ms == 0 && b.d.film_asks == [FilmAsk.Jump { to_ms: 0 }, FilmAsk.Go { on: true }]
+        // Nothing of this writes into the message below.
+        assert b.d.a.state.draft == ""
+    }
+}
+
+test "the arrows reach a film without playing it, and only a press on play starts it" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = film_bench()?
+        b.d.a.state.show_photo("f1")
+        b.d.scene.invalidate()
+        b.settle()
+        b.put(.Key { key: .Right })
+        assert b.d.a.state.over == .Photo { id: "f2" } && b.d.a.state.film is .None && b.d.film_asks.is_empty() && b.d.glances.is_empty()
+        b.click(play_id())
+        assert film_of(b).id == "f2" && b.d.film_asks.len() == 1
+    }
+}
+
+test "the film ends when one goes on or closes the viewer, and late news of it do nothing" {
+    provide { std.sys.Host, ui.WindowHost, wb_windows.Win, std.Unsafe } {
+        let l = Line.new()
+        defer Line.release(move l)
+        let b = film_bench()?
+        b.d.a.state.update(.Press { id: "f1" })
+        b.settle()
+        let n = film_of(b).serial
+        b.news(n, .Ready { length_ms: 4000, silent: true })
+        b.d.took_shot(shot(n, 0), mut b.sh)
+        b.put(.Key { key: .Right })
+        b.d.film_asks = []
+        b.d.show_film(mut b.sh, l)
+        assert b.d.a.state.film is .None && b.d.a.film is .None
+        assert l.films.try_recv() is .Ok(ask) && ask is .Stop
+        b.d.a.state.film_news(n, .Ended)
+        b.d.took_shot(shot(n, 500), mut b.sh)
+        assert b.d.a.state.film is .None && b.d.a.film is .None
+        // A new start of the same one is another film.
+        b.put(.Key { key: .Left })
+        b.click(play_id())
+        assert film_of(b).serial == n + 1
+        b.news(n, .Broken)
+        assert !film_of(b).broken
+    }
+}
+
+test "what cannot be played here goes to another program" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = film_bench()?
+        b.d.a.state.update(.Press { id: "f1" })
+        b.settle()
+        b.news(film_of(b).serial, .Broken)
+        b.d.errands = []
+        b.click(viewer_part().child("viewer").child("still").child("outside"))
+        assert b.d.errands.len() == 1 && b.d.errands[0] is .Open { path, foreign } && path == "/howling.avi" && foreign
+        // Where no video can be played at all, the press goes there at once.
+        b.d.a.state.update(.Back)
+        b.d.a.state.plays = false
+        b.d.errands = []
+        b.d.a.state.update(.Press { id: "f1" })
+        b.settle()
+        assert b.d.a.state.over is .None && b.d.errands.len() == 1
+    }
+}
+
+test "a film is shown at most twice as large as it is" {
+    assert fit_up(100.0, 50.0, 1000.0, 1000.0) == ui.Size.new(200.0, 100.0)
+    assert fit_up(1000.0, 500.0, 500.0, 500.0) == ui.Size.new(500.0, 250.0)
+    assert fit_up(0.0, 5.0, 10.0, 10.0) == ui.Size.new(0.0, 0.0)
+}
+
+test "the thread plays a real film on Windows, and elsewhere says at once that it cannot" {
+    provide { std.sys.Host, std.Unsafe, wb_windows.Win, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let l = Line.new()
+        defer Line.release(move l)
+        scope {
+            let t = fork { run_films(l) }
+            let _ = l.films.try_send(.Play { serial: 7, path: "libs/wb_windows/samples/turned.mp4", w: 1280, h: 1280 })
+            let first = l.film_news.recv() catch { std.sync.ChannelClosed => (0u64, FilmNews.Broken) }
+            assert first.0 == 7
+            if first.1 is .Ready { length_ms, .. } {
+                assert length_ms >= 1900 && length_ms <= 2200
+                let s = l.film_shots.recv() catch { std.sync.ChannelClosed => FilmShot { serial: 0, at_ms: 0, w: 0, h: 0, pixels: [] } }
+                // It was taken with the telephone held sideways: upright it is higher than wide, red on the left.
+                assert s.serial == 7 && s.w == 240 && s.h == 320
+                let right = (s.w.to_u64() - 1) * 4
+                assert s.pixels[0] > 200 && s.pixels[2] < 60 && s.pixels[right + 2] > 200
+            } else { assert first.1 is .Broken }
+            let _ = l.films.try_send(.Stop)
+            l.hang_up()
+            let _ = std.tasks.Task.join(move t)
+        }
+    }
+}
