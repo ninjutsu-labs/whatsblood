@@ -98,7 +98,7 @@ After 30 seconds idle at 1280x800 with a chat open and 2 million messages: **149
 
 - A real driver comes on top of the rest. **On a Windows computer with a graphics card the Task Manager shows 113.9 MB** (version
   0.1.0, demo, 0 % processor at rest), so the goal is missed there too. What these are is not looked at yet.
-- **On GitHub's Windows computer, which has no graphics card, it is 142 MB** (demo at rest, "private memory", 2 January 2027).
+- **On GitHub's Windows computer, which has no graphics card, it is 92 MB, of that 48 in use** (demo at rest, 2 January 2027; 142 before the coloured edges of letters were off).
   Windows draws everything by itself there, in the memory of the program. It is measured at every build, so a change that makes it
   grow is seen; it says little about a computer with a card.
 - **The colour of the emoji had cost about 65 MB there:** 125 MB before them, 196 to 206 MB with them. Each size of emoji kept a
@@ -111,6 +111,9 @@ After 30 seconds idle at 1280x800 with a chat open and 2 million messages: **149
 200,000 old messages come in, 64 MB are its own. When they are through, the store lets go of what it kept and the system gets it back: 46 MB, and 43 after
 the next start. They are saved after 14 seconds, and **no picture needed 8 ms of work** meanwhile, also not while the memory goes back. At rest, linked or stopped: 0 ms of work in 4 seconds.
 To measure: `tools/window/build.sh`, then `tools/window/try.py … load reads`.
+
+**With an account on GitHub's Windows computer** (2 January 2027): 35 MB are in use, which is what the Task Manager shows, and 82 MB are set aside. The demo with
+its pictures: 48 and 92. Every build measures it, and fails when an account has more than 100 MB in use.
 
 **What the graphics library reserves:** on Linux, Blood draws with `wgpu-native`. Its official build, which we use, reserves
 graphics memory in blocks that start at 128 MiB on the card and 64 MiB visible to the processor. Reserved is not used, so here it
