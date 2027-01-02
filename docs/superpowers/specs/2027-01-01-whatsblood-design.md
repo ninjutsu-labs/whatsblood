@@ -303,7 +303,7 @@ Rules:
 ### When something goes wrong
 
 - Connection lost: reconnect with growing pauses, keep unsent messages queued. After three seconds without a connection the window says so, in the
-  list of chats and on the page with the code.
+  list of chats and on the page with the code. When it keeps breaking, it says when the next try is, and a button tries at once.
 - A message cannot be decrypted: ask the sender's phone to resend, and show "Waiting for this message".
 - Logged out from the phone: say so above the chats, which stay readable. The person chooses: link again, or delete everything here. Nothing is
   deleted without the question.

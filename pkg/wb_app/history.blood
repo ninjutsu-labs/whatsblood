@@ -339,7 +339,7 @@ fn Keeper.work(mut k: Keeper, one: wb_live.OneStore, l: Line, calm_ns: u64) need
 }
 
 /// One short step with the store.
-priv fn Keeper.step(mut k: Keeper, mut s: wb_store.Store, l: Line, move jobs: Vec<Job>) needs { std.sys.Fs } {
+fn Keeper.step(mut k: Keeper, mut s: wb_store.Store, l: Line, move jobs: Vec<Job>) needs { std.sys.Fs } {
     for job in move jobs { k.take(mut s, l, move job) }
     // Everything is deleted next. A word that the chats can be read would let the client start now.
     if k.over { return }

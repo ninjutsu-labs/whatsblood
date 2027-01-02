@@ -238,6 +238,8 @@ pub struct State {
     pub seen_by_others: str = ""
     /// Since when there is no connection, or 0.
     pub lost_at: i64 = 0
+    /// The connection keeps breaking, and the client waits until then for its next try. Or 0.
+    pub pause_until: i64 = 0
     pub storage: Storage = Storage {}
     /// Here one can record.
     pub can_record: bool = false
@@ -559,6 +561,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     }
     if e is .Halted { why } { s.halts(why) }
     if e is .Chats { .. } { s.listed = true }
+    if e is .Linked { .. } | .Halted { .. } { s.pause_until = 0 }
     if e is .Linked { link } { s.lost_at = if link is .Connected { 0 } else if s.lost_at != 0 { s.lost_at } else { std.num.max<i64>(s.now_ms, 1) } }
     if e is .Linked { link } && link is .Connected { s.linking.halt = .None; s.linking.stopped = false; if s.linking.coming is .Missed { .. } { s.linking.coming = .Nothing } }
     let codes = e is .Codes { .. }

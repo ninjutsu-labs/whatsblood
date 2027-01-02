@@ -195,22 +195,44 @@ def refused(reason, **more):
     return story
 
 
-def five_times(s):
+def unclear(s):
+    """The server lets it in and ends the line at once, without a word. After ten times it stops and says that it does not know why.
+    The pauses grow to minutes and a click would set the count back, so this takes about 12 minutes and is played by name only."""
     s.link()
-    s.must("/refuse-login", json.dumps([{}] * 9).encode())
+    s.must("/refuse-login", json.dumps([{}] * 10).encode())
     before = s.state()["dials"]
     s.window()
-    last, same = before, 0
-    for _ in range(90):
-        time.sleep(1)
-        now = s.state()["dials"]
-        same = same + 1 if now == last and now > before else 0
-        last = now
-        if same == 20:
-            break
+    s.until("it came ten times", lambda: s.state()["dials"] == before + 10, 1500)
+    time.sleep(4)
     s.picture("card")
-    if last - before != 5:
-        s.wrong(f"it came {last - before} times, and not 5")
+    s.rest("stopped")
+    time.sleep(6)
+    if s.state()["dials"] != before + 10:
+        s.wrong("it has tried again by itself")
+    s.click(*AGAIN)
+    s.until("there again after the click", lambda: s.state()["phase"] == "ready")
+
+
+def five_times(s):
+    """The server says no five times. Then only a person goes on, also after a new start of the program."""
+    s.link()
+    s.must("/refuse-login", json.dumps([{"reason": "418"}] * 5).encode())
+    before = s.state()["dials"]
+    s.window()
+    s.until("it came five times", lambda: s.state()["dials"] == before + 5, 60)
+    # The answer to the last one and the drawing of the card.
+    time.sleep(4)
+    s.picture("card")
+    s.rest("stopped")
+    s.w.kill()
+    s.w.wait()
+    s.window()
+    time.sleep(8)
+    s.picture("card-again")
+    if s.state()["dials"] != before + 5:
+        s.wrong("it has tried again by itself")
+    s.click(*AGAIN)
+    s.until("there again after the click", lambda: s.state()["phase"] == "ready")
 
 
 def clock(s):
@@ -286,6 +308,8 @@ OLD = 300_000
 # With LONG=1 as often as the plan says, which takes five minutes.
 CUTS = 100 if os.environ.get("LONG") else 10
 AGAIN = (131, 153)
+# "Try now", under two lines of words.
+NOW = (131, 123)
 
 
 def whole(s, count):
@@ -368,7 +392,7 @@ class Cutter:
 
 
 def cuts(s):
-    """The line is cut in the middle, again and again, while the old chats come."""
+    """The line is cut after the login, again and again, while the old chats come. That is a bad network, and never the end."""
     s.link()
     way = s.ready["ws"]
     port = int(way.split("//127.0.0.1:")[1].split("/")[0])
@@ -376,17 +400,20 @@ def cuts(s):
     s.ready["ws"] = way.replace(f":{port}/", f":{cutter.port}/")
     s.must("/past", json.dumps({"count": OLD, "chats": 300, "parts": 60}).encode())
     s.window()
-    begin, clicks = time.monotonic(), 0
-    while not (all_saved(s) and cutter.left == 0) and time.monotonic() - begin < 6 * CUTS + 60:
-        time.sleep(1.5)
-        last = (s.log().splitlines() or [""])[-1]
-        if " end, " in last:
-            # After five short connections it waits for a person.
-            s.picture("stopped")
-            s.click(*AGAIN)
+    # Six without any help, which is more than five.
+    begin = time.monotonic()
+    s.until("cut six times", lambda: CUTS - cutter.left >= 6, 60)
+    time.sleep(2)
+    s.picture("pause")
+    clicks = 0
+    while not (cutter.left == 0 and s.state()["phase"] == "ready" and all_saved(s)) and time.monotonic() - begin < 8 * CUTS + 60:
+        if " pause of " in (s.log().splitlines() or [""])[-1]:
+            # A person who does not want to wait.
+            s.click(*NOW)
             clicks += 1
-    s.say(f"cut {CUTS - cutter.left} times in {time.monotonic() - begin:.0f} s, {clicks} times a person had to press the button")
-    if cutter.left > 0:
+        time.sleep(1)
+    s.say(f"cut {CUTS - cutter.left} times in {time.monotonic() - begin:.0f} s, with {clicks} clicks")
+    if cutter.left > 0 or "waits for a person" in s.log():
         s.wrong("it has stopped coming")
     s.picture("cut")
     finish(s)
@@ -546,8 +573,7 @@ def hours(s):
 
 
 STORIES = {
-    "nobody-asked": nobody_asked, "reads": reads, "locked": refused("402", expire="7200"), "too-old": refused("405"), "refused": refused("418"),
-    "logged-out": refused("403"), "five-times": five_times, "clock": clock, "missed": missed, "past": past, "load": load, "no-server": no_server,
+    "nobody-asked": nobody_asked, "reads": reads, "locked": refused("402", expire="7200"), "too-old": refused("405"), "logged-out": refused("403"), "five-times": five_times, "unclear": unclear, "clock": clock, "missed": missed, "past": past, "load": load, "no-server": no_server,
     "lost-key": lost_key, "damaged": damaged, "delete": delete, "delete-damaged": delete_damaged, "apart": apart, "second": second, "folders": folders, "kills": kills, "cuts": cuts, "hours": hours,
 }
 
@@ -571,7 +597,7 @@ def run(name):
 
 
 # The long ones first, so that nothing waits for them at the end.
-names = sys.argv[4:] or sorted(STORIES.keys() - {"hours"}, key=lambda n: n not in ("cuts", "kills", "load", "five-times", "clock", "past", "missed"))
+names = sys.argv[4:] or sorted(STORIES.keys() - {"hours", "unclear"}, key=lambda n: n not in ("cuts", "kills", "load", "five-times", "clock", "past", "missed"))
 with ThreadPoolExecutor(TOGETHER) as pool:
     bad = [b for found in pool.map(run, names) for b in found]
 print(f"NOT OK: {'; '.join(bad)}, fix: read the logs in {folder}" if bad else f"OK: {len(names)} stories, next: look at the pictures in {folder}")
