@@ -312,3 +312,40 @@ test "several messages are copied with time and name, one alone as it is" {
     let both = as_text([a, b], START / 1000, 0).split("\n")
     assert both.len() == 2 && both[0].ends_with("] Vlad: bats") && both[1].ends_with("] You: no")
 }
+
+test "the question about a new key: one click says yes, and what waited comes" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.take(.NewKey { person: wb_demo.NEW_PHONE, name: "Aunt Agatha", waiting: 1 })
+        b.d.scene.invalidate()
+        b.settle()
+        let side = ui.key("window").child("parts").child("side").child("new key")
+        assert b.d.scene.rect_of(side) is .Some(_)
+        // In the chat with her it stands above the messages, not at the side.
+        b.d.a.state.update(.OpenChat { id: wb_demo.NEW_PHONE })
+        b.settle()
+        let here = main_part().child("key").child("new key")
+        assert b.d.scene.rect_of(side) is .None && b.d.scene.rect_of(here) is .Some(_)
+        let before = b.d.a.state.model.messages.len()
+        b.click(here.child("yes"))
+        assert b.d.a.state.model.new_keys.is_empty() && b.d.scene.rect_of(here) is .None
+        b.wait(1000)
+        assert b.d.a.state.model.messages.len() == before + 1
+    }
+}
+
+test "nothing can be done with a notice, and the keys pass over it" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let .Some(i) = b.d.a.state.model.messages.find_index({ m => m.body is .Notice { .. } }) else { assert false; return }
+        let id = b.d.a.state.model.messages[i].id.clone()
+        assert b.d.a.state.actions(id).is_empty() && !b.d.a.state.model.messages[i].may_forward()
+        assert b.d.scene.rect_of(rows_id().index(i).child("notice")) is .Some(_)
+        b.right_click(rows_id().index(i).child("notice"))
+        assert b.d.a.state.over is .None
+        b.d.a.state.pick(id)
+        assert b.d.a.state.picked is .None
+        for _ in i..b.d.a.state.model.messages.len() { b.put(.Key { key: .Up }) }
+        assert b.d.a.state.chosen == b.d.a.state.model.messages[i - 1].id
+    }
+}

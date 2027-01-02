@@ -88,6 +88,8 @@ pub enum Msg {
     Back
     Pick { emoji: str }
     React { id: str, emoji: str }
+    /// Yes to the new security key of this person.
+    Trust { person: str }
     Act { id: str, what: Action }
     /// The same for all the chosen messages.
     ActAll { what: Action }
@@ -644,6 +646,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.over = .None
             s.asks.push(.FocusText)
         }
+        .Trust { person } => s.out.push(.Trust { person })
         .Act { id, what } => s.act(id, what)
         .ActAll { what } => s.act_all(what)
         .Select { id } => s.pick(id)

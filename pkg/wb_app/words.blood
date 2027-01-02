@@ -31,6 +31,11 @@ pub const YOU: str = "You"
 pub const REPLY: str = "Reply"
 pub const REACT: str = "React"
 pub const MORE: str = "More"
+pub const TRUST: str = "Accept the new key"
+pub fn new_key(waiting: u64) -> str {
+    let wait = if waiting == 1 { "One message waits" } else { "${waiting} messages wait" }
+    "has a new security key. That is normal with a new phone or a new installation. If you are not sure, ask in another way first. ${wait} for your answer."
+}
 pub const COPY: str = "Copy"
 pub const EDIT: str = "Edit"
 pub const EDITING: str = "Edit message"

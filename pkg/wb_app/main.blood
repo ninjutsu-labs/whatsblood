@@ -8,7 +8,7 @@
 ///   --quiet           the same chats, but nobody writes
 ///   --look NAME       blood, dark or light
 ///   --chat ID         open this chat
-///   --over NAME       emoji, keys, photo, files, sending, throw, hanging, names, zoom, menu, edit, delete, forward, select, about, license or trouble on top
+///   --over NAME       emoji, keys, photo, files, sending, throw, hanging, names, zoom, key, menu, edit, delete, forward, select, about, license or trouble on top
 ///   --shot FILE.png   draw once without a window, write the picture, and end
 namespace wb_app
 
@@ -169,6 +169,7 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
     for _ in 0..3 { let _ = d.turn(mut sh, line) }
     match over {
         "emoji" => d.a.state.update(.Show { over: .Emoji })
+        "key" => d.a.state.take(.NewKey { person: wb_demo.NEW_PHONE, name: "Aunt Agatha", waiting: 2 })
         "menu" | "edit" | "delete" | "forward" | "select" => {
             // A message of mine from just now, because only such a one can be changed and taken back.
             let (chat, now) = (d.a.state.model.current.clone(), d.a.state.now_ms / 1000)

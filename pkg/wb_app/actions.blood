@@ -43,6 +43,7 @@ pub fn State.actions(s: State, id: str) -> Vec<Action> {
     let .Some(m) = s.known(id) else { return [] }
     let out: Vec<Action> = []
     if m.unsent() { return [.Cancel, .Folder] }
+    if m.body is .Notice { .. } { return [] }
     if !(m.body is .Deleted) {
         out.push(.Reply)
         if wb_model.words_of(m.body) is .Some(w) && !w.is_empty() { out.push(.Copy) }
@@ -104,7 +105,7 @@ pub fn State.step_message(mut s: State, by: i64) {
             if at >= n { s.chosen = ""; s.to_end(); return }
         }
         // Photos of a group are one row.
-        if !s.joins(at) { break }
+        if !(s.joins(at) || s.model.messages[at].body is .Notice { .. }) { break }
     }
     s.chosen = s.model.messages[at].id.clone()
     let (first, count) = s.group(at)
@@ -154,7 +155,7 @@ fn State.finish_edit(mut s: State) {
 pub fn State.pick(mut s: State, id: str) {
     let list = match std.mem.replace(mut s.picked, .None) { .Some(l) => move l, .None => [] }
     s.chosen = ""
-    if s.model.message_at(id) is .Some(i) {
+    if s.model.message_at(id) is .Some(i) && !(s.model.messages[i].body is .Notice { .. }) {
         let (first, count) = s.group(i)
         let there = list.find_index({ m => m.id == id }) is .Some(_)
         for k in first..first + count {

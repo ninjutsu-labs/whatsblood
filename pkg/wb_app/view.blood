@@ -218,6 +218,8 @@ priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             let st_text = ink(mut v, 13.0, t.on_warn, false)
             v.col("trouble", ui.Box { style: st_warn, w: .Fill, h: .Hug }, |mut v| { v.text("text", s.model.trouble, st_text) })
         }
+        // One question at a time. The one about the open chat stands there.
+        if s.model.new_keys.find_index({ k => k.person != s.model.current }) is .Some(i) { key_question(a, s.model.new_keys[i], t, mut v) }
         v.field("search", words.SEARCH, s.query, ui.FieldSpec { h: .Fixed(38.0), style: st_search }) { move text => .Search { text } }
         if s.query.trim().is_empty() {
             let at = s.chats.shown()
@@ -226,6 +228,19 @@ priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             })
             wheel(mut v, true)
         } else { found(a, t, mut v) }
+    })
+}
+
+/// The question about a new security key. Without a yes nothing is written to this person, and what they write waits.
+priv fn key_question(a: Scenery, q: wb_model.KeyQuestion, t: Theme, mut v: ui.View<Msg>) {
+    let st = fill(mut v, t.warn, 10.0, ui.Insets.xy(12.0, 10.0))
+    let st_button = v.style(ui.Style { bg: .Some(t.on_warn), radius: 15.0, pad: ui.Insets.xy(14.0, 0.0) })
+    v.col("new key", ui.Box { style: st, w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
+        words_line(a, mut v, "who", wb_model.one_line(q.name), .Fill, SIDE_W - 50.0, 20.0, 14.0, t.on_warn, true)
+        v.text("text", words.new_key(q.waiting), ink(mut v, 13.0, t.on_warn, false))
+        v.row("yes", ui.Box { style: st_button, w: .Hug, h: .Fixed(30.0), align: .Center }, |mut v| { v.text("t", words.TRUST, ink(mut v, 13.0, t.warn, true)) })
+        v.on_click(.Trust { person: q.person.clone() })
+        v.describe_label(words.TRUST)
     })
 }
 
@@ -264,6 +279,9 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
                     head(a, a.state.model.chats[i], t, mut v)
                     line(mut v, "l3", t, false)
                     find_bar(a, t, mut v)
+                    if a.state.model.new_keys.find_index({ k => k.person == a.state.model.current }) is .Some(k) {
+                        v.row("key", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(16.0, 10.0) }, |mut v| { key_question(a, a.state.model.new_keys[k], t, mut v) })
+                    }
                     if a.state.tray.files.is_empty() { conversation(a, t, mut v) } else { tray(a, a.state.model.chats[i].name, t, mut v) }
                     composer(a, t, mut v)
                 } else { nothing_open(t, mut v) }

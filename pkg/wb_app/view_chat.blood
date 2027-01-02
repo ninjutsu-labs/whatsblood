@@ -209,6 +209,20 @@ priv fn day(s: State, i: u64, t: Theme, mut v: ui.View<Msg>) {
     })
 }
 
+/// What happened in a group: a line in the middle that nobody wrote, so nothing can be done with it.
+priv fn notice(a: Scenery, i: u64, text: str, t: Theme, mut v: ui.View<Msg>) {
+    let st = fill(mut v, t.side, 8.0, ui.Insets.xy(12.0, 5.0))
+    v.col_ix(i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 38.0, top: 0.0, right: 38.0, bottom: 9.0 }, align: .Center }, |mut v| {
+        day(a.state, i, t, mut v)
+        v.row("notice", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| {
+            let said = shown(wb_model.one_line(text))
+            if !words_box(a, mut v, "t", said, TEXT_W, 12.5, t.muted) {
+                v.col("box", ui.Box { w: .Hug, h: .Hug, max_w: TEXT_W }, |mut v| { v.text("t", said, ink(mut v, 12.5, t.muted, false)) })
+            }
+        })
+    })
+}
+
 priv fn message(a: Scenery, i: u64, group: bool, t: Theme, mut v: ui.View<Msg>) {
     let m = a.state.model.messages[i]
     let mine = m.from == wb_model.ME
@@ -216,6 +230,7 @@ priv fn message(a: Scenery, i: u64, group: bool, t: Theme, mut v: ui.View<Msg>) 
         v.col_ix(i, ui.Box { w: .Fill, h: .Fixed(0.0) }, |mut v| { let _ = v.vp() })
         return
     }
+    if m.body is .Notice { text } { notice(a, i, text, t, mut v); return }
     let (_, photos) = a.state.group(i)
     let near = v.hover_within(rows_id().index(i)) || a.state.over == .React { id: m.id.clone() } || a.state.over == .Menu { id: m.id.clone() }
     v.col_ix(i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 38.0, top: 0.0, right: 38.0, bottom: 9.0 }, gap: 3.0, align: if mine { .End } else { .Start } }, |mut v| {
