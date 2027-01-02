@@ -50,6 +50,10 @@ test "the picture of a code has its border and only black and white" {
 
 test "unlinking asks first, does nothing in the demo, and says when the phone does not know" {
     let s = State.new(.Blood, false)
+    // Without a client nobody could do it, so nobody is asked.
+    s.update(.Link { it: .AskUnlink })
+    assert s.over is .None
+    s.can_unlink = true
     s.update(.Link { it: .Unlink })
     assert s.asks.is_empty()
     s.update(.Link { it: .AskUnlink })
