@@ -81,6 +81,8 @@ pub enum Ask {
     Unlink
     /// Starts with the computer, or no longer. Without a wish it only looks.
     AtLogin { wish: Option<bool> }
+    /// Looks how much room everything takes, and with `sweep` removes the files before.
+    Weigh { sweep: bool }
     /// The next letters go into the message field.
     FocusText
     /// Replace the whole text of the composer.
@@ -206,6 +208,8 @@ pub struct State {
     pub look: Look = .Blood
     pub demo: bool = false
     pub linking: Linking = Linking {}
+    pub storage: Storage = Storage {}
+    pub prefs_tab: PrefsTab = .General
     /// The time in milliseconds since 1970, and the local zone in seconds. The loop sets both.
     pub now_ms: i64 = 0
     pub zone: i64 = 0
@@ -250,6 +254,10 @@ pub struct State {
     pub prefs: Prefs = Prefs {}
     /// The client can tell others that I am here. One that only reads cannot.
     pub can_be_seen: bool = true
+    /// Whether the client can leave out that I have read something.
+    pub can_receipt: bool = true
+    /// What the client knows about it. It begins with yes.
+    priv told_receipts: bool = true
     /// The window has the keys.
     pub focused: bool = false
     /// What the client was told last.

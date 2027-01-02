@@ -28,6 +28,10 @@ pub struct Desk {
     pub film_asks: Vec<FilmAsk> = []
     /// The code whose picture is on the graphics card.
     priv code_shown: Option<wb_model.Code> = .None
+    /// The messages whose files were here when somebody looked.
+    priv there: Set<str> = Set.new<str>()
+    /// The database with the chats, empty in the demo.
+    pub store: str = ""
     pub on_screen: OnScreen = OnScreen {}
     pub looking: u64 = 0
     /// The files of the tray whose pictures were asked for.
@@ -263,6 +267,8 @@ priv fn Desk.miss_files(mut d: Desk, c: wb_model.Command) needs { std.sys.Fs } {
     }
 }
 
+fn Desk.is_indexed(d: Desk) -> bool { d.indexed }
+
 /// Gives the backend what the window asked for and takes its answers in, until both are quiet.
 pub fn Desk.talk(mut d: Desk) needs { std.sys.Fs } {
     let events: Vec<wb_model.Event> = []
@@ -350,6 +356,7 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
     let end = std.num.min<u64>(at.end, d.a.state.model.messages.len())
     // The photos of a group belong to the row of the first.
     if end > 0 { let (first, photos) = d.a.state.group(end - 1); end = first + photos }
+    d.missing_files([d.a.state.model.messages[i].id.clone() for (i, _, _) in d.a.state.shown_photos(at.first, end)])
     let far: Vec<str> = []
     for (i, k, photos) in d.a.state.shown_photos(at.first, end) {
         if !d.a.state.model.messages[i].unsent() && wb_model.file_of(d.a.state.model.messages[i].body) is .Some(f) && f.state is .Remote { far.push(d.a.state.model.messages[i].id.clone()) }
@@ -367,6 +374,7 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
         }
     }
     let chat = d.a.state.model.current.clone()
+    if !d.a.state.prefs.media_comes { far.clear() }
     if d.on_screen.look(chat, far, d.a.state.now_ms) { d.a.state.out.push(.Visible { chat, ids: move far }) }
     d.viewer_photos(mut sh)
 }
@@ -394,6 +402,7 @@ pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost,
             .Text => if sh.clipboard_read() is .Some(text) { d.write(text, false); d.a.state.update(.Typed) }
             .Saved => d.a.state.say(words.SAVED)
             .AtLogin { on } => d.a.state.at_login = .Some(on)
+            .Weighed { room, swept } => d.weighed(room, swept)
             .Sorry { text } => d.a.state.say(text)
         }
         d.scene.invalidate()
@@ -447,6 +456,7 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .FocusFind => { d.to_find = true; d.to_text = false }
             // For whoever runs the real client. Without one nobody can wish for it.
             .LinkAgain | .Unlink => {}
+            .Weigh { sweep } => d.errands.push(if sweep { .Sweep { store: d.store.clone(), files: d.files.clone(), keep: d.a.state.needed_files() } } else { .Weigh { store: d.store.clone(), files: d.files.clone() } })
         }
         d.scene.invalidate()
     }

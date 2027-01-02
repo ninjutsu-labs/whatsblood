@@ -21,7 +21,15 @@ pub struct Prefs {
     pub online: bool = false
     pub notify: Notify = .Words
     pub ring_sound: bool = true
+    /// Photos and voice notes come as soon as they are on the screen. Otherwise only after a press.
+    pub media_comes: bool = true
+    /// Others see that I have read what they wrote.
+    pub receipts: bool = true
 }
+
+/// The settings in parts, so that each fits the window.
+@derive(Copy, Eq, Show)
+pub enum PrefsTab { General, Notify, Privacy, Phone }
 
 pub const SIZES: [u64; 5] = [85, 100, 115, 130, 150]
 priv const PREFS_W: f32 = 480.0
@@ -36,6 +44,8 @@ pub fn Prefs.read(text: str) -> Prefs {
             "notify off" => p.notify = .Off
             "notify plain" => p.notify = .Plain
             "sound off" => p.ring_sound = false
+            "media press" => p.media_comes = false
+            "receipts off" => p.receipts = false
             other => for size in SIZES { if other == "size ${size}" { p.size = size } }
         }
     }
@@ -44,12 +54,13 @@ pub fn Prefs.read(text: str) -> Prefs {
 
 pub fn Prefs.text(p: Prefs) -> str {
     let notify = match p.notify { .Off => "off", .Plain => "plain", .Words => "words" }
-    "size ${p.size}\nenter ${if p.enter_sends { "send" } else { "line" }}\nonline ${if p.online { "on" } else { "off" }}\nnotify ${notify}\nsound ${if p.ring_sound { "on" } else { "off" }}\n"
+    "size ${p.size}\nenter ${if p.enter_sends { "send" } else { "line" }}\nonline ${if p.online { "on" } else { "off" }}\nnotify ${notify}\nsound ${if p.ring_sound { "on" } else { "off" }}\nmedia ${if p.media_comes { "comes" } else { "press" }}\nreceipts ${if p.receipts { "on" } else { "off" }}\n"
 }
 
 @derive(Eq, Show)
 pub enum PrefsMsg {
     Open
+    Turn { tab: PrefsTab }
     Size { percent: u64 }
     /// One size up (1) or down (-1), or the usual one (0).
     SizeBy { by: i64 }
@@ -58,6 +69,12 @@ pub enum PrefsMsg {
     Notify { how: Notify }
     Sound { on: bool }
     AtLogin { on: bool }
+    Media { comes: bool }
+    Receipts { on: bool }
+    /// Removes the files that came here. The first time it only asks.
+    Sweep
+    /// Rather not.
+    Keep
     /// The window got the keys, or lost them.
     Focus { on: bool }
 }
@@ -65,7 +82,8 @@ pub enum PrefsMsg {
 pub fn State.prefs_update(mut s: State, m: PrefsMsg) {
     let old = s.prefs
     match m {
-        .Open => { if s.over is .None { s.over = .Prefs; s.asks.push(.AtLogin { wish: .None }) } else if s.over is .Prefs { s.over = .None } }
+        .Open => { if s.over is .None { s.over = .Prefs; s.storage.asked = false; s.asks.push(.AtLogin { wish: .None }); s.asks.push(.Weigh { sweep: false }) } else if s.over is .Prefs { s.over = .None } }
+        .Turn { tab } => { s.prefs_tab = tab; s.storage.asked = false }
         .Size { percent } => { for size in SIZES { if size == percent { s.prefs.size = size } } }
         .SizeBy { by } => {
             let at = 1i64
@@ -76,6 +94,16 @@ pub fn State.prefs_update(mut s: State, m: PrefsMsg) {
         .Online { on } => { if s.can_be_seen { s.prefs.online = on } }
         .Notify { how } => { s.prefs.notify = how; if how == .Off { s.rings_away() } else if s.ringing.up { s.ring_soon() } }
         .Sound { on } => s.prefs.ring_sound = on
+        .Media { comes } => s.prefs.media_comes = comes
+        .Receipts { on } => { if s.can_receipt { s.prefs.receipts = on } }
+        .Sweep => {
+            if s.storage.busy { return }
+            if !s.storage.asked { s.storage.asked = true; return }
+            s.storage.asked = false
+            s.storage.busy = true
+            s.asks.push(.Weigh { sweep: true })
+        }
+        .Keep => s.storage.asked = false
         .AtLogin { on } => s.asks.push(.AtLogin { wish: .Some(on) })
         .Focus { on } => {
             s.focused = on
@@ -85,6 +113,15 @@ pub fn State.prefs_update(mut s: State, m: PrefsMsg) {
     }
     if s.prefs != old { s.asks.push(.SavePrefs { text: s.prefs.text() }) }
     s.tell_here()
+    s.tell_receipts()
+}
+
+/// Tells the client whether others may see what I have read. It sends receipts until it hears otherwise.
+pub fn State.tell_receipts(mut s: State) {
+    let on = s.prefs.receipts || !s.can_receipt
+    if on == s.told_receipts { return }
+    s.told_receipts = on
+    s.out.push(.Receipts { on })
 }
 
 /// Tells the client when I come and go, and only if the person wants others to see it.
@@ -119,40 +156,65 @@ pub fn prefs_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     middle_panel(mut v, t, PREFS_W) { mut v =>
         v.text("title", words.SETTINGS, ink(mut v, 17.0, t.text, true))
         // In a low window the settings scroll, and the buttons below them stay.
-        v.scroll("list", ui.Box { w: .Fill, h: .Hug, max_h: v.vp().h - 120.0, gap: 8.0 }, |mut v| {
-            setting(mut v, "look", words.THEME_IS, "", t) { mut v =>
-                for (k, look, label) in [(0u64, Look.Blood, "Blood"), (1, .Dark, "Dark"), (2, .Light, "Light")] { choice(mut v, "c${k}", label, s.look == look, true, t, .SetLook { look }) }
-            }
-            setting(mut v, "size", words.SIZE, "", t) { mut v =>
-                for k in 0..SIZES.len { choice(mut v, "c${k}", "${SIZES[k]} %", s.prefs.size == SIZES[k], true, t, .Prefs { it: .Size { percent: SIZES[k] } }) }
-            }
-            setting(mut v, "enter", words.ENTER_KEY, if s.prefs.enter_sends { words.ENTER_SENDS_MORE } else { words.ENTER_LINE_MORE }, t) { mut v =>
-                choice(mut v, "c0", words.ENTER_SENDS, s.prefs.enter_sends, true, t, .Prefs { it: .Enter { sends: true } })
-                choice(mut v, "c1", words.ENTER_LINE, !s.prefs.enter_sends, true, t, .Prefs { it: .Enter { sends: false } })
-            }
-            setting(mut v, "notify", words.NOTIFY, if s.prefs.notify == .Plain { words.NOTIFY_PLAIN_MORE } else { "" }, t) { mut v =>
-                for (k, how, label) in [(0u64, Notify.Words, words.NOTIFY_WORDS), (1, .Plain, words.NOTIFY_PLAIN), (2, .Off, words.OFF)] { choice(mut v, "c${k}", label, s.prefs.notify == how, true, t, .Prefs { it: .Notify { how } }) }
-            }
-            if s.prefs.notify != .Off {
-                setting(mut v, "sound", words.RING_SOUND, "", t) { mut v =>
-                    choice(mut v, "c0", words.ON, s.prefs.ring_sound, true, t, .Prefs { it: .Sound { on: true } })
-                    choice(mut v, "c1", words.OFF, !s.prefs.ring_sound, true, t, .Prefs { it: .Sound { on: false } })
+        v.row("tabs", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
+            for (k, tab, label) in [(0u64, PrefsTab.General, words.TAB_GENERAL), (1, .Notify, words.NOTIFY), (2, .Privacy, words.TAB_PRIVACY), (3, .Phone, words.TAB_PHONE)] { choice(mut v, "c${k}", label, s.prefs_tab == tab, true, t, .Prefs { it: .Turn { tab } }) }
+        })
+        // In a low window the settings scroll, and the buttons below them stay.
+        v.scroll("list", ui.Box { w: .Fill, h: .Hug, max_h: v.vp().h - 160.0, gap: 14.0, pad: ui.Insets.xy(0.0, 6.0) }, |mut v| {
+            match s.prefs_tab {
+                .General => {
+                    setting(mut v, "look", words.THEME_IS, "", t) { mut v =>
+                        for (k, look, label) in [(0u64, Look.Blood, "Blood"), (1, .Dark, "Dark"), (2, .Light, "Light")] { choice(mut v, "c${k}", label, s.look == look, true, t, .SetLook { look }) }
+                    }
+                    setting(mut v, "size", words.SIZE, "", t) { mut v =>
+                        for k in 0..SIZES.len { choice(mut v, "c${k}", "${SIZES[k]} %", s.prefs.size == SIZES[k], true, t, .Prefs { it: .Size { percent: SIZES[k] } }) }
+                    }
+                    setting(mut v, "enter", words.ENTER_KEY, if s.prefs.enter_sends { words.ENTER_SENDS_MORE } else { words.ENTER_LINE_MORE }, t) { mut v =>
+                        choice(mut v, "c0", words.ENTER_SENDS, s.prefs.enter_sends, true, t, .Prefs { it: .Enter { sends: true } })
+                        choice(mut v, "c1", words.ENTER_LINE, !s.prefs.enter_sends, true, t, .Prefs { it: .Enter { sends: false } })
+                    }
+                    if s.at_login is .Some(now) {
+                        setting(mut v, "login", words.AT_LOGIN, "", t) { mut v =>
+                            choice(mut v, "c0", words.OFF, !now, true, t, .Prefs { it: .AtLogin { on: false } })
+                            choice(mut v, "c1", words.ON, now, true, t, .Prefs { it: .AtLogin { on: true } })
+                        }
+                    }
+                }
+                .Notify => {
+                    setting(mut v, "notify", words.NOTIFY, if s.prefs.notify == .Plain { words.NOTIFY_PLAIN_MORE } else { "" }, t) { mut v =>
+                        for (k, how, label) in [(0u64, Notify.Words, words.NOTIFY_WORDS), (1, .Plain, words.NOTIFY_PLAIN), (2, .Off, words.OFF)] { choice(mut v, "c${k}", label, s.prefs.notify == how, true, t, .Prefs { it: .Notify { how } }) }
+                    }
+                    if s.prefs.notify != .Off {
+                        setting(mut v, "sound", words.RING_SOUND, "", t) { mut v =>
+                            choice(mut v, "c0", words.ON, s.prefs.ring_sound, true, t, .Prefs { it: .Sound { on: true } })
+                            choice(mut v, "c1", words.OFF, !s.prefs.ring_sound, true, t, .Prefs { it: .Sound { on: false } })
+                        }
+                    }
+                }
+                .Privacy => {
+                    setting(mut v, "media", words.MEDIA_COMES, if s.prefs.media_comes { words.MEDIA_COMES_MORE } else { words.MEDIA_PRESS_MORE }, t) { mut v =>
+                        choice(mut v, "c0", words.MEDIA_ALONE, s.prefs.media_comes, true, t, .Prefs { it: .Media { comes: true } })
+                        choice(mut v, "c1", words.MEDIA_PRESS, !s.prefs.media_comes, true, t, .Prefs { it: .Media { comes: false } })
+                    }
+                    if s.can_receipt {
+                        setting(mut v, "receipts", words.RECEIPTS, if s.prefs.receipts { words.RECEIPTS_ON_MORE } else { words.RECEIPTS_OFF_MORE }, t) { mut v =>
+                            choice(mut v, "c0", words.ON, s.prefs.receipts, true, t, .Prefs { it: .Receipts { on: true } })
+                            choice(mut v, "c1", words.OFF, !s.prefs.receipts, true, t, .Prefs { it: .Receipts { on: false } })
+                        }
+                    }
+                    // A client that only reads never offers it.
+                    if s.can_be_seen {
+                        setting(mut v, "online", words.ONLINE, words.ONLINE_MORE, t) { mut v =>
+                            choice(mut v, "c0", words.ONLINE_OFF, !s.prefs.online, true, t, .Prefs { it: .Online { on: false } })
+                            choice(mut v, "c1", words.ONLINE_ON, s.prefs.online, true, t, .Prefs { it: .Online { on: true } })
+                        }
+                    }
+                }
+                .Phone => {
+                    account_setting(s, t, mut v)
+                    storage_setting(s, t, mut v)
                 }
             }
-            if s.at_login is .Some(now) {
-                setting(mut v, "login", words.AT_LOGIN, "", t) { mut v =>
-                    choice(mut v, "c0", words.OFF, !now, true, t, .Prefs { it: .AtLogin { on: false } })
-                    choice(mut v, "c1", words.ON, now, true, t, .Prefs { it: .AtLogin { on: true } })
-                }
-            }
-            // A client that only reads never offers it.
-            if s.can_be_seen {
-                setting(mut v, "online", words.ONLINE, words.ONLINE_MORE, t) { mut v =>
-                    choice(mut v, "c0", words.ONLINE_OFF, !s.prefs.online, true, t, .Prefs { it: .Online { on: false } })
-                    choice(mut v, "c1", words.ONLINE_ON, s.prefs.online, true, t, .Prefs { it: .Online { on: true } })
-                }
-            }
-            account_setting(s, t, mut v)
         })
         v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }, |mut v| {
             word_button(mut v, "about", words.ABOUT, false, t, .ReadPage { page: 0 })

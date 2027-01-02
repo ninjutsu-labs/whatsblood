@@ -1,0 +1,93 @@
+namespace wb_app
+
+priv fn full_folder(name: str) -> str needs { std.sys.Fs } {
+    let folder = "build/tests/${name}"
+    let _ = try std.sys.Fs.remove_tree(folder)
+    let _ = try std.sys.Fs.make_dir_all("${folder}/inside")
+    for (file, len) in [("a.jpg", 1000u64), ("b.ogg", 500), ("c.jpg.part", 70), ("d.new", 7), ("x.state", 7), ("pasted-1.png", 90), ("inside/deep.jpg", 3000)] {
+        let _ = try std.sys.Fs.write("${folder}/${file}", [1u8 for _ in 0..len])
+    }
+    folder
+}
+
+test "only whole files that came here count and can be swept away, and none that somebody still needs" {
+    provide { std.sys.Host } {
+        let folder = full_folder("sweep")
+        let _ = try std.sys.Fs.write("${folder}.db", [1u8 for _ in 0..200])
+        let _ = try std.sys.Fs.write("${folder}.db-wal", [1u8 for _ in 0..30])
+        assert weigh("${folder}.db", folder) == Room { chats: 230, files: 1500, count: 2 }
+        assert sweep_files(folder, ["${folder}/b.ogg"])
+        assert weigh("", folder) == Room { chats: 0, files: 500, count: 1 }
+        for left in ["b.ogg", "c.jpg.part", "d.new", "x.state", "pasted-1.png", "inside/deep.jpg"] { assert (try std.sys.Fs.exists("${folder}/${left}")).ok() == .Some(true) }
+        assert weigh("", "") == Room {} && weigh("nowhere.db", "build/tests/no such folder") == Room {} && sweep_files("", [])
+        let _ = try std.sys.Fs.remove_tree(folder)
+        for more in ["", "-wal"] { let _ = try std.sys.Fs.remove("${folder}.db${more}") }
+    }
+}
+
+test "removing files asks first, and can be called off" {
+    let s = State.new(.Blood, true)
+    s.update(.Prefs { it: .Open })
+    assert s.asks.contains(.Weigh { sweep: false })
+    s.update(.Prefs { it: .Sweep })
+    assert s.storage.asked && !s.asks.contains(.Weigh { sweep: true })
+    s.update(.Prefs { it: .Keep })
+    assert !s.storage.asked
+    s.update(.Prefs { it: .Sweep })
+    s.update(.Prefs { it: .Sweep })
+    assert s.asks.contains(.Weigh { sweep: true }) && s.storage.busy
+    // Nobody presses the real button by opening the settings again.
+    s.storage = Storage { asked: true }
+    s.update(.Back)
+    s.update(.Prefs { it: .Open })
+    assert !s.storage.asked
+}
+
+test "a file that waits in any chat to be sent stays" {
+    let s = State.new(.Blood, true)
+    s.take(.Chats { chats: [wb_model.Chat { id: "a", name: "A" }, wb_model.Chat { id: "b", name: "B" }] })
+    s.update(.OpenChat { id: "a" })
+    s.update(.Chosen { paths: ["/one.jpg"] })
+    s.update(.OpenChat { id: "b" })
+    s.update(.Chosen { paths: ["/two.jpg"] })
+    let needed = s.needed_files()
+    assert needed.contains("/one.jpg") && needed.contains("/two.jpg")
+}
+
+test "a photo whose file vanished is far away again, and comes again" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let folder = full_folder("vanish")
+        let b = bench()?
+        b.d.files = folder.clone()
+        b.d.a.state.take(.Arrived { message: wb_model.Message { id: "v", chat: "owls", from: "vlad", name: "Vlad", at: START / 1000, body: .Photo { file: wb_model.File { name: "nobody-knows.jpg", mime: "image/jpeg", state: .Ready, path: "${folder}/a.jpg", width: 100, height: 100 }, caption: "" } } })
+        b.d.missing_files(["v"])
+        let .Some(i) = b.d.a.state.model.message_at("v") else { assert false; return }
+        assert wb_model.file_of(b.d.a.state.model.messages[i].body) is .Some(f) && f.state is .Ready
+        assert sweep_files(folder, [])
+        // Looked at once already, so only the sweep makes it look again.
+        b.d.weighed(Room {}, true)
+        b.d.missing_files(["v"])
+        assert wb_model.file_of(b.d.a.state.model.messages[i].body) is .Some(f) && f.state is .Remote && f.path.is_empty()
+        let _ = try std.sys.Fs.remove_tree(folder)
+    }
+}
+
+test "the client hears about read receipts only when it is news, and keeps quiet about photos when nothing may come by itself" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.out.clear()
+        b.d.a.state.update(.Prefs { it: .Receipts { on: true } })
+        assert !b.d.a.state.out.contains(.Receipts { on: true })
+        b.d.a.state.update(.Prefs { it: .Receipts { on: false } })
+        assert b.d.a.state.out.contains(.Receipts { on: false }) && !b.d.a.state.prefs.receipts
+        b.d.a.state.update(.Prefs { it: .Media { comes: false } })
+        b.d.a.state.take(.Arrived { message: wb_model.Message { id: "far", chat: "owls", from: "vlad", name: "Vlad", at: START / 1000, body: .Photo { file: wb_model.File { name: "nobody-knows.jpg", mime: "image/jpeg", width: 100, height: 100 }, caption: "" } } })
+        for _ in 0..3 {
+            b.d.scene.invalidate()
+            let _ = b.d.step(mut b.sh)
+            b.d.a.state.now_ms += STANDS_STILL
+            b.d.photos(mut b.sh)
+        }
+        assert b.d.a.state.out.find_index({ c => c is .Visible { ids, .. } && !ids.is_empty() }) is .None
+    }
+}

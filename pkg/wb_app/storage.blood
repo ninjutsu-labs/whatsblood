@@ -1,0 +1,107 @@
+/// How much room the chats and their files take on this computer, and a way to get that of the files back.
+namespace wb_app
+
+@derive(Eq, Show)
+pub struct Room {
+    pub chats: u64 = 0
+    pub files: u64 = 0
+    pub count: u64 = 0
+}
+
+pub struct Storage {
+    /// `.None` until somebody has looked.
+    pub room: Option<Room> = .None
+    /// Pressed once. The next press removes the files.
+    pub asked: bool = false
+    /// On its way.
+    pub busy: bool = false
+}
+
+/// A file that came here whole. What the client still works on has other endings, and is its own. A pasted picture may be all there is
+/// of a message that waits to be sent, in any chat.
+pub fn is_whole(name: str) -> bool { !name.starts_with("pasted-") && !name.ends_with(".part") && !name.ends_with(".new") && !name.ends_with(".state") }
+
+/// How much room there is. What cannot be read counts nothing.
+pub fn weigh(store: str, files: str) -> Room needs { std.sys.Fs } {
+    let r = Room {}
+    if !store.is_empty() {
+        for path in [store.clone(), "${store}-wal", "${store}-shm"] { if (try std.sys.Fs.stat(path)) is .Ok(s) && s.kind is .File { r.chats += s.len } }
+    }
+    for (_, size) in whole_files(files) { r.files += size; r.count += 1 }
+    r
+}
+
+/// The files that lie directly in this folder. Links and other folders are none of ours.
+priv fn whole_files(folder: str) -> Vec<(str, u64)> needs { std.sys.Fs } {
+    let out: Vec<(str, u64)> = []
+    if folder.is_empty() { return out }
+    let .Ok(all) = (try std.sys.Fs.list(folder)) else { return out }
+    for f in all {
+        if !is_whole(f.name) { continue }
+        let path = std.path.join(folder, f.name)
+        if (try std.sys.Fs.stat(path)) is .Ok(s) && s.kind is .File { out.push((path, s.len)) }
+    }
+    out
+}
+
+/// Removes the files that came here, but none of `keep`. Gives back whether all of it worked.
+pub fn sweep_files(folder: str, keep: [str]) -> bool needs { std.sys.Fs } {
+    let good = true
+    for (path, _) in whole_files(folder) {
+        if keep.find_index({ x => x == path }) is .Some(_) { continue }
+        std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => good = false }
+    }
+    good
+}
+
+/// The files that must stay: they wait to be sent, or are on their way.
+pub fn State.needed_files(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in s.tray.files { out.push(f.path.clone()) }
+    for (_, tray) in s.trays.entries() { for f in tray.files { out.push(f.path.clone()) } }
+    for m in s.model.messages { if m.unsent() && wb_model.file_of(m.body) is .Some(f) { out.push(f.path.clone()) } }
+    out
+}
+
+/// Files can vanish: swept away here, or by somebody else. Then the message shows again that its file is not here, and it can come again.
+pub fn Desk.missing_files(mut d: Desk, ids: Vec<str>) needs { std.sys.Fs } {
+    if d.files.is_empty() { return }
+    for id in ids {
+        if d.there.contains(id) { continue }
+        let .Some(i) = d.a.state.model.message_at(id) else { continue }
+        let m = d.a.state.model.messages[i].clone()
+        if m.unsent() { continue }
+        let .Some(f) = wb_model.file_of(m.body) else { continue }
+        if !(f.state is .Ready) || !std.path.is_under_in(std.path.host_flavor(), f.path, d.files) { continue }
+        let _ = d.there.insert(id.clone())
+        // A disk that does not answer is no reason to forget a file.
+        if (try std.sys.Fs.exists(f.path)) is .Ok(there) && !there { d.forget_file(m.chat, id) }
+    }
+}
+
+priv fn Desk.forget_file(mut d: Desk, chat: str, id: str) {
+    let _ = d.there.remove(id)
+    let gone = wb_model.Event.FileChanged { chat: chat.clone(), id: id.clone(), path: "", state: .Remote }
+    if d.stored || d.is_indexed() { d.jobs.push(.Tell { event: gone.clone() }) }
+    d.a.state.take(move gone)
+    d.scene.invalidate()
+}
+
+/// What the errand brought.
+pub fn Desk.weighed(mut d: Desk, room: Room, swept: bool) {
+    d.a.state.storage = Storage { room: .Some(room.clone()) }
+    // All of them are looked at again.
+    if swept { d.there = Set.new<str>() }
+}
+
+pub fn storage_setting(s: State, t: Theme, mut v: ui.View<Msg>) {
+    let .Some(r) = s.storage.room else { return }
+    let about = if s.storage.asked { words.SWEEP_MORE } else if s.demo && r.chats == 0 { words.room_files(wb_model.size_label(r.files), r.count) } else { words.room(wb_model.size_label(r.chats), wb_model.size_label(r.files), r.count) }
+    setting(mut v, "storage", words.STORAGE, about, t) { mut v =>
+        if s.storage.busy || r.count == 0 { v.text("none", if s.storage.busy { words.LOADING } else { words.NO_FILES }, ink(mut v, 13.5, t.muted, false)) }
+        else {
+            word_button(mut v, "sweep", if s.storage.asked { words.SWEEP_REALLY } else { words.SWEEP }, s.storage.asked, t, .Prefs { it: .Sweep })
+            if s.storage.asked { word_button(mut v, "keep", words.CANCEL, false, t, .Prefs { it: .Keep }) }
+        }
+    }
+}
