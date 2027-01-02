@@ -162,8 +162,8 @@ func (s *Server) writeAgain(ctx context.Context, receipt *waBinary.Node) error {
 	}
 	node := waBinary.Node{Tag: "message", Content: parts, Attrs: waBinary.Attrs{"from": minaLID, "sender_pn": minaPN, "id": id,
 		"type": "text", "t": time.Now().Unix(), "notify": "Mina"}}
-	s.wait(node)
-	return s.online.WriteNode(ctx, node)
+	s.deliver(ctx, node)
+	return nil
 }
 
 // groupAgain sends a message of a group once more, with the key for the group.
