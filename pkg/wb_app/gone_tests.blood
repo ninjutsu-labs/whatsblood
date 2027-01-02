@@ -1,0 +1,98 @@
+namespace wb_app
+
+priv fn two() -> State {
+    let s = State.new(.Blood, true)
+    let _ = s.model.apply(.Chats { chats: [wb_model.Chat { id: "a", name: "A" }, wb_model.Chat { id: "b", name: "B" }] })
+    s.update(.OpenChat { id: "a" })
+    s.take(.History { chat: "a", messages: [said("1", 10), said("2", 20), said("3", 30)], more: false })
+    s
+}
+priv fn said(id: str, at: i64) -> wb_model.Message {
+    wb_model.Message { id: id.clone(), chat: "a", from: wb_model.ME, name: "", at, body: .Text { text: "t${id}" }, ticks: .Read, starred: id == "1" }
+}
+
+test "clearing a chat takes along what hangs on its messages, and nothing else" {
+    let s = two()
+    s.chosen = "2"
+    s.reply = .Some(wb_model.Quote { id: "2", name: "", text: "t2", mine: true })
+    s.over = .Readers { id: "2" }
+    s.draft = "still mine"
+    s.take(.Cleared { chat: "a", until: 20, stars: true })
+    assert [m.id.clone() for m in s.model.messages] == ["1", "3"] && s.chosen == "" && s.reply is .None && s.over is .None && s.draft == "still mine"
+    s.chosen = "3"
+    s.over = .Readers { id: "3" }
+    s.take(.Cleared { chat: "a", until: 20, stars: false })
+    assert s.model.messages.len() == 1 && s.chosen == "3" && s.over is .Readers { .. }
+    s.take(.Cleared { chat: "b", until: 90, stars: false })
+    assert s.model.messages.len() == 1
+}
+
+test "an edit of a message that is cleared ends, and the words from before come back" {
+    let s = two()
+    s.draft = "before"
+    s.editing = .Some(Editing { id: "3", was: "t3", parked: "before" })
+    s.draft = "t3 and more"
+    s.take(.Cleared { chat: "a", until: 30, stars: false })
+    assert s.editing is .None && s.draft == "before" && s.model.messages.is_empty()
+}
+
+test "a chat that is gone leaves no words, files or poll behind, open or not" {
+    let s = two()
+    s.draft = "for a"
+    s.update(.Show { over: .Poll })
+    s.new_poll.question = "Where?"
+    s.update(.OpenChat { id: "b" })
+    s.draft = "for b"
+    s.take(.ChatGone { chat: "a" })
+    assert s.model.chats.len() == 1 && s.model.current == "b" && s.draft == "for b" && !s.drafts.contains("a")
+    s.update(.Show { over: .Poll })
+    assert s.new_poll == NewPoll {}
+    s.update(.Page { it: .Open })
+    s.asks = []
+    s.take(.ChatGone { chat: "b" })
+    assert s.model.chats.is_empty() && s.model.current == "" && s.draft == "" && !s.page_open && s.over is .None && s.asks == [Ask.SetText { text: "" }]
+    // Nothing of it goes out any more.
+    s.out = []
+    s.update(.Send)
+    assert s.out.is_empty()
+}
+
+test "the page and the stars lose what was cleared" {
+    let s = two()
+    s.update(.Page { it: .Open })
+    s.page.messages = [said("1", 10), said("2", 20), said("3", 30)]
+    s.take(.Cleared { chat: "a", until: 20, stars: true })
+    assert [m.id.clone() for m in s.page.messages] == ["1", "3"]
+    s.take(.ChatGone { chat: "a" })
+    assert !s.page_open && s.page.messages.is_empty()
+}
+
+test "names and chosen people follow when two ids become one, and an old id clears nothing by halves" {
+    let s = two()
+    s.take(.Arrived { message: wb_model.Message { body: .Text { text: "@Mina hi" }, mentions: [wb_model.Mention { start: 0, end: 5, person: "m" }], ..said("4", 40) } })
+    s.room_names = Map.new<str, str>()
+    let _ = s.room_names.insert("m", "Mina")
+    s.named = [Named { chat: "a", person: "m", name: "Mina" }]
+    s.take(.Joined { chat: "m2", was: "m" })
+    assert s.model.messages[3].mentions[0].person == "m2" && s.named == [Named { chat: "a", person: "m2", name: "Mina" }]
+    assert s.room_names.contains("m2") && !s.room_names.contains("m")
+    // The chat gets another id, and something still comes under the old one.
+    s.take(.Joined { chat: "a2", was: "a" })
+    assert s.named[0].chat == "a2"
+    s.chosen = "1"
+    s.take(.Cleared { chat: "a", until: 90, stars: false })
+    assert s.model.messages.len() == 4 && s.chosen == "1"
+    s.take(.Cleared { chat: "a2", until: 90, stars: false })
+    assert s.model.messages.is_empty() && s.chosen == ""
+}
+
+test "a panel about a group that is gone closes, and one for a new chat stays" {
+    for (step, stays) in [(CrowdStep.Leave, false), (CrowdStep.Rename, false), (CrowdStep.Chat, true)] {
+        let s = two()
+        s.over = .Crowd
+        s.crowd.step = step
+        s.crowd.chat = "a"
+        s.take(.ChatGone { chat: "a" })
+        assert (s.over is .Crowd) == stays
+    }
+}

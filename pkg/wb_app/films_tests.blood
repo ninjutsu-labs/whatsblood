@@ -1,7 +1,7 @@
 /// Films in the viewer. What only Windows can do is played by the test, so that everything around it is tested here.
 namespace wb_app
 
-priv fn viewer_part() -> ui.Id { ui.key("window").child("photo") }
+priv fn viewer_part() -> ui.Id { front_id().child("photo") }
 priv fn film_bar_id() -> ui.Id { viewer_part().child("edges").child("foot").child("bar") }
 priv fn play_id() -> ui.Id { viewer_part().child("viewer").child("still").child("play") }
 

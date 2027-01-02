@@ -223,7 +223,7 @@ pub enum BoardMsg {
     Take { emoji: str }
 }
 
-fn grid_id() -> ui.Id { ui.key("window").child("over").child("panel").child("grid") }
+fn grid_id() -> ui.Id { front_id().child("over").child("panel").child("grid") }
 
 /// What Windows has to paint for the part that is on screen.
 fn State.board_needs(s: State) -> Vec<str> {

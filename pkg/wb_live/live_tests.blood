@@ -226,7 +226,7 @@ test "what cannot be saved is shown as failed, and nothing else is" {
             defer std.sync.Shared.release_mutex<Shelf>(move shared)
             provide { ShelfKeep(shared) } {
                 // No device is linked here, so without a full disk it fails for another reason, and is kept.
-                w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false })
+                w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None, mentions: [] }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false })
             }
             let told = heard(w)
             assert told == (if full { "trouble, 1@lid A Ticks.Failed, " } else { "1@lid A Ticks.Waiting, A Ticks.Failed, " })
@@ -242,7 +242,7 @@ test "a client that only reads keeps nothing for the day on which it may write" 
         let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
         defer std.sync.Shared.release_mutex<Shelf>(move shared)
         provide { ShelfKeep(shared) } {
-            w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true })
+            w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None, mentions: [] }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true })
         }
         assert heard(w) == "1@lid A Ticks.Failed, " && std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.steps }) == 0
     }

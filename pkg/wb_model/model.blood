@@ -281,17 +281,20 @@ pub fn Message.change(mut m: Message, e: Event) -> bool {
             m.body = with_file(std.mem.replace(mut m.body, .Deleted), path, state)
             true
         }
-        .Edited { text, .. } => {
+        .Edited { text, mentions, .. } => {
             if m.body is .Deleted || m.body is .Audio { .. } { return false }
             let body = with_text(m.body.clone(), text)
             if m.edited && body == m.body { return false }
             m.body = move body
+            m.mentions = mentions.clone()
+            m.sift_mentions()
             m.edited = true
             true
         }
         .Deleted { .. } => {
             if m.body is .Deleted { return false }
             m.body = .Deleted
+            m.mentions = []
             m.reactions = []
             m.quote = .None
             m.starred = false
@@ -347,6 +350,7 @@ pub fn Message.again(mut m: Message, other: Message) -> bool {
         m.edited = other.edited
         m.body = other.body.clone()
         m.quote = other.quote.clone()
+        m.mentions = other.mentions.clone()
         // Otherwise only `Until` changes it: a copy may come without its end.
         if m.until == 0 { m.until = other.until }
         m.tidy()
@@ -357,7 +361,7 @@ pub fn Message.again(mut m: Message, other: Message) -> bool {
         for v in poll.votes { if m.vote(v) { changed = true } }
     } else if other.edited && !m.edited && words_of(other.body) is .Some(text) {
         // Only the words: a file that is here already stays here.
-        changed = m.change(.Edited { chat: m.chat.clone(), id: m.id.clone(), text }) || changed
+        changed = m.change(.Edited { chat: m.chat.clone(), id: m.id.clone(), text, mentions: other.mentions.clone() }) || changed
     }
     changed
 }
@@ -494,6 +498,7 @@ priv fn Model.joined(mut m: Model, chat: str, was: str) -> Changed {
     for x in mut m.messages {
         if x.chat == was { x.chat = chat.clone() }
         if x.from == was { x.from = chat.clone() }
+        for n in mut x.mentions { if n.person == was { n.person = chat.clone() } }
         for r in mut x.reactions { if r.from == was { r.from = chat.clone() } }
         x.reactions = one_each(x.reactions.clone())
         x.body = with_voter(std.mem.replace(mut x.body, .Deleted), was, chat)
@@ -577,7 +582,7 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             .Results
         }
         // The window keeps these itself.
-        .FoundIn { .. } | .ShelfPage { .. } | .StarredPage { .. } | .Info { .. } | .Receipts { .. } | .People { .. } | .Opened { .. } | .Done { .. } | .Refused { .. } => .Nothing
+        .FoundIn { .. } | .ShelfPage { .. } | .StarredPage { .. } | .Info { .. } | .Receipts { .. } | .Seen { .. } | .People { .. } | .Opened { .. } | .Done { .. } | .Refused { .. } => .Nothing
         .Renamed { chat, name } => {
             let .Some(i) = m.chat_at(chat) else { return .Nothing }
             m.chats[i].name = move name

@@ -85,6 +85,13 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
         let habit: Option<str> = try std.sys.Fs.read_text(habit_file)
         if habit is .Some(text) { state.habit = EmojiHabit.read(text) }
     }
+    let prefs_file = if shot.is_empty() { std.path.join(settings, "settings") } else { "" }
+    if !prefs_file.is_empty() {
+        let prefs: Option<str> = try std.sys.Fs.read_text(prefs_file)
+        if prefs is .Some(text) { state.prefs = Prefs.read(text) }
+    }
+    // Another size for this time only.
+    for size in SIZES { if option(args, "--size") == "${size}" { state.prefs.size = size } }
     state.zone = std.sys.Clock.zone_offset(std.time.Timestamp { ns: now * 1_000_000 }) catch { std.sys.IoError { .. } => 0 }
     if !stored { for e in move first { state.take(move e) } }
     let chat = option(args, "--chat")
@@ -98,6 +105,7 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     let mode = if shot.is_empty() { ui.SurfaceMode.Standard {} } else { ui.SurfaceMode.Headless { scale: .Retina2x } }
     // For pictures of a narrow window.
     let width = if args.contains("--narrow") { RAIL_W + SIDE_W + CHAT_LEAST } else { WIDTH }
+    let size_now = a.state.prefs.size
     let sh = ui.Window.open(width, HEIGHT, words.APP, look.base(), mode)
     a.glyphs.find_italics(mut sh)
     if !sh.is_open() {
@@ -105,8 +113,8 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
         return 1
     }
     defer sh.close()
-    let _ = sh.set_min_size(RAIL_W + SIDE_W + CHAT_LEAST, 520.0)
-    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, width, HEIGHT), demo: move demo, files, look_file, habit_file, stored, owed: if stored { 1 } else { 0 } }
+    resize(mut sh, size_now, 100, width, HEIGHT)
+    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, width, HEIGHT), demo: move demo, files, look_file, habit_file, prefs_file, stored, owed: if stored { 1 } else { 0 } }
     if stored { d.first_chat(chat, line) }
     d.a.logo = logo(mut sh)
     d.a.glyphs.on = std.os.target() is .Windows
@@ -156,6 +164,7 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line) needs { std.sys.Fs
     let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let text = ui.OutlineText {}
     let look = d.a.state.look
+    let size = d.a.state.prefs.size
     let open = true
     while open {
         let kind = d.turn(mut sh, line)
@@ -164,12 +173,37 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line) needs { std.sys.Fs
             look = d.a.state.look
             let _ = sh.set_theme(look.base())
         }
+        if size != d.a.state.prefs.size {
+            resize(mut sh, d.a.state.prefs.size, size, d.a.glyphs.width, d.a.glyphs.height)
+            size = d.a.state.prefs.size
+            d.scene.invalidate()
+        }
         let wait = d.rest()
         open = {
             let into = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
             sh.poll_inputs_with(wait, mut into, mut d.scene, mut d.a, text, draw, on)
         }
+        // The library keeps to itself that the window got the keys or lost them, so it is read from what came in.
+        for i in 0..ev.len() {
+            if ev[i].kind == ui.engine.EV_FOCUS || ev[i].kind == ui.engine.EV_BLUR { d.a.state.update(.Prefs { it: .Focus { on: ev[i].kind == ui.engine.EV_FOCUS } }) }
+            ev[i].kind = 0
+        }
     }
+    // Nobody is here any more.
+    d.a.state.update(.Prefs { it: .Focus { on: false } })
+    d.serve()
+    d.talk()
+    d.exchange(line)
+}
+
+/// Everything in the window at this size, which was `old` before. The library lets the window grow with what is in it, but on a
+/// Mac. It stays as large as it was here, unless the chat would have no room.
+priv fn resize(mut sh: ui.Window, percent: u64, old: u64, w: f32, h: f32) needs { ui.WindowHost } {
+    if !sh.set_ui_scale(percent * 10) { return }
+    let _ = sh.set_min_size(RAIL_W + SIDE_W + CHAT_LEAST, 520.0)
+    if percent == old || std.os.target() is .MacOs { return }
+    let k = old.to_f32() / percent.to_f32()
+    sh.set_logical_size((w * k + 0.5).to_u32(), (h * k + 0.5).to_u32())
 }
 
 /// Draws one picture into a file, for the readme and for looking at changes without a screen.
@@ -180,6 +214,7 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
             for e in ["🦇", "🧄", "🩸", "🏰", "🌙"] { d.a.state.habit.used(e) }
             d.a.state.update(.Show { over: .Emoji })
         }
+        "call" => d.a.state.asks.push(.Insert { text: "Who wakes @" })
         "proof" => d.a.state.asks.push(.Insert { text: "Come at *midnight*, _quietly_ 🦇 שלום עולם" })
         "votes" => {
             let n = d.a.state.model.messages.len()
@@ -192,6 +227,7 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
         }
         "info" => d.a.state.update(.Page { it: .Open })
         "people" => { d.a.state.update(.Page { it: .Open }); d.a.state.update(.Page { it: .Turn { tab: .People } }) }
+        "prefs" => d.a.state.update(.Prefs { it: .Open })
         "crowd" => d.a.state.update(.Crowd { it: .Start { step: .Chat } })
         "stars" => d.a.state.update(.Page { it: .Stars })
         "add" => d.a.state.update(.Show { over: .Add })

@@ -21,7 +21,7 @@ test "what goes leaves a note about its file, and nothing else does" {
         let result = try {
             s.save([shown_photo("1", 10, "/f/a.jpg", []), shown_photo("2", 11, "", []), shown_photo("3", 12, "/f/b.jpg", []), shown_photo("4", 13, "/f/c.jpg", []), said("5", 14, "only words")])?
             // A tick, a star, an edit: the file is still shown.
-            let _ = s.commit([], [.Ticked { chat: "a", id: "1", ticks: .Read }, .Starred { chat: "a", id: "1", on: true }, .Edited { chat: "a", id: "3", text: "other" }])?
+            let _ = s.commit([], [.Ticked { chat: "a", id: "1", ticks: .Read }, .Starred { chat: "a", id: "1", on: true }, .Edited { chat: "a", id: "3", text: "other", mentions: [] }])?
             assert !s.is_untidy()? && s.left()?.is_empty()
             let _ = s.commit([], [.Gone { chat: "a", id: "5" }])?
             assert s.is_untidy()? && s.left()?.is_empty()

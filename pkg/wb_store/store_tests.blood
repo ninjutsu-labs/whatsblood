@@ -212,7 +212,7 @@ priv fn costs(count: u64) -> Vec<(str, u64)> needs { std.sys.Fs } fails { bsqlit
     let chat = "big"
     let changes: Vec<(str, wb_model.Event)> = [
         ("arrived", .Arrived { message: wb_model.Message { chat: chat.clone(), ..msg("new", count.to_i64() * hour, "the bat is new") } }), ("ticked", .Ticked { chat: chat.clone(), id: mid.clone(), ticks: .Read })
-        ("edited", .Edited { chat: chat.clone(), id: mid.clone(), text: "the other bat" }), ("deleted", .Deleted { chat: chat.clone(), id: mid.clone() })
+        ("edited", .Edited { chat: chat.clone(), id: mid.clone(), text: "the other bat", mentions: [] }), ("deleted", .Deleted { chat: chat.clone(), id: mid.clone() })
     ]
     for (name, change) in move changes {
         let total = std.sync.Shared.new_mutex<u64>(0)
@@ -472,6 +472,33 @@ test "what a file shows before it is here is kept, and goes with the message" {
             assert count(s.db.query_params("SELECT count(*) FROM look", [])?, 0, 0) == 1
             let _ = s.commit([], [.Deleted { chat: "a", id: "1" }])?
             assert count(s.db.query_params("SELECT count(*) FROM look", [])?, 0, 0) == 0
+        }
+        s.close()
+        result?
+    }
+}
+
+test "who is named in a message is kept, changes with the text, and goes with the message" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        let result = try {
+            let first = wb_model.Mention { start: 0, end: 5, person: "mina" }
+            let me = wb_model.Mention { start: 10, end: 14, person: wb_model.ME }
+            let named = wb_model.Message { mentions: [first.clone(), me.clone()], ..msg("1", 10, "@Mina and @You 🦇") }
+            s.save([named.clone(), msg("2", 11, "me@example.com")])?
+            let (all, _) = s.page("a", "", 50)?
+            assert all.len() == 2 && all[0].mentions == [first.clone(), me.clone()] && all[1].mentions.is_empty()
+            // A tick writes the message anew and loses nothing.
+            let _ = s.commit([], [.Ticked { chat: "a", id: "1", ticks: .Read }])?
+            let (all, _) = s.page("a", "", 50)?
+            assert all[0].mentions.len() == 2
+            let _ = s.commit([], [.Edited { chat: "a", id: "1", text: "only @Mina", mentions: [wb_model.Mention { start: 5, end: 10, person: "mina" }] }])?
+            // The person gets another id.
+            let _ = s.commit([], [.Joined { chat: "mina2", was: "mina" }])?
+            let (all, _) = s.page("a", "", 50)?
+            assert all[0].mentions == [wb_model.Mention { start: 5, end: 10, person: "mina2" }]
+            let _ = s.commit([], [.Deleted { chat: "a", id: "1" }])?
+            assert count(s.db.query_params("SELECT count(*) FROM named", [])?, 0, 0) == 0
         }
         s.close()
         result?

@@ -1,0 +1,63 @@
+/// When the messages of a chat are cleared, or the whole chat goes, here or on the phone: what the window still holds of it goes too.
+namespace wb_app
+
+/// Before the messages themselves go, because afterwards nobody knows which ones they were.
+fn State.chat_goes(mut s: State, e: wb_model.Event) {
+    match e {
+        .Cleared { chat, until, stars } => {
+            // By the same id as the messages themselves, or more would go here than there.
+            if chat != s.model.current { return }
+            let ids = Set.new<str>()
+            for m in s.model.messages { if m.at <= until && !(stars && m.starred) { let _ = ids.insert(m.id.clone()) } }
+            if ids.is_empty() { return }
+            for id in ids.items_view() { s.let_go_message(id) }
+            if s.editing is .Some(x) && ids.contains(x.id) { s.stop_edit() }
+            if s.reply is .Some(q) && ids.contains(q.id) { s.reply = .None }
+            let shown = match s.over { .EmojiFor { id } | .Votes { id } | .Readers { id } | .Photo { id } => ids.contains(id), _ => false }
+            if shown { s.over = .None }
+        }
+        .ChatGone { chat } => {
+            let _ = s.drafts.remove(chat)
+            let _ = s.trays.remove(chat)
+            let _ = s.polls.remove(chat)
+            if s.poll_chat == chat { s.poll_chat = ""; s.new_poll = NewPoll {} }
+            if s.page_open && s.page.chat == chat { s.page_open = false }
+            let about_it = s.crowd.chat == chat && !(s.crowd.step is .Chat || s.crowd.step is .Group || s.crowd.step is .Name)
+            if s.over is .Crowd && about_it { s.over = .None }
+            if chat != s.model.current { return }
+            s.editing = .None
+            s.picked = .None
+            s.chosen = ""
+            s.reply = .None
+            s.finding = .None
+            s.calling = .None
+            s.room = .None
+            s.room_names = Map.new<str, str>()
+            s.seen = .None
+            s.tray = Tray {}
+            s.typing = false
+            s.draft = ""
+            s.asks.push(.SetText { text: "" })
+            // What is about the whole program stays open.
+            if !(s.over is .Prefs || s.over is .Stars || s.over is .Keys || s.over is .About || s.over is .Crowd) { s.over = .None }
+        }
+        _ => {}
+    }
+}
+
+/// Two ids are one person or chat now: who was chosen for a message follows.
+fn State.named_join(mut s: State, chat: str, was: str) {
+    for n in mut s.named {
+        if n.person == was { n.person = chat.clone() }
+        if n.chat == was { n.chat = chat.clone() }
+    }
+    if s.editing is .Some(now) {
+        let e = now.clone()
+        for n in mut e.named {
+            if n.person == was { n.person = chat.clone() }
+            if n.chat == was { n.chat = chat.clone() }
+        }
+        s.editing = .Some(move e)
+    }
+    if s.room_names.remove(was) is .Some(name) { let _ = s.room_names.insert(chat.clone(), name) }
+}

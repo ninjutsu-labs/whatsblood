@@ -56,11 +56,11 @@ pub fn rooms() -> Vec<Room> {
                 "Mina: [doc Minutes of the last meeting.pdf]"
                 "Vlad: [gone]"
                 "Vlad: [notice] Vlad added Carmilla"
-                "Mina: @2 Fine, but who brings the snacks?"
+                "Mina: @2 Fine, but who brings the snacks? @Igor?"
             ]
             answers: [
                 "Type O for everyone 🍷", "I bring garlic bread. Just kidding.", "Who left the coffin open again?"
-                "Vlad is asleep. It is only 4 pm.", "Can somebody feed the bats on Sunday?", "I saw that. 👀"
+                "@Vlad is asleep. It is only 4 pm.", "Can somebody feed the bats on Sunday?", "I saw that. 👀"
             ]
         }
         Room {

@@ -56,6 +56,16 @@ the "Cousins" chat. Way round: `pkg/wb_app/arabic.blood` chooses the shape of ev
 refuses the second `:` on purpose. And it takes `Fs.open` with `.Truncate` and `Fs.write_all`, because `Fs.write` writes another
 file and renames it.
 
+**`Window.set_ui_scale` lets the window itself grow** with what is in it on Linux and Windows, but not on a Mac. Way round:
+`resize` in `pkg/wb_app/main.blood` sets the logical size again afterwards.
+
+**The program is not told when the window gets the keys or loses them.** `ui.app.Runner` knows it, a loop of one's own does not.
+Way round: after `poll_inputs_with` we look for `EV_FOCUS` and `EV_BLUR` in the events it has read.
+
+**Tab walks through what lies behind a panel,** unless the panel lies in a container that fills the window and has the style
+`overlay: true, blocks_input: true`. That also keeps the keys of `v.key` away from what is behind it, so the keys that shall work
+there are declared inside.
+
 - **Dropping files** on the window does nothing on Linux; the window library refuses them. On Windows we register our own
   drop target (`libs/wb_windows/drop.blood`).
 - **The Windows program needs `VCRUNTIME140.dll`,** which not every Windows has, and there is no switch for the static one.

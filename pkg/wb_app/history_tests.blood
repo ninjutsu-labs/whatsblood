@@ -32,7 +32,7 @@ test "the thread saves, searches, sends and ends when the window hangs up" {
             // 50 hits lie in two months, so they came in more than one part.
             assert found.len() > 1
             assert found[found.len() - 1] is .Found { serial, hits } && serial == 1 && hits.len() == 50 && hits[0].id == "m199"
-            ask(l, .SendText { chat: "a", id: "mine", text: "garlic", reply: .None })
+            ask(l, .SendText { chat: "a", id: "mine", text: "garlic", reply: .None, mentions: [] })
             assert answer(l)[0] is .Arrived { .. }
             ask(l, .Search { serial: 2, text: "garlic" })
             let mine = answer(l)
@@ -169,7 +169,7 @@ test "a full disk loses no message: it is said, tried again by itself, and every
                 let _ = l.asks.try_send(.Save { messages: some(120), quiet: true })
                 assert trouble(l).contains("cannot be saved")
                 // What the person writes now stays in the chat, marked as failed.
-                ask(l, .SendText { chat: "b", id: "mine", text: "garlic", reply: .None })
+                ask(l, .SendText { chat: "b", id: "mine", text: "garlic", reply: .None, mentions: [] })
                 let sent = answer(l)
                 assert sent[sent.len() - 1] is .Arrived { message } && message.id == "mine" && message.ticks is .Failed
                 // The database cannot even read on a full disk. Every question still gets an answer.
@@ -228,7 +228,7 @@ test "without a file only questions get an answer, and what the person writes is
             let _ = answer(l)
             let _ = l.asks.try_send(.Save { messages: some(3), quiet: true })
             let _ = l.asks.try_send(.Health { health: .Fine, now: 7 })
-            ask(l, .SendText { chat: "a", id: "mine", text: "garlic", reply: .None })
+            ask(l, .SendText { chat: "a", id: "mine", text: "garlic", reply: .None, mentions: [] })
             let first = answer(l)
             assert first.len() == 1 && first[0] is .Arrived { message } && message.ticks is .Failed
             l.hang_up()

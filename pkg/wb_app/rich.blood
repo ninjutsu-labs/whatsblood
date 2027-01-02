@@ -17,6 +17,8 @@ pub struct Run {
     pub form: Form = Form {}
     /// The page that a click opens, empty when there is none.
     pub link: str = ""
+    /// Who is named here.
+    pub person: str = ""
 }
 
 /// A longer text is drawn as it was written, because every form is a box of its own.
@@ -31,6 +33,46 @@ pub fn is_formed(text: str) -> bool {
 pub fn runs_of(text: str) -> Vec<Run> {
     let out: Vec<Run> = []
     read(text, Form {}, mut out)
+    out
+}
+
+/// Signs that mean nothing to anybody stand for the names while the forms are read, so that a name with a `*` in it is no
+/// form, and a form goes on over a name.
+priv const STANDS: u32 = 0xe000
+
+priv fn stands_for(c: u32, n: u64) -> Option<u64> { if c >= STANDS && c < STANDS + n.to_u32() { .Some((c - STANDS).to_u64()) } else { .None } }
+
+/// The runs of a text with names in it.
+pub fn runs_with(text: str, all: Vec<wb_model.Mention>) -> Vec<Run> {
+    let names = wb_model.sound_mentions(text, all)
+    for c in text.chars() { if stands_for(c, names.len()) is .Some(_) { names = []; break } }
+    let plain: Vec<Run> = [Run { text: text.clone() }]
+    if names.is_empty() { return if is_formed(text) { runs_of(text) } else { plain } }
+    let short = ""
+    let at: u64 = 0
+    for k in 0..names.len() {
+        short.push(text[at..names[k].start])
+        short.push_char(std.text.Char(STANDS + k.to_u32()))
+        at = names[k].end
+    }
+    short.push(text[at..text.len()])
+    let out: Vec<Run> = []
+    plain = [Run { text: short.clone() }]
+    if is_formed(short) { plain = runs_of(short) }
+    for r in plain {
+        let part = ""
+        let link = ""
+        for c in r.link.chars() { if stands_for(c, names.len()) is .Some(k) { link.push(text[names[k].start..names[k].end]) } else { link.push_char(c) } }
+        for c in r.text.chars() {
+            let .Some(k) = stands_for(c, names.len()) else { part.push_char(c); continue }
+            // In an address or in code it is no name.
+            if !link.is_empty() || r.form.code { part.push(text[names[k].start..names[k].end]); continue }
+            add(mut out, part, r.form)
+            part = ""
+            out.push(Run { text: text[names[k].start..names[k].end].clone(), form: r.form, person: names[k].person.clone() })
+        }
+        if !part.is_empty() { out.push(Run { text: part, form: r.form, link }) }
+    }
     out
 }
 

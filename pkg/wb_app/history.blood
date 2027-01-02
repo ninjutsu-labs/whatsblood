@@ -284,11 +284,12 @@ priv fn Keeper.went_well(mut k: Keeper, l: Line, saving: bool) {
 /// The message that a `SendText` makes.
 priv fn written(command: wb_model.Command, now: i64, ticks: wb_model.Ticks) -> wb_model.Message {
     let m = wb_model.Message { id: "", chat: "", from: wb_model.ME.clone(), name: words.YOU.clone(), at: now, body: .Deleted, ticks }
-    if command is .SendText { chat, id, text, reply } {
+    if command is .SendText { chat, id, text, reply, mentions } {
         m.chat = chat.clone()
         m.id = id.clone()
         m.body = .Text { text: text.clone() }
         m.quote = reply.clone()
+        m.mentions = mentions.clone()
     }
     m
 }

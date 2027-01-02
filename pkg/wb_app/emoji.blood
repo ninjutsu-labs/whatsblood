@@ -14,6 +14,8 @@ pub struct Piece {
     pub form: Form = Form {}
     /// The page that a click on it opens.
     pub link: str = ""
+    /// Who is named here.
+    pub person: str = ""
 }
 
 /// An emoji and the side of its picture in pixels.
@@ -74,7 +76,7 @@ priv fn words_in(runs: Vec<Run>) -> Vec<Word> {
             for w in paragraph.split(" ") {
                 if next { out.push(std.mem.replace(mut word, Word {})) }
                 next = true
-                for p in split(w) { word.parts.push(Piece { form: r.form, link: r.link.clone(), ..p.clone() }) }
+                for p in split(w) { word.parts.push(Piece { form: if r.person.is_empty() { r.form } else { Form { bold: true, ..r.form } }, link: r.link.clone(), person: r.person.clone(), ..p.clone() }) }
             }
         }
     }
@@ -102,7 +104,7 @@ pub fn wrap(runs: Vec<Run>, width: f32, side: f32, space: f32, measure: |str, Fo
             let part_gap = gap
             gap = false
             let last = line.len()
-            if !part.emoji && last > 0 && !line[last - 1].emoji && line[last - 1].form == part.form && line[last - 1].link == part.link {
+            if !part.emoji && last > 0 && !line[last - 1].emoji && line[last - 1].form == part.form && line[last - 1].link == part.link && line[last - 1].person == part.person {
                 // Words in a row stay one piece, so the letters stand as they would in a whole line.
                 let longer = if part_gap { "${line[last - 1].text} ${part.text}" } else { "${line[last - 1].text}${part.text}" }
                 let w = measure(longer, part.form)
@@ -194,7 +196,7 @@ fn Glyphs.letters(g: Glyphs, size: f32, bold: bool, form: Form) -> ui.Font {
 priv fn formed_piece(a: Scenery, mut v: ui.View<Msg>, key: str, p: Piece, w: f32, size: f32, color: ui.Color, bold: bool) {
     let st = v.style(ui.Style { font: a.glyphs.letters(size, bold, p.form), color: .Some(color) })
     let st_line = v.style(ui.Style { bg: .Some(color) })
-    let st_box = v.style(ui.Style { bg: if p.form.code { .Some(ui.Color.from_rgb(0x808080, 0.22)) } else { .None }, radius: 3.0 })
+    let st_box = v.style(ui.Style { bg: if p.form.code || p.person == wb_model.ME { .Some(ui.Color.from_rgb(0x808080, 0.22)) } else { .None }, radius: 3.0 })
     let h = (size * 1.4).ceil()
     v.stack(key, ui.Box { style: st_box, w: .Fixed(w), h: .Fixed(h) }, |mut v| {
         v.row("words", ui.Box { w: .Fill, h: .Fill, align: .Center }, |mut v| { v.text("t", p.text, st) })
@@ -202,9 +204,10 @@ priv fn formed_piece(a: Scenery, mut v: ui.View<Msg>, key: str, p: Piece, w: f32
         if !p.link.is_empty() { v.col("under", ui.Box { w: .Fill, h: .Fill, justify: .End }, |mut v| { v.rect("l", ui.Box { style: st_line, w: .Fill, h: .Fixed(1.0) }) }) }
     })
     if !p.link.is_empty() { v.on_click(.OpenLink { address: p.link.clone() }); v.describe_label(p.link) }
+    if !p.person.is_empty() && a.state.model.chat_at(p.person) is .Some(_) { v.on_click(.OpenChat { id: p.person.clone() }); v.describe_label(a.state.member_name(p.person) ?? p.text) }
 }
 
-priv fn draw_line(a: Scenery, mut v: ui.View<Msg>, line: [Piece], width: f32, size: f32, color: ui.Color, bold: bool) {
+priv fn draw_line(a: Scenery, mut v: ui.View<Msg>, line: [Piece], width: f32, size: f32, color: ui.Color, accent: ui.Color, bold: bool) {
     let face = font(size, if bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
     let st = ink(mut v, size, color, bold)
     let side = side_of(size)
@@ -225,7 +228,8 @@ priv fn draw_line(a: Scenery, mut v: ui.View<Msg>, line: [Piece], width: f32, si
                 left -= w
                 continue
             }
-            if (form != Form {} || !line[k].link.is_empty()) && w <= left { formed_piece(a, mut v, "w${k}", line[k], w, size, color, bold); left -= w; continue }
+            let named = !line[k].person.is_empty()
+            if (form != Form {} || named || !line[k].link.is_empty()) && w <= left { formed_piece(a, mut v, "w${k}", line[k], w, size, if named { accent } else { color }, bold); left -= w; continue }
             if w > left { if left > size { v.text_box("w${k}", line[k].text, .Fixed(left), .Fixed((size * 1.4).ceil()), st) }; return }
             v.text("w${k}", line[k].text, st)
             left -= w
@@ -236,18 +240,21 @@ priv fn draw_line(a: Scenery, mut v: ui.View<Msg>, line: [Piece], width: f32, si
 priv fn space_of(mut v: ui.View<Msg>, face: ui.Font) -> f32 { v.measure_text("a a", face) - v.measure_text("aa", face) }
 
 /// Text of one or more lines, with emoji in colour.
-priv fn words_box(a: Scenery, mut v: ui.View<Msg>, key: str, text: str, width: f32, size: f32, color: ui.Color) -> bool {
+priv fn words_box(a: Scenery, mut v: ui.View<Msg>, key: str, text: str, width: f32, size: f32, color: ui.Color) -> bool { named_box(a, mut v, key, text, [], width, size, color, color) }
+
+/// The same with names in it, which have a colour of their own. Text that runs right to left shows them like its other words.
+priv fn named_box(a: Scenery, mut v: ui.View<Msg>, key: str, text: str, mentions: Vec<wb_model.Mention>, width: f32, size: f32, color: ui.Color, accent: ui.Color) -> bool {
     let marks = a.state.marks_for(text)
-    let formed = is_formed(text)
+    let formed = is_formed(text) || (!mentions.is_empty() && text.len() <= FORMED_MOST && !has_rtl(text))
     if !a.glyphs.wanted(text) && marks.is_empty() && !formed { return false }
     let space = space_of(mut v, font(size, ui.FACE_REGULAR))
     let side = side_of(size)
-    let lines = wrap(if formed { runs_of(text) } else { [Run { text: text.clone() }] }, width, side, space) { part, form => v.measure_text(part, a.glyphs.letters(size, false, form)) }
+    let lines = wrap(if formed { runs_with(text, mentions) } else { [Run { text: text.clone() }] }, width, side, space) { part, form => v.measure_text(part, a.glyphs.letters(size, false, form)) }
     v.col(key, ui.Box { w: .Hug, h: .Hug, max_w: width + 4.0 }, |mut v| {
         for i in 0..lines.len() {
             v.row_ix(i, ui.Box { w: .Hug, h: .Fixed((size * 1.4).ceil()), align: .Center }, |mut v| {
                 let line = if marks.is_empty() { lines[i].clone() } else { mark_pieces(lines[i], marks) }
-                draw_line(a, mut v, line.view_of(), width + 4.0, size, color, false)
+                draw_line(a, mut v, line.view_of(), width + 4.0, size, color, accent, false)
             })
         }
     })
@@ -264,7 +271,7 @@ priv fn words_line(a: Scenery, mut v: ui.View<Msg>, key: str, text: str, w: ui.S
         return
     }
     let line = wrap([Run { text: text.clone() }], 1.0e9, 0.0, 0.0) { _, _ => 0.0 }
-    v.row(key, ui.Box { w, h: .Fixed(h), align: .Center }, |mut v| { if !line.is_empty() { draw_line(a, mut v, line[0].view_of(), room, size, color, bold) } })
+    v.row(key, ui.Box { w, h: .Fixed(h), align: .Center }, |mut v| { if !line.is_empty() { draw_line(a, mut v, line[0].view_of(), room, size, color, color, bold) } })
     v.describe_label(text)
 }
 
@@ -334,6 +341,7 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
         }
     }
     g.need(proof_of(s.draft, g.on), 15.0, mut out)
+    if s.calling is .Some(c) { for id in c.rows { if s.member_name(id) is .Some(name) { g.need(name, 14.5, mut out) } } }
     if s.page_open || s.over is .Stars {
         if s.page.info is .Some(info) {
             g.need(cut_signs(info.about, SIGNS_MOST), 14.0, mut out)

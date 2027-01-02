@@ -47,14 +47,16 @@ pub struct Desk {
     pub look_file: str = ""
     /// The file with the last used emoji, empty when nothing is kept.
     pub habit_file: str = ""
+    pub prefs_file: str = ""
 }
 
 priv fn rows_id() -> ui.Id { ui.key("window").child("parts").child("main").child("talk").child("rows") }
 priv fn chats_id() -> ui.Id { ui.key("window").child("parts").child("side").child("chats") }
 priv fn search_id() -> ui.Id { ui.key("window").child("parts").child("side").child("search") }
 priv fn find_id() -> ui.Id { ui.key("window").child("parts").child("main").child("find").child("text") }
-priv fn pass_id() -> ui.Id { ui.key("window").child("over").child("panel").child("search") }
-priv fn viewer_id() -> ui.Id { ui.key("window").child("photo").child("viewer") }
+fn front_id() -> ui.Id { ui.key("window").child("front") }
+priv fn pass_id() -> ui.Id { front_id().child("over").child("panel").child("search") }
+priv fn viewer_id() -> ui.Id { front_id().child("photo").child("viewer") }
 priv fn editor_id() -> ui.Id {
     ui.key("window").child("parts").child("main").child("compose").child("bar").child("write").child("text")
 }
@@ -73,6 +75,7 @@ pub fn on(mut a: Scenery, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
         let _ = a.doc.apply_change(change)
         a.state.draft = a.doc.text().to_owned()
         a.state.update(.Typed)
+        a.call_look()
     }
     if a.state.asks.contains(.FocusSearch) {
         a.state.asks.retain({ x => !(x is .FocusSearch) })
@@ -80,6 +83,22 @@ pub fn on(mut a: Scenery, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     } else if a.state.asks.contains(.FocusText) { cmds.focus(editor_id()) }
     a.state.asks.retain({ x => !(x is .FocusText) })
     cmds
+}
+
+/// Whether a name is being written where the caret stands now.
+priv fn Scenery.call_look(mut a: Scenery) {
+    let .Some(p) = a.doc.session(a.pane) else { a.state.calling = .None; return }
+    if p.selection.start() != p.selection.end() { a.state.calling = .None; return }
+    a.state.look_for_call(p.selection.caret)
+}
+
+/// Puts text in the place of these bytes of the composer.
+priv fn Desk.put_over(mut d: Desk, from: u64, to: u64, text: str) {
+    let n = d.a.doc.len()
+    if from > to || to > n { return }
+    let _ = d.a.doc.position(d.a.pane, d.a.doc.rev(), ui.doc.Selection { anchor: from, caret: to }, 0.0)
+    d.write(text, false)
+    d.a.state.update(.Typed)
 }
 
 /// Puts text into the composer: over everything, or at the caret.
@@ -117,7 +136,7 @@ priv fn Desk.keep_focus(mut d: Desk) {
     if !d.scene.pressed().is_none() { return }
     let at = d.scene.focused()
     if d.a.state.over is .Photo { .. } {
-        if at == editor_id() || at == search_id() || at == find_id() { d.scene.input_with(mut d.a, .Focus { id: viewer_id() }, draw, on) }
+        if at.is_none() || at == editor_id() || at == search_id() || at == find_id() { d.scene.input_with(mut d.a, .Focus { id: viewer_id() }, draw, on) }
         return
     }
     if d.a.state.over is .Forward { .. } {
@@ -128,13 +147,15 @@ priv fn Desk.keep_focus(mut d: Desk) {
         return
     }
     if d.a.state.over is .Poll || d.a.state.over is .Crowd {
-        let first = ui.key("window").child("over").child("panel").child(if d.a.state.over is .Poll { "question" } else { "field" })
+        let first = front_id().child("over").child("panel").child(if d.a.state.over is .Poll { "question" } else { "field" })
         if d.to_pass && d.scene.rect_of(first) is .Some(_) {
             d.to_pass = false
             if at != first { d.scene.input_with(mut d.a, .Focus { id: first }, draw, on) }
         }
         return
     }
+    // The others have no field. What is behind them cannot have the keys.
+    if d.a.state.asks_first() { return }
     if d.a.state.choosing() {
         // Typing searches the emoji at first. After one was taken it writes again.
         if d.to_pass && d.scene.rect_of(pass_id()) is .Some(_) {
@@ -349,8 +370,9 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
     d.a.state.keep_board()
     for ask in std.mem.replace(mut d.a.state.asks, []) {
         match ask {
-            .SetText { text } => d.write(text, true)
-            .Insert { text } => d.write(text, false)
+            .SetText { text } => { d.write(text, true); d.a.call_look() }
+            .Insert { text } => { d.write(text, false); d.a.call_look() }
+            .Replace { from, to, text } => d.put_over(from, to, text)
             .PickFiles => d.errands.push(.Pick)
             .PasteFiles => d.errands.push(.Paste { into: d.files.clone(), stamp: d.a.state.now_ms })
             .Look { id, path } => d.glances.push(.Check { id, path: path.clone() })
@@ -358,6 +380,7 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .ShowFile { path, foreign } => d.errands.push(.Show { path: path.clone(), foreign: foreign || d.came_in(path) })
             .OpenFile { path, foreign } => d.errands.push(.Open { path: path.clone(), foreign: foreign || d.came_in(path) })
             .SaveHabit { text } => { if !d.habit_file.is_empty() { let _ = try std.sys.Fs.write(d.habit_file, std.bytes.of_str(text)) } }
+            .SavePrefs { text } => { if !d.prefs_file.is_empty() { std.sys.Fs.write(d.prefs_file, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_PREFS) } } }
             .SaveLook { look } => {
                 if !d.look_file.is_empty() {
                     std.sys.Fs.write(d.look_file, std.bytes.of_str(look.word())) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_LOOK) }
