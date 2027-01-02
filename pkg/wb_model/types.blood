@@ -88,6 +88,10 @@ pub struct Message {
     pub reactions: Vec<Reaction> = []
     pub ticks: Ticks = .Incoming
     pub edited: bool = false
+    /// Marked by me, to find it again.
+    pub starred: bool = false
+    /// How many times it was passed on before it came here. 0 when it was written here.
+    pub forwarded: u32 = 0
 }
 
 /// One row of the chat list. `last` is the preview line, already made by `preview`.
@@ -179,7 +183,8 @@ pub enum Event {
     Progress { chat: str, id: str, done: u64 }
     Edited { chat: str, id: str, text: str }
     Deleted { chat: str, id: str }
-    /// The message goes without a trace: it was cancelled, or its time was over.
+    Starred { chat: str, id: str, on: bool }
+    /// The message goes without a trace: it was cancelled, deleted only here, or its time was over.
     Gone { chat: str, id: str }
 }
 
@@ -201,6 +206,13 @@ pub enum Command {
     /// Sends a file of mine that failed once more, from the beginning.
     Retry { chat: str, id: str }
     React { chat: str, id: str, emoji: str }
+    /// Other words for a message of mine, see `Message.may_edit`. The answer is `Edited`.
+    Edit { chat: str, id: str, text: str }
+    /// The answer is `Deleted` for all, see `Message.may_take_back`, and `Gone` for me alone.
+    Delete { chat: str, id: str, for_all: bool }
+    Star { chat: str, id: str, on: bool }
+    /// Sends a copy of message `id` of `chat` to the chat `to`, where it has the id `new_id`, which the window makes.
+    Forward { chat: str, id: str, to: str, new_id: str }
     MarkRead { chat: str }
     Typing { chat: str, on: bool }
     Search { serial: u64, text: str }

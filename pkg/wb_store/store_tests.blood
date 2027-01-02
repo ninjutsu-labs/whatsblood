@@ -358,16 +358,13 @@ priv fn by_hand(path: str, sql: str) -> i64 needs { std.sys.Fs } fails { bsqlite
 
 test "a file without a number gets one and keeps its messages, and a file of a newer program is left alone" {
     provide { std.sys.MemFs } {
-        let s = Store.open("/v.db")?
-        let saved = try s.save([msg("1", 10, "old")])
-        s.close()
-        saved?
-        assert by_hand("/v.db", "PRAGMA user_version=0; DROP TABLE secret")? == 0
+        // As the first program made it, which had no numbers and no secrets.
+        assert by_hand("/v.db", "${STEP_1}; DROP TABLE secret; INSERT INTO chat(id, name) VALUES ('a', 'A'); INSERT INTO msg VALUES (10240, 'a', '1', 'x', 'X', 10, 0, 'old', 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)")? == 0
         let again = Store.open("/v.db")?
         let page = try again.page("a", "", 50)
         again.close()
         let (back, _) = page?
-        assert back.len() == 1 && back[0].id == "1" && by_hand("/v.db", "")? == 1
+        assert back.len() == 1 && back[0].id == "1" && by_hand("/v.db", "")? == STEPS.len.to_i64()
 
         assert by_hand("/v.db", "PRAGMA user_version=7")? == 7
         let before = std.sys.Fs.read("/v.db")?

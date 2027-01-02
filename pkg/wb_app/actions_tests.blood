@@ -1,0 +1,354 @@
+/// The menu of a message and everything in it, with real clicks and keys.
+namespace wb_app
+
+priv fn items_id() -> ui.Id { over_panel().child("items") }
+priv fn picked_id() -> ui.Id { main_part().child("compose").child("picked") }
+priv fn row_bubble(i: u64) -> ui.Id { rows_id().index(i).child("line").child("bubble") }
+
+priv fn Bench.right(mut b: Bench, e: ui.Input) needs { std.sys.Fs, ui.WindowHost } {
+    let meta = ui.engine.InputMeta { button: .Right }
+    let (drv, first) = ui.engine.InputDriver.begin_input_with_meta(mut b.d.scene, e, 0, meta)
+    let pump = first
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => { draw(b.d.a, mut b.d.scene.draft); pump = drv.after_draw(mut b.d.scene) }
+            .On { msg } => {
+                let sink = on(mut b.d.a, move msg, ui.dispatch_prepare(mut b.d.scene))
+                ui.dispatch_enqueue(mut b.d.scene, move sink)
+                pump = drv.after_on(mut b.d.scene)
+            }
+        }
+    }
+    b.settle()
+}
+
+/// A real click with the right button.
+priv fn Bench.right_click(mut b: Bench, id: ui.Id) needs { std.sys.Fs, ui.WindowHost } {
+    let .Some(r) = b.d.scene.rect_of(id) else { assert false; return }
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    b.put(.Move { x, y })
+    b.right(.Down { x, y })
+    b.right(.Up { x, y })
+}
+
+/// A chat whose last message is mine and from just now, and has left this computer.
+priv fn mine(words: str) -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+    let b = bench()?
+    b.write(words)
+    b.put(.Key { key: .Enter })
+    b.wait(1000)
+    b
+}
+
+priv fn Bench.last(b: Bench) -> wb_model.Message { b.d.a.state.model.messages[b.d.a.state.model.messages.len() - 1].clone() }
+
+/// Opens the menu of the last message and clicks on one of its lines.
+priv fn Bench.choose(mut b: Bench, what: Action) needs { std.sys.Fs, ui.WindowHost } {
+    b.right_click(row_bubble(b.d.a.state.model.messages.len() - 1))
+    let id = b.last().id
+    assert b.d.a.state.over == .Menu { id: id.clone() }
+    let .Some(k) = b.d.a.state.actions(id).find_index({ a => a == what }) else { assert false; return }
+    b.click(items_id().index(k))
+}
+
+test "a right click opens the menu beside the bubble, a click outside or Esc closes it" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = mine("garlic")?
+        b.right_click(row_bubble(b.d.a.state.model.messages.len() - 1))
+        assert b.d.a.state.over == .Menu { id: b.last().id }
+        let .Some(p) = b.d.scene.rect_of(over_panel()) else { assert false; return }
+        assert p.x >= 0.0 && p.y >= 0.0 && p.x + p.w <= 1280.0 && p.y + p.h <= 800.0
+        b.put(.Move { x: 3.0, y: 797.0 })
+        b.put(.Down { x: 3.0, y: 797.0 })
+        b.put(.Up { x: 3.0, y: 797.0 })
+        assert b.d.a.state.over is .None
+        b.right_click(row_bubble(b.d.a.state.model.messages.len() - 1))
+        b.put(.Key { key: .Escape })
+        assert b.d.a.state.over is .None
+        // The caret is in the message field again.
+        b.put(.Commit { text: "x" })
+        assert b.d.a.state.draft == "x"
+    }
+}
+
+test "the arrow beside a bubble opens the same menu, and an emoji in it reacts" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = mine("garlic")?
+        let i = b.d.a.state.model.messages.len() - 1
+        b.click(rows_id().index(i).child("line").child("tools").child("more"))
+        assert b.d.a.state.over is .Menu { .. }
+        b.click(over_panel().child("quick").index(0))
+        assert b.d.a.state.over is .None && b.reactions(i).len() == 1 && b.reactions(i)[0].2
+    }
+}
+
+test "reply, star and its opposite from the menu" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = mine("garlic")?
+        b.choose(.Reply)
+        assert b.d.a.state.reply is .Some(q) && q.id == b.last().id
+        b.put(.Key { key: .Escape })
+        b.choose(.Star)
+        assert b.last().starred
+        b.choose(.Unstar)
+        assert !b.last().starred
+    }
+}
+
+test "editing puts the words into the field, Enter changes the message, and the draft comes back" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = mine("garlic")?
+        b.write("half a thought")
+        b.choose(.Edit)
+        assert b.d.a.state.draft == "garlic" && b.d.a.state.editing is .Some(_)
+        b.put(.Commit { text: " bread" })
+        b.put(.Key { key: .Enter })
+        assert b.last().body == wb_model.Body.Text { text: "garlic bread" } && b.last().edited
+        assert b.d.a.state.editing is .None && b.d.a.state.draft == "half a thought"
+        // Esc changes nothing, and the draft comes back as well.
+        b.choose(.Edit)
+        b.put(.Commit { text: "!!!" })
+        b.put(.Key { key: .Escape })
+        assert b.last().body == wb_model.Body.Text { text: "garlic bread" } && b.d.a.state.draft == "half a thought"
+        // So does the cross above the field.
+        b.choose(.Edit)
+        b.click(main_part().child("compose").child("editing").child("drop"))
+        assert b.d.a.state.editing is .None && b.d.a.state.draft == "half a thought"
+    }
+}
+
+test "a message cannot be emptied, nor changed or taken back when it is too late" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = mine("garlic")?
+        let id = b.last().id
+        b.choose(.Edit)
+        b.d.a.state.draft = "  "
+        b.d.a.state.update(.Send)
+        assert b.last().body == wb_model.Body.Text { text: "garlic" } && b.d.a.state.editing is .Some(_)
+        b.d.a.state.draft = "late"
+        b.d.a.state.now_ms += (wb_model.EDIT_FOR + 1) * 1000
+        b.d.a.state.update(.Send)
+        b.settle()
+        // Somebody has answered since then, so it is no longer the last one.
+        assert b.d.a.state.known(id) is .Some(m) && m.body == wb_model.Body.Text { text: "garlic" }
+        // The words are still there to be copied.
+        assert b.d.a.state.draft == "late"
+        b.d.a.state.update(.Back)
+        assert !b.d.a.state.actions(id).contains(.Edit) && b.d.a.state.can_take_back([id.clone()])
+        b.d.a.state.now_ms += wb_model.TAKE_BACK_FOR * 1000
+        assert !b.d.a.state.can_take_back([id])
+    }
+}
+
+test "deleting asks first: cancel keeps it, for everyone leaves a note, for me leaves nothing" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = mine("garlic")?
+        let count = b.d.a.state.model.messages.len()
+        let answers = over_panel().child("answers")
+        b.choose(.Delete)
+        b.click(answers.child("keep"))
+        assert b.d.a.state.over is .None && b.last().body is .Text { .. }
+        b.choose(.Delete)
+        b.click(answers.child("all"))
+        assert b.last().body is .Deleted && b.d.a.state.model.messages.len() == count
+        // What is deleted offers little, and cannot be deleted for everyone again.
+        assert b.d.a.state.actions(b.last().id) == [Action.Select, .Delete]
+        b.choose(.Delete)
+        assert b.d.scene.rect_of(answers.child("all")) is .None
+        b.click(answers.child("me"))
+        assert b.d.a.state.model.messages.len() == count - 1
+    }
+}
+
+test "a message of somebody else can only be deleted for me, and not edited" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let seen: u64 = 0
+        for m in b.d.a.state.model.messages.clone() {
+            if m.from == wb_model.ME { continue }
+            seen += 1
+            assert !b.d.a.state.actions(m.id).contains(.Edit) && !b.d.a.state.can_take_back([m.id.clone()])
+        }
+        assert seen > 0
+    }
+}
+
+test "several messages are chosen by clicks, and deleted together" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = mine("one")?
+        b.write("two")
+        b.put(.Key { key: .Enter })
+        let n = b.d.a.state.model.messages.len()
+        b.choose(.Select)
+        assert b.d.a.state.picked is .Some(l) && l.len() == 1
+        assert b.d.scene.rect_of(editor_id()) is .None
+        let take = rows_id().index(n - 2).child("pick").child("take")
+        b.click(take)
+        assert b.d.a.state.picked is .Some(l) && [m.id.clone() for m in l] == [b.d.a.state.model.messages[n - 2].id.clone(), b.last().id]
+        // Once more: no longer chosen.
+        b.click(take)
+        assert b.d.a.state.picked is .Some(l) && l.len() == 1
+        b.click(take)
+        b.click(picked_id().child(words.STAR))
+        assert b.d.a.state.picked is .None && b.last().starred && b.d.a.state.model.messages[n - 2].starred
+        b.choose(.Select)
+        b.click(take)
+        b.put(.Key { key: .Delete })
+        assert b.d.a.state.over is .Delete { ids } && ids.len() == 2
+        b.click(over_panel().child("answers").child("me"))
+        assert b.d.a.state.model.messages.len() == n - 2 && b.d.a.state.picked is .None
+        // The message field is back and has the caret.
+        b.put(.Commit { text: "x" })
+        assert b.d.a.state.draft == "x"
+    }
+}
+
+test "the cross and Esc end choosing, and so does another chat" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = mine("one")?
+        b.choose(.Select)
+        b.click(picked_id().child("close"))
+        assert b.d.a.state.picked is .None
+        b.choose(.Select)
+        b.put(.Key { key: .Escape })
+        assert b.d.a.state.picked is .None
+        b.choose(.Select)
+        b.d.a.state.update(.OpenChat { id: "helsing" })
+        b.settle()
+        assert b.d.a.state.picked is .None && b.d.a.state.editing is .None
+    }
+}
+
+test "forwarding: chats are found and chosen, and each gets the message" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = mine("garlic")?
+        b.choose(.Forward)
+        assert b.d.a.state.over is .Forward { .. } && b.d.scene.focused() == over_panel().child("search")
+        // Nothing is chosen yet, so there is no button to send.
+        assert b.d.scene.rect_of(over_panel().child("foot").child("go")) is .None
+        b.put(.Commit { text: "hels" })
+        assert b.d.a.state.pass_rows().len() == 1
+        b.put(.Key { key: .Enter })
+        assert b.d.a.state.passing.to == ["helsing"] && b.d.a.state.passing.query == ""
+        let .Some(k) = b.d.a.state.model.chat_at("bank") else { assert false; return }
+        b.click(over_panel().child("chats").index(k))
+        assert b.d.a.state.passing.to == ["helsing", "bank"]
+        b.click(over_panel().child("foot").child("go"))
+        assert b.d.a.state.over is .None
+        for to in ["helsing", "bank"] {
+            let got = [m.clone() for m in b.d.demo.messages() if m.chat == to && m.body == wb_model.Body.Text { text: "garlic" }]
+            assert got.len() == 1 && got[0].forwarded == 1 && got[0].from == wb_model.ME
+        }
+    }
+}
+
+test "at most five chats at once, and only one for what was forwarded many times" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = mine("garlic")?
+        b.choose(.Forward)
+        let all = [c.id.clone() for c in b.d.a.state.model.chats]
+        assert all.len() > 6
+        for c in all { b.d.a.state.pass_to(c) }
+        assert b.d.a.state.passing.to.len() == PASS_MOST
+        b.d.a.state.update(.Back)
+        let n = b.d.a.state.model.messages.len()
+        b.d.a.state.model.messages[n - 1].forwarded = wb_model.OFTEN
+        b.d.a.state.act(b.last().id, .Forward)
+        for c in all { b.d.a.state.pass_to(c) }
+        assert b.d.a.state.passing.to == [all[all.len() - 1].clone()]
+    }
+}
+
+test "by keys alone: up chooses a message, Enter opens its menu, arrows and Enter take a line" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = mine("garlic")?
+        let n = b.d.a.state.model.messages.len()
+        b.put(.Key { key: .Up })
+        assert b.d.a.state.chosen == b.last().id
+        b.put(.Key { key: .Up })
+        assert b.d.a.state.chosen == b.d.a.state.model.messages[n - 2].id
+        b.put(.Key { key: .Down })
+        b.put(.Key { key: .Enter })
+        assert b.d.a.state.over == .Menu { id: b.last().id } && b.d.a.state.lit == .Some(0)
+        let all = b.d.a.state.actions(b.last().id)
+        let .Some(star) = all.find_index({ a => a is .Star }) else { assert false; return }
+        for _ in 0..star { b.put(.Key { key: .Down }) }
+        b.put(.Key { key: .Enter })
+        assert b.last().starred && b.d.a.state.over is .None
+        // Typing goes on as always, and nothing stays chosen.
+        b.put(.Commit { text: "x" })
+        assert b.d.a.state.chosen == "" && b.d.a.state.draft == "x"
+        // With words in the field the arrow moves the caret.
+        b.put(.Key { key: .Up })
+        assert b.d.a.state.chosen == ""
+    }
+}
+
+test "the Delete key asks for the chosen message" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = mine("garlic")?
+        b.put(.Key { key: .Up })
+        b.put(.Key { key: .Delete })
+        assert b.d.a.state.over == .Delete { ids: [b.last().id] }
+    }
+}
+
+test "what goes away is not pointed at any more" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = mine("garlic")?
+        let (chat, id) = (b.last().chat, b.last().id)
+        b.d.a.state.pick(id)
+        b.d.a.state.act_all(.Delete)
+        b.d.a.state.take(.Gone { chat, id })
+        assert b.d.a.state.picked is .None && b.d.a.state.over is .None
+    }
+}
+
+test "several messages are copied with time and name, one alone as it is" {
+    let a = wb_model.Message { id: "1", chat: "c", from: "vlad", name: "Vlad", at: START / 1000, body: .Text { text: "bats" } }
+    let b = wb_model.Message { id: "2", chat: "c", from: wb_model.ME.clone(), name: "", at: START / 1000, body: .Text { text: "no" } }
+    assert as_text([a.clone()], START / 1000, 0) == "bats"
+    let both = as_text([a, b], START / 1000, 0).split("\n")
+    assert both.len() == 2 && both[0].ends_with("] Vlad: bats") && both[1].ends_with("] You: no")
+}
+
+test "the question about a new key: one click says yes, and what waited comes" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.take(.NewKey { person: wb_demo.NEW_PHONE, name: "Aunt Agatha", waiting: 1 })
+        b.d.scene.invalidate()
+        b.settle()
+        let side = ui.key("window").child("parts").child("side").child("new key")
+        assert b.d.scene.rect_of(side) is .Some(_)
+        // In the chat with her it stands above the messages, not at the side.
+        b.d.a.state.update(.OpenChat { id: wb_demo.NEW_PHONE })
+        b.settle()
+        let here = main_part().child("key").child("new key")
+        assert b.d.scene.rect_of(side) is .None && b.d.scene.rect_of(here) is .Some(_)
+        let before = b.d.a.state.model.messages.len()
+        // Only the button says yes, not a click somewhere on the question.
+        for part in ["who", "text"] { b.click(here.child(part)) }
+        assert b.d.a.state.model.new_keys.len() == 1
+        b.click(here.child("yes"))
+        assert b.d.a.state.model.new_keys.is_empty() && b.d.scene.rect_of(here) is .None
+        b.wait(1000)
+        assert b.d.a.state.model.messages.len() == before + 1
+    }
+}
+
+test "nothing can be done with a notice, and the keys pass over it" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let .Some(i) = b.d.a.state.model.messages.find_index({ m => m.body is .Notice { .. } }) else { assert false; return }
+        let id = b.d.a.state.model.messages[i].id.clone()
+        assert b.d.a.state.actions(id).is_empty() && !b.d.a.state.model.messages[i].may_forward()
+        assert b.d.scene.rect_of(rows_id().index(i).child("notice")) is .Some(_)
+        b.right_click(rows_id().index(i).child("notice"))
+        assert b.d.a.state.over is .None
+        b.d.a.state.pick(id)
+        assert b.d.a.state.picked is .None
+        for _ in i..b.d.a.state.model.messages.len() { b.put(.Key { key: .Up }) }
+        assert b.d.a.state.chosen == b.d.a.state.model.messages[i - 1].id
+    }
+}

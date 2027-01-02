@@ -1,0 +1,300 @@
+/// Every emoji to choose from: in groups, with a search, the last used ones and a colour for the skin.
+namespace wb_app
+
+/// What is kept between two starts.
+@derive(Eq, Show)
+pub struct EmojiHabit {
+    /// 0 is the yellow one, 1 to 5 from light to dark.
+    pub tone: u8 = 0
+    /// The last used ones, the newest first, each as it was used.
+    pub last: Vec<str> = []
+}
+
+/// So many of the last used ones are kept: three rows.
+pub const LAST_MOST: u64 = 27
+pub const CELLS: u64 = 9
+priv const CELL: f32 = 42.0
+priv const HEAD: f32 = 30.0
+priv const GRID_H: f32 = 336.0
+pub const BOARD_W: f32 = 402.0
+pub const BOARD_H: f32 = 490.0
+
+pub const TONES: [str; 5] = ["\u{1F3FB}", "\u{1F3FC}", "\u{1F3FD}", "\u{1F3FE}", "\u{1F3FF}"]
+/// One sign for each group, for its button.
+pub const GROUP_SIGNS: [str; 9] = ["😀", "👋", "🐻", "🍔", "🚗", "⚽", "💡", "❤️", "🏁"]
+
+@derive(Eq, Show)
+pub enum BoardLine { Head { name: str }, Cells { from: u64, end: u64 } }
+
+/// The open panel. It is made when it opens and goes when it closes, so it takes no memory in between.
+pub struct Board {
+    pub query: str = ""
+    /// Each emoji, in how many places it takes a skin colour, and the words to find it.
+    priv every: Vec<(str, u8, str)> = []
+    /// Where each group begins in `every`.
+    priv starts: Vec<u64> = []
+    /// What is offered now, in the order in which it is drawn.
+    pub shown: Vec<str> = []
+    pub lines: Vec<BoardLine> = []
+    /// The line in which each group begins.
+    pub heads: Vec<u64> = []
+    pub list: ui.VList
+    /// The emoji that the keys are at.
+    pub lit: Option<u64> = .None
+}
+
+/// The emoji with a skin of this colour. The colour comes after the first sign, for two people also after the last.
+pub fn toned(emoji: str, places: u8, tone: u8) -> str {
+    if tone == 0 || tone > 5 || places == 0 || emoji.is_empty() { return emoji.clone() }
+    let first = std.text.decode_char(emoji, 0).len
+    let rest = emoji[first..emoji.len()].clone()
+    if rest.starts_with("\u{FE0F}") { rest = rest[3..rest.len()].clone() }
+    "${emoji[0..first]}${TONES[(tone - 1).to_u64()]}${rest}${if places == 2 { TONES[(tone - 1).to_u64()] } else { "" }}"
+}
+
+pub fn Board.new(habit: EmojiHabit) -> Board {
+    let b = Board { list: ui.VList.from(1, 0, [], [], GRID_H, 60.0) }
+    for (_, lines) in EMOJI_GROUPS {
+        b.starts.push(b.every.len())
+        for line in lines.split("\n") {
+            let .Ok(at) = (try line.find(" ")) else { continue }
+            if at + 3 > line.len() { continue }
+            b.every.push((line[0..at].clone(), line.byte(at + 1) - '0', line[at + 2..line.len()].clone()))
+        }
+    }
+    b.lay(habit)
+    b
+}
+
+/// Puts together what is offered: everything, or what fits the search.
+pub fn Board.lay(mut b: Board, habit: EmojiHabit) {
+    b.shown = []
+    b.lines = []
+    b.heads = []
+    b.lit = .None
+    let wanted = [w.clone() for w in b.query.trim().lower().split(" ") if !w.is_empty()]
+    if wanted.is_empty() {
+        if !habit.last.is_empty() {
+            b.lines.push(.Head { name: words.LAST_USED.clone() })
+            b.add([e.clone() for e in habit.last])
+        }
+        for g in 0..EMOJI_GROUPS.len {
+            b.heads.push(b.lines.len())
+            b.lines.push(.Head { name: EMOJI_GROUPS[g].0.clone() })
+            let end = if g + 1 < b.starts.len() { b.starts[g + 1] } else { b.every.len() }
+            b.add([toned(b.every[i].0, b.every[i].1, habit.tone) for i in b.starts[g]..end])
+        }
+    } else {
+        // Whole words before beginnings of words, and the thing itself before what only has to do with it: "bat" is
+        // the bat, then the bathtub.
+        let ranks: Vec<Vec<str>> = [[], [], [], []]
+        for (emoji, places, text) in b.every {
+            if !fits(text, wanted) { continue }
+            let whole = ("${text} ".starts_with("${wanted[0]} ") || "${text} ".contains(" ${wanted[0]} "))
+            ranks[(if whole { 0u64 } else { 2 }) + (if text.starts_with(wanted[0]) { 0 } else { 1 })].push(toned(emoji, places, habit.tone))
+        }
+        let first: Vec<str> = []
+        for r in ranks { for e in r { first.push(e.clone()) } }
+        b.add(first)
+        if !b.shown.is_empty() { b.lit = .Some(0) }
+    }
+    let heights: Vec<i64> = [ui.engine.units(if l is .Head { .. } { HEAD } else { CELL }) for l in b.lines]
+    let heads = [false for _ in 0..b.lines.len()]
+    b.list = ui.VList.from(b.lines.len() + 1, 0, heights, heads, GRID_H, 60.0)
+}
+
+/// Every word that was typed begins one of the words of the emoji.
+priv fn fits(text: str, wanted: Vec<str>) -> bool {
+    for w in wanted { if !text.starts_with(w) && !text.contains(" ${w}") { return false } }
+    true
+}
+
+priv fn Board.add(mut b: Board, some: Vec<str>) {
+    let at = b.shown.len()
+    for e in some { b.shown.push(e.clone()) }
+    while at < b.shown.len() {
+        let end = std.num.min<u64>(at + CELLS, b.shown.len())
+        b.lines.push(.Cells { from: at, end })
+        at = end
+    }
+}
+
+/// The arrow keys.
+pub fn Board.step(mut b: Board, dx: i64, dy: i64) {
+    if b.shown.is_empty() { return }
+    let .Some(now) = b.lit else { b.lit = .Some(0); b.show_lit(); return }
+    if dx != 0 { b.lit = .Some(std.num.clamp<i64>(now.to_i64() + dx, 0, b.shown.len().to_i64() - 1).to_u64()) }
+    if dy != 0 {
+        let .Some(row) = b.line_of(now) else { return }
+        let .Cells { from, .. } = b.lines[row] else { return }
+        let column = now - from
+        let k = row.to_i64() + dy
+        while k >= 0 && k < b.lines.len().to_i64() {
+            if b.lines[k.to_u64()] is .Cells { from, end } { b.lit = .Some(std.num.min<u64>(from + column, end - 1)); break }
+            k += dy
+        }
+    }
+    b.show_lit()
+}
+
+priv fn Board.line_of(b: Board, at: u64) -> Option<u64> { b.lines.find_index({ l => l is .Cells { from, end } && at >= from && at < end }) }
+
+priv fn Board.show_lit(mut b: Board) {
+    let .Some(at) = b.lit else { return }
+    let .Some(row) = b.line_of(at) else { return }
+    let top = b.list.rows.top(row)
+    let end = top + ui.engine.units(CELL)
+    if top < b.list.offset() { let _ = b.list.scroll_to(top) }
+    else if end > b.list.offset() + b.list.view { let _ = b.list.scroll_to(end - b.list.view) }
+}
+
+pub fn EmojiHabit.used(mut h: EmojiHabit, emoji: str) {
+    let now: Vec<str> = [emoji.clone()]
+    for e in h.last { if e != emoji && now.len() < LAST_MOST { now.push(e.clone()) } }
+    h.last = move now
+}
+
+/// As it is written into its file: the colour, then an emoji on each line.
+pub fn EmojiHabit.text(h: EmojiHabit) -> str {
+    let out = "${h.tone}"
+    for e in h.last { out.push("\n"); out.push(e) }
+    out
+}
+
+/// Whatever stands in the file, only emoji come out of it.
+pub fn EmojiHabit.read(text: str) -> EmojiHabit {
+    let h = EmojiHabit {}
+    let first = true
+    for line in text.split("\n") {
+        if first { first = false; if line.len() == 1 && line.byte(0) >= '0' && line.byte(0) <= '5' { h.tone = line.byte(0) - '0' }; continue }
+        if h.last.len() < LAST_MOST && line.len() <= 64 && wb_model.emoji_count(line) == 1 && !h.last.contains(line) { h.last.push(line.clone()) }
+    }
+    h
+}
+
+/// The panel is open, to write or to react.
+pub fn State.choosing(s: State) -> bool { s.over is .Emoji || s.over is .EmojiFor { .. } }
+
+pub fn State.take_emoji(mut s: State, emoji: str, by_key: bool) {
+    s.habit.used(emoji)
+    s.asks.push(.SaveHabit { text: s.habit.text() })
+    if s.over is .EmojiFor { id } { let id = id.clone(); s.update(.React { id, emoji: emoji.clone() }); return }
+    s.asks.push(.Insert { text: emoji.clone() })
+    s.asks.push(.FocusText)
+    // By mouse one may want another one. By key one goes on writing.
+    if by_key { s.over = .None }
+}
+
+/// Makes the panel when it opens, and lets go of it when it is closed.
+pub fn State.keep_board(mut s: State) {
+    if s.choosing() { if s.board is .None { s.board = .Some(Board.new(s.habit)); s.asks.push(.FocusPass) } }
+    else if s.board is .Some(_) { s.board = .None }
+}
+
+pub fn State.board_update(mut s: State, m: BoardMsg) {
+    if m is .Take { emoji } { s.take_emoji(emoji, false); return }
+    if m is .Tone { tone } {
+        s.habit.tone = tone
+        s.asks.push(.SaveHabit { text: s.habit.text() })
+    }
+    let chosen = ""
+    let .Some(b) = std.mem.replace(mut s.board, .None) else { return }
+    match m {
+        .Find { text } => { b.query = text.clone(); b.lay(s.habit) }
+        .Tone { .. } => { let at = b.list.offset(); b.lay(s.habit); let _ = b.list.scroll_to(at) }
+        .Scroll { dy } => { let _ = b.list.scroll_by(dy) }
+        .Group { group } => { if group < b.heads.len() { let _ = b.list.scroll_to(b.list.rows.top(b.heads[group])) } }
+        .Step { dx, dy } => b.step(dx, dy)
+        .Enter => { if b.lit is .Some(k) && k < b.shown.len() { chosen = b.shown[k].clone() } }
+        .Take { .. } => {}
+    }
+    s.board = .Some(move b)
+    if !chosen.is_empty() { s.take_emoji(chosen, true) }
+}
+
+@derive(Eq, Show)
+pub enum BoardMsg {
+    Find { text: str }
+    Tone { tone: u8 }
+    Scroll { dy: f32 }
+    Group { group: u64 }
+    Step { dx: i64, dy: i64 }
+    Enter
+    Take { emoji: str }
+}
+
+fn grid_id() -> ui.Id { ui.key("window").child("over").child("panel").child("grid") }
+
+/// What Windows has to paint for the part that is on screen.
+fn State.board_needs(s: State) -> Vec<str> {
+    let .Some(b) = s.board else { return [] }
+    let out: Vec<str> = [e.clone() for e in GROUP_SIGNS]
+    for t in 0u8..6u8 { out.push(toned("✋", 1, t)) }
+    let at = b.list.shown()
+    for i in at.first..std.num.min<u64>(at.end, b.lines.len()) { if b.lines[i] is .Cells { from, end } { for k in from..end { out.push(b.shown[k].clone()) } } }
+    out
+}
+
+/// The size of the letters beside which every emoji here would stand.
+pub const SIGN: f32 = 24.0
+
+priv fn sign(a: Scenery, mut v: ui.View<Msg>, ix: u64, which: str, size: f32, lit: bool, t: Theme, move it: BoardMsg, label: str) {
+    let st = v.style(ui.Style { radius: 8.0, hover_bg: .Some(t.hover), bg: if lit { .Some(t.line) } else { .None } })
+    v.row_ix(ix, ui.Box { style: st, w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center }, |mut v| { emoji(a, mut v, "e", which, SIGN, t.text) })
+    v.on_click(.Board { it: move it })
+    v.describe_label(label)
+}
+
+priv fn board_view(a: Scenery, b: Board, t: Theme, mut v: ui.View<Msg>) {
+    let st_none = ink(mut v, 14.0, t.muted, false)
+    let st_field = v.style(ui.Style {
+        bg: .Some(t.hover), radius: 17.0, pad: ui.Insets.xy(14.0, 7.0), color: .Some(if b.query.is_empty() { t.muted } else { t.text }), caret_ink: .Some(t.accent)
+        font: font(14.0, ui.FACE_REGULAR)
+    })
+    v.field("search", words.FIND_EMOJI, b.query, ui.FieldSpec { h: .Fixed(34.0), style: st_field }) { move text => .Board { it: .Find { text } } }
+    v.on_key(.Enter, ui.Mods {}, .Board { it: .Enter })
+    v.on_key(.Up, ui.Mods {}, .Board { it: .Step { dx: 0, dy: -1 } })
+    v.on_key(.Down, ui.Mods {}, .Board { it: .Step { dx: 0, dy: 1 } })
+    // In the middle of a word the arrows belong to the word.
+    if b.query.is_empty() {
+        v.on_key(.Left, ui.Mods {}, .Board { it: .Step { dx: -1, dy: 0 } })
+        v.on_key(.Right, ui.Mods {}, .Board { it: .Step { dx: 1, dy: 0 } })
+    }
+    v.row("groups", ui.Box { w: .Fill, h: .Fixed(CELL), align: .Center }, |mut v| {
+        for g in 0..GROUP_SIGNS.len { sign(a, mut v, g, GROUP_SIGNS[g], CELL, false, t, .Group { group: g }, EMOJI_GROUPS[g].0) }
+    })
+    if b.shown.is_empty() { v.col("nothing", ui.Box { w: .Fill, h: .Fixed(GRID_H), align: .Center, justify: .Center }, |mut v| { v.text("t", words.NO_HITS, st_none) }) }
+    else {
+        let at = b.list.shown()
+        v.list("grid", ui.Box { w: .Fill, h: .Fixed(GRID_H) }, at, |mut v| {
+            for i in at.first..at.end {
+                if i >= b.lines.len() { break }
+                match b.lines[i] {
+                    .Head { name } => v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(HEAD), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }, |mut v| { v.text("t", name, ink(mut v, 13.0, t.muted, true)) })
+                    .Cells { from, end } => v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(CELL) }, |mut v| {
+                        for k in from..end {
+                            sign(a, mut v, k - from, b.shown[k], CELL, b.lit == .Some(k), t, .Take { emoji: b.shown[k].clone() }, b.shown[k])
+                        }
+                    })
+                }
+            }
+        })
+        v.on_input_masked(ui.InputMask.of(.Wheel)) { move e => match e.kind { .Wheel { dy, .. } => .Send(.Board { it: .Scroll { dy } }), _ => .Pass } }
+    }
+    v.row("skin", ui.Box { w: .Fill, h: .Fixed(36.0), align: .Center, justify: .End }, |mut v| {
+        for tone in 0u8..6u8 {
+            sign(a, mut v, tone.to_u64(), toned("✋", 1, tone), 36.0, a.state.habit.tone == tone, t, .Tone { tone }, words.SKIN)
+        }
+    })
+}
+
+/// The panel to react to a message, beside its bubble.
+priv fn board_beside(a: Scenery, b: Board, t: Theme, mut v: ui.View<Msg>) {
+    let (x, y) = beside(a.spot, ui.Size.new(BOARD_W, BOARD_H), v.vp())
+    let st = v.style(ui.Style { bg: .Some(t.side), radius: 14.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(12.0) })
+    v.rect("away", ui.Box { w: .Fill, h: .Fill })
+    v.on_click(.Back)
+    v.col("over", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }, |mut v| {
+        v.col("panel", ui.Box { style: st, w: .Fixed(BOARD_W), h: .Hug, gap: 6.0 }, |mut v| { board_view(a, b, t, mut v) })
+    })
+}

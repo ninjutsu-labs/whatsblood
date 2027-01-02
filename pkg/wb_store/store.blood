@@ -19,7 +19,13 @@ priv const PER_SECOND: i64 = 1024
 /// How a file goes from one version to the next: step 1 makes version 1, and so on. A step that was ever
 /// released is never changed; something new gets a new step at the end. The number is the file's
 /// `user_version`. Files from before there were numbers have 0 and already hold what step 1 makes.
-priv const STEPS: [str; 1] = [STEP_1]
+priv const STEPS: [str; 2] = [STEP_1, STEP_2]
+
+/// Stars, and how often a message was passed on.
+priv const STEP_2: str = "
+    ALTER TABLE msg ADD COLUMN starred INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE msg ADD COLUMN forwarded INTEGER NOT NULL DEFAULT 0
+"
 
 priv const STEP_1: str = "
     CREATE TABLE IF NOT EXISTS msg (
@@ -243,7 +249,9 @@ priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64, old: Optio
     if m.quote is .Some(q) {
         for v in [t(q.id), t(q.name), t(q.text), n(if q.mine { 1 } else { 0 })] { values.push(v.clone()) }
     } else { for _ in 0..4 { values.push(.Null) } }
-    let _ = db.exec_params("INSERT INTO msg VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values.view_of())?
+    values.push(n(if m.starred { 1 } else { 0 }))
+    values.push(n(m.forwarded.to_u64()))
+    let _ = db.exec_params("INSERT INTO msg VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values.view_of())?
     let _ = db.exec_params("INSERT INTO words(rowid, text) VALUES (?, ?)", [.Int(row), t(marked(text, month_of(row), chat))])?
     let _ = db.exec_params("INSERT OR IGNORE INTO month VALUES (?)", [.Int(month_of(row))])?
     for r in m.reactions {
@@ -356,7 +364,7 @@ priv fn message_from(mut db: bsqlite.Database, rows: bsqlite.RowSet, r: u64) -> 
     let marks = db.query_params("SELECT who, emoji FROM reaction WHERE msg = ? ORDER BY rowid", [.Int(int(rows, r, 0))])?
     wb_model.Message {
         chat: word(rows, r, 1), id: word(rows, r, 2), from: person(mut db, word(rows, r, 3))?, name: word(rows, r, 4), at: int(rows, r, 5)
-        body: body_from(rows, r), ticks: tick_from(int(rows, r, 8)), edited: int(rows, r, 9) != 0
+        body: body_from(rows, r), ticks: tick_from(int(rows, r, 8)), edited: int(rows, r, 9) != 0, starred: int(rows, r, 22) != 0, forwarded: small(rows, r, 23)
         quote: if rows.cell(r, 18) is .Some(q) && !q.is_null() {
             .Some(wb_model.Quote { id: word(rows, r, 18), name: word(rows, r, 19), text: word(rows, r, 20), mine: int(rows, r, 21) != 0 })
         } else { .None }
@@ -396,7 +404,7 @@ pub fn Store.answer(mut s: Store, c: wb_model.Command) -> Option<wb_model.Event>
             s.set_unread(chat, 0)?
             .Some(.Unread { chat: chat.clone(), count: 0 })
         }
-        .SendText { .. } | .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Typing { .. } | .Fetch { .. } | .Trust { .. } => .None
+        .SendText { .. } | .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Edit { .. } | .Delete { .. } | .Star { .. } | .Forward { .. } | .Typing { .. } | .Fetch { .. } | .Trust { .. } => .None
     }
 }
 

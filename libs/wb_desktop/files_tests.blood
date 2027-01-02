@@ -39,3 +39,8 @@ test "only a file that shows itself may be opened" {
         assert may_open("/a.pdf") && !may_open("/b.pdf") && !may_open("/c.exe") && !may_open("/none.pdf") && !may_open("/a.exe\0.pdf")
     }
 }
+
+test "only addresses of pages go to the browser, whatever letters they hold" {
+    for good in ["https://example.com", "HTTP://EXAMPLE.COM/a?b=c", "http://é.example", "http://日本.example", "https://é"] { assert is_page(good) }
+    for bad in ["", "http:/", "httpé://x", "é", "ééééé", "file:///etc/passwd", "javascript:alert(1)", "https:/é/x", " https://example.com", "https://a b", "https://a\"b", "https://a\nb", "https://a\u{7f}"] { assert !is_page(bad) }
+}

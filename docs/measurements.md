@@ -31,8 +31,8 @@ tools/measure.sh build/whatsblood build/real.db --cold      # like the first sta
 | What | Goal | Warm | Cold | While saving without a pause |
 |---|---|---|---|---|
 | Chat list and newest messages on screen after the start | under 1 s | **0.15 s** | **0.17 s** | **0.16 s** |
-| Open a chat, slowest of 40 | under 50 ms | **27 ms** | **39 ms** | **49 ms** |
-| Open the biggest chat | under 50 ms | **12 ms** | **20 ms** | **25 ms** |
+| Open a chat, slowest of 40 | under 50 ms | **30 ms** | **39 ms** | **49 ms** |
+| Open the biggest chat | under 50 ms | **13 ms** | **20 ms** | **25 ms** |
 | The very first search, one letter | under 100 ms | **34 ms** | 137 ms, **missed** | **58 ms** |
 | The other searches, slowest of 7 | under 100 ms | **39 ms** | **49 ms** | **49 ms** |
 | A frame while scrolling, our own work, slowest of 600 | under 16 ms | **6 ms** | **11 ms** | **9 ms** |
@@ -51,7 +51,7 @@ tools/measure.sh build/whatsblood build/real.db --cold      # like the first sta
 
 ## Memory
 
-After 30 seconds idle at 1280x800 with a chat open and 2 million messages: **147 MB** PSS. The goal is under 100 MB, so it is
+After 30 seconds idle at 1280x800 with a chat open and 2 million messages: **149 MB** PSS (2 January 2027). The goal is under 100 MB, so it is
 **missed here**. Where it goes (resident memory, 154 MB together):
 
 | Part | MB |
@@ -66,7 +66,7 @@ After 30 seconds idle at 1280x800 with a chat open and 2 million messages: **147
 
 - A real driver comes on top of the rest. **On a Windows computer with a graphics card the Task Manager shows 113.9 MB** (version
   0.1.0, demo, 0 % processor at rest), so the goal is missed there too. What these are is not looked at yet.
-- **On GitHub's Windows computer, which has no graphics card, it is 138 MB** (demo at rest, "private memory", 2 January 2027).
+- **On GitHub's Windows computer, which has no graphics card, it is 140 MB** (demo at rest, "private memory", 2 January 2027).
   Windows draws everything by itself there, in the memory of the program. It is measured at every build, so a change that makes it
   grow is seen; it says little about a computer with a card.
 - **The colour of the emoji had cost about 65 MB there:** 125 MB before them, 196 to 206 MB with them. Each size of emoji kept a

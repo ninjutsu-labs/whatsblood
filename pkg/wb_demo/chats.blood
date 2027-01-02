@@ -56,6 +56,7 @@ pub fn rooms() -> Vec<Room> {
                 "Good evening."
                 ">Who is this?"
                 "An old friend of the family."
+                "*Important:* the sun rises at `07:42`. _Plan your way home:_ https://example.com/sunrise"
                 ">Which family?"
                 "We need to talk."
             ]

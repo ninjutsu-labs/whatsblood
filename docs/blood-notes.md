@@ -41,7 +41,9 @@ Way round: `pkg/wb_app/bidi.blood` puts the letters into the order of the screen
 
 **On Windows every line is laid out from left to right**, so all Hebrew and Arabic is backwards (`shape_utf16` in
 `pkg/ui/win/text_win.c` says so itself). Smallest example: `v.text("t", "שלום", style)`. Seen in a picture from Windows.
-Way round: the same file puts the letters in as they stand on the screen. The text field is not helped by this.
+Way round: the same file puts the letters in as they stand on the screen. The text field is not
+helped by this, and the library does not tell where its letters stand. So a line above the field shows how the message will look
+(`pkg/wb_app/proof.blood`).
 
 **Arabic is not joined when the line begins with another script.**
 The line is shaped with the script of its first letter, so Arabic letters after Hebrew or Latin stand alone. Seen in the header of

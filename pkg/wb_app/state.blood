@@ -9,6 +9,16 @@ pub enum Over {
     Emoji
     /// Choosing a reaction for this message.
     React { id: str }
+    /// Every emoji, to react to this message.
+    EmojiFor { id: str }
+    /// What can be done with this message.
+    Menu { id: str }
+    /// Really delete these messages, and for whom?
+    Delete { ids: Vec<str> }
+    /// Choosing the chats that these messages go to.
+    Forward { ids: Vec<str> }
+    /// This address looks as if it led somewhere else. Really open it?
+    Link { address: str }
     Keys
     /// The full photo of this message.
     Photo { id: str }
@@ -36,9 +46,15 @@ pub enum Ask {
     SaveLook { look: Look }
     /// Our own page, in the browser.
     OpenWebsite
+    /// An address from a message.
+    OpenPage { address: str }
     Copy { text: str }
     FocusSearch
     FocusFind
+    /// The search of the chats to pass something on to.
+    FocusPass
+    /// The emoji last used and the colour of the skin.
+    SaveHabit { text: str }
     /// The next letters go into the message field.
     FocusText
     /// Replace the whole text of the composer.
@@ -78,8 +94,31 @@ pub enum Msg {
     Show { over: Over }
     /// Closes the top-most thing.
     Back
-    Pick { emoji: str }
     React { id: str, emoji: str }
+    /// Yes to the new security key of this person.
+    Trust { person: str }
+    Board { it: BoardMsg }
+    OpenLink { address: str }
+    /// Yes to `Over.Link`.
+    OpenLinkNow
+    Act { id: str, what: Action }
+    /// The same for all the chosen messages.
+    ActAll { what: Action }
+    /// Chooses one message more, or one less.
+    Select { id: str }
+    /// Up (-1) or down (1) in the menu, by key.
+    Light { by: i64 }
+    /// The message above (-1) or below (1), by key.
+    StepMessage { by: i64 }
+    /// The menu of the message that was chosen by key.
+    OpenMenu
+    /// What the keys do with the message that was chosen by key.
+    ActChosen { what: Action }
+    DeleteNow { for_all: bool }
+    PassSearch { text: str }
+    PassTo { chat: str }
+    PassEnter
+    PassOn
     Expand { id: str }
     Press { id: str }
     /// Stops sending a file, or gives up one that failed.
@@ -139,6 +178,17 @@ pub struct State {
     pub drafts: Map<str, str> = Map.new<str, str>()
     pub reply: Option<wb_model.Quote> = .None
     pub over: Over = .None
+    /// The line of the menu that the keys are at.
+    pub lit: Option<u64> = .None
+    /// The message that was chosen by key, empty when none is.
+    pub chosen: str = ""
+    /// The messages that were chosen together, oldest first.
+    pub picked: Option<Vec<wb_model.Message>> = .None
+    pub editing: Option<Editing> = .None
+    pub passing: Passing = Passing {}
+    pub habit: EmojiHabit = EmojiHabit {}
+    /// The panel with the emoji, while it is open.
+    pub board: Option<Board> = .None
     /// Of the open photo.
     pub zoom: Zoom = Zoom {}
     pub hold: Option<Hold> = .None
@@ -277,8 +327,12 @@ priv fn State.chat_now(s: State, id: str) -> str {
 pub fn State.take(mut s: State, move e: wb_model.Event) {
     let mine = match e { .Arrived { message } => message.from == wb_model.ME, _ => false }
     let joined = false
+    if e is .Gone { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
+    if e is .Deleted { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
     if e is .Joined { chat, was } && chat != was && !chat.is_empty() && !was.is_empty() {
         joined = true
+        s.stop_edit()
+        s.picked = .None
         // The open chat keeps its place on the screen under either name.
         let here = s.model.current == chat || s.model.current == was
         let to = if here { s.model.current.clone() } else { chat.clone() }
@@ -356,7 +410,7 @@ pub fn State.seen(mut s: State) {
     s.out.push(.MarkRead { chat: s.model.current.clone() })
 }
 
-priv fn State.stop_typing(mut s: State) {
+fn State.stop_typing(mut s: State) {
     if !s.typing { return }
     s.typing = false
     s.out.push(.Typing { chat: s.model.current.clone(), on: false })
@@ -370,6 +424,9 @@ priv fn State.draft_of(s: State, id: str) -> str {
 priv fn State.open(mut s: State, id: str) {
     if id == s.model.current || s.model.chat_at(id) is .None { return }
     s.stop_typing()
+    s.stop_edit()
+    s.chosen = ""
+    s.picked = .None
     if !s.model.current.is_empty() {
         s.keep_words()
         s.tray.go = false
@@ -425,18 +482,26 @@ pub fn State.newest(mut s: State) {
     s.to_end()
 }
 
+/// An id for a message that is made here.
+fn State.new_id(mut s: State) -> str {
+    s.sent += 1
+    "out-${s.now_ms}-${s.sent}"
+}
+
 priv fn State.send(mut s: State) {
     // Enter is no answer to "throw all away?".
     if s.over is .Discard { s.over = .None; return }
-    if s.over is .About { return }
+    if s.over is .About || s.over is .Delete { .. } || s.over is .Forward { .. } { return }
+    if s.over is .Menu { .. } { s.take_lit(); return }
+    if s.editing is .Some(_) { s.finish_edit(); return }
     let text = s.draft.trim().clone()
     if s.model.current.is_empty() { return }
     if !s.tray.files.is_empty() { s.stop_typing(); s.send_files(); return }
     if text.is_empty() { return }
     s.stop_typing()
-    s.sent += 1
+    let id = s.new_id()
     s.out.push(.SendText {
-        chat: s.model.current.clone(), id: "out-${s.now_ms}-${s.sent}", text: move text
+        chat: s.model.current.clone(), id, text: move text
         reply: std.mem.replace(mut s.reply, .None)
     })
     s.draft = ""
@@ -550,6 +615,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Edit { change } => s.edits.push(move change)
         .FocusSearch => s.asks.push(.FocusSearch)
         .Typed => {
+            s.chosen = ""
             let on = !s.draft.trim().is_empty()
             if on != s.typing && !s.model.current.is_empty() {
                 s.typing = on
@@ -559,6 +625,8 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Reply { id } => {
             let .Some(i) = s.model.message_at(id) else { return }
             if s.model.messages[i].body is .Deleted { return }
+            s.stop_edit()
+            s.chosen = ""
             s.reply = .Some(wb_model.Quote {
                 id: move id, name: s.model.messages[i].name.clone()
                 text: wb_model.preview(s.model.messages[i].body), mine: s.model.messages[i].from == wb_model.ME
@@ -571,9 +639,12 @@ pub fn State.update(mut s: State, move msg: Msg) {
             let _ = s.rows.scroll_to(s.rows.rows.top(i))
             s.stick = false
         }
-        .Show { over } => s.over = if s.over == over { .None } else { move over }
+        .Show { over } => { s.lit = .None; s.over = if s.over == over { .None } else { move over } }
         .Back => {
             if !(s.over is .None) { s.over = .None; s.reader = Reader {} }
+            else if s.picked is .Some(_) { s.picked = .None; s.chosen = "" }
+            else if s.editing is .Some(_) { s.stop_edit() }
+            else if !s.chosen.is_empty() { s.chosen = "" }
             else if s.tray.files.len() > 1 { s.over = .Discard }
             else if !s.tray.files.is_empty() { s.throw_away() }
             else if s.reply is .Some(_) { s.reply = .None }
@@ -581,7 +652,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             else if !s.query.is_empty() { s.query = ""; s.model.hits = [] }
             s.asks.push(.FocusText)
         }
-        .Pick { emoji } => { s.asks.push(.Insert { text: move emoji }); s.asks.push(.FocusText) }
+        .Board { it } => s.board_update(it)
         .React { id, emoji } => {
             let .Some(i) = s.model.message_at(id) else { return }
             let next = if my_reaction(s.model.messages[i]) == emoji { "" } else { move emoji }
@@ -589,6 +660,24 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.over = .None
             s.asks.push(.FocusText)
         }
+        .Trust { person } => s.out.push(.Trust { person })
+        .OpenLink { address } => { if is_odd(address) { s.over = .Link { address } } else { s.over = .None; s.asks.push(.OpenPage { address }) } }
+        .OpenLinkNow => { if s.over is .Link { address } { s.asks.push(.OpenPage { address: address.clone() }); s.over = .None } }
+        .Act { id, what } => s.act(id, what)
+        .ActAll { what } => s.act_all(what)
+        .Select { id } => s.pick(id)
+        .Light { by } => s.light(by)
+        .StepMessage { by } => s.step_message(by)
+        .OpenMenu => { if s.known(s.chosen) is .Some(m) { s.lit = .Some(0); s.over = .Menu { id: m.id.clone() } } }
+        .ActChosen { what } => {
+            let id = s.chosen.clone()
+            if s.actions(id).contains(what) { s.act(id, what) }
+        }
+        .DeleteNow { for_all } => s.delete(for_all)
+        .PassSearch { text } => s.passing.query = move text
+        .PassTo { chat } => s.pass_to(chat)
+        .PassEnter => s.pass_enter()
+        .PassOn => s.pass_on()
         .Expand { id } => { let _ = s.expanded.insert(move id) }
         .Press { id } => s.press(id)
         .SaveFile { id } => s.file_ask(id, true)
@@ -610,7 +699,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Retry { id } => s.out.push(.Retry { chat: s.model.current.clone(), id })
         .Attach => { if !s.model.current.is_empty() { s.asks.push(.PickFiles) } }
         .Paste => { if !s.model.current.is_empty() { s.asks.push(.PasteFiles) } }
-        .Chosen { paths } => s.add_files(move paths)
+        .Chosen { paths } => { if !s.model.current.is_empty() && !paths.is_empty() { s.stop_edit(); s.picked = .None }; s.add_files(move paths) }
         .DropFile { index } => s.drop_file(index)
         .Choose { index } => s.choose_file(index)
         .StepFile { by } => {

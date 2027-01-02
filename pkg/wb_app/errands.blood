@@ -2,6 +2,7 @@
 /// take as long as a person does, so this has a thread of its own.
 namespace wb_app
 
+@derive(Eq, Show)
 pub enum Errand {
     Pick
     /// `into` is a folder for a picture that has no file yet, `stamp` makes its name.
@@ -10,8 +11,8 @@ pub enum Errand {
     Open { path: str, foreign: bool }
     Save { path: str, name: str, foreign: bool }
     Show { path: str, foreign: bool }
-    /// Our own page, in the browser.
-    Website
+    /// Shows a page in the browser.
+    Web { address: str }
 }
 
 pub enum Brought {
@@ -70,7 +71,7 @@ priv fn on_windows(e: Errand) -> Brought needs { std.sys.Fs, wb_windows.Win } {
             if foreign { let _ = wb_windows.mark_foreign(path) }
             match (try wb_windows.show_file(path)) { .Ok(_) => .Nothing, .Err(t) => sorry(t) }
         }
-        .Website => match (try wb_windows.open_web(WEBSITE)) { .Ok(_) => .Nothing, .Err(t) => sorry(t) }
+        .Web { address } => match (try wb_windows.open_web(address)) { .Ok(_) => .Nothing, .Err(t) => sorry(t) }
         .Paste { into, stamp } => match wb_windows.copied() {
             .Nothing => .Text
             .Files { paths } => .Files { paths }
@@ -98,7 +99,7 @@ priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { std.sys.
             if b.pick_place(words.SAVE_AS, name)? is .Some(at) { copy_to(path, at, foreign) } else { .Nothing }
         }
         .Show { path, .. } => { wb_desktop.show_file(path)?; .Nothing }
-        .Website => { wb_desktop.open_web(WEBSITE)?; .Nothing }
+        .Web { address } => { wb_desktop.open_web(address)?; .Nothing }
         .Paste { into, stamp } => match wb_desktop.paste(s) {
             .Nothing => .Text
             .Files { paths } => .Files { paths }

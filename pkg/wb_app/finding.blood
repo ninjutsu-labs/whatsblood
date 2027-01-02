@@ -124,11 +124,11 @@ pub fn mark_pieces(line: Vec<Piece>, wanted: Vec<str>) -> Vec<Piece> {
         if marks.is_empty() { out.push(p.clone()); continue }
         let at: u64 = 0
         for (from, to) in marks {
-            if from > at { out.push(Piece { text: p.text[at..from].clone(), gap: p.gap && at == 0 }) }
-            out.push(Piece { text: p.text[from..to].clone(), gap: p.gap && from == 0, mark: true })
+            if from > at { out.push(Piece { text: p.text[at..from].clone(), gap: p.gap && at == 0, ..p.clone() }) }
+            out.push(Piece { text: p.text[from..to].clone(), gap: p.gap && from == 0, mark: true, ..p.clone() })
             at = to
         }
-        if at < p.text.len() { out.push(Piece { text: p.text[at..p.text.len()].clone() }) }
+        if at < p.text.len() { out.push(Piece { text: p.text[at..p.text.len()].clone(), gap: false, ..p.clone() }) }
     }
     out
 }

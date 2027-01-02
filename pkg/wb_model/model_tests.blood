@@ -324,6 +324,34 @@ test "a file that I sent from my phone is not one that waits to be sent here" {
     }
 }
 
+test "a star comes and goes, and goes with the message" {
+    let m = opened()
+    assert m.apply(.Starred { chat: "owls", id: "a", on: true }) == .Row { index: 0 } && m.messages[0].starred
+    assert m.apply(.Starred { chat: "owls", id: "a", on: true }) == .Nothing
+    let _ = m.apply(.Deleted { chat: "owls", id: "a" })
+    assert !m.messages[0].starred && m.apply(.Starred { chat: "owls", id: "a", on: true }) == .Nothing
+}
+
+test "what I may still do with a message depends on whose it is, its age and whether it is out" {
+    let m = text_message("owls", "x", ME, 1000, "Hello")
+    m.ticks = .Sent
+    assert m.may_edit(1000) && m.may_edit(1000 + EDIT_FOR) && !m.may_edit(1001 + EDIT_FOR)
+    assert m.may_take_back(1000 + TAKE_BACK_FOR) && !m.may_take_back(1001 + TAKE_BACK_FOR) && m.may_forward()
+    for t in [Ticks.Waiting, .Failed] {
+        let w = m.clone()
+        w.ticks = t
+        assert !w.may_edit(1000) && !w.may_take_back(1000) && !w.may_forward()
+    }
+    let passed = m.clone()
+    passed.forwarded = 1
+    assert !passed.may_edit(1000) && passed.may_take_back(1000) && passed.may_forward()
+    let other = text_message("owls", "y", "mina", 1000, "Hello")
+    assert !other.may_edit(1000) && !other.may_take_back(1000) && other.may_forward()
+    let gone = m.clone()
+    gone.body = .Deleted
+    assert !gone.may_edit(1000) && !gone.may_take_back(1000) && !gone.may_forward()
+}
+
 test "a notice in a group is never unread and has no writer, and a new name changes nothing else" {
     let m = Model.new()
     let _ = m.apply(.Chats { chats: [Chat { id: "g", name: "Old", group: true, unread: 2 }] })
@@ -332,4 +360,15 @@ test "a notice in a group is never unread and has no writer, and a new name chan
     assert m.apply(.Renamed { chat: "g", name: "New" }) is .Chats
     assert m.chats[0].name == "New" && m.chats[0].unread == 2 && m.chats[0].last == "Ada added Ben"
     assert m.apply(.Renamed { chat: "x", name: "New" }) is .Nothing
+}
+
+test "the question about a new key comes once for each person, and goes with the answer" {
+    let m = Model.new()
+    let _ = m.apply(.NewKey { person: "ada", name: "Ada", waiting: 1 })
+    let _ = m.apply(.NewKey { person: "ben", name: "Ben", waiting: 2 })
+    let _ = m.apply(.NewKey { person: "ada", name: "Ada", waiting: 3 })
+    assert m.new_keys == [KeyQuestion { person: "ada", name: "Ada", waiting: 3 }, KeyQuestion { person: "ben", name: "Ben", waiting: 2 }]
+    let _ = m.apply(.NewKey { person: "ada", name: "Ada", waiting: 0 })
+    let _ = m.apply(.NewKey { person: "nobody", name: "", waiting: 0 })
+    assert m.new_keys == [KeyQuestion { person: "ben", name: "Ben", waiting: 2 }]
 }

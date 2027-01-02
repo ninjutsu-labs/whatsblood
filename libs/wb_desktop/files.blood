@@ -120,9 +120,26 @@ pub fn show_file(path: str) needs { std.sys.Process } fails { Trouble } {
     start(std.path.parent(path) ?? "/")?
 }
 
-/// Shows a page in the browser the person chose. Only `https`, because other addresses can start programs.
+/// The same stands in libs/wb_windows, because neither library needs the other. Both change together.
+fn is_page(address: str) -> bool {
+    if !begins(address, "https://") && !begins(address, "http://") { return false }
+    for i in 0..address.len() { if address.byte(i) <= ' ' || address.byte(i) == '"' || address.byte(i) == 0x7fu8 { return false } }
+    true
+}
+
+/// Byte by byte, because a cut could go through the middle of a letter.
+priv fn begins(address: str, with: str) -> bool {
+    if address.len() < with.len() { return false }
+    for i in 0..with.len() {
+        let b = address.byte(i)
+        if (if b >= 'A' && b <= 'Z' { b + 32 } else { b }) != with.byte(i) { return false }
+    }
+    true
+}
+
+/// Shows a page in the browser the person chose. Other addresses can start programs, so they are refused.
 pub fn open_web(address: str) needs { std.sys.Process } fails { Trouble } {
-    if !address.starts_with("https://") { fail bad("This address is not opened.") }
+    if !is_page(address) { fail bad("This address is not opened.") }
     start(address)?
 }
 

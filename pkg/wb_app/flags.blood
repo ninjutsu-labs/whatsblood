@@ -1,0 +1,36 @@
+/// The flags, for computers whose emoji have none. Windows shows two letters in their place.
+namespace wb_app
+
+/// Every flag as it was read, 3 MB. It stays only as long as the painter of the emoji does.
+pub struct FlagSheet {
+    priv picture: image.Image
+    priv order: Vec<str>
+}
+
+/// Whether this emoji is the flag of a country or of a part of one.
+pub fn is_flag(emoji: str) -> bool {
+    if emoji.len() < 8 { return false }
+    let c = std.text.decode_char(emoji, 0).c
+    (c >= 0x1F1E6 && c <= 0x1F1FF) || (c == 0x1F3F4 && std.text.decode_char(emoji, 4).c >= 0xE0020)
+}
+
+pub fn FlagSheet.open() -> Option<FlagSheet> {
+    let text = std.bytes.of_str(FLAG_PICTURE)
+    let .Ok(bytes) = (try std.enc.base64_decode_vec(text.view_of(), .Standard)) else { return .None }
+    let .Ok(picture) = (try image.decode(bytes.view_of(), CAPS)) else { return .None }
+    .Some(FlagSheet { picture, order: FLAG_ORDER.split(" ") })
+}
+
+/// The flag in the middle of a square, as the other emoji come. `.None` when there is no such flag.
+pub fn FlagSheet.draw(f: FlagSheet, flag: str, side: u32) -> Option<Vec<u8>> {
+    if side < 4 || side > 1000 { return .None }
+    let at = f.order.find_index({ o => o == flag })?.to_u32()
+    let part = image.Rect { x: at % FLAGS_ACROSS * FLAG_WIDE, y: at / FLAGS_ACROSS * FLAG_HIGH, w: FLAG_WIDE, h: FLAG_HIGH }
+    let .Ok(cut) = (try image.crop(f.picture, part)) else { return .None }
+    let high = side * FLAG_HIGH / FLAG_WIDE
+    let .Ok(small) = (try image.resize(cut, side, high)) else { return .None }
+    let out: Vec<u8> = [0 for _ in 0..side.to_u64() * ((side - high) / 2).to_u64() * 4]
+    for b in small.pixels { out.push(b) }
+    while out.len() < side.to_u64() * side.to_u64() * 4 { out.push(0) }
+    .Some(out)
+}

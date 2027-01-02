@@ -1,0 +1,134 @@
+/// The panel with every emoji.
+namespace wb_app
+
+priv fn board_part(name: str) -> ui.Id { over_panel().child(name) }
+priv fn shown_now(b: Bench) -> Vec<str> { if b.d.a.state.board is .Some(x) { [e.clone() for e in x.shown] } else { [] } }
+
+priv fn opened_board() -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+    let b = bench()?
+    b.put(.Key { key: letter('e'), mods: ui.Mods { cmd: true } })
+    b
+}
+
+test "every emoji is one sign, each once, and has a name" {
+    let b = Board.new(EmojiHabit {})
+    assert b.every.len() > 1800 && b.starts.len() == EMOJI_GROUPS.len && GROUP_SIGNS.len == EMOJI_GROUPS.len
+    let seen = Set.new<str>()
+    for (emoji, places, text) in b.every {
+        assert std.text.next_grapheme(emoji, 0) == emoji.len() && wb_model.is_emoji(emoji)
+        assert places <= 2 && !text.is_empty() && seen.insert(emoji.clone())
+    }
+}
+
+test "the skin takes its colour after the first sign, for two people also after the last" {
+    assert toned("👋", 1, 0) == "👋" && toned("🦇", 0, 3) == "🦇"
+    assert toned("👋", 1, 1) == "👋🏻" && toned("✌️", 1, 5) == "✌🏿"
+    assert toned("🧑‍🤝‍🧑", 2, 3) == "🧑🏽‍🤝‍🧑🏽" && toned("👩‍🚀", 1, 4) == "👩🏾‍🚀"
+    let b = Board.new(EmojiHabit { tone: 2 })
+    assert b.shown.contains("👋🏼") && !b.shown.contains("👋") && b.shown.contains("🦇")
+    // With a colour each is still one sign.
+    for e in b.shown { assert std.text.next_grapheme(e, 0) == e.len() }
+}
+
+test "the search takes beginnings of words, and the thing itself comes first" {
+    let b = Board.new(EmojiHabit {})
+    b.query = "bat"
+    b.lay(EmojiHabit {})
+    assert b.shown[0] == "🦇" && b.lit == .Some(0)
+    b.query = " Cat  HEART "
+    b.lay(EmojiHabit {})
+    assert b.shown.contains("😻") && !b.shown.contains("🐈")
+    b.query = "zzzz"
+    b.lay(EmojiHabit {})
+    assert b.shown.is_empty() && b.lines.is_empty() && b.lit is .None
+    b.step(1, 0)
+}
+
+test "the last used ones come first, each once, and only so many" {
+    let h = EmojiHabit {}
+    for e in ["🦇", "🧄", "🦇"] { h.used(e) }
+    assert h.last == ["🦇", "🧄"]
+    assert EmojiHabit.read(h.text()) == h
+    let all = Board.new(h)
+    assert all.shown[0] == "🦇" && all.shown[1] == "🧄" && all.lines[0] == .Head { name: words.LAST_USED.clone() }
+    for e in all.shown { h.used(e) }
+    assert h.last.len() == LAST_MOST
+    // Whatever somebody writes into the file.
+    for bad in ["", "9\n🦇", "x", "3\nhello\n🦇🦇\n\n🦇\n🦇\n<b>"] { assert EmojiHabit.read(bad).last.len() <= 1 && EmojiHabit.read(bad).tone <= 3 }
+    assert EmojiHabit.read("3\nhello\n🦇\n🦇") == EmojiHabit { tone: 3, last: ["🦇"] }
+}
+
+test "by key: open, search, choose with the arrows, Enter, and go on writing" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = opened_board()?
+        assert b.d.a.state.over is .Emoji && b.d.scene.focused() == board_part("search")
+        b.put(.Commit { text: "bat" })
+        assert shown_now(b)[0] == "🦇"
+        b.put(.Key { key: .Enter })
+        assert b.d.a.state.over is .None && b.d.a.state.board is .None && b.d.a.state.draft == "🦇"
+        b.put(.Commit { text: "!" })
+        assert b.d.a.state.draft == "🦇!" && b.d.a.state.habit.last == ["🦇"]
+        b.put(.Key { key: letter('e'), mods: ui.Mods { cmd: true } })
+        b.put(.Key { key: .Down })
+        b.put(.Key { key: .Down })
+        b.put(.Key { key: .Right })
+        // The first line holds the one that was used last, the second one begins the smileys.
+        assert b.d.a.state.board is .Some(x) && x.lit == .Some(2)
+        b.put(.Key { key: .Escape })
+        assert b.d.a.state.over is .None && b.d.a.state.board is .None
+    }
+}
+
+test "by mouse: groups, wheel, skin and an emoji; the panel stays and the next letters go into the message" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = opened_board()?
+        for g in 0..GROUP_SIGNS.len {
+            b.click(board_part("groups").index(g))
+            let .Some(x) = b.d.a.state.board else { assert false; return }
+            let top = x.list.rows.top(x.heads[g])
+            assert x.list.offset() == top || x.list.offset() + x.list.view == x.list.rows.total()
+            assert b.d.scene.rect_of(grid_id().index(x.heads[g])) is .Some(_)
+        }
+        b.click(board_part("groups").index(1))
+        let .Some(r) = b.d.scene.rect_of(grid_id()) else { assert false; return }
+        let was = if b.d.a.state.board is .Some(x) { x.list.offset() } else { 0 }
+        b.put(.Wheel { x: r.x + 50.0, y: r.y + 50.0, dy: 84.0 })
+        assert b.d.a.state.board is .Some(x) && x.list.offset() > was
+        b.click(board_part("groups").index(1))
+        b.click(board_part("skin").index(3))
+        assert b.d.a.state.habit.tone == 3
+        // The place in the list stays. The first one in this group is the waving hand.
+        let line = if b.d.a.state.board is .Some(x) { x.heads[1] + 1 } else { 0 }
+        b.click(grid_id().index(line).index(0))
+        assert b.d.a.state.draft == "👋🏽" && b.d.a.state.over is .Emoji
+        b.put(.Commit { text: "x" })
+        assert b.d.a.state.draft == "👋🏽x"
+    }
+}
+
+test "the plus beside the quick reactions opens the panel, and a click there reacts" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.write("garlic")
+        b.put(.Key { key: .Enter })
+        b.wait(1000)
+        let i = b.d.a.state.model.messages.len() - 1
+        b.click(rows_id().index(i).child("line").child("tools").child("react"))
+        b.click(over_panel().child("more"))
+        assert b.d.a.state.over is .EmojiFor { .. }
+        let .Some(p) = b.d.scene.rect_of(over_panel()) else { assert false; return }
+        assert p.x >= 0.0 && p.y >= 0.0 && p.x + p.w <= 1280.0 && p.y + p.h <= 800.0 && p.h <= BOARD_H + 1.0
+        b.put(.Commit { text: "bat" })
+        b.click(grid_id().index(0).index(0))
+        assert b.reactions(i) == [("🦇", 1, true)] && b.d.a.state.over is .None && b.d.a.state.board is .None
+        assert b.d.a.state.draft == ""
+    }
+}
+
+test "opening the panel is quick" {
+    let before = std.perf.now_ns()
+    let b = Board.new(EmojiHabit {})
+    b.query = "face"
+    b.lay(EmojiHabit {})
+    assert b.shown.len() > 50 && std.perf.now_ns() - before < 500_000_000
+}

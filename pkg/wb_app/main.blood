@@ -8,7 +8,7 @@
 ///   --quiet           the same chats, but nobody writes
 ///   --look NAME       blood, dark or light
 ///   --chat ID         open this chat
-///   --over NAME       emoji, keys, photo, files, sending, throw, hanging, names, zoom, about, license or trouble on top
+///   --over NAME       emoji, keys, photo, files, sending, throw, hanging, names, zoom, key, rich, link, menu, edit, delete, forward, select, about, license or trouble on top
 ///   --shot FILE.png   draw once without a window, write the picture, and end
 namespace wb_app
 
@@ -64,6 +64,7 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     let stored = !option(args, "--store").is_empty()
     let Folders { settings, cache, before } = folders(std.os.target() is .Windows)
     let look_file = std.path.join(settings, "look")
+    let habit_file = if option(args, "--shot").is_empty() { std.path.join(settings, "emoji") } else { "" }
     let wanted = option(args, "--look")
     // A look given on the command line is for this time only.
     if wanted.is_empty() {
@@ -80,6 +81,10 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     let demo = if args.contains("--quiet") || !shot.is_empty() { wb_demo.Demo.quiet(now, mut first) } else { wb_demo.Demo.start(now, mut first) }
     let state = State.new(look, true)
     state.now_ms = now
+    if !habit_file.is_empty() {
+        let habit: Option<str> = try std.sys.Fs.read_text(habit_file)
+        if habit is .Some(text) { state.habit = EmojiHabit.read(text) }
+    }
     state.zone = std.sys.Clock.zone_offset(std.time.Timestamp { ns: now * 1_000_000 }) catch { std.sys.IoError { .. } => 0 }
     if !stored { for e in move first { state.take(move e) } }
     let chat = option(args, "--chat")
@@ -92,13 +97,14 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
 
     let mode = if shot.is_empty() { ui.SurfaceMode.Standard {} } else { ui.SurfaceMode.Headless { scale: .Retina2x } }
     let sh = ui.Window.open(WIDTH, HEIGHT, words.APP, look.base(), mode)
+    a.glyphs.find_italics(mut sh)
     if !sh.is_open() {
         cannot_start(words.NO_WINDOW)
         return 1
     }
     defer sh.close()
     let _ = sh.set_min_size(820.0, 520.0)
-    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, WIDTH, HEIGHT), demo: move demo, files, look_file, stored, owed: if stored { 1 } else { 0 } }
+    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, WIDTH, HEIGHT), demo: move demo, files, look_file, habit_file, stored, owed: if stored { 1 } else { 0 } }
     if stored { d.first_chat(chat, line) }
     d.a.logo = logo(mut sh)
     d.a.glyphs.on = std.os.target() is .Windows
@@ -168,7 +174,38 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line) needs { std.sys.Fs
 priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost, wb_windows.Win } {
     for _ in 0..3 { let _ = d.turn(mut sh, line) }
     match over {
-        "emoji" => d.a.state.update(.Show { over: .Emoji })
+        "emoji" => {
+            for e in ["🦇", "🧄", "🩸", "🏰", "🌙"] { d.a.state.habit.used(e) }
+            d.a.state.update(.Show { over: .Emoji })
+        }
+        "proof" => d.a.state.asks.push(.Insert { text: "Come at *midnight*, _quietly_ 🦇 שלום עולם" })
+        "flags" => {
+            d.a.state.update(.Show { over: .Emoji })
+            for _ in 0..3 { let _ = d.turn(mut sh, line) }
+            d.a.state.update(.Board { it: .Group { group: GROUP_SIGNS.len - 1 } })
+        }
+        "rich" | "link" => {
+            let (chat, now) = (d.a.state.model.current.clone(), d.a.state.now_ms / 1000)
+            let said = "*Midnight* means _midnight_, ~not noon~. 🦇 Bring *_garlic-free_* snacks and see https://example.com/castle/how_to_get_there?by=bat&from=the%20old%20mill (or www.example.org)."
+            d.a.state.take(.Arrived { message: wb_model.Message { id: "shown-0", chat: chat.clone(), from: "vlad", name: "Vlad", at: now - 60, body: .Text { text: said }, ticks: .Incoming } })
+            d.a.state.take(.Arrived { message: wb_model.Message { id: "shown-1", chat, from: wb_model.ME.clone(), name: "You", at: now, body: .Text { text: "The door code is `1666`:\n```if night {\n    open(door)\n}```\n*Do not* tell ~anybody~ _Van Helsing_. https://example.com" }, ticks: .Read } })
+            if over == "link" { d.a.state.update(.OpenLink { address: "https://bank.example@evil.example/login" }) }
+        }
+        "key" => d.a.state.take(.NewKey { person: wb_demo.NEW_PHONE, name: "Aunt Agatha", waiting: 2 })
+        "menu" | "edit" | "delete" | "forward" | "select" => {
+            // A message of mine from just now, because only such a one can be changed and taken back.
+            let (chat, now) = (d.a.state.model.current.clone(), d.a.state.now_ms / 1000)
+            d.a.state.take(.Arrived { message: wb_model.Message { id: "shown-0", chat: chat.clone(), from: "vlad", name: "Vlad", at: now - 60, body: .Text { text: "Bring garlic bread!" }, ticks: .Incoming, forwarded: 6, starred: true } })
+            d.a.state.take(.Arrived { message: wb_model.Message { id: "shown-1", chat, from: wb_model.ME.clone(), name: "You", at: now, body: .Text { text: "Very funny, Vlad" }, ticks: .Delivered } })
+            let _ = d.step(mut sh)
+            match over {
+                "menu" => { d.a.state.step_message(-1); d.a.state.update(.OpenMenu) }
+                "edit" => d.a.state.act("shown-1", .Edit)
+                "delete" => d.a.state.act("shown-1", .Delete)
+                "forward" => { d.a.state.act("shown-1", .Forward); d.a.state.pass_to("grandma"); d.a.state.pass_to("helsing") }
+                _ => { d.a.state.pick("shown-0"); d.a.state.pick("shown-1") }
+            }
+        }
         "trouble" => d.a.state.take(.Trouble { text: words.damaged("corrupt page, cell, or record") })
         "keys" => d.a.state.update(.Show { over: .Keys })
         "about" => d.a.state.update(.ReadPage { page: 0 })

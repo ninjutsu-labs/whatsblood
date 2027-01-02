@@ -7,3 +7,6 @@ libs/wb_protocol/schema/bproto.manifest linguist-generated
 libs/wb_protocol/tokens.blood linguist-generated
 libs/*/vectors_tests.blood linguist-generated
 package.lock linguist-generated
+pkg/wb_app/emoji_list.blood linguist-generated
+pkg/wb_app/flag_list.blood linguist-generated
+pkg/wb_app/licenses.blood linguist-generated

@@ -189,3 +189,58 @@ test "an upload shows how far it is, one fails, and can be tried again or cancel
     d.tick(NOW + 120_000, mut out)
     assert state_of(d, "f3") == "FileState.Ready false Ticks.Read"
 }
+
+test "my words can be changed and taken back, others only leave my own screen" {
+    let first: Vec<wb_model.Event> = []
+    let d = Demo.quiet(1_000_000_000, mut first)
+    let out: Vec<wb_model.Event> = []
+    d.command(.SendText { chat: "owls", id: "x", text: "Helo", reply: .None }, 1_000_000_000, mut out)
+    d.command(.Edit { chat: "owls", id: "x", text: "Hello" }, 1_000_000_000, mut out)
+    // It is not out yet, so there is nothing to change.
+    assert out.len() == 1
+    for t in [1_000_000_400i64, 1_000_003_000] { d.tick(t, mut out) }
+    out = []
+    d.command(.Edit { chat: "owls", id: "x", text: "Hello" }, 1_000_010_000, mut out)
+    assert out == [wb_model.Event.Edited { chat: "owls", id: "x", text: "Hello" }]
+    out = []
+    d.command(.Edit { chat: "owls", id: "x", text: "Late" }, 1_002_000_000, mut out)
+    assert out.is_empty()
+    d.command(.SendText { chat: "owls", id: "y", text: "An answer", reply: .Some(wb_model.Quote { id: "x", name: "You", text: "Hello", mine: true }) }, 1_002_000_000, mut out)
+    out = []
+    d.command(.Delete { chat: "owls", id: "x", for_all: true }, 1_002_000_000, mut out)
+    assert out == [wb_model.Event.Deleted { chat: "owls", id: "x" }]
+    let all = d.messages()
+    assert all.find_index({ m => m.id == "x" && m.body is .Deleted }) is .Some(_)
+    assert all.find_index({ m => m.id == "y" && m.quote is .Some(q) && q.text == wb_model.preview(.Deleted) }) is .Some(_)
+    // A message of somebody else goes only here.
+    let theirs = all.find_index({ m => m.chat == "owls" && m.from == "mina" }) ?? 0
+    let id = all[theirs].id.clone()
+    out = []
+    d.command(.Delete { chat: "owls", id: id.clone(), for_all: true }, 1_002_000_000, mut out)
+    assert out.is_empty()
+    d.command(.Delete { chat: "owls", id: id.clone(), for_all: false }, 1_002_000_000, mut out)
+    assert out == [wb_model.Event.Gone { chat: "owls", id: id.clone() }] && d.find("owls", id) is .None
+}
+
+test "a message goes on to another chat, and counts how often it did" {
+    let first: Vec<wb_model.Event> = []
+    let d = Demo.quiet(1_000_000_000, mut first)
+    let all = d.messages()
+    let id = all[all.find_index({ m => m.chat == "owls" && m.body is .Photo { .. } }) ?? 0].id.clone()
+    let out: Vec<wb_model.Event> = []
+    d.command(.Forward { chat: "owls", id, to: "grandma", new_id: "f1" }, 1_000_000_000, mut out)
+    assert out.len() == 1 && out[0] is .Arrived { message } && message.chat == "grandma" && message.from == wb_model.ME && message.forwarded == 1
+    d.tick(1_000_001_000, mut out)
+    out = []
+    d.command(.Forward { chat: "grandma", id: "f1", to: "helsing", new_id: "f2" }, 1_000_001_000, mut out)
+    assert out.len() == 1 && out[0] is .Arrived { message } && message.forwarded == 2
+    // The same once more, a chat and a message that are not there.
+    out = []
+    d.command(.Forward { chat: "grandma", id: "f1", to: "helsing", new_id: "f2" }, 1_000_001_000, mut out)
+    d.command(.Forward { chat: "grandma", id: "f1", to: "nobody", new_id: "f3" }, 1_000_001_000, mut out)
+    d.command(.Forward { chat: "grandma", id: "nothing", to: "helsing", new_id: "f4" }, 1_000_001_000, mut out)
+    d.command(.Star { chat: "grandma", id: "nothing", on: true }, 1_000_001_000, mut out)
+    assert out.is_empty()
+    d.command(.Star { chat: "grandma", id: "f1", on: true }, 1_000_001_000, mut out)
+    assert out == [wb_model.Event.Starred { chat: "grandma", id: "f1", on: true }]
+}

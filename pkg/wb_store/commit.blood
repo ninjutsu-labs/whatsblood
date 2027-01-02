@@ -63,7 +63,7 @@ priv fn take(mut db: bsqlite.Database, e: wb_model.Event) -> Option<wb_model.Eve
             .Known => return .None
         }
         .History { messages, .. } => { let _ = put_all(mut db, messages.view_of())? }
-        .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } => {
+        .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } | .Starred { .. } => {
             if wb_model.about(e) is .Some((chat, id)) && find(mut db, chat, id)? is .Some(row) {
                 let m = message_at(mut db, row)?
                 if m.change(e) { rewrite(mut db, m, row)? }

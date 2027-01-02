@@ -77,7 +77,7 @@ test "the send button sends, and an emoji goes in at the caret" {
         b.write("night")
         b.click(main_part().child("compose").child("bar").child("emoji"))
         assert b.d.a.state.over is .Emoji
-        b.d.a.state.update(.Pick { emoji: "🦇" })
+        b.d.a.state.update(.Board { it: .Take { emoji: "🦇" } })
         b.settle()
         assert b.d.a.state.draft == "night🦇"
         b.click(main_part().child("compose").child("bar").child("send"))
@@ -223,10 +223,10 @@ test "the search keeps the letters while it is in use, and gives them back" {
 
 test "the choice of reactions stays inside the window" {
     let room = ui.Size.new(1280.0, 800.0)
-    assert beside(.Some(ui.Rect { x: 500.0, y: 400.0, w: 200.0, h: 50.0 }), room) == (500.0, 334.0)
-    assert beside(.Some(ui.Rect { x: 500.0, y: 70.0, w: 200.0, h: 50.0 }), room) == (500.0, 126.0)
-    assert beside(.Some(ui.Rect { x: 1250.0, y: 400.0, w: 20.0, h: 50.0 }), room) == (972.0, 334.0)
-    let (_, y) = beside(.Some(ui.Rect { x: 500.0, y: 20.0, w: 200.0, h: 790.0 }), room)
+    assert beside(.Some(ui.Rect { x: 500.0, y: 400.0, w: 200.0, h: 50.0 }), ui.Size.new(300.0, 60.0), room) == (500.0, 334.0)
+    assert beside(.Some(ui.Rect { x: 500.0, y: 70.0, w: 200.0, h: 50.0 }), ui.Size.new(300.0, 60.0), room) == (500.0, 126.0)
+    assert beside(.Some(ui.Rect { x: 1250.0, y: 400.0, w: 20.0, h: 50.0 }), ui.Size.new(300.0, 60.0), room) == (972.0, 334.0)
+    let (_, y) = beside(.Some(ui.Rect { x: 500.0, y: 20.0, w: 200.0, h: 790.0 }), ui.Size.new(300.0, 60.0), room)
     assert y + QUICK_H <= 800.0
 }
 

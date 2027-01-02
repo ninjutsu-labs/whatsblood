@@ -1,0 +1,52 @@
+/// How the text in the message field will look. The field of the library shows bold text with its signs, and Hebrew
+/// beside other letters backwards. On Windows it shows all Hebrew backwards and emoji without colour. So a line above
+/// the field shows it right, whenever it matters.
+namespace wb_app
+
+/// So much of the end is shown, which is where one writes: about three lines.
+priv const PROOF_MOST: u64 = 170
+priv const PROOF_LINES: u64 = 3
+
+/// The end of the draft when the field cannot show it as it will look, otherwise nothing.
+pub fn proof_of(draft: str, windows: bool) -> str {
+    let from: u64 = 0
+    if draft.len() > PROOF_MOST {
+        // Begins with a whole word where there is one.
+        let at = draft.len() - PROOF_MOST
+        while at < draft.len() && draft.byte(at) & 0xc0u8 == 0x80u8 { at += 1 }
+        from = at
+        while at < draft.len() && at < from + 30 { if draft.byte(at) == ' ' || draft.byte(at) == '\n' { from = at + 1; break }; at += 1 }
+    }
+    let breaks: u64 = 0
+    let at = draft.len()
+    while at > from {
+        at -= 1
+        if draft.byte(at) == '\n' { breaks += 1; if breaks == PROOF_LINES { from = at + 1; break } }
+    }
+    let end = draft[from..draft.len()].trim()
+    if windows && wb_model.has_emoji(end) { return end.clone() }
+    if has_rtl(end) { return if windows || has_plain(end) { end.clone() } else { "" } }
+    if is_formed(end) && runs_of(end).find_index({ r => r.form != Form {} }) is .Some(_) { return end.clone() }
+    ""
+}
+
+/// Letters or digits that run left to right, which is where Linux goes wrong too.
+priv fn has_plain(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') { return true }
+    }
+    false
+}
+
+priv fn proof_line(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let text = proof_of(a.state.draft, a.glyphs.on)
+    if text.is_empty() { return }
+    if has_rtl(text) { text = reorder(text, layout_here(), TEXT_W - 2.0) { line => v.measure_text(line, font(15.0, ui.FACE_REGULAR)) } }
+    v.row("proof", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.xy(12.0, 0.0), align: .Center }, |mut v| {
+        v.text("about", words.WILL_LOOK, ink(mut v, 12.5, t.muted, false))
+        if !words_box(a, mut v, "t", text, TEXT_W - 4.0, 15.0, t.text) {
+            v.col("t", ui.Box { w: .Hug, h: .Hug, max_w: TEXT_W }, |mut v| { v.text("t", text, ink(mut v, 15.0, t.text, false)) })
+        }
+    })
+}

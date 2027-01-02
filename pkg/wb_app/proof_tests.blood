@@ -1,0 +1,48 @@
+/// The line that shows how a message will look.
+namespace wb_app
+
+test "the line comes only when the field cannot show the text" {
+    for windows in [false, true] {
+        for plain in ["", "hello", "2 * 3 * 4", "https://example.com", "snake_case_name"] { assert proof_of(plain, windows) == "" }
+        assert proof_of("a *bold* bat", windows) == "a *bold* bat"
+    }
+    assert proof_of("night 🦇", true) == "night 🦇" && proof_of("night 🦇", false) == ""
+    assert proof_of("cake שלום", false) == "cake שלום" && proof_of("שלום 23:30", false) == "שלום 23:30"
+    assert proof_of("שלום", true) == "שלום" && proof_of("שלום", false) == ""
+}
+
+test "of a long text the end is shown, from a whole sign on, and never more than three lines" {
+    let long = ""
+    for _ in 0..200 { long.push("🦇é ") }
+    let end = proof_of(long, true)
+    assert end.len() <= 170 && end.len() > 100 && long.trim().ends_with(end) && end.starts_with("🦇")
+    let solid = ""
+    for _ in 0..200 { solid.push("é") }
+    assert proof_of("${solid}🦇", true).ends_with("é🦇")
+    assert proof_of("1\n2\n3\n4\n*5*", false) == "3\n4\n*5*"
+}
+
+test "the line stands above the field while writing, its emoji get their pictures, and it goes with the message" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let line = main_part().child("compose").child("proof")
+        b.write("plain ")
+        assert b.d.scene.rect_of(line) is .None
+        b.put(.Commit { text: "*bold*" })
+        b.settle()
+        assert b.d.scene.rect_of(line) is .Some(r) && b.d.scene.rect_of(editor_id()) is .Some(e) && r.y + r.h <= e.y
+        b.d.a.glyphs.on = true
+        b.put(.Commit { text: " 🦇" })
+        b.settle()
+        b.paint()
+        b.settle()
+        b.paint()
+        assert b.d.a.emoji_missing().is_empty()
+        let painted = false
+        for (g, _) in b.d.a.glyphs.ready.entries() { if g.text == "🦇" { painted = true } }
+        assert painted
+        b.put(.Key { key: .Enter })
+        b.settle()
+        assert b.d.a.state.draft == "" && b.d.scene.rect_of(line) is .None
+    }
+}
