@@ -45,6 +45,14 @@ test "every order gets one answer, also when there is none, when it is late and 
             assert l.save(w, answer_to(4), mut none) is .None && heard(w) == "4 done Nothing, "
             l.orders_late(w, std.u64.MAX)
             assert heard(w) == ""
+            // A description asks first. Once it is given up, the late answer sends nothing.
+            let (out, _) = l.order(.SetAbout { serial: 8, chat: "7@g.us", about: "x" })?
+            l.orders_late(w, std.u64.MAX)
+            assert heard(w) == "8 done Other, "
+            let group = wb_protocol.Node { tag: "group", attrs: [wb_protocol.attr("id", "7"), wb_protocol.attr("subject", "x")] }
+            let late = wb_protocol.Node { tag: "iq", attrs: [wb_protocol.attr("id", out.nodes[0].text("id") ?? ""), wb_protocol.attr("type", "result")], content: .Nodes([group]) }
+            let after = provide { KeepVault } { l.client.on_node(late)? }
+            assert after.nodes.is_empty() && after.events.is_empty()
             // The answer comes and cannot be saved. Nor can a no.
             assert l.does(w, rename(5, "7@g.us"))? == ("", 1)
             std.sync.Shared.with_mutex<Shelf, ()>(shared, |mut s: Shelf| { s.full = true })

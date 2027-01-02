@@ -104,6 +104,16 @@ test "a new description names the one that the server has now, and nobody is nam
         let question = a.orders(1, .Describe { group: CHOIR, about: "x" })?.nodes[0].clone()
         let second = a.on(reply(question, "result", described(CHOIR, "D1")))?.nodes[0].clone()
         assert a.hears(reply(second, "error", failed("409")))? == "1 - Hindrance.Other; 1**29" && a.choir()?.about == "newer"
+        // Given up: no second half follows a late answer, and what is out already still counts.
+        let question = a.orders(5, .Describe { group: CHOIR, about: "late" })?.nodes[0].clone()
+        a.c.drop_order(5)
+        let s = a.on(reply(question, "result", described(CHOIR, "D1")))?
+        assert s.nodes.is_empty() && s.events.is_empty() && a.choir()?.about == "newer"
+        let question = a.orders(6, .Describe { group: CHOIR, about: "late" })?.nodes[0].clone()
+        let second = a.on(reply(question, "result", described(CHOIR, "D1")))?.nodes[0].clone()
+        a.c.drop_order(6)
+        let _ = a.on(reply(second, "result", []))?
+        assert a.choir()?.about == "late"
         // Myself, the same person twice, and a device of them.
         let n = a.orders(1, .Make { name: "x", people: [lid_of(1), lid_of(2), lid_of(2), Jid { device: 3, ..lid_of(2) }] })?.nodes[0].clone()
         let people: u64 = 0

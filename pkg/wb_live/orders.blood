@@ -115,6 +115,7 @@ fn Live.order_told(mut l: Live, serial: u64, chat: Option<wb_protocol.Jid>, why:
 fn Live.orders_late(mut l: Live, w: Wire, since: u64) {
     for o in std.mem.replace(mut l.orders, []) {
         if o.at > since { l.orders.push(o.clone()); continue }
+        l.client.drop_order(o.serial)
         for e in told_no(o.command, .Other) { w.tell(e.clone()) }
     }
 }

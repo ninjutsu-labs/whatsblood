@@ -120,6 +120,11 @@ priv fn Client.put_order(mut c: Client, serial: u64, what: Order) needs { Vault,
     let _ = c.orders.open.insert(id, open)
 }
 
+/// Nobody waits for this order any more, so nothing more goes out for it. A late answer still counts.
+fn Client.drop_order(mut c: Client, serial: u64) {
+    c.orders.open.retain({ _, o => o.serial != serial || o.described || !(o.what is .Describe { .. }) })
+}
+
 /// The second half of a new description, now that we know the one before. False when it cannot be.
 priv fn Client.describe(mut c: Client, n: Node, move open: OpenOrder, group: Jid, about: str) -> bool needs { std.sys.Random } {
     let now = GroupInfo.read(n.child("group") ?? return false) ?? return false
