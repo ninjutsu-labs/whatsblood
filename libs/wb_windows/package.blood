@@ -8,12 +8,13 @@ Package {
     ffi: Ffi {
         symbols: [
             "@indirect", "memcpy", "wb_drop_*"
-            "CoInitializeEx", "CoCreateInstance", "CoTaskMemAlloc", "CoTaskMemFree", "LoadLibraryW", "GetProcAddress"
+            "CoInitializeEx", "CoCreateInstance", "CoTaskMemAlloc", "CoTaskMemFree", "LoadLibraryExW", "GetProcAddress"
             "D2D1CreateFactory", "DWriteCreateFactory"
             "OleInitialize", "RegisterDragDrop", "RevokeDragDrop", "ReleaseStgMedium", "DragQueryFileW", "PostMessageW", "ScreenToClient"
             "FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId"
             "OpenClipboard", "CloseClipboard", "GetClipboardData", "RegisterClipboardFormatW", "GlobalLock", "GlobalUnlock", "GlobalSize", "ShellExecuteW"
             "GetFullPathNameW", "waveOutGetNumDevs"
+            "waveOutOpen", "waveOutClose", "waveOutRestart", "waveOutPause", "waveOutReset", "waveOutGetPosition", "waveOutPrepareHeader", "waveOutWrite", "waveOutUnprepareHeader"
             "CreateWindowExW", "DestroyWindow", "OleGetClipboard", "EmptyClipboard", "SetClipboardData", "GlobalAlloc", "Sleep", "SendMessageW"
         ]
         windows: Link { libs: ["ole32", "d2d1", "dwrite", "shell32", "user32", "kernel32", "winmm"] }
