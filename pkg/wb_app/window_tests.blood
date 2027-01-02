@@ -541,7 +541,14 @@ priv fn Bench.send_photos(mut b: Bench, count: u64) -> u64 needs { std.sys.Fs, u
 }
 
 /// Loads the photos on screen, which the window does between two pictures.
-priv fn Bench.see(mut b: Bench) needs { std.sys.Fs, ui.WindowHost } { b.d.photos(mut b.sh); b.settle(); b.d.photos(mut b.sh); b.settle() }
+priv fn Bench.see(mut b: Bench) needs { std.sys.Fs, ui.WindowHost } {
+    for _ in 0..40 {
+        b.d.photos(mut b.sh)
+        let more = !b.d.glances.is_empty()
+        b.settle()
+        if !more { return }
+    }
+}
 
 test "photos in a row are one group: real clicks open, cancel and react, and keys go through them" {
     provide { std.sys.MemFs, ui.WindowHost } {

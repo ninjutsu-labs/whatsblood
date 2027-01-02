@@ -27,6 +27,8 @@ pub struct Desk {
     /// The files of the tray whose pictures were asked for.
     priv asked: Set<u64> = Set.new<u64>()
     priv asked_big: u64 = 0
+    /// The photos that are being decoded, and whether for the viewer.
+    pub decoding: Set<(str, bool)> = Set.new<(str, bool)>()
     /// Takes the files that somebody drags onto the window. Only on Windows.
     pub target: Option<wb_windows.Target> = .None
     /// What paints the emoji, one for each size in pixels.
@@ -218,18 +220,7 @@ priv fn Desk.fetch(d: Desk, chat: str, id: str) -> wb_model.Event needs { std.sy
     .FileChanged { chat: chat.clone(), id: id.clone(), path, state: .Ready }
 }
 
-/// A photo that fits `w` by `h` pixels. A broken one gives a picture without an image.
-priv fn load_photo(mut sh: ui.Window, path: str, w: f32, h: f32) -> Picture needs { std.sys.Fs, ui.WindowHost } {
-    let .Some(p) = small_photo(path, w, h) else { return Picture { image: ui.ImageId.none(), w: 0.0, h: 0.0 } }
-    Picture { image: sh.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()), w: p.w.to_f32() / 2.0, h: p.h.to_f32() / 2.0 }
-}
-
-priv fn load_cut(mut sh: ui.Window, path: str, size: ui.Size) -> Picture needs { std.sys.Fs, ui.WindowHost } {
-    let .Some(p) = cut_photo(path, (size.w * 2.0).to_u32(), (size.h * 2.0).to_u32()) else { return Picture { image: ui.ImageId.none(), w: 0.0, h: 0.0 } }
-    Picture { image: sh.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()), w: size.w, h: size.h, cut: true }
-}
-
-/// Fetches and decodes the photos on screen, and lets go of those of other chats.
+/// Fetches the photos on screen and has them decoded by the other thread, and lets go of those of other chats.
 pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.WindowHost } {
     for (id, p) in d.a.photos.entries() {
         if d.a.state.model.message_at(id) is .None {
@@ -252,10 +243,8 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
         if state is .Remote { d.a.state.update(.Press { id: id.clone() }) }
         let size: Option<ui.Size> = if photos > 1 { tile_size(photos, i - first) } else { Option<ui.Size>.None }
         if state is .Ready && !fits_tile(d.a.photo(id), size) {
-            if d.a.photo(id) is .Some(old) && !old.image.is_none() { sh.release_image(old.image) }
-            let p = if size is .Some(s) { load_cut(mut sh, path, s) } else { load_photo(mut sh, path, TILE_W * 2.0, TILE_H * 2.0) }
-            let _ = d.a.photos.insert(id.clone(), p)
-            d.scene.invalidate()
+            // The old one stays until the new one is there.
+            d.decode(id, path, if size is .Some(s) { Place.Tile { w: s.w, h: s.h } } else { Place.Alone })
         }
     }
     let want = match d.a.state.over { .Photo { id } => id.clone(), _ => "" }
@@ -267,9 +256,7 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
     if !want.is_empty() && d.a.full is .None && d.a.state.model.message_at(want) is .Some(i) {
         if wb_model.file_of(d.a.state.model.messages[i].body) is .Some(g) && g.state is .Remote { d.a.state.out.push(.Fetch { chat: d.a.state.model.current.clone(), id: want.clone() }) }
         if (has_file(d.a.state.model.messages[i]) || (wb_model.file_of(d.a.state.model.messages[i].body) is .Some(g) && g.state is .Failed)) && wb_model.file_of(d.a.state.model.messages[i].body) is .Some(f) {
-            let p = load_photo(mut sh, f.path, 3200.0, 2400.0)
-            d.a.full = .Some(Picture { w: p.w * 2.0, h: p.h * 2.0, ..p })
-            d.scene.invalidate()
+            d.decode(want, f.path, .Full)
         }
     }
 }
