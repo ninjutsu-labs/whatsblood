@@ -281,8 +281,11 @@ function Test-Account {
     Wait-Until "there again after a new start" { (& $state).phase -eq "ready" }
     Start-Sleep -Seconds 2
     Save-Screen "$out\pictures\whatsblood-windows-account-again.png"
+    # As long as the demo has before it is measured.
+    Start-Sleep -Seconds 6
     $w.Refresh()
     "memory of its own with an account: $([math]::Round($w.PrivateMemorySize64 / 1MB)) MB"
+    try { & "$PSScriptRoot\memory.ps1" -Id $w.Id } catch { "no answer: $_" }
     $null = Invoke-RestMethod "$($ready.control)/unlink" -Method Post
     Start-Sleep -Seconds 3
     Save-Screen "$out\pictures\whatsblood-windows-account-out.png"
