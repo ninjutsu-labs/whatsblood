@@ -437,7 +437,8 @@ export async function openDemo(place, module, { calm = false, leave = () => {}, 
   /** Whatever way the text changed, the demo gets the part that is different. */
   function take() {
     if (!bound) return
-    const was = new TextDecoder().decode(held(bound[3]))
+    const bytes = held(bound[3]), was = new TextDecoder().decode(bytes)
+    if (bytes.length !== bound[3]) return
     const is = field.value
     let a = 0, z = 0
     while (a < was.length && a < is.length && was[a] === is[a]) a++
@@ -559,15 +560,19 @@ export async function openDemo(place, module, { calm = false, leave = () => {}, 
   function close() {
     if (ended) return
     ended = true; rest(); cancelAnimationFrame(slide); sizes.disconnect(); watch.disconnect()
-    off.abort(); place.removeAttribute('tabindex'); place.removeAttribute('aria-activedescendant')
-    place.replaceChildren()
+    off.abort()
+    // Only what is its own: another demo may stand here already.
+    for (const part of [canvas, field, tree]) part.remove()
+    if (!place.firstChild) { place.removeAttribute('tabindex'); place.removeAttribute('aria-activedescendant') }
   }
 
-  e.__wasm_call_ctors?.()
-  size = [place.clientWidth, place.clientHeight]
-  demo = e.open_demo(size[0], size[1], Date.now(), calm)
-  if (!demo) throw Error('The demo does not open')
-  fit(); turn()
+  try {
+    e.__wasm_call_ctors?.()
+    size = [place.clientWidth, place.clientHeight]
+    demo = e.open_demo(size[0], size[1], Date.now(), calm)
+    if (!demo) throw Error('The demo does not open')
+    fit(); turn()
+  } catch (x) { close(); throw x }
   sizes.observe(place); watch.observe(place); document.addEventListener('visibilitychange', wake, until)
   return { close, turn, events: () => events.length }
 }

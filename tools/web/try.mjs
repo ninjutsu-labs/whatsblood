@@ -150,11 +150,25 @@ async function computer({ ask, until, click, key, letter, write, compose, place,
   await until('Escape empties the search', `${FIELD} === '' || document.querySelector('#demo textarea').hidden || !document.activeElement.ariaLabel?.startsWith('Search')`)
   if (!await ask(`document.querySelector('#demo').contains(document.activeElement)`)) throw Error('Escape led out although the search was open')
 
-  // Closed while it starts.
+  // Closed while it starts, and started again at once, so that the second one overtakes the first. A demo that is left over cannot be
+  // seen, but it takes the letters away.
   await ask(`document.querySelector('.end').click()`)
-  await ask(`(async () => { document.querySelector('.try').click(); while (document.querySelector('.end').hidden) await new Promise(go => setTimeout(go)); document.querySelector('.end').click() })()`)
-  await sleep(500)
-  if (await ask(`document.querySelectorAll('#demo *').length || document.querySelector('#shot').hidden`)) throw Error('a demo runs on although it was closed')
+  await ask(`(async () => {
+    const quick = WebAssembly.instantiate
+    WebAssembly.instantiate = async (...all) => { WebAssembly.instantiate = quick; await new Promise(go => setTimeout(go, 400)); return quick(...all) }
+    const gone = new Promise(go => new MutationObserver((_, me) => { me.disconnect(); document.querySelector('.end').click(); go() }).observe(document.querySelector('#demo'), { attributes: true, attributeFilter: ['hidden'] }))
+    document.querySelector('.try').click()
+    await gone
+    if (!document.querySelector('#demo').hidden) throw Error('not closed')
+    document.querySelector('.try').click()
+  })()`)
+  await starts({ ask, until })
+  await sleep(700)
+  same('so many demos are there', await ask(`document.querySelectorAll('#demo canvas').length`), 1)
+  await key('k', 75, 2)
+  await until('the search after a start that was broken off', `document.activeElement.ariaLabel?.startsWith('Search')`)
+  await letter('o'); await letter('k')
+  await until('letters after a start that was broken off', `${FIELD} === 'ok'`)
 }
 
 /** The program is not there. */

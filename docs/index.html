@@ -307,19 +307,21 @@ themes.forEach(b=>b.onclick=()=>{
 
 // The real program, in Blood and WebAssembly. It is fetched after a click, and the picture stays until it has drawn.
 const start=document.querySelector('.try'),jump=document.querySelector('button.go'),end=document.querySelector('.end'),box=document.getElementById('demo'),esc=document.querySelector('.esc');
-let demo=null;
+let demo=null,tries=0;
 function swap(on){box.hidden=end.hidden=esc.hidden=!on;img.hidden=start.hidden=jump.hidden=on;themes.forEach(b=>b.hidden=on)}
-function stop(){demo?.close();demo=null;box.replaceChildren();swap(false);start.disabled=false;start.textContent='Try it here'}
+function stop(){tries++;demo?.close();demo=null;box.replaceChildren();swap(false);start.disabled=false;start.textContent='Try it here'}
 start.onclick=async()=>{
+  const mine=++tries;
   start.disabled=true;start.textContent='One moment…';
   try{
     const {loadDemo,openDemo}=await import('./demo/window.js'),program=await loadDemo('demo/demo.wasm');
+    if(mine!==tries)return;
     swap(true);
     const now=await openDemo(box,program,{calm,leave:()=>end.focus(),broke:stop});
-    if(box.hidden){now.close();return}
+    if(mine!==tries){now.close();return}
     demo=now;
     box.focus({preventScroll:true});box.scrollIntoView({block:'center',behavior:calm?'auto':'smooth'});
-  }catch(x){stop();start.textContent='That did not work. Once more?';console.warn(x)}
+  }catch(x){if(mine!==tries)return;stop();start.textContent='That did not work. Once more?';console.warn(x)}
 };
 end.onclick=()=>{stop();start.focus()};
 jump.onclick=()=>{img.scrollIntoView({block:'center',behavior:calm?'auto':'smooth'});start.click()};
