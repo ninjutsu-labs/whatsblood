@@ -19,7 +19,7 @@ priv const PER_SECOND: i64 = 1024
 /// How a file goes from one version to the next: step 1 makes version 1, and so on. A step that was ever
 /// released is never changed; something new gets a new step at the end. The number is the file's
 /// `user_version`. Files from before there were numbers have 0 and already hold what step 1 makes.
-priv const STEPS: [str; 6] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6]
+priv const STEPS: [str; 7] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6, STEP_7]
 
 /// What the page about a chat collects: 1 media, 2 files, 3 links, each under the number of its chat, and 4 stars of all
 /// chats under the number 0. So nothing has to be looked through for it.
@@ -79,6 +79,13 @@ priv const STEP_6: str = "
     ALTER TABLE chat ADD COLUMN muted INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE chat ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE chat ADD COLUMN marked INTEGER NOT NULL DEFAULT 0
+"
+
+/// Messages that are gone and what is still to be done for them, see `Store.gone`. `fill` is empty but for a moment.
+priv const STEP_7: str = "
+    CREATE TABLE gone (chat TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (chat, id)) WITHOUT ROWID;
+    CREATE TABLE fill (x BLOB NOT NULL);
+    CREATE INDEX msg_path ON msg (path) WHERE path > ''
 "
 
 /// Brings a file up to the newest version, each step wholly or not at all. `settings` is set every time.
@@ -303,6 +310,7 @@ priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64, old: Optio
     let row: i64 = 0
     if old is .Some(at) {
         row = at
+        if m.body is .Deleted { wipe(mut db, at)? }
         erase(mut db, at)?
     } else { row = free_row(mut db, m.at)? }
     let values: Vec<bsqlite.OwnedVal> = [
@@ -403,11 +411,11 @@ priv fn find(mut db: bsqlite.Database, chat: str, id: str) -> Option<i64> needs 
 }
 
 /// A day, in row numbers.
-priv const DAY: i64 = 86_400 * PER_SECOND
+const DAY: i64 = 86_400 * PER_SECOND
 
 /// bsqlite walks through every row that fits before it gives the first ones. So a page is looked for
 /// in one day, then in more, and only at the end (0) in the whole chat.
-priv const SPANS: [i64; 4] = [1, 16, 256, 0]
+const SPANS: [i64; 4] = [1, 16, 256, 0]
 
 /// Up to `limit` messages of `chat` older than message `before` (the newest when it is empty or
 /// unknown), oldest first, and whether older ones exist.

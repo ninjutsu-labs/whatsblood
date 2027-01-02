@@ -366,14 +366,14 @@ test "a file without a number gets one and keeps its messages, and a file of a n
         let (back, _) = page?
         assert back.len() == 1 && back[0].id == "1" && by_hand("/v.db", "")? == STEPS.len.to_i64()
 
-        assert by_hand("/v.db", "PRAGMA user_version=7")? == 7
+        assert by_hand("/v.db", "PRAGMA user_version=99")? == 99
         let before = std.sys.Fs.read("/v.db")?
         let refused = try Store.open("/v.db")
         match move refused {
             .Ok(x) => { x.close(); assert false }
             .Err(e) => assert e is .Unsupported && !is_damage(e)
         }
-        assert std.sys.Fs.read("/v.db")? == before && by_hand("/v.db", "")? == 7
+        assert std.sys.Fs.read("/v.db")? == before && by_hand("/v.db", "")? == 99
     }
 }
 

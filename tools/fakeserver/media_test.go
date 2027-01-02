@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"math/rand/v2"
 	"os"
@@ -14,6 +15,9 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waCommon"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"google.golang.org/protobuf/proto"
 )
 
 // noise is a file that looks like no other.
@@ -140,6 +144,86 @@ func TestOurClientGetsFiles(t *testing.T) {
 	if got := s.State().Fetched; got != before+1 {
 		t.Errorf("%d files were fetched, not one", got-before)
 	}
+}
+
+// The file goes with its message, and so does the key for it. One that another
+// message shows stays, and so does everything that is not in our folder.
+func TestFilesGoWithTheirMessage(t *testing.T) {
+	s := startServer(t, NoFault)
+	keep := filepath.Join(t.TempDir(), "keep.db")
+	x := stateOf{t, s, linkProbe(t, s, keep, "--read-only")}
+	x.do(s.ChangeState(chats, time.Now(), false, archiveEntry(groupJID, true)))
+	x.do(s.ShareStateKeys())
+	waitFor(t, s, "the state", func(st State) bool { return st.StateAsked >= 5 })
+	get := func(plain []byte) (string, string) {
+		id := sendImage(t, s, x.p, plain)
+		x.p.say("fetch " + minaLID.String() + " " + id)
+		return id, fetched(t, x.p, id, plain)
+	}
+	db, err := sql.Open("sqlite", "file:"+keep+"?mode=ro")
+	x.do(err)
+	defer func() { _ = db.Close() }()
+	keys := func() int {
+		n := -1
+		_ = db.QueryRow("SELECT count(*) FROM secret WHERE key LIKE 'file/%'").Scan(&n)
+		return n
+	}
+	left := func(what string, files, want int, dir string) {
+		t.Helper()
+		waitFor(t, s, what, func(State) bool {
+			all, err := os.ReadDir(dir)
+			return err == nil && len(all) == files && keys() == want
+		})
+	}
+	first, path := get(noise(5000, 1))
+	dir := filepath.Dir(path)
+	second, same := get(noise(5000, 1))
+	if same != path {
+		t.Errorf("one picture is two files: %s and %s", path, same)
+	}
+	third, _ := get(noise(5000, 2))
+	// Never fetched, so there is only its key. And half of a file from a broken line.
+	sendImage(t, s, x.p, noise(5000, 3))
+	x.do(os.WriteFile(filepath.Join(dir, hex.EncodeToString(sum(noise(5000, 3)))+".part"), noise(500, 9), 0o600))
+	theirs := filepath.Join(t.TempDir(), "mine.jpg")
+	x.do(os.WriteFile(theirs, noise(10, 1), 0o600))
+	left("three files", 3, 4, dir)
+
+	x.change(actions, forMeEntry(minaPN, first))
+	x.p.wait("gone " + first)
+	left("the key of the first", 3, 3, dir)
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("the second message has lost its picture: %v", err)
+	}
+	x.change(actions, forMeEntry(minaPN, second))
+	left("the file of the first two", 2, 2, dir)
+	// A writer deletes it for everybody.
+	x.do(s.Send(&waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Key: &waCommon.MessageKey{RemoteJID: proto.String(minaLID.String()), FromMe: proto.Bool(true), ID: &third},
+		Type: waE2E.ProtocolMessage_REVOKE.Enum()}}))
+	left("the third", 1, 1, dir)
+	// Cleared while the client is away, and cut off before it has deleted anything.
+	fourth, path := get(noise(5000, 4))
+	x.crash()
+	rw, err := sql.Open("sqlite", "file:"+keep)
+	x.do(err)
+	_, err = rw.Exec("INSERT INTO gone SELECT chat, id, path FROM msg WHERE id = ?; DELETE FROM msg WHERE id = ?", fourth, fourth)
+	x.do(err)
+	x.do(rw.Close())
+	x.p = startProbe(t, s, keep, "--read-only")
+	left("what a crash has left", 1, 1, dir)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the file is still there: %v", err)
+	}
+	x.change(actions, clearEntry(minaPN, time.Now().Add(time.Minute), false))
+	left("the rest", 0, 0, dir)
+	if _, err := os.Stat(theirs); err != nil {
+		t.Errorf("a file of somebody else is gone: %v", err)
+	}
+	waitFor(t, s, "the end of it", func(State) bool {
+		n := -1
+		_ = db.QueryRow("SELECT (SELECT count(*) FROM gone) + (SELECT count(*) FROM fill)").Scan(&n)
+		return n == 0
+	})
 }
 
 // WB_MEASURE_FILE=1000: a file of so many megabytes.

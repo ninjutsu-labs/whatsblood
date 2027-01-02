@@ -34,6 +34,9 @@ layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs
     }
     fn unread_after(chat: str, ids: [str]) -> Option<u64> { .None }
     fn chats() -> Vec<wb_model.Chat> { [] }
+    fn gone() -> Option<Vec<wb_store.Gone>> { .None }
+    fn shows(_path: str) -> bool { false }
+    fn tidied(_done: [wb_store.Gone]) {}
     fn commit(secrets: [wb_protocol.Change], same: [wb_live.SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let (path, text) = std.sync.Shared.with_mutex<Box, (str, str)>(shared, |mut box: Box| {
             for c in secrets {

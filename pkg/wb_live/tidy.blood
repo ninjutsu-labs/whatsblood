@@ -1,0 +1,57 @@
+/// What messages have left on the disk that are gone: their files, and the keys with which the files could be fetched
+/// again. Nobody is asked and nobody hears of it. Only files in our own folder are touched: what a person has sent from
+/// somewhere else is theirs.
+namespace wb_live
+
+/// A file that somebody has open cannot be deleted everywhere. Then it is tried again after this time.
+/// So many steps of it are done before a connection.
+const TIDY_MOST: u64 = 50
+priv const TIDY_AGAIN: u64 = 60 * SECOND
+
+/// One step of it, short enough to do between two messages.
+fn Live.tidy(mut l: Live, mut f: Files, w: Wire) -> Option<End> needs { Keep, std.sys.Fs, std.sys.Clock } {
+    l.untidy = false
+    if std.sys.Clock.now() < f.tidy_after { return .None }
+    let step = try {
+        let all = Keep.gone()? ?? return .None
+        let done: Vec<wb_store.Gone> = []
+        let keys: Vec<(wb_protocol.Jid, str)> = []
+        for g in all {
+            let place = l.place_of(g.chat, g.id)?
+            f.wishes.retain({ x => x.running || x.chat != g.chat || x.id != g.id })
+            if !f.let_go(g, place)? { continue }
+            if wb_protocol.Jid.from_chat(g.chat) is .Some(chat) { keys.push((chat, g.id.clone())) }
+            done.push(g.clone())
+        }
+        if done.len() < all.len() { f.tidy_after = std.sys.Clock.now() + TIDY_AGAIN }
+        if done.is_empty() && !all.is_empty() { return .None }
+        (provide { KeepVault } { l.client.drop_files(keys)? }, done)
+    }
+    let (what, done) = match step { .Ok(x) => x, .Err(why) => return .Some(.Disk(why)) }
+    let none: Vec<wb_model.Event> = []
+    if what.changes.len() > 0 && l.save(w, what, mut none) is .Some(end) { return .Some(end) }
+    if (try Keep.tidied(done)) is .Err(why) { return .Some(.Disk(why)) }
+    l.untidy = true
+    .None
+}
+
+/// Deletes the file of this message, whole or half, unless another one shows it. False when that has to wait.
+priv fn Files.let_go(f: Files, g: wb_store.Gone, place: Option<wb_protocol.Place>) -> bool needs { Keep, std.sys.Fs } fails { wb_protocol.VaultError } {
+    let paths: Vec<str> = []
+    if !g.path.is_empty() && (std.path.parent(g.path) ?? "") == f.dir { paths.push(g.path.clone()) }
+    if place is .Some(p) {
+        // A helper works on it. When it is through, this comes again.
+        if f.wishes.find_index({ x => x.running && x.place.plain == p.plain }) is .Some(_) { return false }
+        let name = std.path.join(f.dir, std.enc.hex_str(p.plain))
+        for path in ["$name${ending(p)}", "$name.part"] { if g.path != path { paths.push(path.clone()) } }
+    }
+    let all = true
+    let some = false
+    for path in paths {
+        if Keep.shows(path)? || !(std.sys.Fs.exists(path) ?? true) { continue }
+        if (try std.sys.Fs.remove(path)) is .Ok(_) { some = true } else { all = false }
+    }
+    // Before the note about it goes.
+    if some { keep_names(f.dir) }
+    all
+}

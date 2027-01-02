@@ -133,6 +133,9 @@ layer ShelfKeep(shared: std.sync.Shared<std.sync.Mutex<Shelf>>): Keep {
             out
         })
     }
+    fn gone() -> Option<Vec<wb_store.Gone>> { .None }
+    fn shows(_path: str) -> bool { false }
+    fn tidied(_done: [wb_store.Gone]) {}
     fn commit(secrets: [wb_protocol.Change], _same: [SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let full = std.sync.Shared.with_mutex<Shelf, bool>(shared, |mut s: Shelf| {
             if s.full { return true }

@@ -71,7 +71,8 @@ priv fn take(mut db: bsqlite.Database, e: wb_model.Event) -> Option<wb_model.Eve
             if wb_model.about(e) is .Some((chat, id)) && find(mut db, chat, id)? is .Some(row) {
                 let m = message_at(mut db, row)?
                 if m.change(e) { rewrite(mut db, m, row)? }
-            }
+                else if e is .FileChanged { chat, id, path, .. } && !path.is_empty() && wb_model.file_of(m.body) is .None { note_file(mut db, chat, id, path)? }
+            } else if e is .FileChanged { chat, id, path, .. } && !path.is_empty() { note_file(mut db, chat, id, path)? }
         }
         // Only this one vote is written, not the whole poll: a big group votes often.
         .Voted { chat, id, vote } => if find(mut db, chat, id)? is .Some(row) {
@@ -106,6 +107,7 @@ priv fn take(mut db: bsqlite.Database, e: wb_model.Event) -> Option<wb_model.Eve
 /// Takes a message out without a trace.
 priv fn forget(mut db: bsqlite.Database, chat: str, id: str, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
     unquote(mut db, chat, id)?
+    wipe(mut db, row)?
     erase(mut db, row)?
     last_line(mut db, chat, row)?
 }
@@ -119,6 +121,7 @@ priv fn clear(mut db: bsqlite.Database, chat: str, until: i64, stars: bool) need
     let left = stars || !db.query_params("SELECT 1 FROM msg WHERE chat = ? AND n >= ? LIMIT 1", [t(chat), .Int(edge)])?.is_empty()
     for r in 0..rows.len() {
         if left { unquote(mut db, chat, word(rows, r, 1))? }
+        wipe(mut db, int(rows, r, 0))?
         erase(mut db, int(rows, r, 0))?
     }
     let unread = count(db.query_params("SELECT unread FROM chat WHERE id = ?", [t(chat)])?, 0, 0)
@@ -129,9 +132,21 @@ priv fn clear(mut db: bsqlite.Database, chat: str, until: i64, stars: bool) need
     last_line(mut db, chat, edge)?
 }
 
+/// The row of the newest message. The chat says about when that was, and looking near it saves reading the whole chat.
+priv fn newest(mut db: bsqlite.Database, chat: str) -> bsqlite.RowSet needs { std.sys.Fs } fails { bsqlite.Error } {
+    let about = count(db.query_params("SELECT last_at FROM chat WHERE id = ?", [t(chat)])?, 0, 0)
+    for days in SPANS {
+        let low = if days == 0 { std.i64.MIN } else { (std.num.min<u64>(about, 1_000_000_000_000).to_i64() + 1) * PER_SECOND - days * DAY }
+        let rows = db.query_params("SELECT n FROM msg WHERE chat = ? AND n > ? ORDER BY n DESC LIMIT 1", [t(chat), .Int(low)])?
+        if !rows.is_empty() || days == 0 { return rows }
+    }
+    fail bsqlite.Error.Corrupt
+}
+
 /// The line of the chat in the list, after the message at `row` has gone.
 priv fn last_line(mut db: bsqlite.Database, chat: str, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let last = db.query_params("SELECT n FROM msg WHERE chat = ? ORDER BY n DESC LIMIT 1", [t(chat)])?
+    let last = newest(mut db, chat)?
+    if last.is_empty() || int(last, 0, 0) <= row { let _ = db.exec_params("UPDATE chat SET ${blank("last")} WHERE id = ?", [t(chat)])? }
     if last.is_empty() { let _ = db.exec_params("UPDATE chat SET last = '', last_ticks = 0 WHERE id = ?", [t(chat)])?; return }
     if int(last, 0, 0) > row { return }
     let m = message_at(mut db, int(last, 0, 0))?
@@ -143,7 +158,10 @@ priv fn last_line(mut db: bsqlite.Database, chat: str, row: i64) needs { std.sys
 /// choose it, and reads the whole chat instead.
 priv fn unquote(mut db: bsqlite.Database, chat: str, id: str) needs { std.sys.Fs } fails { bsqlite.Error } {
     let answers = db.query_params("SELECT n FROM msg INDEXED BY msg_quote WHERE chat = ? AND q_id = ? AND q_id IS NOT NULL", [t(chat), t(id)])?
-    for r in 0..answers.len() { let _ = db.exec_params("UPDATE msg SET q_text = ? WHERE n = ?", [t(wb_model.preview(.Deleted)), .Int(int(answers, r, 0))])? }
+    for r in 0..answers.len() {
+        let _ = db.exec_params("UPDATE msg SET ${blank("q_text")} WHERE n = ?", [.Int(int(answers, r, 0))])?
+        let _ = db.exec_params("UPDATE msg SET q_text = ? WHERE n = ?", [t(wb_model.preview(.Deleted)), .Int(int(answers, r, 0))])?
+    }
 }
 
 /// The last line stays when the file knows a newer one.

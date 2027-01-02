@@ -1,0 +1,103 @@
+namespace wb_store
+
+priv fn said(id: str, at: i64, text: str) -> wb_model.Message {
+    wb_model.Message { id: id.clone(), chat: "a", from: "anna", name: "Anna", at, body: .Text { text: text.clone() } }
+}
+
+priv const SECRET: str = "blue zebra finch"
+
+priv fn shown_photo(id: str, at: i64, path: str, small: [u8]) -> wb_model.Message {
+    let file = wb_model.File { name: "$id.jpg", mime: "image/jpeg", path: path.clone(), state: if path.is_empty() { .Remote } else { .Ready }, small: small.to_vec() }
+    wb_model.Message { body: .Photo { file, caption: "" }, ..said(id, at, "") }
+}
+
+priv fn Store.left(mut s: Store) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    std.text.join(["${g.chat} ${g.id} ${g.path}" for g in s.gone()?], "; ")
+}
+
+test "what goes leaves a note about its file, and nothing else does" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        let result = try {
+            s.save([shown_photo("1", 10, "/f/a.jpg", []), shown_photo("2", 11, "", []), shown_photo("3", 12, "/f/b.jpg", []), shown_photo("4", 13, "/f/c.jpg", []), said("5", 14, "only words")])?
+            // A tick, a star, an edit: the file is still shown.
+            let _ = s.commit([], [.Ticked { chat: "a", id: "1", ticks: .Read }, .Starred { chat: "a", id: "1", on: true }, .Edited { chat: "a", id: "3", text: "other" }])?
+            assert !s.is_untidy()? && s.left()?.is_empty()
+            let _ = s.commit([], [.Gone { chat: "a", id: "5" }])?
+            assert s.is_untidy()? && s.left()?.is_empty()
+            let _ = s.commit([], [.Deleted { chat: "a", id: "1" }, .Gone { chat: "a", id: "2" }])?
+            assert s.left()? == "a 1 /f/a.jpg; a 2 "
+            let _ = s.commit([], [.Cleared { chat: "a", until: 12, stars: false }])?
+            assert s.left()? == "a 1 /f/a.jpg; a 2 ; a 3 /f/b.jpg"
+            s.tidied(s.gone()?)?
+            while s.is_untidy()? { s.tidied([])? }
+            assert s.left()?.is_empty()
+            let _ = s.commit([], [.Cleared { chat: "a", until: 20, stars: false }, .ChatGone { chat: "a" }])?
+            assert s.left()? == "a 4 /f/c.jpg"
+        }
+        s.close()
+        result?
+    }
+}
+
+test "a file that another message shows stays, and one that came again too" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        let result = try {
+            s.save([shown_photo("1", 10, "/f/a.jpg", []), shown_photo("2", 11, "/f/a.jpg", []), shown_photo("3", 12, "/f/b.jpg", [])])?
+            let _ = s.commit([], [.Gone { chat: "a", id: "1" }, .Gone { chat: "a", id: "3" }])?
+            s.save([shown_photo("3", 12, "", [])])?
+            // That of 3 is void.
+            assert s.left()? == "a 1 /f/a.jpg" && s.shows("/f/a.jpg")? && !s.shows("/f/b.jpg")? && !s.shows("")?
+            s.tidied(s.gone()?)?
+            let _ = s.commit([], [.Gone { chat: "a", id: "2" }])?
+            assert s.left()? == "a 2 /f/a.jpg" && !s.shows("/f/a.jpg")?
+            // The helper was faster than we were: this file belongs to nobody.
+            let _ = s.commit([], [.FileChanged { chat: "a", id: "1", path: "/f/late.jpg", state: .Ready }])?
+            assert s.left()? == "a 1 /f/late.jpg; a 2 /f/a.jpg"
+        }
+        s.close()
+        result?
+    }
+}
+
+priv fn traces(path: str, what: [u8]) -> u64 needs { std.sys.Fs } {
+    let n: u64 = 0
+    for end in ["", "-wal"] {
+        let data: Vec<u8> = std.sys.Fs.read("$path$end") ?? []
+        let i: u64 = 0
+        while i + what.len() <= data.len() { if data[i] == what[0] && data[i..i + what.len()] == what { n += 1 }; i += 1 }
+    }
+    n
+}
+
+test "previews and texts that go are written over in the file" {
+    for size in [300u64, 3000, 5000, 20_000, 60_000] { provide { std.sys.MemFs } {
+        let small: Vec<u8> = [(77 + i % 5).to_u8() for i in 0..size]
+        let s = Store.open("/t.db")?
+        let result = try {
+            let all: Vec<wb_model.Message> = [said("x$i", 5 + i, "other words $i") for i in 0i64..200]
+            s.save(all.view_of())?
+            // Others that stay. The first pages of a table are divided while it grows.
+            let other: Vec<u8> = [(7 + i % 3).to_u8() for i in 0..size]
+            for i in 0i64..40 { s.save([shown_photo("o$i", 210 + i, "", other.view_of())])? }
+            for i in 0i64..12 { s.save([shown_photo("p$i", 300 + 7 * i, "", small.view_of()), said("t$i", 302 + 7 * i, "$SECRET ".repeat(1 + size / 100))])? }
+            s.save([wb_model.Message { quote: .Some(wb_model.Quote { id: "t3", name: "Anna", text: SECRET.clone(), mine: false }), ..said("answer", 900, "yes") }])?
+            let (had_small, had_text) = (traces("/t.db", small[0..200]), traces("/t.db", std.bytes.of_str(SECRET).view_of()))
+            assert had_small >= 12 && had_text >= 12
+            let gone: Vec<wb_model.Event> = [.Deleted { chat: "a", id: "p0" }]
+            for i in 1i64..12 { gone.push(.Gone { chat: "a", id: "p$i" }) }
+            for i in 0i64..12 { gone.push(.Gone { chat: "a", id: "t$i" }) }
+            let _ = s.commit([], gone)?
+            while s.is_untidy()? { s.tidied(s.gone()?)? }
+            let (a, b) = (traces("/t.db", small[0..200]), traces("/t.db", std.bytes.of_str(SECRET).view_of()))
+            // Not always everything, see `Store.tidied`.
+            assert a * 20 <= had_small && b * 20 <= had_text
+            let (left, _) = s.page("a", "", 500)?
+            assert left.len() == 242
+        }
+        s.close()
+        result?
+        assert check("/t.db") is .Fine
+    } }
+}

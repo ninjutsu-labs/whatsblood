@@ -453,7 +453,9 @@ func TestOurClientDoesNotBelieveAnswersThatDoNotFit(t *testing.T) {
 	before = count()
 	x.change(chats, markEntry(minaPN, !marked))
 	settled("behind", before+2)
-	waitFor(t, s, "a word about it", func(State) bool { return strings.Count(logOf(t, file), "the state read anew has version 1, and it was ") == 1 })
+	waitFor(t, s, "a word about it", func(State) bool {
+		return strings.Count(logOf(t, file), "the state read anew has version 1, and it was ") == 1
+	})
 	marked = !marked
 	x.change(chats, markEntry(minaPN, !marked))
 	waitFor(t, s, "the rest", func(st State) bool { return st.StateAsked >= before+5 })
