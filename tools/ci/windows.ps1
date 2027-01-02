@@ -199,7 +199,9 @@ function Invoke-Try {
 
 function Invoke-Test {
   blood test --all-reaching
-  if ($LASTEXITCODE -ne 0) { throw "blood test failed" }
+  $failed = $LASTEXITCODE -ne 0
+  if (Test-Path build\opus.txt) { "opus:"; Get-Content build\opus.txt }
+  if ($failed) { throw "blood test failed" }
 }
 
 # What helps to find the cause after something failed.

@@ -1,0 +1,143 @@
+/// A trial: has Windows a decoder for Opus, and what does it want? Every step is noted with the answer of Windows.
+namespace wb_windows
+
+priv fn rate_key() -> Vec<u8> { id(0x5faeeae7, 0x0290, 0x4c31, [0x9e, 0x8a, 0xc5, 0x34, 0xf6, 0x8d, 0x9d, 0xba]) }
+priv fn ways_key() -> Vec<u8> { id(0x37e48bf5, 0x645e, 0x4c5b, [0x89, 0xde, 0xad, 0xa9, 0xe2, 0x9b, 0x69, 0x6a]) }
+priv fn bits_key() -> Vec<u8> { id(0xf2deb57f, 0x40fa, 0x4764, [0xaa, 0x33, 0xed, 0x4f, 0x2d, 0x1f, 0xf6, 0x69]) }
+priv fn step_key() -> Vec<u8> { id(0x322de230, 0x9eeb, 0x43bd, [0xab, 0x7a, 0xff, 0x41, 0x22, 0x51, 0x54, 0x1d]) }
+priv fn user_key() -> Vec<u8> { id(0xb6bc765f, 0x4c3b, 0x40a4, [0xbd, 0x51, 0x25, 0x35, 0xb6, 0x6f, 0xe0, 0x9d]) }
+
+priv fn describe(kind: u64) -> str needs { Win } { "rate ${number_of(kind, rate_key())} ways ${number_of(kind, ways_key())} bits ${number_of(kind, bits_key())}" }
+
+pub fn opus_trial(v: Voice) -> Vec<str> needs { Win } {
+    let out: Vec<str> = []
+    if !(std.os.target() is .Windows) { return ["not Windows"] }
+    let _ = Win.start(0, 0)
+    let startup = named("mfplat.dll", "MFStartup")
+    if startup == 0 { return ["no Media Foundation"] }
+    out.push("startup ${Win.startup(startup, 0x20070, 0)}")
+    let list = named("mfplat.dll", "MFTEnumEx")
+    out.push("MFTEnumEx ${list != 0}")
+    if list == 0 { return out }
+    let opus = media(0x704f)
+    let wanted = media(0x73647561)
+    for x in opus { wanted.push(x) }
+    let (place, count) = (0u64, 0u32)
+    // All of them: in step, out of step, and those that only run for some programs.
+    let r = Win.decoders(list, id(0x9ea73fb4, 0xef7a, 0x4559, [0x8d, 0x5d, 0x71, 0x9d, 0x8f, 0x04, 0x26, 0xc7]).view_of(), 0x3f, wanted.view_of(), 0, mut place, mut count)
+    out.push("decoders for Opus: ${r}, ${count}")
+    if r < 0 || count == 0 { return out }
+    let first = word(place)
+    let t: u64 = 0
+    out.push("wake ${Win.wake(slot(first, 33), first, id(0xbf94c121, 0x5b05, 0x4e6f, [0x80, 0x00, 0xba, 0x59, 0x89, 0x61, 0x41, 0x4d]).view_of(), mut t)}")
+    if t == 0 { return out }
+    for i in 0..4u32 {
+        let k: u64 = 0
+        let r = Win.type_at(slot(t, 13), t, 0, i, mut k)
+        out.push("takes ${i}: ${r}")
+        if k != 0 { out.push(describe(k)); give_back(mut k) }
+        if r < 0 { break }
+    }
+    for with_head in [false, true] {
+        let kind: u64 = 0
+        let _ = Win.kind(named("mfplat.dll", "MFCreateMediaType"), mut kind)
+        let _ = Win.set_id(slot(kind, 24), kind, major_key().view_of(), media(0x73647561).view_of())
+        let _ = Win.set_id(slot(kind, 24), kind, minor_key().view_of(), opus.view_of())
+        let _ = Win.set_number(slot(kind, 21), kind, rate_key().view_of(), 48_000)
+        let _ = Win.set_number(slot(kind, 21), kind, ways_key().view_of(), v.ways.to_u32())
+        if with_head { let _ = Win.set_bytes(slot(kind, 26), kind, user_key().view_of(), v.head.view_of(), v.head.len().to_u32()) }
+        let r = Win.set_type(slot(t, 15), t, 0, kind, 0)
+        out.push("set what goes in, head ${with_head}: ${r}")
+        give_back(mut kind)
+        if r >= 0 { break }
+    }
+    for i in 0..8u32 {
+        let k: u64 = 0
+        let r = Win.type_at(slot(t, 14), t, 0, i, mut k)
+        if r < 0 { out.push("gives ${i}: ${r}"); break }
+        out.push("gives ${i}: ${describe(k)}")
+        give_back(mut k)
+    }
+    // Sixteen bits if it can, else the first it offers.
+    let chosen: u32 = 0
+    let bits: u32 = 0
+    for i in 0..8u32 {
+        let k: u64 = 0
+        if Win.type_at(slot(t, 14), t, 0, i, mut k) < 0 { break }
+        let here = number_of(k, bits_key())
+        if i == 0 || (here == 16 && bits != 16) { chosen = i; bits = here }
+        give_back(mut k)
+    }
+    let k: u64 = 0
+    let _ = Win.type_at(slot(t, 14), t, 0, chosen, mut k)
+    if k == 0 { return out }
+    out.push("set what comes out ${chosen}: ${Win.set_type(slot(t, 16), t, 0, k, 0)}")
+    give_back(mut k)
+    let info: Vec<u8> = [0 for _ in 0..12]
+    out.push("about what comes out ${Win.stream_info(slot(t, 7), t, 0, mut info[..])}: flags ${number(info.view_of(), 0, 4)} size ${number(info.view_of(), 4, 4)}")
+    let room = std.num.max<u64>(number(info.view_of(), 4, 4), 5760 * 2 * 4)
+    let gives = number(info.view_of(), 0, 4) & 0x100 != 0
+    out.push("begin ${Win.tell(slot(t, 23), t, 0x1000_0000, 0)} ${Win.tell(slot(t, 23), t, 0x1000_0003, 0)}")
+    let total: u64 = 0
+    let loud: u64 = 0
+    let first_bad: str = ""
+    for i in 0..v.ends.len() {
+        let piece = v.piece(i)
+        let s = filled(piece.view_of(), piece.len())
+        let _ = Win.set_time(slot(s, 36), s, (i * 200_000).to_i64())
+        let r = Win.put_in(slot(t, 24), t, 0, s, 0)
+        give_back(mut s)
+        if r < 0 && first_bad.is_empty() { first_bad = "put in ${i}: ${r}" }
+        loop {
+            let o: u64 = if gives { 0 } else { filled([], room) }
+            let d = bytes_of(0, 8)
+            d.append_move(bytes_of(o, 8))
+            d.append_move([0 for _ in 0..16])
+            let state: u32 = 0
+            let r = Win.take_out(slot(t, 25), t, 0, 1, mut d[..], mut state)
+            let got = number(d.view_of(), 8, 8)
+            if r < 0 {
+                // The usual end: it wants more.
+                if r.to_u32() != 0xc00d_6d72 && first_bad.is_empty() { first_bad = "take out ${i}: ${r}" }
+                if got != 0 { give_back(mut got) }
+                break
+            }
+            if got == 0 { break }
+            let buffer: u64 = 0
+            if Win.next(slot(got, 41), got, mut buffer) >= 0 {
+                let (at, len) = (0u64, 0u32)
+                if Win.lock(slot(buffer, 3), buffer, mut at, 0, mut len) >= 0 {
+                    let b: Vec<u8> = [0 for _ in 0..len.to_u64()]
+                    if len > 0 { let _ = Win.read(mut b[..], at, len.to_u64()) }
+                    for x in b { if x != 0 { loud += 1 } }
+                    total += len.to_u64()
+                    let _ = Win.plain(slot(buffer, 4), buffer)
+                }
+                give_back(mut buffer)
+            }
+            give_back(mut got)
+        }
+    }
+    out.push("out came ${total} bytes, ${loud} of them not 0; the first trouble: ${first_bad}")
+    give_back(mut t)
+    out
+}
+
+/// A sample for Windows with these bytes in it and room for `room`.
+priv fn filled(bytes: [u8], room: u64) -> u64 needs { Win } {
+    let (s, b) = (0u64, 0u64)
+    let _ = Win.kind(named("mfplat.dll", "MFCreateSample"), mut s)
+    let _ = Win.new_buffer(named("mfplat.dll", "MFCreateMemoryBuffer"), room.to_u32(), mut b)
+    if s == 0 || b == 0 { return 0 }
+    if bytes.len > 0 {
+        let (at, len) = (0u64, 0u32)
+        if Win.lock(slot(b, 3), b, mut at, 0, mut len) >= 0 {
+            let _ = Win.write(at, bytes, bytes.len)
+            let _ = Win.plain(slot(b, 4), b)
+        }
+        let _ = Win.set_length(slot(b, 6), b, bytes.len.to_u32())
+    }
+    let _ = Win.add(slot(s, 42), s, b)
+    give_back(mut b)
+    s
+}

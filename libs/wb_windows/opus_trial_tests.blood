@@ -1,0 +1,10 @@
+namespace wb_windows
+
+test "what Windows says about Opus" {
+    provide { std.sys.Host, std.Unsafe, Win } {
+        let .Some(v) = read_voice(voice_sample().view_of()) else { assert false; return }
+        let lines = opus_trial(v)
+        if std.os.target() is .Windows { let _ = try std.sys.Fs.write("build/opus.txt", std.bytes.of_str(std.text.join(lines, "\n"))) }
+        assert !lines.is_empty()
+    }
+}
