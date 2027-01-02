@@ -360,3 +360,57 @@ test "a page that never comes is not waited for" {
         assert b.d.a.state.pages_due == 0 && b.d.a.state.goal.is_empty() && !b.d.a.state.stick
     }
 }
+
+/// A file with 3,000 messages, closed again.
+priv fn filled(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let s = wb_store.Store.open(path)?
+    defer s.close()
+    s.save(some(3000))?
+}
+
+test "where only one connection can have the file, it is read through as soon as it is calm" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let path = std.path.join(home.path(), "calm.db")
+        filled(path)?
+        // Something in the middle is not what it was.
+        let bytes = std.sys.Fs.read(path)?
+        let from = bytes.len() / 4096 / 2 * 4096
+        for i in from..from + 4096 { bytes[i] = 0xff }
+        std.sys.Fs.write(path, bytes)?
+        let l = Line.new()
+        defer Line.release(move l)
+        scope {
+            let t = fork { keep_history(path, l, 7, "", 1_000_000) }
+            assert answer(l)[0] is .Chats { chats } && chats.len() == 1
+            assert trouble(l).contains("damaged")
+            l.hang_up()
+            let _ = std.tasks.Task.join(move t)
+        }
+    }
+}
+
+test "the check gives way to whoever asks, and the question gets its answer" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let path = std.path.join(home.path(), "busy.db")
+        filled(path)?
+        let l = Line.new()
+        defer Line.release(move l)
+        let s = wb_store.Store.open(path)?
+        defer s.close()
+        let k = Keeper { doubt: .Some(7) }
+        ask(l, .Open { chat: "a" })
+        for turn in 1..4u64 {
+            k.look(mut s, l, 7)
+            assert k.gave_way == turn && k.doubt is .Some(_)
+            s.revive()?
+            assert s.chats()?.len() == 1
+        }
+        // Three times is enough. Now it goes through to the end.
+        k.look(mut s, l, 7)
+        assert k.doubt is .None && !k.hurt && !s.needs_check(8)?
+    }
+}

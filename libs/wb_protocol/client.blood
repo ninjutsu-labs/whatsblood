@@ -232,6 +232,9 @@ pub fn Client.finish(mut c: Client) -> Step {
     Step { changes, events: std.mem.replace(mut c.events, []), nodes }
 }
 
+/// The last step is saved, so nobody has to remember it any more. May be left out.
+pub fn Client.saved(mut c: Client) { c.saving = Map.new() }
+
 /// Whatever the rest of this library does, now or later: a client that only reads sends nothing else.
 fn may_go(read_only: bool, me: Jid, move all: Vec<Node>) -> Vec<Node> {
     if read_only { all.retain({ n => is_harmless(n) || is_for_phone(n, me) }) }

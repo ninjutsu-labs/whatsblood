@@ -1,0 +1,199 @@
+/// Writes the shape of each band: as so many pulses, or split in two halves and how the loudness lies between them. Ported from libopus
+/// (https://github.com/xiph/opus, commit 02ba31e11009478dfde4a0604f2e56a8cefd7548, celt/bands.c and celt/vq.c), BSD licence, see LICENSE.
+namespace wb_opus
+
+struct Shaper {
+    band: u64 = 0
+    left: i64 = 0
+    /// The piece was cut into short ones.
+    short: bool = false
+}
+
+/// Both sides do this sum with whole numbers, so that it is the same everywhere.
+priv fn times(a: i64, b: i64) -> i64 { 16384 + a * b >> 15 }
+
+priv fn whole_cos(x: i64) -> i64 {
+    let y = 4096 + x * x >> 13
+    1 + (32767 - y) + times(y, -7651 + times(y, 8277 + times(-626, y)))
+}
+
+priv fn log_tan(side: i64, mid: i64) -> i64 {
+    let (lc, ls) = (width(mid.to_u64()), width(side.to_u64()))
+    let (c, s) = (mid << (15 - lc), side << (15 - ls))
+    (ls - lc) * 2048 + times(s, times(s, -2597) + 7932) - times(c, times(c, -2597) + 7932)
+}
+
+priv const POWERS: [i64; 8] = [16384, 17866, 19483, 21247, 23170, 25267, 27554, 30048]
+
+/// In how many steps the angle between two halves is written.
+priv fn steps(n: i64, bits: i64, shift: i64, cap: i64) -> i64 {
+    let n2 = 2 * n - 1
+    let q = least(64, least(bits - cap - 32, (bits + n2 * shift) / n2))
+    if q < 4 { 1 } else { (POWERS[(q & 7).to_u64()] >> (14 - (q >> 3))) + 1 >> 1 << 1 }
+}
+
+fn energy(x: [f32]) -> f32 { let sum = 0.0f32; for v in x { sum += v * v }; sum }
+
+/// The unit vector `x` of one band, or of a part of one. `blocks`: so many short pieces lie in it one after the other.
+fn Shaper.part(mut s: Shaper, mut p: Pen, mut x: [f32], bits: i64, blocks: u64, size: i64, ways: [u32]) {
+    let n = x.len
+    let at = costs(s.band, size)
+    if size != -1 && bits > COSTS[at + COSTS[at].to_u64()] + 12 && n > 2 {
+        let half = n / 2
+        let size = size - 1
+        let inner = blocks + 1 >> 1
+        let cap = BAND_LOG[s.band] + size * 8
+        let qn = steps(half.to_i64(), bits, (cap >> 1) - 4, cap)
+        let was = p.eighths()
+        let angle: i64 = 0
+        if qn != 1 {
+            let (mid, side) = (std.f32.sqrt(energy(x[0..half])), std.f32.sqrt(energy(x[half..n])))
+            angle = (std.f32.atan2(side, mid) * 0.636_619_77 * 16384.0 + 0.5).to_i64()
+            angle = least(angle * qn + 8192 >> 14, qn)
+            // A half that would get no bits is better left out than filled with noise.
+            if s.short && angle > 0 && angle < qn {
+                let whole = angle * 16384 / qn
+                let d = times((half.to_i64() - 1) << 7, log_tan(whole_cos(16384 - whole), whole_cos(whole)))
+                if d > bits { angle = qn } else if d < -bits { angle = 0 }
+            }
+            if blocks > 1 { p.number(angle.to_u64(), (qn + 1).to_u64()) }
+            else {
+                let h = qn >> 1
+                let all = (h + 1) * (h + 1)
+                let (w, from) = if angle <= h { (angle + 1, angle * (angle + 1) >> 1) } else { (qn + 1 - angle, all - ((qn + 1 - angle) * (qn + 2 - angle) >> 1)) }
+                p.part(from.to_u64(), (from + w).to_u64(), all.to_u64())
+            }
+            angle = angle * 16384 / qn
+        }
+        let took = p.eighths() - was
+        let bits = bits - took
+        let d = if angle == 0 { -16384i64 } else if angle == 16384 { 16384 } else { times((half.to_i64() - 1) << 7, log_tan(whole_cos(16384 - angle), whole_cos(angle))) }
+        if blocks > 1 && (angle & 0x3fff) != 0 {
+            if angle > 8192 { d -= d >> (4 - size) } else { d = least(0, d + (half.to_i64() << 3 >> (5 - size))) }
+        }
+        let first = most(0, least(bits, (bits - d) / 2))
+        let second = bits - first
+        s.left -= took
+        let had = s.left
+        if first >= second {
+            s.part(mut p, mut x[0..half], first, inner, size, ways)
+            let spare = first - (had - s.left)
+            if spare > 24 && angle != 0 { second += spare - 24 }
+            s.part(mut p, mut x[half..n], second, inner, size, ways)
+        } else {
+            s.part(mut p, mut x[half..n], second, inner, size, ways)
+            let spare = second - (had - s.left)
+            if spare > 24 && angle != 16384 { first += spare - 24 }
+            s.part(mut p, mut x[0..half], first, inner, size, ways)
+        }
+        return
+    }
+    let q = pulses_for(s.band, size, bits)
+    let cost = cost_of(s.band, size, q)
+    s.left -= cost
+    while s.left < 0 && q > 0 {
+        s.left += cost
+        q -= 1
+        cost = cost_of(s.band, size, q)
+        s.left -= cost
+    }
+    if q == 0 { return }
+    let k = pulses_at(q)
+    spread(mut x, blocks, k)
+    p.pulses(nearest(mut x, k).view_of(), k, ways)
+}
+
+/// Turns the values into each other a little, so that few pulses do not sound like single tones. The reader turns them back.
+priv fn spread(mut x: [f32], blocks: u64, k: i64) {
+    let n = x.len
+    if 2 * k >= n.to_i64() { return }
+    let gain = n.to_f32() / (n.to_i64() + 10 * k).to_f32()
+    let angle = 0.5 * gain * gain
+    let (c, s) = (std.f32.cos(angle * 1.570_796_4), std.f32.cos((1.0 - angle) * 1.570_796_4))
+    let wide: u64 = 0
+    if n >= 8 * blocks { wide = 1; while (wide * wide + wide) * blocks + (blocks >> 2) < n { wide += 1 } }
+    let len = n / blocks
+    for i in 0..blocks {
+        turn(mut x[i * len..(i + 1) * len], 1, c, -s)
+        if wide > 0 { turn(mut x[i * len..(i + 1) * len], wide, s, -c) }
+    }
+}
+
+priv fn turn(mut x: [f32], step: u64, c: f32, s: f32) {
+    let n = x.len
+    if n <= step { return }
+    for i in 0..n - step {
+        let (a, b) = (x[i], x[i + step])
+        x[i + step] = c * b + s * a
+        x[i] = c * a - s * b
+    }
+    if n < 2 * step + 1 { return }
+    for back in 0..n - 2 * step {
+        let i = n - 2 * step - 1 - back
+        let (a, b) = (x[i], x[i + step])
+        x[i + step] = c * b + s * a
+        x[i] = c * a - s * b
+    }
+}
+
+/// The `k` pulses that point most nearly where `x` points.
+priv fn nearest(mut x: [f32], k: i64) -> Vec<i64> {
+    let n = x.len
+    let below = [x[i] < 0.0 for i in 0..n]
+    let y = [0i64 for _ in 0..n]
+    let sum = 0.0f32
+    for i in 0..n { if below[i] { x[i] = -x[i] }; sum += x[i] }
+    // Nothing at all, or something that is no number.
+    if !(sum > 1.0e-15 && sum < 64.0) { for i in 0..n { x[i] = 0.0 }; x[0] = 1.0; sum = 1.0 }
+    let left = k
+    let (along, size) = (0.0f32, 0.0f32)
+    if k > (n / 2).to_i64() {
+        let each = (k.to_f32() + 0.8) / sum
+        for i in 0..n {
+            y[i] = (each * x[i]).to_i64()
+            along += x[i] * y[i].to_f32()
+            size += y[i].to_f32() * y[i].to_f32()
+            left -= y[i]
+        }
+    }
+    for _ in 0..most(left, 0) {
+        let (best, num, den) = (0u64, -1.0f32, 1.0f32)
+        size += 1.0
+        for i in 0..n {
+            let a = along + x[i]
+            let (a, b) = (a * a, size + 2.0 * y[i].to_f32())
+            if den * a > b * num { best = i; num = a; den = b }
+        }
+        along += x[best]
+        size += 2.0 * y[best].to_f32()
+        y[best] += 1
+    }
+    for i in 0..n { if below[i] { y[i] = -y[i] } }
+    y
+}
+
+/// All bands of a piece. `x` has the length 1 in each of them.
+fn shapes(mut p: Pen, mut x: [f32], end: u64, s: Shares, short: bool, all: i64, ways: [u32]) {
+    let over = s.over
+    let shaper = Shaper { short }
+    let blocks: u64 = if short { 8 } else { 1 }
+    for i in 0..end {
+        let used = p.eighths()
+        if i != 0 { over -= used }
+        shaper.left = all - used - 1
+        shaper.band = i
+        let bits: i64 = 0
+        if i < s.coded {
+            bits = most(0, least(16383, least(shaper.left + 1, s.bits[i] + over / least(3, (s.coded - i).to_i64()))))
+        }
+        let (from, to) = ((EDGES[i] * 8).to_u64(), (EDGES[i + 1] * 8).to_u64())
+        if short {
+            // The short pieces one after the other, not their values side by side.
+            let each = (to - from) / 8
+            let was = x[from..to].to_vec()
+            for b in 0..8u64 { for j in 0..each { x[from + b * each + j] = was[j * 8 + b] } }
+        }
+        shaper.part(mut p, mut x[from..to], bits, blocks, 3, ways)
+        over += s.bits[i] + used
+    }
+}

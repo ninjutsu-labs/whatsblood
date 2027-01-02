@@ -63,6 +63,12 @@ pub fn Store.shows(mut s: Store, path: str) -> bool needs { std.sys.Fs } fails {
     !s.db.query_params("SELECT 1 FROM msg INDEXED BY msg_path WHERE path = ? AND path > '' LIMIT 1", [t(path)])?.is_empty()
 }
 
+/// The paths of all files in messages that have `part` in them, as they were written down. Capital letters make no difference.
+pub fn Store.paths_with(mut s: Store, part: str) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT path FROM msg INDEXED BY msg_path WHERE path > '' AND instr(lower(path), ?) > 0", [t(part.lower())])?
+    [word(rows, r, 0) for r in 0..rows.len()]
+}
+
 /// The files of `done` are deleted, and those of `stuck` could not be: nothing else waits for them. Goes on with what is being
 /// cleared, and then empties some of the free pages, and the log beside the file when that was all. Call it until `gone` has
 /// nothing more.

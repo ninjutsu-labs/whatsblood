@@ -130,7 +130,7 @@ function Invoke-Try {
   $null = Install-WindowsFeature Server-Media-Foundation
   # The emoji come from Windows itself, so somebody should see them.
   Test-Picture $exe "$out\pictures\whatsblood-windows-emoji.png" @("--over", "emoji")
-  foreach ($name in "flags", "proof", "files", "sending", "hanging", "photo", "film", "find", "rich", "key", "menu", "select", "forward", "info", "people", "crowd", "call", "prefs", "privacy", "phone", "before", "qr", "coming", "unlink", "unlinked", "readers", "about", "license") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name) }
+  foreach ($name in "flags", "proof", "files", "sending", "hanging", "photo", "film", "find", "rich", "key", "menu", "select", "forward", "info", "people", "crowd", "call", "prefs", "privacy", "phone", "before", "record", "recorded", "stickers", "qr", "coming", "unlink", "unlinked", "readers", "about", "license") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name) }
   foreach ($name in "votes", "ask") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name, "--chat", "werewolves") }
   Test-Picture $exe "$out\pictures\whatsblood-windows-cards.png" @("--chat", "dentist")
   Test-Picture $exe "$out\pictures\whatsblood-windows-sticker.png" @("--chat", "grandma")

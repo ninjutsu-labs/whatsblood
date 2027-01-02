@@ -35,7 +35,7 @@ With your real WhatsApp: nothing, ha ha. But the demo mode already does a lot.
 | Polls, contacts, places, disappearing messages | ✅ | 🚧 |
 | New chats and groups, members, who has read it | ✅ | 🚧 |
 | Name people in a group with @ | ✅ | 🚧 |
-| Settings: theme, size, Enter key | ✅ | 🚧 |
+| Settings: theme, size, Enter key, privacy, storage | ✅ | 🚧 |
 | Page about a chat: media, files, links, members | ✅ | 🚧 |
 | Starred messages, filters for the chat list | ✅ | 🚧 |
 | Look at photos, videos and files | ✅ | 🚧 |
@@ -131,6 +131,7 @@ Whatsblood would not be possible without the people who worked all this out firs
 | [Signal's specifications](https://signal.org/docs/) | The end-to-end encryption, which we write from these documents | Public domain |
 | [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust) | Showed us how a fast client can be built. We copy no code from it | MIT, parts BSD-3-Clause |
 | [libsignal-protocol-go](https://github.com/tulir/libsignal-protocol-go) | A second source to check our encryption against | GPL-3.0 |
+| [libopus](https://github.com/xiph/opus) | How voice messages are encoded. Our encoder is a port of the part we need | BSD-3-Clause |
 | [Blood](https://github.com/anomalyco/blood) | The language, its window library and its database | MIT |
 
 ## Licence
@@ -143,6 +144,7 @@ Everything here is open source. The folder tells you which licence applies:
 | WhatsApp protocol (`libs/wb_protocol`) | [MPL-2.0](libs/wb_protocol/LICENSE) | Use it in any program. Share your changes to our files |
 | Encryption (`libs/wb_signal`) | [MIT](libs/wb_signal/LICENSE) | Use it for anything, keep the notice |
 | QR code (`libs/wb_qr`) | [MIT](libs/wb_qr/LICENSE) | The same |
+| Voice messages (`libs/wb_opus`) | [MIT, parts BSD-3-Clause](libs/wb_opus/LICENSE) | The same, keep both notices |
 | Desktop parts (`libs/wb_desktop`) | [MIT](libs/wb_desktop/LICENSE) | The same |
 | Fake server for tests (`tools/fakeserver`) | [GPL-3.0](tools/fakeserver/LICENSE) | A test tool, no part of the app |
 

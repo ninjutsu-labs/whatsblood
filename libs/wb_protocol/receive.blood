@@ -66,7 +66,7 @@ fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random } fai
         }
         match if shared { c.open_for_all(s, n, p, l, !direct)? } else { c.open_direct(s, n, p, l)? } {
             .Read(plain) => {
-                if !opened { c.learn(s) }
+                if !opened { c.learn(s); c.keep_name(s, l.name)? }
                 opened = true
                 c.read(s, plain, l, p.text("mediatype") ?? "", shared)?
             },

@@ -22,8 +22,10 @@ priv fn option(args: Vec<str>, name: str) -> str {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, WinStart, std.Unsafe, wb_windows.Win, ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.sys.FsSys, WinStart, std.Unsafe, wb_windows.Win, ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {
         let args = std.os.args()
+        // Everything beside the store is named after it, and messages remember these names. So it has one spelling.
+        for i in 1..args.len() { if args[i - 1] == "--store" { args[i] = whole_path(args[i]) } }
         if args.contains("--version") {
             let _ = join_console()
             let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${words.APP} ${VERSION}\n").view_of())
@@ -46,11 +48,13 @@ pub fn main() -> u8 {
         scope {
             let now = std.time.wall_ns() / 1_000_000_000
             if !option(args, "--store").is_empty() { make_private(option(args, "--store")) }
-            let history = fork { keep_history(option(args, "--store"), line, now) }
+            let files = files_folder(option(args, "--store"), cache)
+            let history = fork { keep_history(option(args, "--store"), line, now, files, if std.os.target() is .Windows { CALM_NS } else { 0 }) }
             let health = fork { keep_health(option(args, "--store"), line) }
             let errands = fork { run_errands(line, session) }
             let looks = fork { run_glances(line) }
             let films = fork { run_films(line) }
+            let mics = fork { run_mic(line) }
             let signs = fork { run_signs(session, cache, line, bell, ear) }
             let busy = fork { if args.contains("--grow") { keep_busy(line, now) } }
             let code = run(args, line, heard, ear)
@@ -64,6 +68,7 @@ pub fn main() -> u8 {
             let _ = std.tasks.Task.join(move health)
             let _ = std.tasks.Task.join(move looks)
             let _ = std.tasks.Task.join(move films)
+            let _ = std.tasks.Task.join(move mics)
             let _ = std.tasks.Task.join(move busy)
             code
         }
@@ -102,6 +107,9 @@ priv fn on_windows_signs(cache: str, l: Line, ear: wb_windows.Ear) needs { std.s
     }
 }
 
+/// Where the files of the chats lie. Each store has its own folder beside it, so that nobody clears away what another one shows.
+pub fn files_folder(store: str, cache: str) -> str { if store.is_empty() { std.path.join(cache, "demo") } else { "${store}-files" } }
+
 priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb_windows.Ear>) -> u8 needs { std.sys.Net,  std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, WinStart, ui.WindowHost, wb_windows.Win } {
     let stored = !option(args, "--store").is_empty()
     let Folders { settings, cache, before } = folders(std.os.target() is .Windows)
@@ -127,6 +135,11 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
         let habit: Option<str> = try std.sys.Fs.read_text(habit_file)
         if habit is .Some(text) { state.habit = EmojiHabit.read(text) }
     }
+    let sticker_file = if shot.is_empty() { std.path.join(settings, "stickers") } else { "" }
+    if !sticker_file.is_empty() {
+        let kept: Option<str> = try std.sys.Fs.read_text(sticker_file)
+        if kept is .Some(text) { state.stickers = read_stickers(text) }
+    }
     let prefs_file = if shot.is_empty() { std.path.join(settings, "settings") } else { "" }
     if !prefs_file.is_empty() {
         let prefs: Option<str> = try std.sys.Fs.read_text(prefs_file)
@@ -141,8 +154,8 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
     if !stored { state.update(.OpenChat { id: chat.clone() }) }
     let .Some(a) = scenery(move state) else { return 1 }
 
-    let files = std.path.join(cache, "demo")
-    std.sys.Fs.make_dir_all(files) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the cache folder; files will not open.") }
+    let files = files_folder(option(args, "--store"), cache)
+    make_private_folder(files) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the cache folder; files will not open.") }
 
     let mode = if shot.is_empty() { ui.SurfaceMode.Standard {} } else { ui.SurfaceMode.Headless { scale: .Retina2x } }
     // For pictures of a narrow window.
@@ -156,11 +169,13 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
     }
     defer sh.close()
     resize(mut sh, size_now, 100, width, HEIGHT)
-    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, width, HEIGHT), demo: move demo, files, look_file, habit_file, prefs_file, config: if shot.is_empty() { std.path.parent(settings) ?? "" } else { "" }, stored, store: option(args, "--store"), owed: if stored { 1 } else { 0 } }
+    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, width, HEIGHT), demo: move demo, files, look_file, habit_file, sticker_file, prefs_file, config: if shot.is_empty() { std.path.parent(settings) ?? "" } else { "" }, stored, store: option(args, "--store"), owed: if stored { 1 } else { 0 } }
     if stored { d.first_chat(chat, line) }
     d.a.logo = logo(mut sh)
     d.a.glyphs.on = std.os.target() is .Windows
     d.a.state.plays = std.os.target() is .Windows
+    // Over a picture for the readme it does not matter that nobody listens.
+    d.a.state.can_record = std.os.target() is .Windows || !shot.is_empty()
     let start: Option<i64> = try std.num.parse_i64(option(args, "--pace"))
     if start is .Some(at) { d.pace(mut sh, line, at); return 0 }
     if shot.is_empty() { d.target = wb_windows.Target.new(wb_windows.window_called(words.APP)) }
@@ -193,6 +208,7 @@ priv fn Desk.rest(d: Desk) -> u64 {
     if d.looking > 0 { return 8 }
     // The next picture of a film, or the first one after the start or a jump.
     if d.a.state.film is .Some(f) && !f.broken && (f.going || !f.ready) { return 10 }
+    if !d.a.state.recorder().is_empty() || !d.a.state.making.is_empty() { return 40 }
     if d.away > 0 { return 60 }
     let now = d.a.state.now_ms
     let wake = now - now % 60_000 + 60_000
@@ -274,6 +290,22 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
         "emoji" => {
             for e in ["🦇", "🧄", "🩸", "🏰", "🌙"] { d.a.state.habit.used(e) }
             d.a.state.update(.Show { over: .Emoji })
+        }
+        "stickers" => {
+            for (k, name) in [(1i64, "castle.jpg"), (2, "cat.jpg"), (3, "bat.webp")] {
+                let .Ok(bytes) = (try wb_demo.build_file(name)) else { continue }
+                let path = std.path.join(d.files, name)
+                let _ = try std.sys.Fs.write(path, bytes)
+                if make_sticker(path, d.files, k) is .Sticker { it } { d.a.state.got_sticker(it, true) }
+            }
+            d.a.state.update(.Show { over: .Emoji })
+            d.a.state.update(.Stickers { it: .Tab { on: true } })
+        }
+        "record" | "recorded" => {
+            d.a.state.update(.Voice { it: .Start })
+            d.a.state.heard(7_400, [(20 + (k * 37 + k * k * 11) % 75).to_u8() for k in 0..74u64])
+            if over == "recorded" { d.a.state.end_recording(); d.a.state.recording_made("voice.ogg", 700_000, 7_400) }
+            d.a.state.asks = []
         }
         "call" => d.a.state.asks.push(.Insert { text: "Who wakes @" })
         "proof" => d.a.state.asks.push(.Insert { text: "Come at *midnight*, _quietly_ 🦇 שלום עולם" })

@@ -206,6 +206,14 @@ func (g *group) node(me *contact) waBinary.Node {
 		"creation": time.Now().Unix(), "size": len(people)}, Content: people}
 }
 
+func crowdJID(i int) types.JID {
+	return types.JID{User: fmt.Sprintf("12036399%010d", i), Server: types.GroupServer}
+}
+
+func crowdMember(n int) types.JID {
+	return types.JID{User: fmt.Sprintf("30000%09d", n), Server: types.HiddenUserServer}
+}
+
 // AddCrowds makes so many groups of so many people.
 func (s *Server) AddCrowds(count, people int) {
 	s.lock.Lock()
@@ -215,10 +223,10 @@ func (s *Server) AddCrowds(count, people int) {
 		for k := range people {
 			n := i*people + k
 			members = append(members, waBinary.Node{Tag: "participant", Attrs: waBinary.Attrs{
-				"jid":          types.JID{User: fmt.Sprintf("30000%09d", n), Server: types.HiddenUserServer},
+				"jid":          crowdMember(n),
 				"phone_number": types.JID{User: fmt.Sprintf("1555%07d", n), Server: types.DefaultUserServer}}})
 		}
-		s.crowds = append(s.crowds, waBinary.Node{Tag: "group", Attrs: waBinary.Attrs{"id": fmt.Sprintf("12036399%010d", i),
+		s.crowds = append(s.crowds, waBinary.Node{Tag: "group", Attrs: waBinary.Attrs{"id": crowdJID(i).User,
 			"subject": fmt.Sprintf("Crowd %d", i), "addressing_mode": "lid"}, Content: members})
 	}
 }

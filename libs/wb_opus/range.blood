@@ -1,0 +1,191 @@
+/// Writes numbers with fractions of bits. What is likely takes less room. Ported from libopus (https://github.com/xiph/opus, commit
+/// 02ba31e11009478dfde4a0604f2e56a8cefd7548, celt/entenc.c, celt/entcode.c, celt/laplace.c and celt/cwrs.c), BSD licence, see LICENSE.
+namespace wb_opus
+
+priv const TOP: u64 = 0x8000_0000
+priv const BOTTOM: u64 = 0x80_0000
+priv const WORD: u64 = 0xffff_ffff
+
+struct Pen {
+    /// So many bytes the piece has in the end.
+    size: u64
+    front: Vec<u8> = []
+    /// Plain bits are written from the end towards the middle.
+    back: Vec<u8> = []
+    window: u64 = 0
+    in_window: u64 = 0
+    bits: i64 = 33
+    range: u64 = TOP
+    low: u64 = 0
+    /// Bytes that a carry can still change.
+    held: u64 = 0
+    rest: i64 = -1
+    full: bool = false
+}
+
+/// So many bits a number has.
+fn width(x: u64) -> i64 {
+    let (n, x) = (0i64, x)
+    while x > 0 { n += 1; x = x >> 1 }
+    n
+}
+
+priv fn Pen.put(mut p: Pen, b: i64) { if p.front.len() + p.back.len() >= p.size { p.full = true } else { p.front.push((b & 255).to_u8()) } }
+priv fn Pen.put_back(mut p: Pen, b: u64) { if p.front.len() + p.back.len() >= p.size { p.full = true } else { p.back.push((b & 255).to_u8()) } }
+
+priv fn Pen.carry(mut p: Pen, c: i64) {
+    if c == 255 { p.held += 1; return }
+    let over = c >> 8
+    if p.rest >= 0 { p.put(p.rest + over) }
+    for _ in 0..p.held { p.put(255 + over) }
+    p.held = 0
+    p.rest = c & 255
+}
+
+priv fn Pen.settle(mut p: Pen) {
+    while p.range <= BOTTOM {
+        p.carry((p.low >> 23).to_i64())
+        p.low = (p.low << 8) & (TOP - 1)
+        p.range = (p.range << 8) & WORD
+        p.bits += 8
+    }
+}
+
+/// Writes what lies between `from` and `to` of `all`.
+fn Pen.part(mut p: Pen, from: u64, to: u64, all: u64) {
+    let r = p.range / all
+    if from > 0 { p.low += p.range - r * (all - from); p.range = r * (to - from) } else { p.range -= r * (all - to) }
+    p.settle()
+}
+
+/// A yes that is as likely as one in two to the power of `rare`.
+fn Pen.yes(mut p: Pen, it: bool, rare: u64) {
+    let s = p.range >> rare.to_u32()
+    let r = p.range - s
+    if it { p.low += r; p.range = s } else { p.range = r }
+    p.settle()
+}
+
+/// One of a few, with the chances that are left after each, of two to the power of `bits`.
+fn Pen.one_of(mut p: Pen, which: u64, left: [u64], bits: u64) {
+    let all = 1u64 << bits.to_u32()
+    p.part(if which == 0 { 0 } else { all - left[which - 1] }, all - left[which], all)
+}
+
+/// A number below `all`, each as likely as the others.
+fn Pen.number(mut p: Pen, x: u64, all: u64) {
+    let most = all - 1
+    let wide = width(most)
+    if wide > 8 {
+        let low = (wide - 8).to_u32()
+        p.part(x >> low, (x >> low) + 1, (most >> low) + 1)
+        p.plain(x & ((1u64 << low) - 1), low.to_u64())
+    } else { p.part(x, x + 1, all) }
+}
+
+fn Pen.plain(mut p: Pen, x: u64, bits: u64) {
+    if p.in_window + bits > 32 { while p.in_window >= 8 { p.put_back(p.window); p.window = p.window >> 8; p.in_window -= 8 } }
+    p.window = p.window | (x << p.in_window.to_u32())
+    p.in_window += bits
+    p.bits += bits.to_i64()
+}
+
+/// Bits that were used, rounded up.
+fn Pen.used(p: Pen) -> i64 { p.bits - width(p.range) }
+
+priv const STEPS: [u64; 8] = [35733, 38967, 42495, 46340, 50535, 55109, 60097, 65535]
+
+/// The same in eighths of a bit. The reader comes to the same number, and both share out the rest by it.
+fn Pen.eighths(p: Pen) -> i64 {
+    let l = width(p.range)
+    let r = p.range >> (l - 16).to_u32()
+    let b = (r >> 12) - 8
+    if r > STEPS[b] { b += 1 }
+    (p.bits << 3) - ((l << 3) + b.to_i64())
+}
+
+/// The finished piece, always `size` bytes long.
+fn Pen.finish(mut p: Pen) -> Vec<u8> {
+    let l = 32 - width(p.range)
+    let mask = (TOP - 1) >> l.to_u32()
+    let end = (p.low + mask) & (WORD ^ mask)
+    if (end | mask) >= p.low + p.range { l += 1; mask = mask >> 1; end = (p.low + mask) & (WORD ^ mask) }
+    while l > 0 {
+        p.carry((end >> 23).to_i64())
+        end = (end << 8) & (TOP - 1)
+        l -= 8
+    }
+    if p.rest >= 0 || p.held > 0 { p.carry(0) }
+    while p.in_window >= 8 { p.put_back(p.window); p.window = p.window >> 8; p.in_window -= 8 }
+    let out = [0u8 for _ in 0..p.size]
+    for i in 0..p.front.len() { out[i] = p.front[i] }
+    for i in 0..p.back.len() { out[p.size - 1 - i] = p.back[i] }
+    if p.in_window > 0 && p.back.len() < p.size {
+        let w = p.window
+        if p.front.len() + p.back.len() >= p.size && (-l).to_u64() < p.in_window { w = w & ((1u64 << (-l).to_u32()) - 1) }
+        let at = p.size - 1 - p.back.len()
+        out[at] = out[at] | (w & 255).to_u8()
+    }
+    out
+}
+
+/// A change of loudness. Small ones are likely. Gives back what was written, which is less for a change that is too large.
+fn Pen.change(mut p: Pen, x: i64, likely: i64, slope: i64) -> i64 {
+    if x == 0 { p.part(0, likely.to_u64(), 32768); return 0 }
+    let (sign, far) = (if x < 0 { 1i64 } else { 0 }, x.abs())
+    let (from, wide) = (likely, (32768 - 32 - likely) * (16384 - slope) >> 15)
+    let i = 1i64
+    while wide > 0 && i < far {
+        wide *= 2
+        from += wide + 2
+        wide = wide * slope >> 15
+        i += 1
+    }
+    let real = far
+    if wide == 0 {
+        let most = (32768 - from) + sign >> 1
+        let more = std.num.min<i64>(far - i, most - 1)
+        from += 2 * more + 1 - sign
+        wide = std.num.min<i64>(1, 32768 - from)
+        real = i + more
+    } else {
+        wide += 1
+        if sign == 0 { from += wide }
+    }
+    p.part(from.to_u64(), (from + wide).to_u64(), 32768)
+    if sign == 1 { -real } else { real }
+}
+
+priv const PULSE_ROWS: u64 = 178
+priv const PULSE_COLUMNS: u64 = 131
+
+/// In how many ways pulses can lie. It is made when a recording begins and goes with it.
+fn pulse_ways() -> Vec<u32> {
+    let out = [0u32 for _ in 0..PULSE_ROWS * PULSE_COLUMNS]
+    out[0] = 1
+    for n in 1..PULSE_ROWS {
+        for k in 1..PULSE_COLUMNS {
+            let sum = out[(n - 1) * PULSE_COLUMNS + k].to_u64() + out[n * PULSE_COLUMNS + k - 1].to_u64() + out[(n - 1) * PULSE_COLUMNS + k - 1].to_u64()
+            // Those that do not fit are never asked for.
+            out[n * PULSE_COLUMNS + k] = std.num.min<u64>(sum, WORD).to_u32()
+        }
+    }
+    out
+}
+
+priv fn way_of(ways: [u32], n: u64, k: i64) -> u64 { ways[n * PULSE_COLUMNS + k.to_u64()].to_u64() }
+
+/// Writes where the pulses are. There are `k` of them.
+fn Pen.pulses(mut p: Pen, y: [i64], k: i64, ways: [u32]) {
+    let n = y.len
+    let j = n - 1
+    let i: u64 = if y[j] < 0 { 1 } else { 0 }
+    let seen = y[j].abs()
+    while j > 0 {
+        j -= 1
+        i += way_of(ways, n - j, seen)
+        seen += y[j].abs()
+        if y[j] < 0 { i += way_of(ways, n - j, seen + 1) }
+    }
+    p.number(i, way_of(ways, n, k) + way_of(ways, n, k + 1))
+}

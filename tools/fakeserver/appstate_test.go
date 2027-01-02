@@ -207,7 +207,8 @@ func TestOurClientReadsTheState(t *testing.T) {
 	gone := contactEntry(minaPN, minaLID, "")
 	gone.Remove = true
 	x.change(people, gone)
-	x.says("renamed " + minaLID.String() + " +" + minaPN.User)
+	// Out of the address book she is called as she calls herself.
+	x.says("renamed " + minaLID.String() + " ~Mina")
 
 	// Nothing is asked without news.
 	asked := s.State().StateAsked
@@ -238,7 +239,7 @@ func TestOurClientReadsTheState(t *testing.T) {
 	if log := logOf(t, file); strings.Contains(log, "a sum of the state is wrong") {
 		t.Error("our sum is other than the one of the phone")
 	}
-	if want := minaLID.String() + " +" + minaPN.User + " still one 0 1 0 1"; all != want {
+	if want := minaLID.String() + " ~Mina still one 0 1 0 1"; all != want {
 		t.Errorf("the chats are %q, want %q", all, want)
 	}
 }
@@ -468,7 +469,7 @@ func TestOurClientDoesNotBelieveAnswersThatDoNotFit(t *testing.T) {
 	x.do(s.ChangeState(people, time.Now(), false, gone))
 	x.do(s.Snapshot(people))
 	x.do(s.TellState(people))
-	x.says("renamed " + minaLID.String() + " +" + minaPN.User)
+	x.says("renamed " + minaLID.String() + " ~Mina")
 }
 
 func TestOurClientDoesNotBelieveAWrongState(t *testing.T) {

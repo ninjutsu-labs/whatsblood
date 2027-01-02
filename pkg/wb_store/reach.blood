@@ -1,0 +1,61 @@
+/// How far my messages came: who has them, and who has read them.
+namespace wb_store
+
+/// Somebody has a message of mine, or has read it. In seconds since 1970.
+@derive(Eq, Show)
+pub struct Reached {
+    pub chat: str
+    pub id: str
+    pub who: str
+    pub at: i64 = 0
+    pub read: bool = false
+}
+
+/// The first time counts: a second device says it again. A message that is not here, or not mine, has no receipts.
+fn note_reached(mut db: bsqlite.Database, x: Reached) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params("SELECT n FROM msg WHERE chat = ? AND id = ? AND sender = ?", [t(x.chat), t(x.id), t(wb_model.ME)])?
+    if rows.is_empty() { return }
+    let row = int(rows, 0, 0)
+    let _ = db.exec_params("INSERT OR IGNORE INTO reach(msg, who) VALUES (?, ?)", [.Int(row), t(x.who)])?
+    // 0 means never, so a time that nobody knows is 1.
+    let at = std.num.max(x.at, 1)
+    let _ = db.exec_params("UPDATE reach SET ${if x.read { "seen" } else { "got" }} = ? WHERE msg = ? AND who = ? AND ${if x.read { "seen" } else { "got" }} = 0", [.Int(at), .Int(row), t(x.who)])?
+}
+
+/// How far a message of mine came, in numbers. Somebody with two addresses may count twice.
+@derive(Copy, Eq, Show)
+pub struct ReachCount {
+    pub all: u64 = 0
+    pub read: u64 = 0
+    /// What the message shows now.
+    pub ticks: wb_model.Ticks = .Incoming
+}
+
+/// How many people have this message of mine. Cheap in a big group too.
+pub fn Store.counted(mut s: Store, chat: str, id: str) -> ReachCount needs { std.sys.Fs } fails { bsqlite.Error } {
+    let row = s.row_of(chat, id)? ?? return ReachCount {}
+    let now = s.db.query_params("SELECT ticks FROM msg WHERE n = ?", [.Int(row)])?
+    let rows = s.db.query_params("SELECT count(*), sum(seen > 0) FROM reach WHERE msg = ?", [.Int(row)])?
+    ReachCount { all: count(rows, 0, 0), read: count(rows, 0, 1), ticks: tick_from(int(now, 0, 0)) }
+}
+
+/// Who has this message of mine, and who has read it; each of them once, those who have read it only as readers. The earliest first.
+pub fn Store.reached(mut s: Store, chat: str, id: str) -> Vec<Reached> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let out: Vec<Reached> = []
+    let row = s.row_of(chat, id)? ?? return []
+    let rows = s.db.query_params("SELECT coalesce(a.chat, r.who), r.got, r.seen FROM reach r LEFT JOIN also a ON a.was = r.who WHERE r.msg = ? ORDER BY CASE WHEN r.seen > 0 THEN r.seen ELSE r.got END", [.Int(row)])?
+    let at_of: Map<str, u64> = Map.new<str, u64>()
+    for r in 0..rows.len() {
+        let (who, seen) = (word(rows, r, 0), int(rows, r, 2))
+        let at = if seen > 0 { seen } else { int(rows, r, 1) }
+        let x = Reached { chat: chat.clone(), id: id.clone(), who, at: if at == 1 { 0 } else { at }, read: seen > 0 }
+        // The same person under the number and under the LID.
+        if (try at_of.get(x.who)) is .Ok(i) {
+            if x.read && !out[i].read { out[i] = x }
+        } else {
+            let _ = at_of.insert(x.who.clone(), out.len())
+            out.push(x)
+        }
+    }
+    out
+}

@@ -53,6 +53,24 @@ pub fn make_private(path: str) needs { std.sys.Fs, std.sys.Stdio, WinStart } {
     }
 }
 
+/// A path as it is from every folder, always written in the same way. What cannot be found out stays as it is.
+pub fn whole_path(path: str) -> str needs { std.sys.FsSys } {
+    if path.is_empty() { return "" }
+    let flavor = std.path.host_flavor()
+    if std.path.is_abs_in(flavor, path) { return std.path.normalize_in(flavor, path) }
+    let here: Option<str> = try std.sys.cwd()
+    match here { .Some(h) => std.path.normalize_in(flavor, std.path.join(h, path)), .None => path.clone() }
+}
+
+/// Makes the folder for the files that came here. Nobody else may look into it.
+pub fn make_private_folder(path: str) needs { std.sys.Fs, std.sys.Stdio, WinStart } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(path)?
+    // Somebody put a link there, to a folder of their own. Its rights are theirs.
+    if (try std.sys.Fs.read_link(path)) is .Ok(_) { return }
+    if std.os.target() is .Windows || std.sys.Fs.stat(path)?.mode & 0o077 == 0 { return }
+    if WinStart.chmod(std.bytes.of_str("${path}\0").view_of(), 0o700) != 0 { std.sys.Stdio.eprintln(words.others_can_read(path)) }
+}
+
 /// Uses the console of the program that started ours, if there is one. True when words printed there
 /// can be read.
 pub fn join_console() -> bool needs { WinStart } {
