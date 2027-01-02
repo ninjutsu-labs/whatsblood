@@ -119,16 +119,32 @@ function Show-Notification([string]$exe) {
 }
 
 # Whether things really move in the window. The program counts its pictures. This computer draws in software and is slow, so what
-# counts is that there are some on the way, and not how many.
+# counts is that there are some on the way, and not how many. A server comes with the animations of Windows turned off, and then only
+# soft changes stay. So both are looked at. Where nothing moves there is one picture.
 function Test-Motion([string]$exe) {
-  foreach ($name in "panel", "react", "look", "send", "drop", "photo") {
-    $chat = if ($name -eq "photo") { "grandma" } else { "owls" }
-    $p = Start-Process $exe -ArgumentList "--demo", "--quiet", "--chat", $chat, "--move", $name -PassThru -RedirectStandardError "$temp\move.txt"
-    for ($i = 0; $i -lt 40 -and -not (Select-String -Path "$temp\move.txt" -Pattern "pictures in the window" -Quiet); $i++) { Start-Sleep -Milliseconds 500 }
-    $p.Kill(); $p.WaitForExit()
-    $said = Get-Content "$temp\move.txt" | Select-String "pictures in the window"
-    "moves: $said"
-    if (-not ("$said" -match ": (\d+) pictures") -or [int]$Matches[1] -lt 4) { throw "nothing moves in the window: $name" }
+  Add-Type -Namespace Try -Name Calm -MemberDefinition @"
+[DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] public static extern bool Get(uint what, uint a, ref int on, uint how);
+[DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] public static extern bool Set(uint what, uint a, IntPtr on, uint how);
+"@
+  $on = -1
+  $null = [Try.Calm]::Get(0x1042, 0, [ref]$on, 0)
+  "the animations of Windows were: $on"
+  foreach ($want in 0, 1) {
+    if (-not [Try.Calm]::Set(0x1043, 0, [IntPtr]$want, 0)) { throw "the animations of Windows cannot be set" }
+    $null = [Try.Calm]::Get(0x1042, 0, [ref]$on, 0)
+    "the animations of Windows are now: $on"
+    $level = if ($want) { "full" } else { "reduced" }
+    $names = if ($want) { "panel", "react", "look", "send", "drop", "photo" } else { "panel", "look" }
+    foreach ($name in $names) {
+      $chat = if ($name -eq "photo") { "grandma" } else { "owls" }
+      $p = Start-Process $exe -ArgumentList "--demo", "--quiet", "--chat", $chat, "--move", $name -PassThru -RedirectStandardError "$temp\move.txt"
+      for ($i = 0; $i -lt 40 -and -not (Select-String -Path "$temp\move.txt" -Pattern "pictures in the window" -Quiet); $i++) { Start-Sleep -Milliseconds 500 }
+      if (-not $p.HasExited) { $p.Kill() }
+      $p.WaitForExit()
+      $said = Get-Content "$temp\move.txt" | Select-String "pictures in the window"
+      "moves: $said"
+      if (-not ("$said" -match ": (\d+) pictures.*motion $level") -or [int]$Matches[1] -lt 3) { throw "nothing moves in the window, or not as Windows wishes: $name, $level" }
+    }
   }
 }
 

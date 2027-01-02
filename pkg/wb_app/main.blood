@@ -258,7 +258,7 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.
             late = std.num.max<i64>(late, now - before)
             before = now
             if !d.is_moving() {
-                std.sys.Stdio.eprintln("${what}: ${drawn} pictures in the window, the longest wait for one ${late / 1000} ms")
+                std.sys.Stdio.eprintln("${what}: ${drawn} pictures in the window, the longest wait for one ${late / 1000} ms, motion ${match d.a.state.level() { .Full => "full", .Instant => "off", _ => "reduced" }}")
                 what = ""
                 before = 0
             }
