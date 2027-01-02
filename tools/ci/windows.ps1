@@ -159,10 +159,10 @@ function Test-Motion([string]$exe) {
       foreach ($name in $names) {
         $chat = if ($name -eq "photo") { "grandma" } else { "owls" }
         $p = Start-Process $exe -ArgumentList "--demo", "--quiet", "--chat", $chat, "--move", $name -PassThru -RedirectStandardError "$temp\move.txt"
-        for ($i = 0; $i -lt 40 -and -not (Select-String -Path "$temp\move.txt" -Pattern "pictures in the window" -Quiet); $i++) { Start-Sleep -Milliseconds 500 }
+        for ($i = 0; $i -lt 40 -and -not (Select-String -Path "$temp\move.txt" -Pattern "pictures in the window|could not begin" -Quiet); $i++) { Start-Sleep -Milliseconds 500 }
         if (-not $p.HasExited) { $p.Kill() }
         $p.WaitForExit()
-        $said = Get-Content "$temp\move.txt" | Select-String "pictures in the window"
+        $said = Get-Content "$temp\move.txt" | Select-String "pictures in the window|could not begin"
         "moves: $said"
         if (-not ("$said" -match ": (\d+) pictures.*motion $level") -or [int]$Matches[1] -lt 3) { throw "nothing moves in the window, or not as Windows wishes: $name, $level" }
       }

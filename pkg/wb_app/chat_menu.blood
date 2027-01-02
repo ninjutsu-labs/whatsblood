@@ -58,7 +58,7 @@ pub fn State.chat_acts(s: State, id: str) -> Vec<ChatAct> {
     out.push(.Search)
     out.push(.Select)
     if can.mute { out.push(if c.is_muted(s.now_ms / 1000) { .Mute { seconds: 0 } } else { .Ask { step: .Mute } }) }
-    if if c.group { room is .Some(r) && r.may_change } else { can.vanish } { out.push(.Ask { step: .Vanish }) }
+    if if c.group { room is .Some(r) && r.may_change } else { can.vanish && !s.is_blocked(c.id) } { out.push(.Ask { step: .Vanish }) }
     if can.lists { out.push(.Favourite { on: !s.is_favourite(c.id) }); out.push(.ToList) }
     if !s.in_page { out.push(.Ask { step: .Export }) }
     if here { out.push(.Close) }
@@ -110,7 +110,7 @@ pub fn State.chat_do(mut s: State, id: str, what: ChatAct) {
     if what is .Export { files } { s.export_start(chat, files); return }
     if what is .ToList { s.list_update(.Of { chat }); return }
     if what is .Favourite { on } { s.put_in(wb_model.FAVOURITES, chat, on); return }
-    if what is .Vanish { seconds } { s.out.push(.SetVanish { chat, seconds }); return }
+    if what is .Vanish { seconds } { if s.not_to(chat) { return }; s.out.push(.SetVanish { chat, seconds }); return }
     if what is .Pin { on } && on && pinned_among(s.model.chats) + s.pins_asked() >= wb_model.PINS_MOST { s.say(words.PINS_FULL); return }
     if what is .Mark { on } && !on && s.model.chats[i].unread > 0 {
         s.say_read(chat)

@@ -392,3 +392,31 @@ test "the window stays awake until a movement is over, also when it begins after
         }
     }
 }
+
+test "a movement waits for its photo, says when it never comes, and is told also when its last turn draws nothing" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.now_ms = START + 1499
+        let w = MoveShown { what: "photo", due: START + 1500 }
+        assert w.start(mut b.d, 1) is .None
+        // There is no photo in this chat yet.
+        b.d.a.state.now_ms = START + 5000
+        assert w.start(mut b.d, 2) is .None && w.what == "photo" && w.went(true, false, "full", 2) is .None
+        b.click(chat_row_id("grandma"))
+        b.d.photos(mut b.sh)
+        for g in std.mem.replace(mut b.d.glances, []) { b.d.saw(glance(g), mut b.sh) }
+        let id = ""
+        for m in b.d.a.state.model.messages { if m.body is .Photo { .. } { id = m.id.clone() } }
+        if b.d.a.photo(id) is .None { b.d.saw(.Photo { id, place: .Alone, w: 1, h: 1, pixels: [1, 2, 3, 255] }, mut b.sh) }
+        assert w.start(mut b.d, 1000) is .None && b.d.a.state.over is .Photo { .. }
+        assert w.went(false, false, "full", 2000) is .None && w.went(true, true, "full", 9000) is .None
+        assert w.went(false, false, "full", 30_000) == .Some("photo: 1 pictures in the window, the longest wait for one 8 ms, motion full")
+        assert w.what == "" && w.start(mut b.d, 1) is .None
+        // One that does not exist.
+        let never = MoveShown { what: "salto", due: START }
+        b.d.a.state.now_ms = START + SHOW_WAITS - 1
+        assert never.start(mut b.d, 1) is .None
+        b.d.a.state.now_ms = START + SHOW_WAITS
+        assert never.start(mut b.d, 1) == .Some("salto: could not begin in 10 seconds") && never.what == ""
+    }
+}
