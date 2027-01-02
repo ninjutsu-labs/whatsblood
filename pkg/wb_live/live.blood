@@ -425,8 +425,8 @@ priv fn open_saved(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, L
 /// that asks for the yes.
 fn start(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, std.sys.Random } {
     let saved = try { provide { KeepVault } { wb_protocol.Client.open()? } } catch { e => return .Err(.Disk(e)) }
-    let linked = match saved { .Some(c) => c.device.jid is .Some(_), .None => false }
-    if !linked && !t.agreed { return .Err(.Unasked) }
+    // What is saved is always a linked device: anything else does not open.
+    if saved is .None && !t.agreed { return .Err(.Unasked) }
     let c = saved ?? wb_protocol.Client.new(try { wb_protocol.Device.create("Whatsblood")? } catch { _ => return .Err(.Broken(.NoRandom)) })
     c.read_only = t.read_only
     .Ok(c)
@@ -483,7 +483,7 @@ fn Wire.keep_for_later(w: Wire, c: wb_model.Command, t: Target) needs { Keep, st
         .Err(e) => why = e,
     }
     if why is .Disk(e) { w.tell(.Trouble { text: trouble(e) }) }
-    w.failed(c, .Other)
+    w.failed(c, if why is .Unasked { .NotAllowed } else { .Other })
 }
 
 /// Says no to a command. A message is shown as not sent: it could not even be saved.

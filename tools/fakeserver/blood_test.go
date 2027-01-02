@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -361,8 +362,15 @@ func TestOurClientWaitsForAYes(t *testing.T) {
 		p.wait("to link")
 		p.wait("stopped")
 		p.ends()
-		if now := s.State().Dials; now != before {
-			t.Errorf("%s: %d connections without a yes", what, now-before)
+		// Connections are taken in their order. So when this one is counted, those of the client are too.
+		last, err := net.Dial("tcp", s.listen.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = last.Close() }()
+		waitFor(t, s, "the last connection", func(st State) bool { return st.Dials > before })
+		if now := s.State().Dials; now != before+1 {
+			t.Errorf("%s: %d connections without a yes", what, now-before-1)
 		}
 	}
 	unasked("a new computer")
@@ -748,7 +756,7 @@ func TestOurClientWritesToAllDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.say("send " + minaLID.String() + " THREE is it you?")
-	p.wait("new key " + minaLID.String() + " " + minaLID.User + " 1")
+	p.wait("new key " + minaLID.String() + " ~Mina 1")
 	if got := s.State().Received; len(got) != 2 {
 		t.Errorf("the new phone has read %q", got)
 	}

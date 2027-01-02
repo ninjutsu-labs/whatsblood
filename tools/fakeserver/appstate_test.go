@@ -469,7 +469,7 @@ func TestOurClientDoesNotBelieveAnswersThatDoNotFit(t *testing.T) {
 	x.do(s.ChangeState(people, time.Now(), false, gone))
 	x.do(s.Snapshot(people))
 	x.do(s.TellState(people))
-	x.says("renamed " + minaLID.String() + " +" + minaPN.User)
+	x.says("renamed " + minaLID.String() + " ~Mina")
 }
 
 func TestOurClientDoesNotBelieveAWrongState(t *testing.T) {

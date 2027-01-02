@@ -450,20 +450,26 @@ test "a group has its name from the first moment, and a new name changes nothing
     }
 }
 
-test "there is a client only for whoever is linked or has said yes" {
+test "there is no client without a yes, and none from a device that was never linked" {
     provide { std.sys.Host } {
-        for (saved, linked, agreed, want) in [(false, false, false, false), (true, false, false, false), (true, true, false, true), (false, false, true, true), (true, false, true, true)] {
+        for (saved, agreed, want) in [(false, false, "unasked"), (false, true, "client"), (true, false, "damaged"), (true, true, "damaged")] {
             let secrets: Map<str, Vec<u8>> = Map.new()
-            let device = wb_protocol.Device.create("Test")?
-            if linked { device.jid = .Some(wb_protocol.Jid { user: "1", server: "s.whatsapp.net" }) }
-            if saved { let _ = secrets.insert("device", device.save()) }
+            if saved { let _ = secrets.insert("device", wb_protocol.Device.create("Test")?.save()) }
             let shared = std.sync.Shared.new_mutex<Shelf>(Shelf { secrets })
             defer std.sync.Shared.release_mutex<Shelf>(move shared)
             provide { ShelfKeep(shared) } {
-                let got = start(Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true, agreed })
-                assert (got is .Ok(_)) == want && (got is .Err(.Unasked)) == !want
+                let got = match start(Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true, agreed }) {
+                    .Ok(_) => "client", .Err(.Unasked) => "unasked", .Err(.Disk(.Damaged)) => "damaged", .Err(_) => "?",
+                }
+                assert got == want
             }
         }
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        provide { ShelfKeep(shared) } { w.keep_for_later(.Leave { serial: 1, chat: "7@g.us" }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false, agreed: false }) }
+        assert heard(w) == "1 done NotAllowed, "
         // The window offers only what really works.
         assert Target.whatsapp(false).abilities() == Abilities { can_unlink: true, can_receipt: false, can_be_seen: false }
     }
