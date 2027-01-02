@@ -151,7 +151,7 @@ Files: `pkg/wb_live/safe.blood`, `log.blood`, `client.blood` (`read_only`, `is_h
 - [x] "Delivered" is sent as `inactive`, as whatsmeow does while it is not online, so nobody sees two ticks because of us.
 - [x] A log of our own words and counts. It is read and checked after every test with the real client.
 - [x] The key for the keys changes while the program runs: after 3 quiet seconds, or without them after two days. 5,000 sessions: 160 ms.
-- [ ] Rights of the folder and the lock between two windows, tried on Windows.
+- [x] Rights of the folder and the lock between two windows, tried on Windows.
 
 ## Where it can go wrong
 
