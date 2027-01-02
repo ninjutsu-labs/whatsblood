@@ -557,7 +557,7 @@ def damaged(s):
 
 
 def hours(s):
-    """Reads for HOURS hours with the chat open: a message every three seconds, a new connection every ten minutes, and now and then a break."""
+    """Reads for HOURS hours with the chat open: a message every three seconds, a new connection every ten minutes (EVERY, in seconds), which has to be there at once."""
     s.link(away=False)
     s.click(230, 185)
     begin, sent, next_look, first = time.monotonic(), 1, 0, None
@@ -567,10 +567,10 @@ def hours(s):
             first = own if first is None or gone < 1800 else first
             s.say(f"{gone / 60:.0f} min, {sent} messages, memory {s.memory()}")
             s.picture("now")
-            next_look += 600
+            next_look += float(os.environ.get("EVERY", "600"))
             s.control("/restart")
             time.sleep(3)
-            s.until("there again", lambda: s.state()["phase"] == "ready", 60)
+            s.until("there again", lambda: s.state()["phase"] == "ready", 15)
         sent += s.control("/send", f"bat {sent} of the long night".encode()) == "ok"
         time.sleep(3)
     time.sleep(5)
