@@ -43,6 +43,16 @@ pub fn State.look_for_call(mut s: State, caret: u64) {
 
 fn call_name(m: wb_model.Member) -> str { wb_model.one_line(m.name).trim().clone() }
 
+/// Members can leave while the choice is open.
+fn State.call_again_who(mut s: State) {
+    let .Some(c) = std.mem.replace(mut s.calling, .None) else { return }
+    let lit = if c.lit < c.rows.len() { c.rows[c.lit].clone() } else { "" }
+    let rows = [id.clone() for id in c.rows if s.room_names.contains(id)]
+    if rows.is_empty() { return }
+    let at = rows.find_index({ id => id == lit }) ?? 0
+    s.calling = .Some(Calling { rows, lit: at, ..c })
+}
+
 pub fn State.call_by(mut s: State, by: i64) {
     let .Some(c) = std.mem.replace(mut s.calling, .None) else { return }
     let n = c.rows.len().to_i64()

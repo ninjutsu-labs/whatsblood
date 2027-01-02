@@ -191,7 +191,9 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line) needs { std.sys.Fs
     }
     // Nobody is here any more.
     d.a.state.update(.Prefs { it: .Focus { on: false } })
-    let _ = d.turn(mut sh, line)
+    d.serve()
+    d.talk()
+    d.exchange(line)
 }
 
 /// Everything in the window at this size, which was `old` before. The library lets the window grow with what is in it, but on a

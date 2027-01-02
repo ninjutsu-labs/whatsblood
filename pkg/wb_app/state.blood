@@ -410,6 +410,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
         s.room = .Some(info.clone())
         s.room_names = Map.new<str, str>()
         for p in info.members { let _ = s.room_names.insert(p.id.clone(), call_name(p)) }
+        s.call_again_who()
     }
     if e is .Arrived { message } && message.body is .Poll { .. } && message.from == wb_model.ME { s.poll_arrived(message) }
     if e is .Gone { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }

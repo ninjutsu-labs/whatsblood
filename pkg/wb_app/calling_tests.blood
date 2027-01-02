@@ -130,6 +130,14 @@ test "somebody who joins while the choice is open does not take the place of the
     s.call_take(.None)
     assert s.asks.contains(.Replace { from: 0, to: 3, text: "@Ann " })
     assert [n.person.clone() for n in s.named] == ["a"]
+    // Those who leave are no longer offered, and the lit one stays lit.
+    s.draft = "@"
+    s.look_for_call(1)
+    s.call_by(-1)
+    s.take(group_of([("b", "Bo")]))
+    assert s.calling is .Some(c) && c.rows == ["b"] && c.lit == 0
+    s.take(group_of([("z", "Zed")]))
+    assert s.calling is .None
 }
 
 test "a name counts only for the draft in which it was chosen" {

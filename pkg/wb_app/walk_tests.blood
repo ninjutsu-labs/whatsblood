@@ -90,3 +90,37 @@ test "on every screen everything that Tab finds can be pressed and does somethin
         assert dead == "" && pressed > 350
     }
 }
+
+test "letters, Enter and Space do not reach what had the keys before a panel opened, and Escape gives them back" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let wrong = ""
+        let seen: u64 = 0
+        for name in SCREENS {
+            if !screen(name)?.d.a.state.asks_first() { continue }
+            seen += 1
+            // Once the message field had them, once a button.
+            for before in [editor_id(), ui.key("window").child("parts").child("rail").child("prefs")] {
+                let b = bench()?
+                b.write("draft")
+                b.d.scene.input_with(mut b.d.a, .Focus { id: before }, draw, on)
+                b.settle()
+                let count = b.d.a.state.model.messages.len()
+                let over = screen(name)?.d.a.state.over.clone()
+                b.d.a.state.over = over.clone()
+                b.d.scene.invalidate()
+                b.settle()
+                b.put(.Commit { text: "x" })
+                b.put(.Key { key: .Space })
+                if b.d.a.state.draft != "draft" || b.d.a.state.over != over { wrong.push("${name}: a letter or Space went through\n") }
+                b.put(.Key { key: .Enter })
+                if b.d.a.state.draft != "draft" || b.d.a.state.model.messages.len() != count || b.d.a.state.over is .Prefs != (over is .Prefs) { wrong.push("${name}: Enter went through\n") }
+                b.put(.Key { key: .Escape })
+                b.put(.Key { key: .Escape })
+                if !(b.d.a.state.over is .None) { wrong.push("${name}: Escape does not close it\n"); continue }
+                b.put(.Commit { text: "y" })
+                if b.d.a.state.draft != "drafty" { wrong.push("${name}: the keys did not come back: ${b.d.a.state.draft}\n") }
+            }
+        }
+        assert wrong == "" && seen >= 10
+    }
+}
