@@ -246,6 +246,7 @@ test "the folder of an account may be a link only to a place of ours that nobody
 }
 
 test "an account does not start without its folder, and says why" {
+    assert after_folder(.Writable, "/f") is .Go { say } && say.contains("read and change") && after_folder(.Open, "/f") is .Go { say: less } && !less.contains("change what")
     for f in [Folder.Missing, .Foreign, .Writable] { assert after_account_folder(f, "/f") is .Stop { why } && why.contains("/f") }
     for f in [Folder.Foreign, .Writable] { assert after_account_folder(f, "/f") is .Stop { why } && why.contains("another folder") && why.contains("--store") }
     for f in [Folder.Ours, .Open] { assert after_account_folder(f, "/f") == .Go { say: "" } }

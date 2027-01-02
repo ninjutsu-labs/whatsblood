@@ -132,9 +132,11 @@ pub enum Event {
     ReadHere { chat: Jid, ids: Vec<str> }
     /// The server or the phone does not want us, or we do not trust its answer.
     Refused(str)
-    /// The server does not let us in, and trying again by ourselves makes it worse. Only a person may
-    /// start the next try. `seconds` is how long the account is locked, when the server says so.
+    /// The server does not let us in, or ends the connection for a reason of its own, which is a number. With 402 the account is locked
+    /// for `seconds`, and only a person may start the next try. With all others nobody may try it often.
     Stopped { reason: str, seconds: u64 }
+    /// The server ends the connection and does not want to see us for so many seconds. What it is about follows.
+    Wait(u64)
 }
 
 /// What we wait for from the server.
@@ -396,6 +398,11 @@ priv fn Client.forget(mut c: Client) needs { Vault } fails { VaultError } {
     c.events.push(.LoggedOut)
 }
 
+priv fn Client.hear_wait(mut c: Client, n: Node) {
+    let seconds = std.text.parse_u64(n.text("backoff") ?? "") ?? 0
+    if seconds > 0 { c.events.push(.Wait(seconds)) }
+}
+
 priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fails { VaultError } {
     if c.over { return }
     if c.foreign && n.tag != "iq" && n.tag != "stream:error" && n.tag != "failure" { return }
@@ -430,6 +437,7 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
         if n.child("offline_preview") is .Some(p) { c.events.push(.Behind(std.text.parse_u64(p.text("count") ?? "") ?? 0)) }
         if n.child("offline") is .Some(_) { c.events.push(.CaughtUp) }
     } else if n.tag == "stream:error" {
+        c.hear_wait(n)
         // 515 asks for a new connection, and always comes after linking.
         let code = n.text("code") ?? "unknown"
         let conflict = (n.child("conflict") ?? Node { tag: "conflict" }).text("type") ?? ""
@@ -437,12 +445,13 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
             c.forget()?
         } else if conflict == "replaced" {
             c.events.push(.Replaced)
-        } else if code == "515" || code == "503" {
+        } else if code == "515" || code == "500" || code == "503" {
             c.events.push(.Reconnect)
         } else {
-            c.events.push(.Refused("stream error $code"))
+            c.events.push(.Stopped { reason: code, seconds: 0 })
         }
     } else if n.tag == "failure" {
+        c.hear_wait(n)
         let reason = n.text("reason") ?? "unknown"
         if reason == "401" || reason == "403" || reason == "406" {
             c.forget()?

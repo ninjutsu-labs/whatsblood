@@ -153,3 +153,38 @@ test "everything can be deleted also when the chats could never be read" {
         assert looked.len() == 0 && !std.sys.Fs.exists(keys)? && !std.sys.Fs.exists(path)?
     }
 }
+
+test "a store that comes back just when everything is to be deleted does not wake the client" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let path = std.path.join(home.path(), "one.db")
+        filled(path)?
+        for forget in [false, true] {
+            let l = Line.new()
+            defer Line.release(move l)
+            // It could not be opened at the start, and now it can.
+            let s = wb_store.Store.waiting(path)?
+            defer s.close()
+            let k = Keeper { stuck: true }
+            let jobs: Vec<Job> = [.Save { messages: [], quiet: true }]
+            if forget { jobs.push(.Forget) }
+            k.step(mut s, l, move jobs)
+            // Without the order the client may start, so the other half says something.
+            assert l.listed.len() == (if forget { 0u64 } else { 1u64 }) && (l.answers.len() == 0) == forget
+        }
+    }
+}
+
+test "after everything is deleted the window waits for no answer any more" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let l = Line.new()
+        defer Line.release(move l)
+        b.d.owed = 2
+        b.d.a.state.pause_until = 5
+        let _ = l.answers.try_send(Answer { events: [], deleted: .Some(true) })
+        b.d.exchange(l)
+        assert b.d.owed == 0 && b.d.a.state.pause_until == 0 && b.d.a.state.linking.page is .Gone { .. }
+    }
+}

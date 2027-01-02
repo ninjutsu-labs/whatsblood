@@ -276,19 +276,20 @@ pub layer SealedKeep(ring: std.sync.Shared<std.sync.Mutex<KeyRing>>): Keep needs
 }
 
 /// Runs until `Wire.hang_up`, or until only a person can help: `News.Stopped` comes then. Without a
-/// linked device it shows QR codes once. It never begins to link by itself after that.
+/// linked device it shows QR codes once. It never begins to link by itself after that. Nobody can start it again here: what has made it
+/// stop is saved, and only `run_account` hears the person.
 ///
 /// `dir` is a folder for the key and for files that are there for a while, not the one of the database, and one that only the user can
 /// read: on Windows below the user's own AppData.
 pub fn run_sealed(w: Wire, t: Target, dir: str)
     needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
-    let _ = w.run(t, dir)
+    let _ = w.run(t, false, dir)
 }
 
-/// See `run_sealed`. Gives how it ended, and has told it.
-fn Wire.run(w: Wire, t: Target, dir: str) -> Over
+/// See `run_sealed`. Gives how it ended, and has told it. `clicked` when a person has started it after it had stopped.
+fn Wire.run(w: Wire, t: Target, clicked: bool, dir: str) -> Over
     needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
-    let over = try { w.work_sealed(t, dir)? } catch {
+    let over = try { w.work_sealed(t, clicked, dir)? } catch {
         e => {
             w.note(Fact.safe(e))
             let text = match e {
@@ -312,10 +313,10 @@ fn Wire.run(w: Wire, t: Target, dir: str) -> Over
 
 fn Wire.tell_over(w: Wire, over: Over) {
     if over is .Unlinked { phone_knows } { let _ = w.news.try_send(.Unlinked { phone_knows }) }
-    if !(over is .HungUp) { w.tell_stopped() }
+    if over is .GaveUp { w.stop_or_go_on() } else if !(over is .HungUp) { w.tell_stopped() }
 }
 
-priv fn Wire.work_sealed(w: Wire, t: Target, dir: str) -> Over
+priv fn Wire.work_sealed(w: Wire, t: Target, clicked: bool, dir: str) -> Over
     needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } fails { SafeFault } {
     // Two of them would change the key under each other, and use the same message keys twice.
     make_folder(dir)?
@@ -327,7 +328,7 @@ priv fn Wire.work_sealed(w: Wire, t: Target, dir: str) -> Over
     let ring = std.sync.Shared.new_mutex<KeyRing>(KeyRing.new(k))
     defer std.sync.Shared.release_mutex<KeyRing>(move ring)
     // The locksmith sees what is really in the store, the client sees it unsealed.
-    let over = provide { KeySmith(ring, dir) } { provide { SealedKeep(ring) } { w.work(t, dir) } }
+    let over = provide { KeySmith(ring, dir) } { provide { SealedKeep(ring) } { w.work(t, clicked, dir) } }
     if over is .Unlinked { .. } { start_over(dir)?; return over }
     if over is .OtherAccount { phone_knows } {
         start_over(dir)?

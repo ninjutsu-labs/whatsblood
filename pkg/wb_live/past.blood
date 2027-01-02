@@ -94,6 +94,8 @@ struct Digest {
     /// Something was saved that the window has not heard of.
     priv untold: bool = false
     priv told_at: u64 = 0
+    /// The step that is being saved ends the part.
+    priv finished: bool = false
 }
 
 priv enum Stage {
@@ -108,20 +110,22 @@ priv enum Stage {
     Looking(wb_protocol.HistoryOutline)
     /// `seen` messages are read, and `batch` of them is not saved.
     Reading { reader: wb_protocol.HistoryReader, outline: wb_protocol.Outline, seen: u64, batch: Vec<wb_protocol.PastMessage> }
+    /// All of it is saved, and it can be forgotten.
+    Closing
 }
 
 fn Digest.new(path: str) -> Digest { Digest { path: path.clone() } }
 
-/// Only after everything new has come, and not when the link is about to end.
-fn Live.has_time(l: Live) -> bool { l.ready && l.shown && l.leaving == 0 }
+/// Only after everything new has come, and not when the link is about to end. Without a connection there is always time.
+fn Live.has_time(l: Live) -> bool { l.alone || (l.ready && l.shown && l.leaving == 0) }
 
 /// `digest` has something to do now, so the client must not sleep.
 fn Live.digests(l: Live, d: Digest) -> bool needs { std.sys.Clock } {
     if !l.has_time() { return false }
     match d.stage {
-        .Checking { .. } | .Looking(_) | .Reading { .. } => true,
+        .Checking { .. } | .Looking(_) | .Reading { .. } | .Closing => true,
         .Idle => l.more_past,
-        .Wanted => !l.getting && d.failed < MAX_LOADS && !(l.hosts.is_empty() && l.asked_hosts) && std.sys.Clock.now() >= d.not_before,
+        .Wanted => !l.alone && !l.getting && d.failed < MAX_LOADS && !(l.hosts.is_empty() && l.asked_hosts) && std.sys.Clock.now() >= d.not_before,
         // The helper rings the bell.
         .Fetching => false,
     }
@@ -146,20 +150,59 @@ priv fn Digest.piece(mut d: Digest, p: wb_protocol.HistoryPart) -> (Vec<u8>, boo
 fn Live.digest(mut l: Live, mut d: Digest, mut line: Line, w: Wire, loads: Loads) -> Option<End>
     needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     if !l.has_time() { return .None }
-    let end: Option<End> = try { l.digest_piece(mut d, mut line, w, loads)? } catch {
+    let end: Option<End> = .None
+    match l.digest_step(mut d, w, loads) {
+        .Ok(step) => if step is .Some(s) {
+            let none: Vec<wb_model.Event> = []
+            end = l.perform(mut line, w, s, mut none)
+        },
+        .Err(e) => end = .Some(.Disk(e)),
+    }
+    d.after(w, end is .Some(_))
+    end
+}
+
+/// The same without a connection: what is here already is saved also while nobody can be reached. False when nothing is
+/// left that can be done now.
+fn Live.digest_alone(mut l: Live, mut d: Digest, w: Wire, loads: Loads) -> bool needs { Keep, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    l.alone = true
+    if !l.digests(d) { return false }
+    let lost: Option<wb_protocol.VaultError> = .None
+    match l.digest_step(mut d, w, loads) {
+        .Ok(step) => if step is .Some(s) {
+            let none: Vec<wb_model.Event> = []
+            if l.save(w, s, mut none) is .Some(.Disk(e)) { lost = .Some(e) }
+        },
+        .Err(e) => lost = .Some(e),
+    }
+    if lost is .Some(e) { l.more_past = false; w.tell(.Trouble { text: trouble(e) }) }
+    d.after(w, lost is .Some(_))
+    lost is .None
+}
+
+/// When the step is saved, or was lost.
+priv fn Digest.after(mut d: Digest, w: Wire, lost: bool) needs { std.sys.Fs, std.sys.Clock } {
+    // The next connection begins with what is saved.
+    if lost { d.part = .None; d.stage = .Idle; d.finished = false; return }
+    let over = d.finished
+    if over { std.sys.Fs.remove(d.path) ?? () }
+    d.finished = false
+    d.tell(w, over)
+}
+
+fn Live.digest_step(mut l: Live, mut d: Digest, w: Wire, loads: Loads) -> Result<Option<wb_protocol.Step>, wb_protocol.VaultError>
+    needs { Keep, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    try { .Ok(l.digest_piece(mut d, w, loads)?) } catch {
         // The file was there a moment ago. Fetch it again, later.
         std.sys.IoError { .. } => {
             d.fetch_later(w)
-            .None
+            .Ok(.None)
         },
-        wb_protocol.VaultError.Unreadable => .Some(.Disk(.Unreadable)),
-        wb_protocol.VaultError.Damaged => .Some(.Disk(.Damaged)),
+        wb_protocol.VaultError.Unreadable => .Err(.Unreadable),
+        wb_protocol.VaultError.Damaged => .Err(.Damaged),
         // It is what the phone has made, and we cannot read it all the same.
-        wb_protocol.HistoryError.Damaged | wb_protocol.HistoryError.TooMuch => l.give_back(mut d, mut line, w),
+        wb_protocol.HistoryError.Damaged | wb_protocol.HistoryError.TooMuch => l.give_back(mut d),
     }
-    // The next connection begins with what is saved.
-    if end is .Some(_) { d.part = .None; d.stage = .Idle }
-    end
 }
 
 priv fn Digest.fetch_later(mut d: Digest, w: Wire) needs { std.sys.Clock } {
@@ -178,22 +221,21 @@ fn Digest.wakes(d: Digest) -> u64 needs { std.sys.Clock } {
     0xFFFF_FFFF_FFFF_FFFF
 }
 
-/// Asks the phone for the part again.
-priv fn Live.give_back(mut l: Live, mut d: Digest, mut line: Line, w: Wire) -> Option<End>
-    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+/// Asks the phone for the part again. That needs a connection, and the next one finds the same.
+priv fn Live.give_back(mut l: Live, mut d: Digest) -> Result<Option<wb_protocol.Step>, wb_protocol.VaultError>
+    needs { Keep, std.sys.Fs, std.sys.Random } {
     let p = std.mem.replace(mut d.part, .None)
     d.stage = .Idle
-    l.more_past = true
+    l.more_past = !l.alone
+    if l.alone { return .Ok(.None) }
     std.sys.Fs.remove(d.path) ?? ()
-    let part = move p ?? return .None
-    let step = try { provide { KeepVault } { l.client.part_broken(part)? } } catch { e => return .Some(.Disk(e)) }
-    let none: Vec<wb_model.Event> = []
-    l.perform(mut line, w, step, mut none)
+    let part = move p ?? return .Ok(.None)
+    try { .Ok(.Some(provide { KeepVault } { l.client.part_broken(part)? })) } catch { e => .Err(e) }
 }
 
-priv fn Live.digest_piece(mut l: Live, mut d: Digest, mut line: Line, w: Wire, loads: Loads) -> Option<End>
-    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { std.sys.IoError, wb_protocol.VaultError, wb_protocol.HistoryError } {
-    let none: Vec<wb_model.Event> = []
+/// What is to be saved and sent next.
+priv fn Live.digest_piece(mut l: Live, mut d: Digest, w: Wire, loads: Loads) -> Option<wb_protocol.Step>
+    needs { Keep, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, wb_protocol.VaultError, wb_protocol.HistoryError } {
     if d.part is .None {
         if !l.more_past { return .None }
         l.more_past = false
@@ -215,7 +257,7 @@ priv fn Live.digest_piece(mut l: Live, mut d: Digest, mut line: Line, w: Wire, l
             if l.hosts.is_empty() {
                 l.asked_hosts = true
                 l.asked_hosts_at = std.sys.Clock.now()
-                return l.perform(mut line, w, l.client.ask_hosts(), mut none)
+                return .Some(l.client.ask_hosts())
             }
             let urls: Vec<str> = []
             if p.address() is .Some(rest) { for h in l.hosts { urls.push("${if l.local { "http" } else { "https" }}://$h$rest") } }
@@ -227,7 +269,7 @@ priv fn Live.digest_piece(mut l: Live, mut d: Digest, mut line: Line, w: Wire, l
                 d.at = 0
                 d.stage = .Checking { check: p.check(), fresh: true }
             },
-            .Ok(.Gone) => return l.give_back(mut d, mut line, w),
+            .Ok(.Gone) => return l.returned(mut d)?,
             .Ok(.Failed(_)) => {
                 d.fetch_later(w)
                 // Perhaps other servers are better.
@@ -243,7 +285,7 @@ priv fn Live.digest_piece(mut l: Live, mut d: Digest, mut line: Line, w: Wire, l
             d.at = 0
             let good = check.good()
             w.note(Fact.file_checked(good))
-            if good { d.failed = 0; d.stage = .Looking(p.outline()) } else if fresh { return l.give_back(mut d, mut line, w) } else { d.stage = .Wanted }
+            if good { d.failed = 0; d.stage = .Looking(p.outline()) } else if fresh { return l.returned(mut d)? } else { d.stage = .Wanted }
         },
         .Looking(look) => {
             let (data, last) = d.piece(p)?
@@ -254,7 +296,7 @@ priv fn Live.digest_piece(mut l: Live, mut d: Digest, mut line: Line, w: Wire, l
             d.at = 0
             d.untold = true
             d.stage = .Reading { reader: p.reader(), outline: move outline, seen: 0, batch: [] }
-            return l.perform(mut line, w, step, mut none)
+            return .Some(step)
         },
         .Reading { reader, outline, seen, batch } => {
             let over = false
@@ -276,30 +318,32 @@ priv fn Live.digest_piece(mut l: Live, mut d: Digest, mut line: Line, w: Wire, l
                 seen += 1
                 if seen > p.done { if found is .Some(m) { batch.push(m.clone()) } }
             }
+            let step: Option<wb_protocol.Step> = .None
             if seen > p.done {
-                let step = provide { KeepVault } { l.client.keep_past(mut p, outline, batch, seen)? }
-                if l.perform(mut line, w, step, mut none) is .Some(end) { return .Some(end) }
+                step = .Some(provide { KeepVault } { l.client.keep_past(mut p, outline, batch, seen)? })
                 d.untold = true
             }
-            if !over {
-                d.part = .Some(p)
-                d.stage = .Reading { reader: move reader, outline: move outline, seen, batch: [] }
-                d.tell(w, false)
-                return .None
-            }
+            d.part = .Some(p)
+            d.stage = if over { .Closing } else { .Reading { reader: move reader, outline: move outline, seen, batch: [] } }
+            return move step
+        },
+        .Closing => {
+            let others = (provide { KeepVault } { l.client.history()? }).any({ h => h.id != p.id })
             let step = provide { KeepVault } { l.client.part_saved(p)? }
             d.part = .None
             l.more_past = true
-            let end = l.perform(mut line, w, step, mut none)
             d.progress = std.num.max(d.progress, p.progress)
-            if (provide { KeepVault } { l.client.history()? }).len() > 0 { d.progress = std.num.min(d.progress, 99) }
-            std.sys.Fs.remove(d.path) ?? ()
+            if others { d.progress = std.num.min(d.progress, 99) }
             d.untold = true
-            d.tell(w, true)
-            return end
+            d.finished = true
+            return .Some(step)
         },
     }
     .None
+}
+
+priv fn Live.returned(mut l: Live, mut d: Digest) -> Option<wb_protocol.Step> needs { Keep, std.sys.Fs, std.sys.Random } fails { wb_protocol.VaultError } {
+    match l.give_back(mut d) { .Ok(step) => step, .Err(e) => fail e }
 }
 
 priv fn Digest.tell(mut d: Digest, w: Wire, now: bool) needs { std.sys.Clock } {

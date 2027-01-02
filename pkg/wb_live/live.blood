@@ -55,7 +55,7 @@ pub enum News {
     /// The chat `number` is now the chat `lid`.
     Same(SamePerson)
     /// The client has ended and does not connect again by itself. An event before this says why. Only a
-    /// person may start it again, with `Wire.start` after `run_account`, or else with another `run_sealed`.
+    /// person may start it again, with `Wire.start` after `run_account`.
     Stopped
     /// What came while we were away: so much of it is saved. `Link.Connected` follows when all is here.
     /// The messages before that are old, and worth one notification together.
@@ -70,6 +70,10 @@ pub enum News {
     /// This computer is not linked, and nobody has said yes to that: see `Target.agreed`. Nothing has connected. `Stopped`
     /// follows.
     ToLink
+    /// The connection does not hold, and the next try comes at this moment of the clock here, in milliseconds since 1970. Only for
+    /// a pause of more than a few seconds, and not when there is no network at all. `Wire.start` ends it. It is over with
+    /// `Link.Connecting`, or with `Stopped`.
+    Pause { until: i64 }
 }
 
 /// What the window wants.
@@ -109,29 +113,62 @@ pub fn Wire.unlink(w: Wire) {
     w.bell.ring()
 }
 
-/// Starts the client again after `News.Stopped`, see `run_account`. One start for each `Stopped`: a second click, or one while the
+/// Ends the pause after `News.Pause`, at once or 10 seconds after the last time, and sets back what was counted. Or
+/// starts the client again after `News.Stopped`, see `run_account`. One start for each `Stopped`: a second click, or one while the
 /// client runs, does nothing, also later. `agreed` is for this one start: the person has just read what can happen, and has said
 /// yes to linking.
 pub fn Wire.start(w: Wire, agreed: bool) {
-    let (_, first) = std.sync.Shared.with(w.stopped, { a => a.compare_exchange(1, 0, .SeqCst, .SeqCst) })
-    if !first { return }
+    let (_, first) = std.sync.Shared.with(w.stopped, { a => a.compare_exchange(STOPPED, 0, .SeqCst, .SeqCst) })
+    if !first {
+        // A yes to linking is for a client that has stopped.
+        if agreed { return }
+        let (_, waits) = std.sync.Shared.with(w.stopped, { a => a.compare_exchange(PAUSING, CLICKED, .SeqCst, .SeqCst) })
+        if !waits { return }
+    }
     let _ = w.asks.try_send(.Start { agreed })
     w.bell.ring()
 }
 
+/// The pause is over, and nobody can end it any more. False when somebody just has: the `Start` is on its way.
+fn Wire.ends_pause(w: Wire) -> bool {
+    let (_, done) = std.sync.Shared.with(w.stopped, { a => a.compare_exchange(PAUSING, 0, .SeqCst, .SeqCst) })
+    done
+}
+
+/// The time of the pause is up. False when somebody clicks in this very moment: that has to be heard in this pause, and not in a
+/// later one, so it goes on for a little. `open` while a person may end it.
+fn Wire.pause_over(w: Wire, mut open: bool) -> bool {
+    if !open || w.ends_pause() { return true }
+    open = false
+    false
+}
+
 /// Says that the client has stopped. From now on a person may start it.
 fn Wire.tell_stopped(w: Wire) {
-    std.sync.Shared.with(w.stopped, { a => a.store(1, .SeqCst) })
+    std.sync.Shared.with(w.stopped, { a => a.store(STOPPED, .SeqCst) })
     let _ = w.news.try_send(.Stopped)
 }
 
+/// The same, unless a person has clicked after `Halted` already. Then it goes on at once, and was never stopped.
+fn Wire.stop_or_go_on(w: Wire) {
+    for from in [PAUSING, 0] {
+        let (_, done) = std.sync.Shared.with(w.stopped, { a => a.compare_exchange(from, STOPPED, .SeqCst, .SeqCst) })
+        if done { let _ = w.news.try_send(.Stopped); return }
+    }
+}
+
+/// The client has heard the click, and runs.
+fn Wire.hears_click(w: Wire) { std.sync.Shared.with(w.stopped, { a => a.store(0, .SeqCst) }) }
+
 /// Everything that was asked for and not done. Commands that cannot be done now are given to `later`. True when the
-/// person has asked for the end of the link.
+/// person has asked for the end of the link. Who has clicked before `Stopped` is heard after it, but a yes is never kept.
 fn Wire.drop_asks(w: Wire, later: wb_model.Command -> ()) -> bool {
     let rest: Vec<Ask> = []
     let _ = w.asks.drain(mut rest)
     let ends = false
-    for a in rest { match a { .Do(c) => later(c), .Unlink => ends = true, .Start { .. } => () } }
+    let clicked = false
+    for a in rest { match a { .Do(c) => later(c), .Unlink => ends = true, .Start { agreed } => clicked = clicked || !agreed } }
+    if clicked && !ends { let _ = w.asks.try_send(.Start { agreed: false }) }
     ends
 }
 
@@ -155,6 +192,12 @@ fn Wire.ring(w: Wire) { w.bell.ring() }
 
 fn Wire.tell(w: Wire, move e: wb_model.Event) { let _ = w.news.try_send(.Event(move e)) }
 
+/// What a person may start: a client that has stopped, or the next try before its time.
+priv const STOPPED: i64 = 1
+priv const PAUSING: i64 = 2
+/// Somebody has ended the pause, and the client has not heard it yet. Another click does nothing.
+priv const CLICKED: i64 = 3
+
 /// How a connection ended.
 enum End {
     /// The server wants us to come again at once.
@@ -163,8 +206,8 @@ enum End {
     LoggedOut
     Replaced
     Outdated
-    /// The window knows why already.
-    Stopped
+    /// The account is locked for so many seconds, and the window knows it already.
+    Locked(u64)
     /// Not linked, and nobody has said yes to linking.
     Unasked
     /// The person has ended the link. True when the server knows.
@@ -208,6 +251,15 @@ struct Live {
     linked: bool = false
     /// The server has said something on this connection.
     answered: bool = false
+    /// The websocket is open, so somebody with a good certificate was there.
+    met: bool = false
+    /// The server has said no, or that it has trouble itself.
+    said_no: bool = false
+    busy: bool = false
+    /// It wants us to stay away for so many seconds.
+    wait: u64 = 0
+    /// The counters in `Patience` are saved, and go when this connection holds.
+    counted: bool = false
     /// A QR code was shown.
     coded: bool = false
     /// Since when we are connected, and since when we are logged in.
@@ -220,6 +272,8 @@ struct Live {
     later_at: u64 = 0
     /// Perhaps the phone has announced a part of the history that nobody has looked at.
     more_past: bool = true
+    /// There is no connection, see `digest_alone`.
+    alone: bool = false
     /// There is more to tidy up, see `tidy`.
     untidy: bool = false
     /// Where files are fetched from.
@@ -259,21 +313,6 @@ struct Live {
     doubts: bool = false
 }
 
-/// The longest pause in seconds while the server cannot be reached at all, and when it answers but does
-/// not keep us.
-const LONGEST_PAUSE: u64 = 60
-const LONGEST_REFUSED: u64 = 900
-/// And when it lets us in and ends the connection after a few minutes, again and again.
-const LONGEST_SHORT: u64 = 300
-/// After so many connections in a row that the server has ended early, only a person may try again. It counts on when a message was
-/// given up in between: nobody knows that the message was the reason.
-const MAX_REFUSED: u64 = 5
-/// So often a message goes out without an answer. Less often than the one above, as the message may be the reason.
-priv const MAX_SILENT: u64 = 3
-/// A connection that held for so long was not refused.
-const HELD: u64 = 60 * SECOND
-/// And after so long the next one comes at once.
-const STEADY: u64 = 600 * SECOND
 /// The server has so long for an answer.
 priv const LATE: u64 = 60 * SECOND
 priv const LATER: u64 = 600 * SECOND
@@ -301,53 +340,6 @@ priv const CALM: u64 = 3 * SECOND
 /// The server has so long to confirm that we are no longer linked.
 priv const FAREWELL: u64 = 8 * SECOND
 
-/// How the last connections went.
-struct Patience {
-    /// Connections in a row that did not last, and those among them that the server has refused.
-    tries: u64 = 0
-    refused: u64 = 0
-    /// The server has said something on the last one.
-    priv answered: bool = false
-    /// The message that the server has not confirmed, and on how many connections in a row.
-    priv silent: str = ""
-    priv times: u64 = 0
-}
-
-/// `held` is how long we were logged in, in nanoseconds. `open` is the message that had no answer when the
-/// connection broke.
-fn Patience.count(mut p: Patience, held: u64, answered: bool, open: Option<str>) {
-    p.answered = answered
-    p.tries = if held >= STEADY { 0 } else { p.tries + 1 }
-    // Without an answer nobody has refused anything, and nobody has accepted it either.
-    if held >= HELD { p.refused = 0 } else if answered { p.refused += 1 }
-    match open {
-        .Some(id) => {
-            p.times = if id == p.silent { p.times + 1 } else { 1 }
-            p.silent = id.clone()
-        },
-        .None => if answered { p.times = 0 },
-    }
-}
-
-/// Seconds until the next try, without the part that is left to chance.
-fn Patience.pause(p: Patience) -> u64 {
-    pause_after(p.tries, if !p.answered { LONGEST_PAUSE } else if p.refused > 0 { LONGEST_REFUSED } else { LONGEST_SHORT })
-}
-
-/// The message to give up, once. It may be what the server ends the connection for, and then nothing else
-/// would ever get through.
-fn Patience.hopeless(mut p: Patience) -> Option<str> {
-    if p.times < MAX_SILENT { return .None }
-    p.times = 0
-    .Some(p.silent.clone())
-}
-
-/// Seconds to wait before the next try, without the part that is left to chance.
-fn pause_after(tries: u64, longest: u64) -> u64 {
-    if tries == 0 { return 0 }
-    if tries > 10 { longest } else { std.num.min(1u64 << (tries - 1), longest) }
-}
-
 priv fn trouble(e: wb_protocol.VaultError) -> str {
     match e {
         .Unreadable => "The chats cannot be saved or read. Is the disk full?",
@@ -356,7 +348,7 @@ priv fn trouble(e: wb_protocol.VaultError) -> str {
 }
 
 /// `dir` is for the log, and for a file that is there only for a while.
-fn Wire.work(w: Wire, t: Target, dir: str) -> Over
+fn Wire.work(w: Wire, t: Target, clicked: bool, dir: str) -> Over
     needs { Keep, Locksmith, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
     let loads = Loads.new()
     defer Loads.release(move loads)
@@ -367,7 +359,7 @@ fn Wire.work(w: Wire, t: Target, dir: str) -> Over
         let helper = fork { fetch_all(loads, w.bell, t.is_local()) }
         let one = fork { run_errands(gets, w, t.is_local()) }
         let two = fork { run_errands(gets, w, t.is_local()) }
-        over = w.connect(t, dir, loads, gets)
+        over = w.connect(t, clicked, dir, loads, gets)
         loads.asked.close()
         gets.asked.close()
         std.tasks.Task.cancel(move helper)
@@ -391,10 +383,23 @@ fn folder_of(path: str) -> str {
     if above.is_empty() { "." } else { above }
 }
 
-/// Connects again and again.
-priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> Over
+/// Connects again and again. `clicked` when a person has started it after it had stopped.
+priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, gets: Gets) -> Over
     needs { Keep, Locksmith, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
-    let p = Patience {}
+    let (p, counted) = match try { Keep.secret(PATIENCE)? } catch {
+        // Nobody knows whether it has stopped.
+        e => {
+            w.tell(.Trouble { text: trouble(e) })
+            return .GaveUp
+        },
+    } { .Some(data) => (Patience.load(data, now_seconds()), true), .None => (Patience {}, false) }
+    // Never clicked is long ago.
+    let click: Option<u64> = if clicked { .Some(std.sys.Clock.now()) } else { .None }
+    if clicked {
+        p.click()
+        w.remember(p, mut counted)
+    }
+    let first = true
     let d = Digest.new(std.path.join(dir, PART))
     let f = Files { dir: std.path.join(plain_folder(dir), FILES) }
     sweep(f.dir, std.time.wall_ns())
@@ -404,6 +409,15 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
     let doubted = false
     // The window knows that the clock is wrong.
     let halted = false
+    if p.stops() is .Some(why) {
+        w.note(Fact.still_stopped())
+        w.halt(why)
+        if w.rest(.None, t, mut f, mut watch, mut p, mut counted, mut click, mut d, loads) is .Some(over) { return over }
+    }
+    let left = p.left(now_seconds())
+    if left > 0 {
+        if w.rest(.Some(left), t, mut f, mut watch, mut p, mut counted, mut click, mut d, loads) is .Some(over) { return over }
+    }
     loop {
         let opened = open_saved(t)
         if opened is .Err(.Unasked) {
@@ -415,11 +429,13 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
         w.tell(.Linked { link: .Connecting })
         let end: End = .Broken(.NoRandom)
         let coded = false
+        let linked = counted
         match move opened {
             .Ok(client) => {
-                let l = Live { client, local: t.is_local(), dir: dir.clone(), watch: watch.clone(), doubted }
+                let l = Live { client, local: t.is_local(), dir: dir.clone(), watch: watch.clone(), doubted, counted }
                 // A question without an answer comes again after each start. If the disk fails, `talk` says so.
-                if p.tries == 0 { l.tell_new_keys(w) ?? () }
+                if first || p.tries == 0 { l.tell_new_keys(w) ?? () }
+                first = false
                 // Also when there is no network for a long time.
                 let lost: Option<End> = .None
                 for _ in 0..TIDY_MOST { if lost is .None { lost = l.tidy(mut f, w); if !l.untidy { break } } }
@@ -427,21 +443,31 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
                 coded = l.coded && !l.linked
                 watch = l.watch.clone()
                 doubted = l.doubted
+                counted = l.counted
+                linked = l.client.device.jid is .Some(_)
                 if l.shown { halted = false }
                 l.orders_late(w, std.u64.MAX)
                 let held = if l.ready { std.sys.Clock.now() - l.since } else { 0 }
                 // Also when the server breaks the line because of the message.
                 let open: Option<str> = .None
                 if l.ready && end is .Broken(_) { if l.client.owed() is .Some(.Confirmation(id)) { open = .Some(id.clone()) } }
-                p.count(held, l.answered, open)
+                // After linking the server wants a new connection, and that is no fault: it comes at once. Nor is a window that closes.
+                if !(end is .Again) && !(end is .HungUp) {
+                    let went = l.went(end)
+                    p.count(held, went, l.answered, open, now_seconds())
+                    p.wait(l.wait)
+                    w.note(Fact.went(went))
+                }
             },
             .Err(why) => {
                 end = why
-                p.count(0, false, .None)
+                p.count(0, .Away, false, .None, now_seconds())
             },
         }
         w.note(Fact.end(end))
         w.write_down(dir)
+        // Only a person goes on. Who wants that before all is saved need not wait.
+        let stopped = false
         match end {
             .Again => {
                 p.tries = 0
@@ -457,14 +483,20 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
             },
             .Replaced => {
                 w.tell(.Linked { link: .Replaced })
-                w.tell(.Halted { why: .Replaced })
-                return .GaveUp
+                w.halt(.Replaced)
+                p.stop(.Replaced, now_seconds())
+                stopped = true
             },
             .Outdated => {
-                w.tell(.Halted { why: .Outdated })
-                return .GaveUp
+                w.halt(.Outdated)
+                p.stop(.Outdated, now_seconds())
+                stopped = true
             },
-            .Stopped | .Unasked => return .GaveUp,
+            .Locked(seconds) => {
+                p.stop(.Banned { seconds }, now_seconds())
+                stopped = true
+            },
+            .Unasked => return .GaveUp,
             .Disk(why) => w.tell(.Trouble { text: trouble(why) }),
             .Broken(why) => if why.is_about_time() && !halted {
                 halted = true
@@ -479,13 +511,12 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
             w.tell(.Codes { codes: [] })
             return .GaveUp
         }
-        if p.refused >= MAX_REFUSED {
-            w.tell(.Halted { why: .Refused })
-            return .GaveUp
-        }
-        w.note(Fact.pause(p.pause()))
+        // Without a link there is nothing to keep: each start needs a person.
+        if linked { w.remember(p, mut counted) }
+        if !stopped { if p.stops() is .Some(why) { w.halt(why); stopped = true } }
+        if !stopped { w.note(Fact.pause(p.pause())) }
         w.write_down(dir)
-        if w.rest(p.pause(), t, mut f, mut watch) is .Some(over) { return over }
+        if w.rest(if stopped { .None } else { .Some(p.pause()) }, t, mut f, mut watch, mut p, mut counted, mut click, mut d, loads) is .Some(over) { return over }
     }
 }
 
@@ -506,29 +537,87 @@ fn start(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, std.sys.Ran
     .Ok(c)
 }
 
+/// A pause of so many seconds is worth a word to the person.
+priv const TELL_PAUSE: u64 = 4
+
+/// Saves the counters, or deletes the entry when there is nothing to remember.
+priv fn Wire.remember(w: Wire, p: Patience, mut counted: bool) needs { Keep } {
+    let entry = p.save()
+    if entry is .None && !counted { return }
+    let there = entry is .Some(_)
+    match try Keep.commit([wb_protocol.Change { key: PATIENCE.clone(), value: entry }], [], [], []) { .Ok(_) => counted = there, .Err(e) => w.tell(.Trouble { text: trouble(e) }) }
+}
+
+/// Only a person goes on, and may do so from now on. `Stopped` follows when all is saved.
+fn Wire.halt(w: Wire, why: wb_model.Halt) {
+    std.sync.Shared.with(w.stopped, { a => a.store(PAUSING, .SeqCst) })
+    w.tell(.Halted { why })
+}
+
 /// Waits before the next try. What is written meanwhile is saved at once, and goes out after the next
-/// login. Gives something when there is no next try.
-priv fn Wire.rest(w: Wire, seconds: u64, t: Target, mut f: Files, mut watch: Watch) -> Option<Over> needs { Keep, std.sys.Clock, std.sys.Random } {
+/// login. Old messages that are here are saved. Gives something when there is no next try. `click` is when a person has ended a
+/// pause the last time. Without `pause` the client has stopped, and this is only what is left to do.
+priv fn Wire.rest(w: Wire, pause: Option<u64>, t: Target, mut f: Files, mut watch: Watch, mut p: Patience, mut counted: bool, mut click: Option<u64>, mut d: Digest, loads: Loads) -> Option<Over>
+    needs { Keep, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let seconds = pause ?? 0
     // Not every program in the world shall come back in the same second.
     let chance: u64 = 0
     let bytes: Option<Vec<u8>> = try wb_signal.random_bytes(1)
     if bytes is .Some(b) { chance = b[0].to_u64() }
-    let until = std.sys.Clock.now() + seconds * SECOND + seconds * SECOND / 4 * chance / 255
+    let until = if pause is .None { std.u64.MAX } else { std.sys.Clock.now() + seconds * SECOND + seconds * SECOND / 4 * chance / 255 }
+    // A person may end it: see `start`.
+    let open = pause is .None
+    if seconds >= TELL_PAUSE && p.met_somebody() {
+        std.sync.Shared.with(w.stopped, { a => a.store(PAUSING, .SeqCst) })
+        open = true
+        let _ = w.news.try_send(.Pause { until: std.time.wall_ns() / 1_000_000 + ((until - std.sys.Clock.now()) / 1_000_000).to_i64() })
+    }
+    let alone: Option<Live> = .None
     loop {
         let now = std.sys.Clock.now()
-        if now >= until { return if w.asks.is_closed() { .Some(.HungUp) } else { .None } }
-        let got = w.asks.recv_timeout(until - now)
+        if now >= until {
+            if w.asks.is_closed() { return .Some(.HungUp) }
+            if w.pause_over(mut open) { return .None }
+            until = now + SECOND
+        }
+        // One small piece, and then whoever has asked for something comes first.
+        let works = w.saves_past(mut alone, t, mut d, loads)
+        if !works && pause is .None && until == std.u64.MAX { return .Some(.GaveUp) }
+        let got = w.asks.recv_timeout(if works { 1 } else { until - now })
         match move got {
             .Ok(.Do(c)) => {
+                // It saves something itself, and this one would not know.
+                alone = .None
                 watch.follow(c)
                 if !f.takes(c, w) { w.keep_for_later(c, t) }
             },
             // There is no line over which anybody could be told.
             .Ok(.Unlink) => return .Some(.Unlinked { phone_knows: false }),
-            .Ok(.Start { .. }) => (),
+            .Ok(.Start { .. }) => {
+                let then = if click is .Some(before) { std.num.max(now, before + CLICKS * SECOND) } else { now }
+                until = std.num.min(until, then)
+                click = .Some(until)
+                open = false
+                w.hears_click()
+                p.click()
+                w.remember(p, mut counted)
+            },
             .Err(why) => if why is .Closed { return .Some(.HungUp) },
         }
     }
+}
+
+/// Saves a little of the old messages that are here. False when there is nothing to do.
+priv fn Wire.saves_past(w: Wire, mut alone: Option<Live>, t: Target, mut d: Digest, loads: Loads) -> bool needs { Keep, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if alone is .None {
+        let .Ok(client) = start(t) else { return false }
+        if client.device.jid is .None { return false }
+        alone = .Some(Live { client, local: t.is_local() })
+    }
+    let l = move std.mem.replace(mut alone, .None) ?? return false
+    let works = l.digest_alone(mut d, w, loads)
+    alone = .Some(move l)
+    works
 }
 
 priv fn Wire.abandon(w: Wire, id: str, t: Target) needs { Keep, std.sys.Clock, std.sys.Random } {
@@ -581,10 +670,34 @@ priv fn Live.leave(mut l: Live, mut line: Line, w: Wire) -> Option<End>
     l.perform(mut line, w, l.client.log_out(), mut none)
 }
 
+/// Forgets the counters when this connection holds. Gives the moment at which to look again.
+fn Live.holds(mut l: Live) -> Result<u64, wb_protocol.VaultError> needs { Keep, std.sys.Clock } {
+    if !l.counted || !l.ready || l.leaving > 0 { return .Ok(std.u64.MAX) }
+    if std.sys.Clock.now() - l.since < HELD { return .Ok(l.since + HELD) }
+    try { let _ = Keep.commit([wb_protocol.Change { key: PATIENCE.clone(), value: .None }], [], [], [])? } catch { e => return .Err(e) }
+    l.counted = false
+    .Ok(std.u64.MAX)
+}
+
+/// What this connection counts as, when it did not hold.
+fn Live.went(l: Live, end: End) -> Went {
+    if l.said_no { return .Refused }
+    // The time comes with the login.
+    if l.ready || l.time > 0 || l.busy { return .Cut }
+    match end {
+        .Broken(.Socket(.Protocol(.BadUpgrade { status, .. }))) => if status >= 400 && status < 500 { .Refused } else if status >= 500 { .Cut } else { .Unclear },
+        .Broken(.Socket(.Protocol(_))) => .Unclear,
+        // Somebody else with a certificate of their own, or a wrong clock here.
+        .Broken(.Untrusted(.BadCertificate)) | .Broken(.Untrusted(.WrongTime)) => .Away,
+        .Disk(_) | .Broken(.NoRandom) | .Broken(.NotLinked) | .Broken(.KeyUnsure) => .Away,
+        _ => if l.met { .Unclear } else { .Away },
+    }
+}
+
 /// One connection, from dialling to its end.
 priv fn Live.talk(mut l: Live, w: Wire, t: Target, mut d: Digest, loads: Loads, mut f: Files, gets: Gets) -> End
     needs { Keep, Locksmith, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
-    let line = try { Line.open(t, l.client.device)? } catch { e => return .Broken(e) }
+    let line = try { Line.open(t, l.client.device, mut l.met)? } catch { e => return .Broken(e) }
     l.opened = std.sys.Clock.now()
     let end = l.serve(mut line, w, t, mut d, loads, mut f, gets)
     line.close()
@@ -604,6 +717,7 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
         let lost: Option<End> = .None
         for a in asked {
             let .Do(c) = a else {
+                if a is .Start { .. } { w.hears_click() }
                 if a is .Unlink && l.leaving == 0 { lost = l.leave(mut line, w) }
                 continue
             }
@@ -643,6 +757,10 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
                 .Ok(next) => wake = std.num.min(wake, next),
                 .Err(why) => return .Broken(why),
             }
+        }
+        match l.holds() {
+            .Ok(next) => wake = std.num.min(wake, next),
+            .Err(why) => return .Disk(why),
         }
         // Before waiting, so that a crash loses nothing of it.
         w.write_down(l.dir)
@@ -834,7 +952,11 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
             },
             .Behind(n) => l.behind = n,
             .CaughtUp => complete = true,
-            .Reconnect => if end is .None { end = .Some(if l.linked { .Again } else { .Broken(.Closed) }) },
+            .Reconnect => {
+                l.busy = true
+                if end is .None { end = .Some(if l.linked { .Again } else { .Broken(.Closed) }) }
+            },
+            .Wait(seconds) => l.wait = seconds,
             .LoggedOut => end = .Some(.LoggedOut),
             .Replaced => end = .Some(.Replaced),
             .Outdated => end = .Some(.Outdated),
@@ -905,7 +1027,11 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
                 }
                 if shown is .Some(it) { events.push(it) }
                 if e is .GroupNews { chat, what: .Expires(seconds), .. } { events.push(.Vanishing { chat: chat.chat(), seconds: lifetime(seconds) }) }
-                if e is .Stopped { .. } { end = .Some(.Stopped) }
+                if e is .Stopped { reason, seconds } {
+                    l.said_no = true
+                    if reason == LOCKED { std.sync.Shared.with(w.stopped, { a => a.store(PAUSING, .SeqCst) }) }
+                    end = .Some(if reason == LOCKED { .Locked(seconds) } else { .Broken(.Closed) })
+                }
             },
         }
     }

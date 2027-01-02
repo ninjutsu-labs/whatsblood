@@ -45,6 +45,8 @@ pub enum LinkMsg {
     Unlink
     /// Connects again, with the link that is there.
     Retry
+    /// The client waits before its next try. It need not.
+    Now
     /// Nothing is deleted, and the other account stays away.
     KeepThis
     ShowLog
@@ -139,7 +141,11 @@ pub fn State.hear(mut s: State, move n: wb_live.News) {
     match move n {
         .Event(e) => s.take(move e)
         .Same(p) => s.take(.Joined { chat: p.lid.clone(), was: p.number.clone() })
-        .Stopped => s.link_stops()
+        .Stopped => { s.pause_until = 0; s.link_stops() }
+        .Pause { until } => {
+            s.pause_until = until
+            if s.lost_at == 0 { s.lost_at = std.num.max<i64>(s.now_ms, 1) }
+        }
         .CatchingUp { done, total } => s.linking.coming = if done < total { .Missed { done, total } } else { .Nothing }
         .Past { percent } => {
             s.linking.coming = if percent < 100 { .Past { percent } } else { .Nothing }
@@ -188,8 +194,31 @@ pub const CUT_MS: i64 = 3000
 /// There is no connection for a while now, and the client goes on trying.
 pub fn State.is_cut(s: State) -> bool { s.lost_at != 0 && !s.is_halted() && (s.now_ms < s.lost_at || s.now_ms >= s.lost_at + CUT_MS) }
 
-/// When the window has to say so, if it has not yet.
-pub fn State.cut_due(s: State) -> Option<i64> { if s.lost_at == 0 || s.is_halted() || s.is_cut() { .None } else { .Some(s.lost_at + CUT_MS) } }
+/// What the window says about it, or nothing.
+pub fn State.cut_words(s: State) -> str {
+    if s.is_halted() { "" } else if s.pause_until > 0 { words.breaks(s.pause_until - s.now_ms) } else if s.is_cut() { words.NO_LINK } else { "" }
+}
+
+/// When these words change by themselves.
+pub fn State.cut_due(s: State) -> Option<i64> {
+    if s.lost_at == 0 || s.is_halted() { return .None }
+    if s.pause_until > 0 {
+        // Under a minute the words stay until the client says something.
+        let whole = (s.pause_until - s.now_ms - 1) / 60_000
+        return if whole >= 1 { .Some(s.pause_until - whole * 60_000) } else { .None }
+    }
+    if s.is_cut() { .None } else { .Some(s.lost_at + CUT_MS) }
+}
+
+/// The line about the connection, and in a pause the button that ends it.
+pub fn cut_line(s: State, t: Theme, mut v: ui.View<Msg>) {
+    let text = s.cut_words()
+    if text.is_empty() { return }
+    v.col("cut", ui.Box { style: fill(mut v, t.warn, 10.0, ui.Insets.xy(12.0, 8.0)), w: .Fill, h: .Hug, gap: 6.0 }, |mut v| {
+        v.text_box("text", text, .Fill, .Hug, ink(mut v, 13.0, t.on_warn, false))
+        if s.pause_until > 0 { word_button(mut v, "now", words.TRY_NOW, false, t, .Link { it: .Now }) }
+    })
+}
 
 /// The client is not at it, so "trying again" would not be true.
 pub fn State.is_halted(s: State) -> bool { s.linking.halt is .Some(why) && !(why is .WrongClock { .. }) }
@@ -224,6 +253,11 @@ pub fn State.link_update(mut s: State, m: LinkMsg) {
             }
         }
         .Retry => s.start_client(false)
+        .Now => {
+            if s.pause_until == 0 { return }
+            s.pause_until = 0
+            s.asks.push(.Start { agreed: false })
+        }
         .KeepThis => { if s.linking.halt is .Some(.OtherAccount { .. }) { s.halts(.LoggedOut) } }
         .ShowLog => s.asks.push(.ShowLog)
         .Quit => { if s.linking.page is .Gone { .. } { s.quits = true } }
@@ -235,6 +269,7 @@ pub fn State.unlinked(mut s: State, phone_knows: bool, all: bool) {
     // It was the phone that has logged this computer out.
     let told = phone_knows || s.linking.halt is .Some(.LoggedOut)
     s.lost_at = 0
+    s.pause_until = 0
     s.model.trouble = ""
     s.linking = Linking { page: .Gone { phone_knows: told, all } }
 }
@@ -292,11 +327,8 @@ pub fn link_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             v.row("notice", ui.Box { style: st_warn, w: .Hug, h: .Hug }, |mut v| { v.text("text", s.notice, ink(mut v, 13.0, t.on_warn, false)) })
         }
         // Without the chats beside it nothing else would say it.
-        let said = [s.model.trouble.clone(), if s.is_cut() { words.NO_LINK.clone() } else { "" }]
-        for k in 0..said.len {
-            let text = said[k]
-            if !text.is_empty() { v.row_ix(k, ui.Box { style: fill(mut v, t.warn, 8.0, ui.Insets.xy(12.0, 6.0)), w: .Hug, h: .Hug }, |mut v| { v.text("text", text, ink(mut v, 13.0, t.on_warn, false)) }) }
-        }
+        if !s.model.trouble.is_empty() { v.row("trouble", ui.Box { style: fill(mut v, t.warn, 8.0, ui.Insets.xy(12.0, 6.0)), w: .Hug, h: .Hug }, |mut v| { v.text("text", s.model.trouble, ink(mut v, 13.0, t.on_warn, false)) }) }
+        if !s.cut_words().is_empty() { v.col("line", ui.Box { w: .Fixed(470.0), h: .Hug }, |mut v| { cut_line(s, t, mut v) }) }
         v.row("name", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }, |mut v| {
             if !a.logo.is_none() { v.image("logo", ui.Size.new(46.0, 46.0), a.logo) }
             v.text("app", words.APP, ink(mut v, 24.0, t.text, true))
@@ -396,7 +428,7 @@ pub fn halt_card(s: State, t: Theme, mut v: ui.View<Msg>) {
 /// Whether trying again with the same link makes sense. While the account is locked it does not.
 fn State.may_retry(s: State) -> bool {
     match s.linking.halt {
-        .Some(.Replaced) | .Some(.Refused) => true
+        .Some(.Replaced) | .Some(.Refused) | .Some(.Unclear) => true
         .Some(.Banned { seconds }) => seconds > 0 && s.now_ms >= s.linking.halt_at + seconds.to_i64() * 1000
         _ => false
     }

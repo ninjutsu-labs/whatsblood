@@ -19,7 +19,7 @@ pub struct Desk {
     pub wishes: Vec<Wish> = []
     /// The client has said more than could be taken in at once.
     pub more_news: bool = false
-    priv cut_shown: bool = false
+    priv cut_shown: str = ""
     /// Say which pictures took long.
     pub frames: bool = false
     /// The demo's messages were handed to the database, which happens at the first search.
@@ -549,7 +549,8 @@ pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind
     d.dragged()
     d.a.state.ring_turn()
     if d.a.state.hide_over() { d.scene.invalidate() }
-    if d.a.state.is_cut() != d.cut_shown { d.cut_shown = !d.cut_shown; d.scene.invalidate() }
+    let said = d.a.state.cut_words()
+    if said != d.cut_shown { d.cut_shown = said; d.scene.invalidate() }
     d.serve()
     d.errands_(sh, l)
     d.exchange_looks(mut sh, l)
