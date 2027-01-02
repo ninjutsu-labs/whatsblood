@@ -9,7 +9,7 @@ fn self_named(name: str) -> str { if name.is_empty() { "" } else { "~$name" } }
 /// `same` and `before` are what this step has found out and the store does not know yet.
 fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: [wb_model.Event]) -> Option<wb_model.Event> needs { Keep } fails { wb_protocol.VaultError } {
     match e {
-        .Message { id, chat, from, mine, name, at, said } => {
+        .Message { id, chat, from, mine, name, at, said, beside } => {
             // Status updates are no chat.
             if chat.server == wb_protocol.BROADCAST_SERVER { return .None }
             let place = name_now(chat, same)
@@ -17,29 +17,41 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
             let m = wb_model.Message {
                 id: id.clone(), chat: place.clone(), from: who.clone(), name: if mine { "You" } else { l.calls(from, name)? }, at, body: .Unsupported
                 ticks: if mine { .Sent } else { .Incoming }
+                forwarded: beside.forwarded, until: wb_protocol.goes_at(at, beside.lives)
+            }
+            if said.is_message() {
+                l.fill(mut m, said, beside.named, from)?
+                return .Some(.Arrived { message: m })
             }
             match said {
-                .Text { text, quote } => {
-                    m.body = .Text { text: text.clone() }
-                    if quote is .Some(q) { m.quote = .Some(l.quote_of(q, from, m.name)) }
+                .React { to, by, emoji } => {
+                    if !l.means(by, who, place, to, same, before)? { return .None }
+                    return .Some(.Reacted { chat: place, id: to.clone(), from: who, emoji: emoji.clone() })
                 },
-                .File(f) => {
-                    m.body = body_of(f)
-                    if f.quote is .Some(q) { m.quote = .Some(l.quote_of(q, from, m.name)) }
-                },
-                .Unsupported { .. } => (),
-                .React { to, emoji } => return .Some(.Reacted { chat: place, id: to.clone(), from: who, emoji: emoji.clone() }),
                 // Only who wrote a message may change it. The others get no answer, and nothing happens.
                 .Edit { of, text } => {
                     if !wrote(who, place, of, same, before)? { return .None }
-                    return .Some(.Edited { chat: place, id: of.clone(), text: text.clone(), mentions: [] })
+                    let (now, mentions) = l.with_names(text, beside.named)?
+                    return .Some(.Edited { chat: place, id: of.clone(), text: now, mentions })
                 },
                 .Delete { of } => {
                     if !wrote(who, place, of, same, before)? { return .None }
                     return .Some(.Deleted { chat: place, id: of.clone() })
                 },
+                // For a group the server says it, and it knows who may do that.
+                .Timer { seconds } => if chat.server != wb_protocol.GROUP_SERVER { return .Some(.Vanishing { chat: place, seconds }) },
+                .Vote { of, by, chosen, at: then } => {
+                    // Somebody else may have asked with the same id, and that question is not in the window.
+                    if !wrote(match by { .Some(j) => name_now(j, same), .None => wb_model.ME.clone() }, place, of, same, before)? { return .None }
+                    return .Some(.Voted { chat: place, id: of.clone(), vote: wb_model.Vote { from: who, name: m.name, chosen: chosen.clone(), at: then } })
+                },
+                .Keep { of, by } => {
+                    if !l.means(by, who, place, of, same, before)? { return .None }
+                    return .Some(.Until { chat: place, id: of.clone(), until: 0 })
+                },
+                _ => (),
             }
-            .Some(.Arrived { message: m })
+            .None
         },
         .GroupNews { id, chat, by, name, at, what } => {
             let text = l.sentence(by, name, what)?
@@ -59,12 +71,77 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
         .NotSigned { device } => .Some(.Trouble { text: "WhatsApp names a device of ${device.user} that is not theirs. It gets no messages." }),
         .Moved { number, .. } => .Some(.Trouble { text: "The phone number +${number.user} belongs to another person now. Their messages come in a chat of their own." }),
         .Refused(why) => .Some(.Trouble { text: "WhatsApp refused: $why" }),
-        .Stopped { reason, seconds } => .Some(.Trouble { text: if reason == "402" { "WhatsApp has locked this account for ${seconds / 3600 + 1} hours. Whatsblood has stopped and does not try again by itself." } else { "WhatsApp does not let Whatsblood in (reason $reason). It has stopped and does not try again by itself." } }),
+        .Stopped { reason, seconds } => .Some(.Halted { why: if reason == "402" { .Banned { seconds } } else { .Refused } }),
         .PartBroken { lost: true } => .Some(.Trouble { text: "Some of your old messages could not be read. They are still on your phone." }),
         .Sent { id, chat, .. } => .Some(.Ticked { chat: name_now(chat, same), id: id.clone(), ticks: .Sent }),
         .NotSent { id, chat, .. } => .Some(.Ticked { chat: name_now(chat, same), id: id.clone(), ticks: .Failed }),
         _ => .None,
     }
+}
+
+/// The body and the quote of a message, new or old.
+fn Live.fill(mut l: Live, mut m: wb_model.Message, said: wb_protocol.Said, named: [wb_protocol.Named], from: wb_protocol.Jid) needs { Keep } fails { wb_protocol.VaultError } {
+    let quote: Option<wb_protocol.Quoted> = match said {
+        .Text { text, quote } => {
+            let (now, mentions) = l.with_names(text, named)?
+            m.body = .Text { text: now }
+            m.mentions = mentions
+            quote.clone()
+        },
+        .File(f) => {
+            let shown = f.clone()
+            shown.caption = l.with_names(f.caption, named)?.0
+            m.body = body_of(shown)
+            f.quote.clone()
+        },
+        .Contacts { cards, quote } => {
+            m.body = .Contacts { contacts: [wb_model.Contact { name: neat(c.name), phones: [neat(p) for p in c.phones] } for c in cards] }
+            quote.clone()
+        },
+        .Place { name, address, lat, lon, live, quote } => {
+            m.body = .Place { place: wb_model.Place { name: neat(name), address: neat(address), lat, lon, live } }
+            quote.clone()
+        },
+        .Poll(q) => {
+            m.body = .Poll { poll: wb_model.Poll { question: l.with_names(q.text, named)?.0, options: [neat(o) for o in q.options], most: q.most } }
+            q.quote.clone()
+        },
+        .Delete { .. } => {
+            m.body = .Deleted
+            .None
+        },
+        _ => .None,
+    }
+    if quote is .Some(q) { m.quote = .Some(l.quote_of(q, from, m.name)?) }
+}
+
+/// WhatsApp writes "@" and a number for a person. Here the name stands in the text, and beside it where that is.
+fn Live.with_names(mut l: Live, text: str, named: [wb_protocol.Named]) -> (str, Vec<wb_model.Mention>) needs { Keep } fails { wb_protocol.VaultError } {
+    let mentions: Vec<wb_model.Mention> = []
+    if named.is_empty() || !text.contains("@") { return (text.clone(), mentions) }
+    let who: Map<str, wb_protocol.Jid> = Map.new()
+    for n in named { let _ = who.insert(n.written.clone(), n.who.clone()) }
+    let names: Map<str, str> = Map.new()
+    let out = ""
+    // So much of the text is in `out`.
+    let (done, i) = (0u64, 0u64)
+    while i < text.len() {
+        if text.byte(i) != '@' { i += 1; continue }
+        let end = i + 1
+        while end < text.len() && text.byte(end) >= '0' && text.byte(end) <= '9' { end += 1 }
+        let number = text[i + 1..end].clone()
+        if (try who.get(number)) is .Ok(j) {
+            if !names.contains(number) { let _ = names.insert(number.clone(), if l.client.is_me(j) { "You" } else { l.member(wb_protocol.GroupMember { jid: j.clone(), number: l.number(j)? })? }) }
+            out.push(text[done..i])
+            let start = out.len()
+            out.push("@${names.get(number) ?? number}")
+            mentions.push(wb_model.Mention { start, end: out.len(), person: if l.client.is_me(j) { wb_model.ME.clone() } else { j.chat() } })
+            done = end
+        }
+        i = end
+    }
+    out.push(text[done..text.len()])
+    (out, mentions)
 }
 
 /// A file as the window shows it. What the message does not say where to find is gone already.
@@ -90,13 +167,37 @@ priv fn file_name(name: str) -> str {
 }
 
 fn wrote(who: str, chat: str, id: str, same: [SamePerson], before: [wb_model.Event]) -> bool needs { Keep } fails { wb_protocol.VaultError } {
-    for e in before { if e is .Arrived { message } { if message.chat == chat && message.id == id { return message.from == who } } }
-    if Keep.author(chat, id)? is .Some(author) { return author == who }
-    for s in same {
-        if s.lid != chat { continue }
-        if Keep.author(s.number, id)? is .Some(author) { return author == (if who == s.lid { s.number.clone() } else { who.clone() }) }
+    writer_of(chat, id, same, before)? == .Some(who.clone())
+}
+
+/// Whether they can mean the message that is here under this id. It may be by somebody else, and theirs was left out. `who` says it.
+fn Live.means(l: Live, by: wb_protocol.Writer, who: str, chat: str, id: str, same: [SamePerson], before: [wb_model.Event]) -> bool needs { Keep } fails { wb_protocol.VaultError } {
+    let named = match by {
+        .Unsaid => return true,
+        .Sender => who.clone(),
+        .Other(j) => if l.client.is_me(j) { wb_model.ME.clone() } else { name_now(j, same) },
     }
-    false
+    let writer = writer_of(chat, id, same, before)? ?? return true
+    if named == writer { return true }
+    // I have no address here, so nobody else can be me.
+    let (a, b) = (wb_protocol.Jid.from_chat(named) ?? return false, wb_protocol.Jid.from_chat(writer) ?? return false)
+    // What this step has told us is not saved yet.
+    for s in same { if s.lid == named || s.lid == writer { return false } }
+    provide { KeepVault } { l.client.may_be_one(a, b)? }
+}
+
+/// Whether this message has the id of one that somebody else has written. Then it changes nothing.
+fn is_taken(m: wb_model.Message, same: [SamePerson], before: [wb_model.Event]) -> bool needs { Keep } fails { wb_protocol.VaultError } {
+    match writer_of(m.chat, m.id, same, before)? { .Some(who) => who != m.from, .None => false }
+}
+
+/// Who has written this message, under the name they have after this step.
+priv fn writer_of(chat: str, id: str, same: [SamePerson], before: [wb_model.Event]) -> Option<str> needs { Keep } fails { wb_protocol.VaultError } {
+    for e in before { if e is .Arrived { message } { if message.chat == chat && message.id == id { return .Some(message.from.clone()) } } }
+    let who = Keep.author(chat, id)?
+    for s in same { if who is .None && s.lid == chat { who = Keep.author(s.number, id)? } }
+    for s in same { if who == .Some(s.number.clone()) { who = .Some(s.lid.clone()) } }
+    who
 }
 
 /// The chats in our list that have another name now.
@@ -108,13 +209,27 @@ fn renamed(titles: Map<str, str>) -> Vec<wb_model.Event> needs { Keep } fails { 
     out
 }
 
+/// The groups in our list in which new messages live as long as the server says now, and not as long as we thought.
+fn timers(groups: [wb_protocol.GroupInfo]) -> Vec<wb_model.Event> needs { Keep } fails { wb_protocol.VaultError } {
+    let now: Map<str, u32> = Map.new()
+    for g in groups { let _ = now.insert(g.jid.chat(), lifetime(g.expires)) }
+    let out: Vec<wb_model.Event> = []
+    for c in Keep.chats()? {
+        if (try now.get(c.id)) is .Ok(seconds) { if c.vanish != seconds { out.push(.Vanishing { chat: c.id.clone(), seconds }) } }
+    }
+    out
+}
+
+/// The store keeps no longer one.
+fn lifetime(seconds: u64) -> u32 { std.num.min<u64>(seconds, 4_000_000_000).to_u32() }
+
 /// The row in the list of chats for a chat that is new here. Without it the store would take a group for a chat with the
 /// one who wrote. A chat with one person gets a row only when we know more than what the message says.
 /// `titles` has the names that this step has brought.
 fn Live.new_chat(mut l: Live, e: wb_protocol.Event, same: [SamePerson], titles: Map<str, str>) -> Option<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
     let chat = match e {
         .Message { chat, said, .. } => {
-            if chat.server != wb_protocol.GROUP_SERVER && !(said is .Text { .. } || said is .File(_) || said is .Unsupported { .. }) { return .None }
+            if chat.server != wb_protocol.GROUP_SERVER && !said.is_message() { return .None }
             chat.clone()
         },
         .GroupNews { chat, .. } => chat.clone(),
@@ -144,6 +259,7 @@ fn Live.row_for(mut l: Live, chat: wb_protocol.Jid, same: [SamePerson], titles: 
     l.describe(mut out, chat)?
     if group {
         out.name = if (try titles.get(out.id)) is .Ok(now) { now.clone() } else { l.title_of_group(chat)? }
+        if provide { KeepVault } { l.client.group(chat)? } is .Some(g) { out.vanish = lifetime(g.expires) }
         return .Some(out)
     }
     if l.contact(chat)? is .Some(name) { out.name = name } else if wanted { out.name = l.member(wb_protocol.GroupMember { jid: chat.clone(), number: l.number(chat)? })? } else if out.pinned == 0 && out.muted == 0 && !out.archived && !out.marked { return .None }
@@ -177,18 +293,18 @@ fn titles_in(c: wb_protocol.Client, all: [wb_protocol.StateChange]) -> Vec<(str,
 }
 
 /// What has changed in the state of the chats, in the words of the window.
-fn state_events(all: [wb_protocol.StateChange], same: [SamePerson]) -> Vec<wb_model.Event> {
+fn Live.state_events(l: Live, all: [wb_protocol.StateChange], same: [SamePerson], before: [wb_model.Event]) -> Vec<wb_model.Event> needs { Keep } fails { wb_protocol.VaultError } {
     let out: Vec<wb_model.Event> = []
     for x in all {
         match x {
             .Chat { chat, now } => out.push(.ChatState { chat: name_now(chat, same), pinned: now.pinned, muted: now.muted, archived: now.archived, marked: now.unread }),
-            .Gone { chat, id } => out.push(.Gone { chat: name_now(chat, same), id: id.clone() }),
+            .Gone { chat, id, by } => if l.means(by, wb_model.ME, name_now(chat, same), id, same, before)? { out.push(.Gone { chat: name_now(chat, same), id: id.clone() }) },
             .Cleared { chat, until, stars } => out.push(.Cleared { chat: name_now(chat, same), until, stars }),
             .ChatGone { chat, until } => {
                 out.push(.Cleared { chat: name_now(chat, same), until, stars: false })
                 out.push(.ChatGone { chat: name_now(chat, same) })
             },
-            .Starred { chat, id, on } => out.push(.Starred { chat: name_now(chat, same), id: id.clone(), on }),
+            .Starred { chat, id, by, on } => if l.means(by, wb_model.ME, name_now(chat, same), id, same, before)? { out.push(.Starred { chat: name_now(chat, same), id: id.clone(), on }) },
             // The name is in `titles`.
             .Contact { .. } => (),
         }
@@ -257,10 +373,10 @@ fn name_now(chat: wb_protocol.Jid, same: [SamePerson]) -> str {
     chat.chat()
 }
 
-fn Live.quote_of(l: Live, q: wb_protocol.Quoted, from: wb_protocol.Jid, name: str) -> wb_model.Quote {
+fn Live.quote_of(mut l: Live, q: wb_protocol.Quoted, from: wb_protocol.Jid, name: str) -> wb_model.Quote needs { Keep } fails { wb_protocol.VaultError } {
     let mine = match q.from { .Some(j) => l.client.is_me(j), .None => false }
     let who = if mine { "You" } else if q.from is .Some(j) { if j.user == from.user { name.clone() } else { j.user.clone() } } else { "" }
-    wb_model.Quote { id: q.id.clone(), name: who, text: q.text.clone(), mine }
+    wb_model.Quote { id: q.id.clone(), name: who, text: l.with_names(q.text, q.named)?.0, mine }
 }
 
 /// The message that this command writes.

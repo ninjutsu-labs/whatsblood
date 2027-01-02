@@ -35,7 +35,7 @@ It is open source, and contributions are welcome once the first version works.
   What is deleted here goes from the app and from its files as far as we can: the message, its file, its preview, and the key to
   fetch the file again. Traces can stay for a while: words in the search index, copies in gaps of the database, and old
   blocks of the disk. A file that somebody sent from another folder is never touched.
-- Anything version 1 cannot show (polls, for example) appears as "Open this on your phone".
+- Anything version 1 cannot show (a view-once message, for example) appears as "Open this on your phone".
 
 ### Speed comes first (the owner's most important point)
 
@@ -73,6 +73,9 @@ large blocks on Linux.
 | First time, after linking | The phone sends its history in parts. The newest chats can be used at once, the rest is saved beside that. A quiet line says how far it is. Stopped at any point, it goes on |
 | The app was closed or offline | At the next start everything that waited at the server comes in, in the right order, before "connected" is shown. Also thousands of messages, and the window stays quick. One summary instead of a hundred notifications |
 | The connection breaks | It connects again by itself: at once, then with growing pauses. What was written meanwhile goes out once, with the same id |
+| WhatsApp refuses us | Logged out, locked, used elsewhere or too old: it stops at once and says why. Ended soon after the login five times in a row: the same. Only a person starts it again, and a new link needs a new yes |
+| Another account is linked | The chats here belong to the first one, and two accounts never share a file. The new link is taken back at once, before anything of it is saved. A new phone number is no other account |
+| The clock of the computer is wrong | It says so, and goes on by itself when the clock is right. Messages with an end go by the server's time only, and by none at all when that time has jumped |
 | Changed on the phone | Read, pinned, muted, archived, deleted and the names of contacts follow here, and the other way round |
 | Older than what the phone sent | Asked for when somebody scrolls there, 50 at a time |
 | A message cannot be read | It is asked for again. Until it comes, its place in the chat says so. Nothing is dropped in silence |
@@ -150,7 +153,7 @@ Rules:
 The order of everything, version by version: [the roadmap](../../roadmap.md).
 
 Recording voice notes and playing them in the app (Blood has no Opus codec), sending stickers, video playback inside the
-app, status, channels, communities, polls, managing groups and calls. They follow later in roughly that order; calls
+app, status, channels, communities, managing groups and calls. They follow later in roughly that order; calls
 last, if at all. Closing the window quits the app; running on in the
 system tray comes later, because Blood's window library has no tray support.
 

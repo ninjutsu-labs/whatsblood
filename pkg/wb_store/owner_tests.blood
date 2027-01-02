@@ -1,0 +1,13 @@
+/// Whose chats these are, in the file.
+namespace wb_store
+
+test "the store knows one owner, also after it was closed" {
+    provide { std.sys.MemFs } {
+        for (was, now) in [("", "15550100001@s.whatsapp.net"), ("15550100001@s.whatsapp.net", "1@lid"), ("1@lid", "1@lid")] {
+            let s = Store.open("/o.db")?
+            defer s.close()
+            assert (s.owner()? ?? "") == was
+            s.belongs_to(now)?
+        }
+    }
+}

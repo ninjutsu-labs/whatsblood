@@ -38,6 +38,10 @@ layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs
     fn counted(_chat: str, _id: str) -> wb_store.ReachCount { wb_store.ReachCount {} }
     fn gone(_again: bool) -> Option<Vec<wb_store.Gone>> { .None }
     fn shows(_path: str) -> bool { false }
+    fn owner() -> Option<str> { .None }
+    fn belongs_to(_who: str) {}
+    fn trusts(_server: i64, _here: i64) -> bool { true }
+    fn over(_now: i64) -> (Vec<wb_model.Event>, Option<i64>) { ([], .None) }
     fn tidied(_done: [wb_store.Gone], _stuck: [wb_store.Gone]) {}
     fn commit(secrets: [wb_protocol.Change], same: [wb_live.SamePerson], events: [wb_model.Event], _reached: [wb_store.Reached]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let (path, text) = std.sync.Shared.with_mutex<Box, (str, str)>(shared, |mut box: Box| {
@@ -74,7 +78,13 @@ priv fn line_of(m: wb_model.Message) -> str {
     let body = match m.body { .Text { text } => text.clone(), .Notice { text } => "<$text>"
         .Photo { file, caption } => "<photo $caption ${file_line(file)}>", .Video { file, caption } => "<video $caption ${file_line(file)}>"
         .Audio { file } => "<audio ${file_line(file)}>", .Document { file, caption } => "<document $caption ${file_line(file)}>"
+        .Contacts { contacts } => "<cards ${std.text.join(["${c.name} ${std.text.join(c.phones, "/")}" for c in contacts], ", ")}>"
+        .Place { place } => "<${if place.live { "live " } else { "" }}place ${place.name} ${place.lat} ${place.lon}>"
+        .Poll { poll } => "<poll ${poll.question} ${std.text.join(poll.options, "/")} ${poll.most}>"
         _ => "<unsupported>" }
+    if !m.mentions.is_empty() { body.push(" (names ${std.text.join([x.person.clone() for x in m.mentions], ",")})") }
+    if m.forwarded > 0 { body.push(" (forwarded ${m.forwarded})") }
+    if m.until > 0 { body.push(" (lives ${m.until - m.at})") }
     if m.quote is .Some(q) { body.push(" (to ${q.id} of ${q.name}: ${q.text})") }
     "message ${m.chat} ${m.from} ${m.id} ${m.ticks} $body"
 }
@@ -119,6 +129,7 @@ priv fn event_line(e: wb_model.Event) -> str {
         .Arrived { message } => line_of(message),
         .Linked { link } => "link $link",
         .Trouble { text } => "trouble $text",
+        .Halted { why } => "halted $why",
         .NewKey { person, name, waiting, digits } => "new key $person $name $waiting $digits",
         .Codes { codes } => "codes ${if codes.len() > 0 { codes[0].text.clone() } else { "" }}",
         .Ticked { id, ticks, .. } => "ticked $id $ticks",
@@ -130,6 +141,9 @@ priv fn event_line(e: wb_model.Event) -> str {
         .Gone { id, .. } => "gone $id",
         .Edited { id, text, .. } => "edited $id $text",
         .Deleted { id, .. } => "deleted $id",
+        .Voted { id, vote, .. } => "voted $id ${vote.from} ${vote.name} ${vote.chosen}",
+        .Until { id, until, .. } => "until $id $until",
+        .Vanishing { chat, seconds } => "vanishing $chat $seconds",
         .Reacted { id, from, emoji, .. } => "reacted $id $from $emoji",
         .Info { info } => "info ${info.chat} ${std.text.join(["${m.name}${if m.admin { "*" } else { "" }}" for m in info.members], ",")} ${info.may_write} ${info.phone} ${info.about}",
         .Receipts { reach } => "receipts ${reach.id} read ${std.text.join([x.name.clone() for x in reach.read], ",")} got ${std.text.join([x.name.clone() for x in reach.got], ",")} unknown ${std.text.join(reach.unknown, ",")}",
@@ -206,6 +220,7 @@ priv fn read_commands(w: wb_live.Wire) needs { std.sys.Stdio } {
                 w.ask(.Fetch { chat: parts[1].clone(), id: parts[2].clone() })
             } else if parts.len() > 2 && parts[0] == "visible" {
                 w.ask(.Visible { chat: parts[1].clone(), ids: [p.clone() for p in parts[2..parts.len()]] })
+            } else if line == "start" || line == "start with a yes" { w.start(line != "start")
             } else if line == "unlink" { w.unlink() } else if line == "quit" { n = 0; break }
         }
         if n == 0 {
@@ -215,22 +230,22 @@ priv fn read_commands(w: wb_live.Wire) needs { std.sys.Stdio } {
     }
 }
 
-priv fn with_store(path: str, keys: str, target: wb_live.Target) -> u8
+priv fn with_store(path: str, keys: str, target: wb_live.Target, stays: bool) -> u8
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, std.tasks.Tasks } {
     let store = wb_store.Store.open(path) catch { e => { std.sys.Stdio.eprintln("$e"); return 2 } }
-    let shared = std.sync.Shared.new_mutex<wb_store.Store>(move store)
+    let one = wb_live.OneStore.new(move store)
     let w = wb_live.Wire.new()
     defer wb_live.Wire.release(move w)
     let unlinked = false
     scope {
         let printer = fork { print_news(w) }
         let reader = fork { read_commands(w) }
-        provide { wb_live.StoreKeep(shared) } { wb_live.run_sealed(w, target, keys) }
+        if stays { let _ = wb_live.run_account(w, one, target, keys) } else { provide { wb_live.StoreKeep(one) } { wb_live.run_sealed(w, target, keys) } }
         w.news.close()
         unlinked = std.tasks.Task.join_ok(move printer)
         std.tasks.Task.cancel(move reader)
     }
-    std.sync.Shared.release_mutex_with<wb_store.Store>(move shared) { move s => s.close() }
+    wb_live.OneStore.close(move one)
     if unlinked { wb_live.delete_all(path, keys) catch { e => { std.sys.Stdio.eprintln("$e"); return 2 } } }
     0
 }
@@ -241,7 +256,7 @@ pub fn main() -> u8 {
         let root = root_key(option(args, "--root")) ?? { std.sys.Stdio.eprintln("--root needs 64 hex digits"); return 2 }
         let path = option(args, "--file")
         let keys = option(args, "--keys")
-        if path.ends_with(".db") { return with_store(path, keys, wb_live.Target { url: option(args, "--url"), root, read_only: args.contains("--read-only"), agreed: !args.contains("--unasked") }) }
+        if path.ends_with(".db") { return with_store(path, keys, wb_live.Target { url: option(args, "--url"), root, read_only: args.contains("--read-only"), agreed: !args.contains("--unasked") }, args.contains("--stays")) }
         let box = load(option(args, "--file")) catch { e => { std.sys.Stdio.eprintln("$e"); return 2 } }
         let shared = std.sync.Shared.new_mutex<Box>(box)
         defer std.sync.Shared.release_mutex<Box>(move shared)

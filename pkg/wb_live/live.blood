@@ -23,6 +23,13 @@ pub service Keep {
     fn reached(chat: str, id: str) -> Vec<wb_store.Reached> fails { wb_protocol.VaultError };
     /// How many people that are, without naming them. Cheap in a big group too.
     fn counted(chat: str, id: str) -> wb_store.ReachCount fails { wb_protocol.VaultError };
+    /// The account that the chats belong to, as `belongs_to` has saved it.
+    fn owner() -> Option<str> fails { wb_protocol.VaultError };
+    fn belongs_to(who: str) fails { wb_protocol.VaultError };
+    /// Whether messages may go by this time of the server, see `wb_store.Store.trusts`. Once after each login.
+    fn trusts(server: i64, here: i64) -> bool fails { wb_protocol.VaultError };
+    /// Takes away some of the messages whose time is over at `now`. Gives what the window has to hear, and when the next one goes.
+    fn over(now: i64) -> (Vec<wb_model.Event>, Option<i64>) fails { wb_protocol.VaultError };
     /// Saves all of it in one transaction, and returns when it is safe on the disk. First the chats of
     /// `same` are joined, then come the events. Gives back what the window has to hear: a message that was
     /// there before is not new again. `reached` says who has my messages by now.
@@ -48,7 +55,7 @@ pub enum News {
     /// The chat `number` is now the chat `lid`.
     Same(SamePerson)
     /// The client has ended and does not connect again by itself. An event before this says why. Only a
-    /// person may start it again, with `run_sealed`.
+    /// person may start it again, with `Wire.start` after `run_account`, or else with another `run_sealed`.
     Stopped
     /// What came while we were away: so much of it is saved. `Link.Connected` follows when all is here.
     /// The messages before that are old, and worth one notification together.
@@ -69,6 +76,8 @@ pub enum News {
 enum Ask {
     Do(wb_model.Command)
     Unlink
+    /// Only for a client that has stopped.
+    Start { agreed: bool }
 }
 
 /// Between the window and the client. Both sides may use it at the same time.
@@ -78,10 +87,12 @@ pub struct Wire {
     /// For the log.
     facts: std.sync.Channel<Fact>
     priv bell: Bell
+    /// 1 when `News.Stopped` was told and nobody has started the client since.
+    priv stopped: std.sync.Shared<std.sync.Atomic<i64>>
 }
 
 pub fn Wire.new() -> Wire {
-    Wire { asks: std.sync.Channel.unbounded<Ask>(), news: std.sync.Channel.unbounded<News>(), facts: std.sync.Channel.unbounded<Fact>(), bell: Bell.new() }
+    Wire { asks: std.sync.Channel.unbounded<Ask>(), news: std.sync.Channel.unbounded<News>(), facts: std.sync.Channel.unbounded<Fact>(), bell: Bell.new(), stopped: std.sync.Shared.new_atomic<i64>(0) }
 }
 
 pub fn Wire.ask(w: Wire, move c: wb_model.Command) {
@@ -91,18 +102,37 @@ pub fn Wire.ask(w: Wire, move c: wb_model.Command) {
 
 /// Ends the link with the phone and deletes the keys, also without a network. It cannot be taken back, so ask
 /// the person first. `News.Stopped` follows within seconds. Then close the store and call `delete_all`, whether
-/// `News.Unlinked` has come or not: without it there was trouble, and the phone does not know. When the client has
-/// stopped already, nobody hears this: call `delete_all` at once.
+/// `News.Unlinked` has come or not: without it there was trouble, and the phone does not know. After `News.Stopped` only
+/// `run_account` hears this; with `run_sealed` call `delete_all` at once.
 pub fn Wire.unlink(w: Wire) {
     let _ = w.asks.try_send(.Unlink)
     w.bell.ring()
 }
 
-/// Everything that was asked for and not done. Commands that cannot be done now are given to `later`.
-fn Wire.drop_asks(w: Wire, later: wb_model.Command -> ()) {
+/// Starts the client again after `News.Stopped`, see `run_account`. One start for each `Stopped`: a second click, or one while the
+/// client runs, does nothing, also later. `agreed` is for this one start: the person has just read what can happen, and has said
+/// yes to linking.
+pub fn Wire.start(w: Wire, agreed: bool) {
+    let (_, first) = std.sync.Shared.with(w.stopped, { a => a.compare_exchange(1, 0, .SeqCst, .SeqCst) })
+    if !first { return }
+    let _ = w.asks.try_send(.Start { agreed })
+    w.bell.ring()
+}
+
+/// Says that the client has stopped. From now on a person may start it.
+fn Wire.tell_stopped(w: Wire) {
+    std.sync.Shared.with(w.stopped, { a => a.store(1, .SeqCst) })
+    let _ = w.news.try_send(.Stopped)
+}
+
+/// Everything that was asked for and not done. Commands that cannot be done now are given to `later`. True when the
+/// person has asked for the end of the link.
+fn Wire.drop_asks(w: Wire, later: wb_model.Command -> ()) -> bool {
     let rest: Vec<Ask> = []
     let _ = w.asks.drain(mut rest)
-    for a in rest { if a is .Do(c) { later(c) } }
+    let ends = false
+    for a in rest { match a { .Do(c) => later(c), .Unlink => ends = true, .Start { .. } => () } }
+    ends
 }
 
 /// Ends the client, also in the middle of a wait.
@@ -112,7 +142,8 @@ pub fn Wire.hang_up(w: Wire) {
 }
 
 pub fn Wire.release(move w: Wire) {
-    let Wire { asks, news, facts, bell } = move w
+    let Wire { asks, news, facts, bell, stopped } = move w
+    std.sync.Shared.release_atomic<i64>(move stopped)
     facts.release()
     asks.release()
     news.release()
@@ -138,6 +169,8 @@ enum End {
     Unasked
     /// The person has ended the link. True when the server knows.
     Unlinked(bool)
+    /// The link was to another account, and is taken back. True when the server knows.
+    OtherAccount(bool)
     Disk(wb_protocol.VaultError)
     Broken(LineFault)
 }
@@ -194,6 +227,8 @@ struct Live {
     asked_hosts: bool = false
     /// The server of a test, on this computer and without TLS.
     local: bool = false
+    /// This is not the account of the chats here, and `leaving` counts.
+    other: bool = false
     /// The person ends the link. Until then the server has time to confirm it.
     leaving: u64 = 0
     /// When the server has said something, the last time.
@@ -213,6 +248,13 @@ struct Live {
     asked_hosts_at: u64 = 0
     watch: Watch = Watch {}
     orders: Vec<OpenOrder> = []
+    /// The time of the server at the login, and the moment of that here. 0 before it.
+    time: i64 = 0
+    time_at: u64 = 0
+    /// It has jumped, so no message goes by it.
+    doubted: bool = false
+    /// When to look for messages whose time is over.
+    over_at: u64 = 0
     /// Somebody has a new key, and the window has asked about it.
     doubts: bool = false
 }
@@ -223,10 +265,11 @@ const LONGEST_PAUSE: u64 = 60
 const LONGEST_REFUSED: u64 = 900
 /// And when it lets us in and ends the connection after a few minutes, again and again.
 const LONGEST_SHORT: u64 = 300
-/// After so many connections in a row that the server has ended early, only a person may try again.
-const MAX_REFUSED: u64 = 15
-/// So often a message goes out without an answer.
-priv const MAX_SILENT: u64 = 5
+/// After so many connections in a row that the server has ended early, only a person may try again. It counts on when a message was
+/// given up in between: nobody knows that the message was the reason.
+const MAX_REFUSED: u64 = 5
+/// So often a message goes out without an answer. Less often than the one above, as the message may be the reason.
+priv const MAX_SILENT: u64 = 3
 /// A connection that held for so long was not refused.
 const HELD: u64 = 60 * SECOND
 /// And after so long the next one comes at once.
@@ -246,6 +289,10 @@ enum Over {
     GaveUp
     /// The keys are still to be deleted.
     Unlinked { phone_knows: bool }
+    /// The chats belong to another account than the new link, whose keys are still to be deleted.
+    OtherAccount { phone_knows: bool }
+    /// The same as `GaveUp`, and what was saved for the link can never be read again.
+    KeyLost
 }
 
 /// So long nothing has to come before we do something that can wait.
@@ -328,7 +375,7 @@ fn Wire.work(w: Wire, t: Target, dir: str) -> Over
         std.tasks.Task.cancel(move two)
     }
     // What was written in the last moment is not lost.
-    if over is .GaveUp { w.drop_asks({ c => w.keep_for_later(c, t) }) }
+    if over is .GaveUp && w.drop_asks({ c => w.keep_for_later(c, t) }) { return .Unlinked { phone_knows: false } }
     over
 }
 
@@ -347,6 +394,10 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
     sweep(f.dir, std.time.wall_ns())
     defer f.drop(w)
     let watch = Watch {}
+    // The time of the server has jumped, so nothing goes by it until the next start.
+    let doubted = false
+    // The window knows that the clock is wrong.
+    let halted = false
     loop {
         let opened = open_saved(t)
         if opened is .Err(.Unasked) {
@@ -360,7 +411,7 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
         let coded = false
         match move opened {
             .Ok(client) => {
-                let l = Live { client, local: t.is_local(), dir: dir.clone(), watch: watch.clone() }
+                let l = Live { client, local: t.is_local(), dir: dir.clone(), watch: watch.clone(), doubted }
                 // A question without an answer comes again after each start. If the disk fails, `talk` says so.
                 if p.tries == 0 { l.tell_new_keys(w) ?? () }
                 // Also when there is no network for a long time.
@@ -369,6 +420,8 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
                 end = if lost is .Some(why) { why } else { provide { Wakeful(w.bell.ring) } { l.talk(w, t, mut d, loads, mut f, gets) } }
                 coded = l.coded && !l.linked
                 watch = l.watch.clone()
+                doubted = l.doubted
+                if l.shown { halted = false }
                 l.orders_late(w, std.u64.MAX)
                 let held = if l.ready { std.sys.Clock.now() - l.since } else { 0 }
                 // Also when the server breaks the line because of the message.
@@ -390,21 +443,27 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
             },
             .HungUp => return .HungUp,
             .Unlinked(phone_knows) => return .Unlinked { phone_knows },
+            .OtherAccount(phone_knows) => return .OtherAccount { phone_knows },
             .LoggedOut => {
                 w.tell(.Linked { link: .LoggedOut })
+                w.tell(.Halted { why: .LoggedOut })
                 return .GaveUp
             },
             .Replaced => {
                 w.tell(.Linked { link: .Replaced })
+                w.tell(.Halted { why: .Replaced })
                 return .GaveUp
             },
             .Outdated => {
-                w.tell(.Trouble { text: "WhatsApp does not accept this version of Whatsblood any more. Please update it." })
+                w.tell(.Halted { why: .Outdated })
                 return .GaveUp
             },
             .Stopped | .Unasked => return .GaveUp,
             .Disk(why) => w.tell(.Trouble { text: trouble(why) }),
-            .Broken(_) => (),
+            .Broken(why) => if why.is_about_time() && !halted {
+                halted = true
+                w.tell(.Halted { why: .WrongClock { server: 0 } })
+            },
         }
         if p.hopeless() is .Some(id) {
             w.abandon(id, t)
@@ -415,7 +474,7 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
             return .GaveUp
         }
         if p.refused >= MAX_REFUSED {
-            w.tell(.Trouble { text: "WhatsApp has ended the connection ${p.refused} times in a row. Whatsblood does not try again by itself." })
+            w.tell(.Halted { why: .Refused })
             return .GaveUp
         }
         w.note(Fact.pause(p.pause()))
@@ -437,6 +496,7 @@ fn start(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, std.sys.Ran
     if saved is .None && !t.agreed { return .Err(.Unasked) }
     let c = saved ?? wb_protocol.Client.new(try { wb_protocol.Device.create("Whatsblood")? } catch { _ => return .Err(.Broken(.NoRandom)) })
     c.read_only = t.read_only
+    c.owner = match try { Keep.owner()? } catch { e => return .Err(.Disk(e)) } { .Some(who) => .Some(wb_protocol.Jid.from_chat(who) ?? return .Err(.Disk(.Damaged))), .None => .None }
     .Ok(c)
 }
 
@@ -459,6 +519,7 @@ priv fn Wire.rest(w: Wire, seconds: u64, t: Target, mut f: Files, mut watch: Wat
             },
             // There is no line over which anybody could be told.
             .Ok(.Unlink) => return .Some(.Unlinked { phone_knows: false }),
+            .Ok(.Start { .. }) => (),
             .Err(why) => if why is .Closed { return .Some(.HungUp) },
         }
     }
@@ -522,7 +583,8 @@ priv fn Live.talk(mut l: Live, w: Wire, t: Target, mut d: Digest, loads: Loads, 
     let end = l.serve(mut line, w, t, mut d, loads, mut f, gets)
     line.close()
     // The server confirms it in one of two ways, and a line that breaks confirms nothing.
-    if l.leaving > 0 { .Unlinked(end is .LoggedOut) } else { end }
+    // When the window closes in the middle of it, the next start does it.
+    if l.other { if end is .HungUp { .HungUp } else { .OtherAccount(end is .LoggedOut) } } else if l.leaving > 0 { .Unlinked(end is .LoggedOut) } else { end }
 }
 
 priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Digest, loads: Loads, mut f: Files, gets: Gets) -> End
@@ -536,9 +598,11 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
         let lost: Option<End> = .None
         for a in asked {
             let .Do(c) = a else {
-                if l.leaving == 0 { lost = l.leave(mut line, w) }
+                if a is .Unlink && l.leaving == 0 { lost = l.leave(mut line, w) }
                 continue
             }
+            // The link ends. And with another account, the chats in the window are those of the one before.
+            if l.leaving > 0 { w.failed(c, .Offline); continue }
             if f.takes(c, w) { continue }
             if t.read_only && !is_quiet(c) { w.failed(c, .NotAllowed); continue }
             if lost is .Some(_) { w.keep_for_later(c, t); continue }
@@ -560,9 +624,12 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
             if lost is .Some(end) { return end }
             if l.chase(mut line, w) is .Some(end) { return end }
         }
-        if l.get_files(mut f, mut line, w, gets) is .Some(end) { return end }
-        if l.digest(mut d, mut line, w, loads) is .Some(end) { return end }
-        if l.tidy(mut f, w) is .Some(end) { return end }
+        if !l.other {
+            if l.get_files(mut f, mut line, w, gets) is .Some(end) { return end }
+            if l.digest(mut d, mut line, w, loads) is .Some(end) { return end }
+            if l.part_with(w) is .Some(end) { return end }
+            if l.tidy(mut f, w) is .Some(end) { return end }
+        }
         if (try l.tell_watched(w)) is .Err(why) { return .Disk(why) }
         let wake = l.wakes(d, f)
         if l.leaving > 0 { wake = l.leaving } else {
@@ -609,6 +676,7 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
 /// When there is something to do again, also if nobody says anything.
 fn Live.wakes(l: Live, d: Digest, f: Files) -> u64 needs { std.sys.Clock } {
     let at = if l.untidy { std.sys.Clock.now() + TIDY_PAUSE } else { std.num.min(d.wakes(), f.wakes(l)) }
+    if l.goes_by_time() { at = std.num.min(at, l.over_at) }
     if l.watch.waits() { std.num.min(at, l.watch.rest) } else { at }
 }
 
@@ -669,10 +737,18 @@ priv fn Live.forget_names(mut l: Live) {
     l.names = Map.new()
 }
 
-priv fn Live.caught_up(mut l: Live, w: Wire) {
+/// So far the clock may be off, in seconds, before the person hears of it.
+priv const WRONG: i64 = 300
+
+priv fn Live.caught_up(mut l: Live, w: Wire) needs { std.sys.Clock } {
     if l.shown { return }
     l.shown = true
     w.tell(.Linked { link: .Connected })
+    let off = now_seconds() - l.server_now()
+    if l.time > 0 && off.abs() > WRONG {
+        w.note(Fact.clock(off))
+        w.tell(.Halted { why: .WrongClock { server: l.server_now() } })
+    }
 }
 
 /// Saves, tells the window, sends; in this order. `events` come before those of the step.
@@ -721,6 +797,7 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
     if titles.len() > 0 { events.append_cloned(try { renamed(titles)? } catch { why => return .Some(.Disk(why)) }) }
     for e in step.events {
         if Fact.event(e) is .Some(f) { w.note(f) }
+        if e is .Groups(groups) { events.append_cloned(try { timers(groups)? } catch { why => return .Some(.Disk(why)) }) }
         match e {
             .Codes(all) => {
                 l.coded = true
@@ -729,6 +806,19 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
             .Linked => {
                 w.tell(.Codes { codes: [] })
                 l.linked = true
+            },
+            .Owner(who) => if (try Keep.belongs_to(who.chat())) is .Err(why) { return .Some(.Disk(why)) },
+            .OtherAccount => {
+                l.other = true
+                l.leaving = now + FAREWELL
+            },
+            .ServerTime(t) => {
+                l.time = t
+                l.time_at = now
+                if !(try { Keep.trusts(t, now_seconds())? } catch { why => return .Some(.Disk(why)) }) {
+                    l.doubted = true
+                    w.note(Fact.jumped())
+                }
             },
             .Ready => {
                 l.ready = true
@@ -762,7 +852,7 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
                 l.chats = .None
             },
             .State(changes) => {
-                events.append_cloned(state_events(changes, same))
+                events.append_cloned(try { l.state_events(changes, same, events)? } catch { why => return .Some(.Disk(why)) })
                 for x in changes { if x is .ChatGone { .. } { l.chats = .None } }
             },
             .Names(all) => {
@@ -802,7 +892,11 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
             _ => {
                 if try { l.new_chat(e, same, titles)? } catch { why => return .Some(.Disk(why)) } is .Some(chat) { events.push(.Chats { chats: [chat] }) }
                 let shown = try { l.event_of(e, same, events)? } catch { why => return .Some(.Disk(why)) }
+                if shown is .Some(.Arrived { message }) {
+                    if try { is_taken(message, same, events)? } catch { why => return .Some(.Disk(why)) } { w.note(Fact.taken()); continue }
+                }
                 if shown is .Some(it) { events.push(it) }
+                if e is .GroupNews { chat, what: .Expires(seconds), .. } { events.push(.Vanishing { chat: chat.chat(), seconds: lifetime(seconds) }) }
                 if e is .Stopped { .. } { end = .Some(.Stopped) }
             },
         }

@@ -320,10 +320,12 @@ fn Live.chats_of(mut l: Live, all: [wb_protocol.PastChat]) -> Vec<wb_model.Chat>
     for p in all {
         let id = p.chat.chat()
         let group = p.chat.server == wb_protocol.GROUP_SERVER
-        let c = wb_model.Chat { id: id.clone(), name: if p.self_named { self_named(p.name) } else { p.name.clone() }, group, unread: p.unread.to_u64() }
+        let c = wb_model.Chat { id: id.clone(), name: if p.self_named { self_named(p.name) } else { p.name.clone() }, group, unread: p.unread.to_u64(), vanish: p.lives }
         if (try here.get(id)) is .Ok(old) {
             // Nobody reads a chat and has it unread again because of an old list.
             c.unread = old.unread
+            // The first message may have come before the history, and then nobody knew it.
+            if old.vanish != 0 { c.vanish = old.vanish }
             if c.name.is_empty() && old.name != id { c.name = old.name.clone() }
         }
         if !group { if l.contact(p.chat)? is .Some(name) { c.name = name } }
@@ -353,19 +355,23 @@ fn Live.named(l: Live, names: [(wb_protocol.Jid, str)]) -> Vec<wb_model.Chat> ne
 
 fn Live.past_of(mut l: Live, chat: wb_protocol.Jid, m: wb_protocol.PastMessage) -> wb_model.Message needs { Keep } fails { wb_protocol.VaultError } {
     let from = m.from ?? chat.clone()
-    let body: wb_model.Body = match m.said {
-        .Text { text, .. } => .Text { text: text.clone() },
-        .File(f) => body_of(f),
-        .Delete { .. } => .Deleted,
-        _ => .Unsupported,
-    }
     let name = if m.mine { "You" } else if m.name != "" { l.calls(from, m.name)? } else { l.called(from)? }
     let out = wb_model.Message {
-        id: m.id.clone(), chat: chat.chat(), from: if m.mine { wb_model.ME.clone() } else { from.chat() }, name, at: m.at, body, edited: m.edited
+        id: m.id.clone(), chat: chat.chat(), from: if m.mine { wb_model.ME.clone() } else { from.chat() }, name, at: m.at, body: .Unsupported, edited: m.edited, forwarded: m.beside.forwarded, until: m.until
         ticks: if !m.mine { .Incoming } else { match m.progress { .Waiting => .Waiting, .Sent => .Sent, .Delivered => .Delivered, .Read => .Read } }
     }
-    if m.said is .Text { quote: .Some(q), .. } { out.quote = .Some(l.quote_of(q, from, out.name)) }
-    if m.said is .File(f) { if f.quote is .Some(q) { out.quote = .Some(l.quote_of(q, from, out.name)) } }
+    l.fill(mut out, m.said, m.beside.named, from)?
+    if out.body is .Poll { poll } {
+        let whole = poll.clone()
+        for v in m.votes {
+            whole.votes.push(match v.from {
+                .Some(j) => wb_model.Vote { from: j.chat(), name: l.called(j)?, chosen: v.chosen.clone(), at: v.at },
+                .None => wb_model.Vote { from: wb_model.ME, name: "You", chosen: v.chosen.clone(), at: v.at },
+            })
+        }
+        whole.tidy()
+        out.body = .Poll { poll: whole }
+    }
     for r in m.reactions { out.reactions.push(wb_model.Reaction { from: match r.from { .Some(j) => j.chat(), .None => wb_model.ME.clone() }, emoji: r.emoji.clone() }) }
     out.reactions = wb_model.one_each(out.reactions.clone())
     out

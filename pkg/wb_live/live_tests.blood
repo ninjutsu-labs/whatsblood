@@ -51,7 +51,7 @@ test "a file that cannot be fetched is tried less and less often" {
 
 test "a message that is never confirmed is given up before the client gives up itself" {
     let p = Patience {}
-    for i in 1u64..5 {
+    for i in 1u64..3 {
         p.count(0, true, .Some("A"))
         assert p.hopeless() is .None && p.refused == i
         // Without a network nobody can say anything about the message, or has let us in.
@@ -61,12 +61,12 @@ test "a message that is never confirmed is given up before the client gives up i
     p.count(0, true, .Some("A"))
     assert p.hopeless() == .Some("A") && p.hopeless() is .None && p.refused < MAX_REFUSED
     // Another message begins at one, and a connection that held begins all anew.
-    for _ in 0..4 { p.count(0, true, .Some("B")) }
+    for _ in 0..2 { p.count(0, true, .Some("B")) }
     p.count(0, true, .Some("C"))
     assert p.hopeless() is .None
     p.count(STEADY, true, .None)
     assert p.tries == 0 && p.refused == 0 && p.pause() == 0
-    for _ in 0..4 { p.count(0, true, .Some("C")) }
+    for _ in 0..2 { p.count(0, true, .Some("C")) }
     assert p.hopeless() is .None
 }
 
@@ -100,6 +100,12 @@ struct Shelf {
     /// How many steps were saved.
     steps: u64 = 0
     full: bool = false
+    owner: Option<str> = .None
+    /// The time of the server has jumped.
+    jumps: bool = false
+    /// When the one message with an end goes, and the times at which somebody asked.
+    ends: i64 = 0
+    asked_at: Vec<i64> = []
     reached: Vec<wb_store.Reached> = []
 }
 
@@ -145,6 +151,15 @@ layer ShelfKeep(shared: std.sync.Shared<std.sync.Mutex<Shelf>>): Keep {
     }
     fn gone(_again: bool) -> Option<Vec<wb_store.Gone>> { .None }
     fn shows(_path: str) -> bool { false }
+    fn owner() -> Option<str> { std.sync.Shared.with_mutex<Shelf, Option<str>>(shared, |mut s: Shelf| { s.owner.clone() }) }
+    fn belongs_to(who: str) { std.sync.Shared.with_mutex<Shelf, ()>(shared, |mut s: Shelf| { s.owner = .Some(who.clone()) }) }
+    fn trusts(_server: i64, _here: i64) -> bool { std.sync.Shared.with_mutex<Shelf, bool>(shared, |mut s: Shelf| { !s.jumps }) }
+    fn over(now: i64) -> (Vec<wb_model.Event>, Option<i64>) {
+        std.sync.Shared.with_mutex<Shelf, (Vec<wb_model.Event>, Option<i64>)>(shared, |mut s: Shelf| {
+            s.asked_at.push(now)
+            if s.ends > 0 && s.ends <= now { s.ends = 0; ([.Gone { chat: "1@lid", id: "E" }], .None) } else { ([], if s.ends > 0 { .Some(s.ends) } else { .None }) }
+        })
+    }
     fn tidied(_done: [wb_store.Gone], _stuck: [wb_store.Gone]) {}
     fn commit(secrets: [wb_protocol.Change], _same: [SamePerson], events: [wb_model.Event], reached: [wb_store.Reached]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let full = std.sync.Shared.with_mutex<Shelf, bool>(shared, |mut s: Shelf| {
@@ -177,6 +192,8 @@ fn heard(w: Wire) -> str {
             .Event(.Deleted { chat, id }) => out.push("$chat $id deleted, "),
             .Event(.ChatState { chat, archived, .. }) => out.push("$chat archived $archived, "),
             .Event(.Trouble { .. }) => out.push("trouble, "),
+            .Event(.Halted { why }) => out.push("$why, "),
+            .Event(.Gone { id, .. }) => out.push("$id gone, "),
             .Event(.Sorry { why }) => out.push("sorry ${shown_why(why)}, "),
             .Event(.Linked { link }) => out.push("$link, "),
             .Event(.Ticked { id, ticks, .. }) => out.push("$id $ticks, "),
@@ -311,7 +328,7 @@ test "the log has our own words only" {
     let secret = "15550101234 Mina hello"
     let told = ""
     let all: Vec<wb_protocol.Event> = [
-        .Codes(["code one"]), .Behind(7), .Impostor { id: secret.clone(), from: who.clone() }, .Unproven { id: secret.clone(), from: who.clone() }, .NotSigned { device: who.clone() },
+        .Codes(["code one"]), .Behind(7), .Impostor { id: secret.clone(), from: who.clone() }, .LostVote { id: secret.clone() }, .Taken { id: secret.clone() }, .Unproven { id: secret.clone(), from: who.clone() }, .NotSigned { device: who.clone() },
         .Unreadable { id: secret.clone(), chat: who.clone(), from: who.clone(), mine: false, name: secret.clone(), at: 1, why: .BadMac, more: true }, .Untrusted { id: secret.clone(), from: who.clone() },
         .Moved { number: who.clone(), lid: who.clone() }, .NotSent { id: secret.clone(), chat: who.clone(), why: .Refused(secret.clone()) }, .NotSent { id: secret.clone(), chat: who.clone(), why: .Refused("463") },
         .WrongName { id: secret.clone(), from: who.clone(), owner: secret.clone() }, .Repeated(secret.clone()), .MediaHosts([secret.clone()]), .Names([(who.clone(), secret.clone())]),
@@ -319,7 +336,7 @@ test "the log has our own words only" {
         .Message { id: secret.clone(), chat: who.clone(), from: who.clone(), mine: false, name: secret.clone(), at: 1, said: .Text { text: secret.clone(), quote: .None } },
     ]
     for e in all { if Fact.event(e) is .Some(f) { told.push("${f.line()}; ") } }
-    assert told == "1 codes; 7 waiting; an impostor; a device without a proof; a device that is not signed; unreadable, bad mac, asked again; a new identity key; a number has moved to another person; not sent, refused with ?; not sent, refused with 463; a wrong name; a message came twice; 1 hosts for files; history, 1 names; refused, ?; refused, ?; stopped, ?, for 60 s; stopped, 402, for 60 s; "
+    assert told == "1 codes; 7 waiting; an impostor; a vote that cannot be read; a message with the id of somebody else's, left out; a device without a proof; a device that is not signed; unreadable, bad mac, asked again; a new identity key; a number has moved to another person; not sent, refused with ?; not sent, refused with 463; a wrong name; a message came twice; 1 hosts for files; history, 1 names; refused, ?; refused, ?; stopped, ?, for 60 s; stopped, 402, for 60 s; "
     let kinds: Vec<wb_protocol.Kind> = []
     for i in 0..3 {
         let n = wb_protocol.Node { tag: if i == 2 { secret.clone() } else { "message" }, attrs: [
@@ -440,6 +457,180 @@ test "what happens in a group is a sentence with the names that a person knows" 
             assert l.sentence(by, "", .Expires(86_400))? == "New messages disappear after 1 day" && l.sentence(by, "", .Expires(7200))? == "New messages disappear after 2 hours"
         }
     }
+}
+
+test "cards, places, names in a text and the life of a message come into the window" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let one = OneStore.new(move wb_store.Store.memory()?)
+        defer OneStore.close(move one)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let device = wb_protocol.Device.create("Test")?
+        device.lid = .Some(who_is("10"))
+        let l = Live { client: wb_protocol.Client.new(move device) }
+        let none: Vec<wb_model.Event> = []
+        let (mina, team) = (who_is("20"), wb_protocol.Jid { user: "7", server: "g.us" })
+        provide { StoreKeep(one) } {
+            let _ = Keep.commit([], [], [.Chats { chats: [wb_model.Chat { id: "20@lid", name: "Mina" }, wb_model.Chat { id: "30@lid", name: "Ben Ö" }, wb_model.Chat { id: "7@g.us", name: "Team", group: true }] }], [])?
+            let named = [wb_protocol.Named { written: u.clone(), who: who_is(u) } for u in ["10", "30", "3", "40"]]
+            let text = "@30, ask @3 and @10 @30@40 @300 a@b ü@"
+            let (now, all) = l.with_names(text, named)?
+            assert now == "@Ben Ö, ask @somebody and @You @Ben Ö@somebody @300 a@b ü@"
+            assert ["${now[m.start..m.end]}=${m.person}" for m in all] == ["@Ben Ö=30@lid", "@somebody=3@lid", "@You=${wb_model.ME}", "@Ben Ö=30@lid", "@somebody=40@lid"]
+            assert wb_model.sound_mentions(now, all.clone()) == all
+            assert l.with_names("@30", [])?.0 == "@30" && l.with_names("", named)?.0 == ""
+
+            let beside = wb_protocol.Beside { named, forwarded: 2, lives: 60 }
+            let quote: Option<wb_protocol.Quoted> = .Some(wb_protocol.Quoted { id: "Q", text: "for @30", named: [wb_protocol.Named { written: "30", who: who_is("30") }] })
+            let contacts = wb_protocol.Said.Contacts { cards: [wb_protocol.Card { name: "Ada\nB", phones: ["+1 555\n01"] }], quote }
+            let place = wb_protocol.Said.Place { name: "Castle", address: "Hill", lat: 5, lon: -6, live: true, quote: .None }
+            let say = wb_protocol.Said.Text { text: "@30 hi", quote: .None }
+            let what = [("A", contacts), ("B", place), ("C", say.clone()), ("D", say), ("D", .Edit { of: "D", text: "for @10" }), ("E", .Keep { of: "C", by: .Unsaid }), ("F", .Timer { seconds: 90 }), ("P", .Poll(wb_protocol.Question { text: "@30?", options: ["now", "later"] })), ("V", .Vote { of: "P", by: .Some(mina.clone()), chosen: [1], at: 7 }), ("W", .Vote { of: "P", by: .Some(who_is("30")), chosen: [0], at: 9 })]
+            let all: Vec<wb_protocol.Event> = [.Message { id: id.clone(), chat: mina.clone(), from: mina.clone(), mine: false, name: "Mina", at: 100, said: said.clone(), beside: beside.clone() } for (id, said) in what]
+            // What a message in a group says about the whole group counts for nothing.
+            all.push(.Message { id: "G", chat: team.clone(), from: mina.clone(), mine: false, name: "Mina", at: 100, said: .Timer { seconds: 5 } })
+            assert l.save(w, step(all), mut none) is .None
+            let page = std.sync.Shared.with_mutex<wb_store.Store, Result<(Vec<wb_model.Message>, bool), bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try s.page("20@lid", "", 10) })?.0
+            assert ["${m.id} ${m.until} ${m.forwarded}" for m in page] == ["A 160 2", "B 160 2", "C 0 2", "D 160 2", "P 160 2"]
+            assert page[0].body == .Contacts { contacts: [wb_model.Contact { name: "Ada B", phones: ["+1 555 01"] }] } && (page[0].quote ?? wb_model.Quote { id: "", name: "", text: "" }).text == "for @Ben Ö"
+            assert page[1].body == .Place { place: wb_model.Place { name: "Castle", address: "Hill", lat: 5, lon: -6, live: true } }
+            assert page[2].body == .Text { text: "@Ben Ö hi" } && page[2].mentions.len() == 1
+            assert page[3].body == .Text { text: "for @You" } && page[3].mentions[0].person == wb_model.ME
+            assert page[4].body is .Poll { poll } && poll.question == "@Ben Ö?" && poll.votes == [wb_model.Vote { from: "20@lid", name: "~Mina", chosen: [1], at: 7 }]
+            // The client has to forget what the votes are sealed with.
+            let _ = Keep.commit([], [], [.Gone { chat: "20@lid", id: "P" }, .Gone { chat: "20@lid", id: "C" }], [])?
+            assert [g.id.clone() for g in Keep.gone(true)? ?? []] == ["P"]
+            // It comes again with old messages, and its votes are wanted again.
+            let _ = Keep.commit([], [], [.Arrived { message: page[4].clone() }], [])?
+            assert (Keep.gone(true)? ?? []).is_empty()
+            assert ["${c.id} ${c.vanish}" for c in Keep.chats()?] == ["20@lid 90", "30@lid 0", "7@g.us 0"]
+        }
+    } }
+}
+
+priv fn in_team(id: str, from: wb_protocol.Jid, what: wb_protocol.Said) -> wb_protocol.Event {
+    .Message { id: id.clone(), chat: wb_protocol.Jid { user: "7", server: "g.us" }, from: from.clone(), mine: false, name: "", at: 100, said: what.clone() }
+}
+
+test "what somebody else sends with an id that is taken is left out, and the log says it" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let one = OneStore.new(move wb_store.Store.memory()?)
+        defer OneStore.close(move one)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        let none: Vec<wb_model.Event> = []
+        let (mina, ben, team) = (who_is("20"), who_is("30"), wb_protocol.Jid { user: "7", server: "g.us" })
+        let number = wb_protocol.Jid { user: "155", server: "s.whatsapp.net" }
+        let text: wb_protocol.Said = .Text { text: "mine", quote: .None }
+        let asked: wb_protocol.Said = .Poll(wb_protocol.Question { text: "?", options: ["now", "later"] })
+        provide { StoreKeep(one) } {
+            assert l.save(w, step([.Unreadable { id: "A", chat: team.clone(), from: number.clone(), mine: false, name: "", at: 100, why: .BadMac, more: false }, in_team("P", mina, asked)]), mut none) is .None
+            let _ = heard(w)
+            // Another member, in a step of its own and in the same one as the first. Then the person, who has a LID now.
+            let more: Vec<wb_protocol.Event> = [in_team("A", ben, text), in_team("B", mina, text), in_team("B", ben, text), .Person { lid: mina.clone(), number: number.clone() }, in_team("A", mina, text)]
+            assert l.save(w, step(more), mut none) is .None
+            assert heard(w) == "155@s.whatsapp.net is 20@lid, ?, 7@g.us B Ticks.Incoming, ?, "
+            // A vote counts in the poll of whom it names.
+            assert l.save(w, step([in_team("V", ben, .Vote { of: "P", by: .Some(ben.clone()), chosen: [0], at: 1 }), in_team("W", ben, .Vote { of: "P", by: .None, chosen: [0], at: 2 }), in_team("X", ben, .Vote { of: "P", by: .Some(mina.clone()), chosen: [1], at: 3 })]), mut none) is .None
+            let page = std.sync.Shared.with_mutex<wb_store.Store, Result<(Vec<wb_model.Message>, bool), bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try s.page("7@g.us", "", 10) })?.0
+            assert ["${m.id} ${m.from}" for m in page] == ["A 20@lid", "P 20@lid", "B 20@lid"]
+            assert page[0].body == .Text { text: "mine" } && page[1].body is .Poll { poll } && [v.at for v in poll.votes] == [3]
+            // The same with files. What lies there is no file, so looking at it is an error.
+            let _ = Keep.commit([wb_protocol.Change { key: "file/7@g.us A 30@lid", value: .Some([255]) }], [], [], [])?
+            assert l.place_of("7@g.us", "A")? is .None && l.place_of("7@g.us", "NOWHERE")? is .None
+            let _ = Keep.commit([wb_protocol.Change { key: "file/7@g.us A 20@lid", value: .Some([255]) }], [], [], [])?
+            assert (try l.place_of("7@g.us", "A")) is .Err(_)
+        }
+        let facts: Vec<Fact> = []
+        let _ = w.facts.drain(mut facts)
+        assert [f.line() for f in facts if f.line().starts_with("a message with the id")].len() == 2
+    } }
+}
+
+test "who names a message means the one of its writer, and not another with the same id" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let one = OneStore.new(move wb_store.Store.memory()?)
+        defer OneStore.close(move one)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let device = wb_protocol.Device.create("Test")?
+        device.lid = .Some(who_is("10"))
+        let l = Live { client: wb_protocol.Client.new(move device) }
+        let none: Vec<wb_model.Event> = []
+        let (mina, ben, me) = (who_is("20"), who_is("30"), who_is("10"))
+        let number = wb_protocol.Jid { user: "155", server: "s.whatsapp.net" }
+        let text: wb_protocol.Said = .Text { text: "hi", quote: .None }
+        let mine: wb_protocol.Event = .Message { id: "M", chat: wb_protocol.Jid { user: "7", server: "g.us" }, from: me.clone(), mine: true, name: "", at: 100, said: text.clone() }
+        provide { StoreKeep(one) } {
+            assert l.save(w, step([in_team("A", mina, text), mine]), mut none) is .None
+            // Who reacts or keeps, whom they name, and for which of the two messages that counts.
+            let all: Vec<(wb_protocol.Jid, wb_protocol.Writer, bool, bool)> = [
+                (ben.clone(), .Other(mina.clone()), true, false), (ben.clone(), .Other(ben.clone()), false, false), (ben.clone(), .Sender, false, false), (mina.clone(), .Sender, true, false)
+                (ben.clone(), .Other(me.clone()), false, true), (ben.clone(), .Unsaid, true, true), (ben.clone(), .Other(number.clone()), true, false)
+            ]
+            for (from, by, hers, ours) in all {
+                let shown = ""
+                for id in ["A", "M"] {
+                    let before = l.event_of(in_team("R", from, .React { to: id.clone(), by: by.clone(), emoji: "👍" }), [], [])? is .Some(_)
+                    assert before == (l.event_of(in_team("K", from, .Keep { of: id.clone(), by: by.clone() }), [], [])? is .Some(_))
+                    shown.push("$before ")
+                }
+                assert shown == "$hers $ours "
+            }
+            // The same for what I do on my phone.
+            let team = wb_protocol.Jid { user: "7", server: "g.us" }
+            let phone: Vec<(wb_protocol.Writer, u64)> = [(.Sender, 1), (.Other(mina.clone()), 1), (.Other(ben.clone()), 0), (.Unsaid, 2)]
+            for (by, many) in phone {
+                let gone: Vec<wb_protocol.StateChange> = [.Gone { chat: team.clone(), id: id.clone(), by: by.clone() } for id in ["A", "M"]]
+                let stars: Vec<wb_protocol.StateChange> = [.Starred { chat: team.clone(), id: id.clone(), by: by.clone(), on: true } for id in ["A", "M"]]
+                assert l.state_events(gone, [], [])?.len() == many && l.state_events(stars, [], [])?.len() == many
+            }
+            // What was written in the chat with the number is deleted in the step in which the chat gets its other name.
+            let (lid, before) = (who_is("50"), wb_protocol.Jid { user: "500", server: "s.whatsapp.net" })
+            assert l.save(w, step([said("X", before, text), said("Y", before, text)]), mut none) is .None
+            let _ = heard(w)
+            assert l.save(w, step([.Person { lid: lid.clone(), number: before.clone() }, said("Z", lid, .Delete { of: "X" }), .Message { id: "Q", chat: lid.clone(), from: ben.clone(), mine: false, name: "", at: 1, said: .Delete { of: "Y" } }]), mut none) is .None
+            assert heard(w).contains("50@lid X deleted, ") && Keep.author("50@lid", "Y")? == .Some("50@lid")
+            // Known in this step only: the number is the person.
+            assert l.means(.Other(number.clone()), "30@lid", "7@g.us", "A", [SamePerson { lid: "20@lid", number: number.chat() }], [])?
+            assert !l.means(.Other(number.clone()), "30@lid", "7@g.us", "A", [SamePerson { lid: "30@lid", number: number.chat() }], [])?
+            // Or the one who wrote it has another number.
+            assert !l.means(.Other(number.clone()), "30@lid", "7@g.us", "A", [SamePerson { lid: "20@lid", number: "999@s.whatsapp.net" }], [])?
+        }
+    } }
+}
+
+test "how long messages live in a group is what the server says" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let one = OneStore.new(move wb_store.Store.memory()?)
+        defer OneStore.close(move one)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        let none: Vec<wb_model.Event> = []
+        let team = wb_protocol.Jid { user: "7", server: "g.us" }
+        provide { StoreKeep(one) } {
+            let _ = Keep.commit([], [], [.Chats { chats: [wb_model.Chat { id: "7@g.us", name: "Team", group: true }] }], [])?
+            let all: Vec<(wb_protocol.Event, u32)> = [
+                (.Groups([wb_protocol.GroupInfo { jid: team.clone(), name: "Team", expires: 86_400 }, wb_protocol.GroupInfo { jid: wb_protocol.Jid { user: "8", server: "g.us" }, expires: 5 }]), 86_400)
+                (.GroupNews { id: "1", chat: team.clone(), by: .None, name: "", at: 5, what: .Expires(604_800) }, 604_800)
+                (.GroupNews { id: "2", chat: team.clone(), by: .None, name: "", at: 6, what: .Expires(0) }, 0)
+                (.GroupNews { id: "3", chat: team.clone(), by: .None, name: "", at: 7, what: .Expires(u64.MAX) }, 4_000_000_000)
+                (.Groups([wb_protocol.GroupInfo { jid: team.clone(), name: "Team" }]), 0)
+            ]
+            for (e, want) in all {
+                assert l.save(w, step([e.clone()]), mut none) is .None
+                let got = [c.vanish for c in Keep.chats()?]
+                assert got == [want]
+            }
+            // A group that is known, and in which somebody writes for the first time.
+            let crew = wb_protocol.Node { tag: "group", attrs: [wb_protocol.Attr { key: "id", value: .Text("9") }], content: .Nodes([wb_protocol.Node { tag: "ephemeral", attrs: [wb_protocol.Attr { key: "expiration", value: .Text("90") }] }]) }
+            let _ = Keep.commit([wb_protocol.Change { key: "crowd/9", value: .Some(crew.encode()) }], [], [], [])?
+            assert l.save(w, step([.Message { id: "A", chat: wb_protocol.Jid { user: "9", server: "g.us" }, from: who_is("20"), mine: false, name: "", at: 1, said: .Text { text: "x", quote: .None } }]), mut none) is .None
+            assert [c.vanish for c in Keep.chats()? if c.id == "9@g.us"] == [90]
+        }
+    } }
 }
 
 test "a group has its name from the first moment, and a new name changes nothing else" {

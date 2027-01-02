@@ -47,6 +47,8 @@ type probe struct {
 	cmd   *exec.Cmd
 	in    io.WriteCloser
 	lines chan string
+	// What came while a test waited for something else.
+	skipped map[string]bool
 }
 
 // keysOf is the folder with the key for the keys in this file.
@@ -64,7 +66,7 @@ func startProbe(t *testing.T, s *Server, file string, more ...string) *probe {
 		t.Fatal(err)
 	}
 	root := s.RootKey()
-	p := &probe{t: t, lines: make(chan string, 1000)}
+	p := &probe{t: t, lines: make(chan string, 1000), skipped: map[string]bool{}}
 	p.cmd = exec.Command(path, "--url", s.URL(), "--root", hex.EncodeToString(root[:]), "--file", file, "--keys", keysOf(file))
 	p.cmd.Args = append(p.cmd.Args, more...)
 	p.cmd.Stderr = t.Output()
@@ -178,10 +180,19 @@ func (p *probe) waitLong(start string, limit time.Duration) string {
 			if strings.HasPrefix(line, start) {
 				return line
 			}
+			p.skipped[line] = true
 			p.t.Logf("client: %.100s", line)
 		case <-timeout:
 			p.t.Fatalf("timed out waiting for %q", start)
 		}
+	}
+}
+
+// hasSaid waits for a whole line, unless it has come before.
+func (p *probe) hasSaid(line string) {
+	p.t.Helper()
+	if !p.skipped[line] {
+		p.wait(line)
 	}
 }
 
@@ -376,7 +387,10 @@ func TestOurClientWaitsForAYes(t *testing.T) {
 	unasked("a new computer")
 	p := startProbe(t, s, file, "--read-only")
 	p.wait("codes https")
+	waitFor(t, s, "the QR phase", inPhase("qr"))
 	p.kill()
+	// Until the server has noticed that, it takes the codes of the next client for wrong ones.
+	waitFor(t, s, "the client to be gone", inPhase("waiting"))
 	if s.State().Dials == 0 {
 		t.Error("the server does not count")
 	}
@@ -433,8 +447,12 @@ func TestOurClientUnlinksItselfWithoutAnAnswer(t *testing.T) {
 	nothingLeft(t, file)
 }
 
+// onlyReads is all that a client ever says that only reads.
+var onlyReads = []string{"ack encrypt", "ack server_sync", "iq get encrypt", "iq get w:g2", "iq set encrypt", "iq set passive", "iq set w:m", "iq set w:sync:app:state", "message text", "receipt hist_sync", "receipt inactive",
+	"receipt peer_msg", "receipt sender", "receipt server-error"}
+
 // A client that only reads gets everything, and nobody can see that it is
-// there. The list below is all that it ever says.
+// there.
 func TestOurClientOnlyReads(t *testing.T) {
 	s := startServer(t, NoFault)
 	file := filepath.Join(t.TempDir(), "keep.db")
@@ -447,10 +465,12 @@ func TestOurClientOnlyReads(t *testing.T) {
 	if err := s.SendText("hello"); err != nil {
 		t.Fatal(err)
 	}
-	if line := p.wait("message"); !strings.HasSuffix(line, "hello") {
-		t.Errorf("got %q", line)
+	hello := p.wait("message")
+	if !strings.HasSuffix(hello, "hello") {
+		t.Fatalf("got %q", hello)
 	}
-	if err := s.Send(edit(s.State().Sent[len(s.State().Sent)-1], "hello again")); err != nil {
+	// Not the last one that was sent: meanwhile the phone may have sent a part of the past again.
+	if err := s.Send(edit(strings.Fields(hello)[3], "hello again")); err != nil {
 		t.Fatal(err)
 	}
 	text := "from my phone"
@@ -463,7 +483,7 @@ func TestOurClientOnlyReads(t *testing.T) {
 	if line := p.wait("message"); !strings.Contains(line, "MINE1 Ticks.Failed") {
 		t.Errorf("got %q", line)
 	}
-	p.wait("past 100")
+	p.hasSaid("past 100")
 	// The state of the chats: the client asks for it, and the phone for a key that is missing.
 	if err := s.ChangeState(chats, time.Now(), false, archiveEntry(minaPN, true), unarchiveEntry(true)); err != nil {
 		t.Fatal(err)
@@ -493,10 +513,7 @@ func TestOurClientOnlyReads(t *testing.T) {
 	}
 	p.wait("message")
 	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
-	got := slices.Sorted(slices.Values(s.State().Kinds))
-	want := []string{"ack encrypt", "ack server_sync", "iq get encrypt", "iq get w:g2", "iq set encrypt", "iq set passive", "iq set w:m", "iq set w:sync:app:state", "message text", "receipt hist_sync", "receipt inactive",
-		"receipt peer_msg", "receipt sender", "receipt server-error"}
-	if !slices.Equal(got, want) {
+	if got := slices.Sorted(slices.Values(s.State().Kinds)); !slices.Equal(got, onlyReads) {
 		t.Errorf("the client has said %q", got)
 	}
 	p.quit()
@@ -789,9 +806,9 @@ func TestOurClientSendsUntilAnswered(t *testing.T) {
 func TestOurClientGivesUpOneMessage(t *testing.T) {
 	s := startServer(t, NoFault)
 	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep"))
-	s.LoseAnswers(5)
+	s.LoseAnswers(3)
 	p.say("send " + minaLID.String() + " POISON one")
-	p.waitLong("ticked POISON Ticks.Failed", time.Minute) // with the pauses between five connections
+	p.waitLong("ticked POISON Ticks.Failed", time.Minute) // with the pauses between three connections
 	p.say("send " + minaLID.String() + " GOOD two")
 	p.waitLong("ticked GOOD Ticks.Sent", time.Minute)
 	if err := s.SendText("still here"); err != nil {
@@ -877,7 +894,7 @@ func TestOurClientSealsItsKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	third := startProbe(t, s, file)
-	third.wait("trouble The key for the link with your phone is missing")
+	third.wait("halted Halt.KeyLost")
 	third.wait("stopped")
 	if s.State().Phase != "closed" {
 		t.Errorf("it has connected without its keys: %+v", s.State())
@@ -970,6 +987,46 @@ func TestOurClientCatchesUp(t *testing.T) {
 	if len(seen) != count {
 		t.Errorf("%d messages are saved", len(seen))
 	}
+}
+
+// Cards, places, names in a text, and messages that go by themselves.
+func TestOurClientReadsWhatComesBesideAText(t *testing.T) {
+	s := startServer(t, NoFault)
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep"))
+	chat := minaLID.String()
+	send := func(how func(*waE2E.Message) error, m *waE2E.Message) string {
+		t.Helper()
+		if err := how(m); err != nil {
+			t.Fatal(err)
+		}
+		sent := s.State().Sent
+		return sent[len(sent)-1]
+	}
+	key := func(id string) *waCommon.MessageKey {
+		return &waCommon.MessageKey{RemoteJID: &chat, FromMe: new(false), ID: &id}
+	}
+	info := &waE2E.ContextInfo{MentionedJID: []string{minaLID.String()}, ForwardingScore: new(uint32(2)), IsForwarded: new(true), Expiration: new(uint32(86400))}
+	named := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: new("Ask @" + minaLID.User + " first"), ContextInfo: info}}
+
+	first := send(s.SendFromPhone, &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{Message: named}})
+	// Nobody has heard of Mina before, so the number stands there.
+	p.wait("message " + chat + " me " + first + " Ticks.Sent Ask @+15550100002 first (names " + chat + ") (forwarded 2) (lives 86400)")
+	card := send(s.Send, &waE2E.Message{ContactMessage: &waE2E.ContactMessage{DisplayName: new("Ada"),
+		Vcard: new("BEGIN:VCARD\nVERSION:3.0\nFN:Ada\nitem1.TEL;waid=15550100007:+1 555 010 0007\nEND:VCARD")}})
+	p.wait("message " + chat + " " + chat + " " + card + " Ticks.Incoming <cards Ada +1 555 010 0007>")
+	place := send(s.Send, &waE2E.Message{LocationMessage: &waE2E.LocationMessage{DegreesLatitude: new(45.5149), DegreesLongitude: new(-25.3672), Name: new("Castle")}})
+	p.wait("message " + chat + " " + chat + " " + place + " Ticks.Incoming <place Castle 45514900 -25367200>")
+	live := send(s.Send, &waE2E.Message{LiveLocationMessage: &waE2E.LiveLocationMessage{DegreesLatitude: new(0.0), DegreesLongitude: new(1e-6)}})
+	p.wait("message " + chat + " " + chat + " " + live + " Ticks.Incoming <live place  0 1>")
+	send(s.Send, &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_EPHEMERAL_SETTING.Enum(), EphemeralExpiration: new(uint32(604800))}})
+	p.wait("vanishing " + chat + " 604800")
+	send(s.Send, &waE2E.Message{KeepInChatMessage: &waE2E.KeepInChatMessage{Key: key(first), KeepType: waE2E.KeepType_KEEP_FOR_ALL.Enum(), TimestampMS: new(int64(1))}})
+	p.wait("until " + first + " 0")
+	waitFor(t, s, "all receipts", func(st State) bool { return len(st.Delivered) == 6 })
+	if st := s.State(); len(st.Retried) != 0 {
+		t.Errorf("the client could not read %q", st.Retried)
+	}
+	p.quit()
 }
 
 // Every kind of message that a chat can hold, made by the original code.

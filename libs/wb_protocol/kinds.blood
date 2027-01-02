@@ -1,0 +1,156 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+/// Cards, places, and what a message brings along beside its words.
+namespace wb_protocol
+
+/// Somebody's card, as the sender has it. All of it is the sender's word.
+@derive(std.Eq, std.Show)
+pub struct Card {
+    pub name: str
+    /// As they are written in the card.
+    pub phones: Vec<str> = []
+}
+
+/// Somebody who is named in a text.
+@derive(std.Eq, std.Show)
+pub struct Named {
+    /// This stands in the text after an "@".
+    pub written: str
+    pub who: Jid
+}
+
+@derive(std.Eq, std.Show)
+pub struct Beside {
+    pub named: Vec<Named> = []
+    /// How many times it was passed on before it came here.
+    pub forwarded: u32 = 0
+    /// So many seconds it lives after it was sent. 0 means for ever.
+    pub lives: u32 = 0
+}
+
+/// The phone sends no more cards at once, and names no more people.
+priv const MAX_CARDS: u64 = 257
+priv const MAX_PHONES: u64 = 20
+priv const MAX_NAMED: u64 = 200
+
+fn cards_of(m: schema.Message) -> Option<Said> {
+    if m.contactMessage is .Some(one) { return .Some(.Contacts { cards: [card(one.view())], quote: quoted(one.view().contextInfo) }) }
+    let many = m.contactsArrayMessage ?? return .None
+    let cards: Vec<Card> = []
+    for c in many.view().contacts { if cards.len() < MAX_CARDS { cards.push(card(c)) } }
+    if cards.is_empty() { return .None }
+    .Some(.Contacts { cards, quote: quoted(many.view().contextInfo) })
+}
+
+/// Only the name and the numbers of a vCard (RFC 6350, and the older ones that phones still write).
+priv fn card(c: schema.ContactMessage) -> Card {
+    let out = Card { name: (c.displayName ?? "").clone() }
+    // A long line goes on in the next one, after a space.
+    let text = (c.vcard ?? "").replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "")
+    for line in text.split("\n") {
+        let at = line.find(":") ?? continue
+        let left = line[0..at].clone()
+        // "item1.TEL;type=CELL": a group of lines, the key, and more about the value.
+        let front = left.split(";")[0].clone()
+        let tag = front.split(".")
+        let key = tag[tag.len() - 1].upper()
+        let value = plain_value(line[at + 1..line.len()])
+        if key == "FN" && out.name.trim().is_empty() { out.name = value }
+        else if key == "TEL" && !value.is_empty() && out.phones.len() < MAX_PHONES && !out.phones.contains(value) { out.phones.push(value) }
+    }
+    out
+}
+
+priv fn plain_value(text: str) -> str {
+    let out = text.trim().replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
+    if out.lower().starts_with("tel:") { out["tel:".len()..out.len()].clone() } else { out.clone() }
+}
+
+fn place_of(m: schema.Message) -> Option<Said> {
+    if m.locationMessage is .Some(box) {
+        let p = box.view()
+        let (lat, lon) = on_earth(p.degreesLatitude, p.degreesLongitude) ?? return .None
+        return .Some(.Place { name: (p.name ?? p.comment ?? "").clone(), address: (p.address ?? "").clone(), lat, lon, live: p.isLive ?? false, quote: quoted(p.contextInfo) })
+    }
+    let box = m.liveLocationMessage ?? return .None
+    let p = box.view()
+    let (lat, lon) = on_earth(p.degreesLatitude, p.degreesLongitude) ?? return .None
+    .Some(.Place { name: (p.caption ?? "").clone(), address: "", lat, lon, live: true, quote: quoted(p.contextInfo) })
+}
+
+priv fn on_earth(lat: Option<f64>, lon: Option<f64>) -> Option<(i64, i64)> {
+    .Some((millionths(lat, 90.0) ?? return .None, millionths(lon, 180.0) ?? return .None))
+}
+
+/// Nothing for a place that is not on the earth, or for no number at all.
+priv fn millionths(degrees: Option<f64>, most: f64) -> Option<i64> {
+    let d = degrees ?? return .None
+    if !(d >= -most && d <= most) { return .None }
+    .Some((d * 1_000_000.0 + (if d < 0.0 { -0.5 } else { 0.5 })).to_i64())
+}
+
+/// Reads through the same wrappers as `meaning`. Of a change it gives what belongs to the new text.
+fn beside(m: schema.Message) -> Beside { beside_in(m, 0) }
+
+priv fn beside_in(m: schema.Message, depth: u64) -> Beside {
+    if depth > MAX_WRAPPERS { return Beside {} }
+    if m.ephemeralMessage is .Some(w) { return beside_under(w.view(), depth) }
+    if m.editedMessage is .Some(w) { return beside_under(w.view(), depth) }
+    if m.documentWithCaptionMessage is .Some(w) { return beside_under(w.view(), depth) }
+    if m.protocolMessage is .Some(p) { return if p.view().editedMessage is .Some(next) { beside_in(next.view(), depth + 1) } else { Beside {} } }
+    if m.extendedTextMessage is .Some(x) { return from_info(x.view().contextInfo) }
+    if m.imageMessage is .Some(x) { return from_info(x.view().contextInfo) }
+    if m.videoMessage is .Some(x) { return from_info(x.view().contextInfo) }
+    if m.audioMessage is .Some(x) { return from_info(x.view().contextInfo) }
+    if m.documentMessage is .Some(x) { return from_info(x.view().contextInfo) }
+    if m.stickerMessage is .Some(x) { return from_info(x.view().contextInfo) }
+    if m.contactMessage is .Some(x) { return from_info(x.view().contextInfo) }
+    if m.contactsArrayMessage is .Some(x) { return from_info(x.view().contextInfo) }
+    if m.locationMessage is .Some(x) { return from_info(x.view().contextInfo) }
+    if m.liveLocationMessage is .Some(x) { return from_info(x.view().contextInfo) }
+    if m.pollCreationMessageV4 is .Some(w) { return beside_under(w.view(), depth) }
+    if poll_in(m) is .Some(x) { return from_info(x.view().contextInfo) }
+    Beside {}
+}
+
+priv fn beside_under(w: schema.FutureProofMessage, depth: u64) -> Beside {
+    if w.message is .Some(inner) { beside_in(inner.view(), depth + 1) } else { Beside {} }
+}
+
+priv fn from_info(info: Option<std.Box<schema.ContextInfo>>) -> Beside {
+    let box = info ?? return Beside {}
+    let c = box.view()
+    Beside { named: named_in(c), forwarded: c.forwardingScore ?? (if c.isForwarded ?? false { 1 } else { 0 }), lives: c.expiration ?? 0 }
+}
+
+fn named_in(c: schema.ContextInfo) -> Vec<Named> {
+    let out: Vec<Named> = []
+    for text in c.mentionedJID {
+        if out.len() == MAX_NAMED { break }
+        let who = without_device(person(Jid.from_chat(text) ?? continue))
+        if who.server == USER_SERVER || who.server == LID_SERVER { out.push(Named { written: who.user.clone(), who }) }
+    }
+    out
+}
+
+priv fn timer_key(chat: Jid) -> str { "timer/${chat.chat()}" }
+
+/// When somebody has said how long messages live in this chat, as far as we have heard it ourselves.
+fn Client.timer_since(c: Client, chat: Jid) -> Option<i64> needs { Vault } fails { VaultError } {
+    for place in c.both_names(chat)? {
+        if c.entry(timer_key(place))? is .Some(at) { return .Some(std.text.parse_i64(std.bytes.to_str(at) ?? fail VaultError.Damaged) ?? fail VaultError.Damaged) }
+    }
+    .None
+}
+
+/// Both people in a chat may change it, and what they say may come in another order. True when this is the newest.
+fn Client.keep_timer(mut c: Client, chat: Jid, at: i64) -> bool needs { Vault } fails { VaultError } {
+    if c.timer_since(chat)? is .Some(before) { if at < before { return false } }
+    c.put(timer_key(chat), .Some(std.bytes.of_str("$at").clone()))
+    true
+}
+
+/// When a message goes that was sent `at`, or 0 when it stays. Both are somebody's word, and no time is too strange for them.
+pub fn goes_at(at: i64, lives: u32) -> i64 { if lives == 0 || at < 0 || at > 1 << 40 { 0 } else { at + lives.to_i64() } }

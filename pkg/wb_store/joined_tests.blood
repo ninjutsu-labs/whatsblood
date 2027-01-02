@@ -64,7 +64,8 @@ test "somebody else with an address from before is not taken for the person" {
         m.reactions = [wb_model.Reaction { from: "was", emoji: "👍" }]
         m.mentions = [wb_model.Mention { start: 0, end: 2, person: "was" }]
         let mine = from_whom("group", "2", wb_model.ME, 11, "mine")
-        s.save([m, mine, from_whom("was", "3", "was", 12, "to me")])?
+        let poll = wb_model.Poll { question: "When?", options: ["now", "later"], most: 1, votes: [wb_model.Vote { from: "was", name: "Anna", chosen: [1], at: 7000 }] }
+        s.save([m, mine, from_whom("was", "3", "was", 12, "to me"), wb_model.Message { body: .Poll { poll }, ..from_whom("votes", "7", "bert", 13, "") }])?
         for (who, at, read) in [("was", 5i64, false), ("was", 6, true), ("now", 8, false), ("now", 9, true), ("bert", 7, false)] { let _ = s.commit_all([], [], [Reached { chat: "group", id: "2", who: who.clone(), at, read }])? }
         s.commit([], [.Joined { chat: "now", was: "was" }])?
         // The address changes, and somebody else gets the old one.
@@ -79,6 +80,7 @@ test "somebody else with an address from before is not taken for the person" {
         assert s.db.query_params("SELECT got FROM reach WHERE who = 'now' AND got = 5", [])?.len() == 1
         assert s.author("group", "1")? == .Some("now") && s.author("group", "5")? == .Some("was")
         assert s.db.query_params("SELECT was FROM also", [])?.len() == 1
+        assert all_of(mut s, "votes")?[0].body is .Poll { poll } && poll.chosen_by("now") == [1] && poll.votes.len() == 1
     }
 }
 
@@ -137,6 +139,109 @@ test "what only the copy in the old chat had is not lost" {
         let all = all_of(mut s, "now")?
         assert all.len() == 1 && all[0].body is .Document { file, .. } && file.state is .Ready && file.path == "/a.pdf"
         assert [r.emoji.clone() for r in all[0].reactions] == ["🦇", "👍"]
+    }
+}
+
+priv fn in_group(id: str, who: str, body: wb_model.Body) -> wb_model.Message { wb_model.Message { body: body.clone(), ..from_whom("group", id, who, 10, "") } }
+
+/// What a second message with the same id can try, each against a message that it could change.
+priv fn tries(from: str) -> Vec<(wb_model.Message, wb_model.Message)> {
+    let text: wb_model.Body = .Text { text: "mine" }
+    let asked = wb_model.Poll { question: "When?", options: ["now", "later"] }
+    let voted = wb_model.Poll { votes: [wb_model.Vote { from: "bert", name: "Bert", chosen: [1], at: 5 }], ..asked.clone() }
+    let all: Vec<(wb_model.Message, wb_model.Message)> = [
+        (in_group("unreadable", "was", .Unsupported), in_group("unreadable", from, text))
+        (in_group("place", "was", .Place { place: wb_model.Place { lat: 1, lon: 1, live: true } }), in_group("place", from, .Place { place: wb_model.Place { lat: 2, lon: 2, live: true } }))
+        (in_group("deleted", "was", text), in_group("deleted", from, .Deleted))
+        (in_group("edited", "was", .Text { text: "before" }), wb_model.Message { edited: true, ..in_group("edited", from, text) })
+        (in_group("votes", "was", .Poll { poll: asked }), in_group("votes", from, .Poll { poll: voted }))
+    ]
+    all
+}
+
+test "somebody else with the same id changes nothing, whatever they send" {
+    provide { std.sys.MemFs } {
+        for old in [false, true] {
+            let s = Store.memory()?
+            defer s.close()
+            for (first, second) in tries("eve") {
+                s.commit([], [.Arrived { message: first.clone() }])?
+                let told = s.commit([], [if old { .History { chat: "group", messages: [second.clone()], more: true } } else { .Arrived { message: second.clone() } }])?
+                assert old || told.is_empty()
+                let all = all_of(mut s, "group")?
+                let i = all.find_index({ m => m.id == first.id }) ?? { assert false; return }
+                assert all[i].body == first.body && !all[i].edited && all[i].from == "was"
+            }
+        }
+    }
+}
+
+test "when two chats become one, a message of mine takes nothing from one of theirs with the same id" {
+    provide { std.sys.MemFs } {
+        for mine_first in [true, false] {
+            let s = Store.memory()?
+            defer s.close()
+            let file = wb_model.File { name: "a.jpg", mime: "image/jpeg" }
+            let (one, two) = if mine_first { ("was", "now") } else { ("now", "was") }
+            let mine = wb_model.Message { ticks: .Sent, body: .Photo { file: file.clone(), caption: "mine" }, ..from_whom(one, "1", wb_model.ME, 10, "") }
+            let theirs = wb_model.Message { body: .Photo { file: wb_model.File { path: "/theirs.jpg", state: .Ready, ..file }, caption: "theirs" }, ..from_whom(two, "1", two, 10, "") }
+            theirs.reactions = [wb_model.Reaction { from: two, emoji: "😂" }]
+            s.save([mine, theirs])?
+            s.commit_all([], [], [Reached { chat: one.clone(), id: "1", who: one, at: 5, read: true }])?
+            s.commit([], [.Joined { chat: "now", was: "was" }])?
+            let all = all_of(mut s, "now")?
+            assert all.len() == 1
+            let .Photo { file, caption } = all[0].body else { assert false; return }
+            // The one that lies under the address of now stays as it was.
+            if mine_first { assert caption == "theirs" && file.path == "/theirs.jpg" && all[0].reactions.len() == 1 && s.reached("now", "1")?.is_empty() }
+            else {
+                // Nobody sees their file any more.
+                assert ["${g.chat} ${g.path}" for g in s.gone(true)? ?? []] == ["now /theirs.jpg"]
+                assert caption == "mine" && file.path == "" && all[0].reactions.is_empty() && s.reached("now", "1")?.len() == 1
+            }
+        }
+    }
+}
+
+test "what is to be tidied up follows the chat to its other address" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let file = wb_model.File { name: "a.jpg", mime: "image/jpeg", path: "/a.jpg", state: .Ready }
+        s.save([wb_model.Message { body: .Photo { file, caption: "" }, ..from_whom("was", "1", "was", 10, "") }, from_whom("was", "2", "was", 11, "hi")])?
+        s.commit([], [.Gone { chat: "was", id: "1" }])?
+        s.commit([], [.Joined { chat: "now", was: "was" }])?
+        assert ["${g.chat} ${g.id} ${g.path}" for g in s.gone(true)? ?? []] == ["now 1 /a.jpg"]
+        // One under each name: both files go.
+        for (chat, path) in [("one", "/1.jpg"), ("two", "/2.jpg")] { s.commit([], [.FileChanged { chat: chat.clone(), id: "9", path: path.clone(), state: .Ready }])? }
+        s.commit([], [.Joined { chat: "two", was: "one" }])?
+        assert ["${g.path}" for g in s.gone(true)? ?? []].len() == 3
+    }
+}
+
+test "the same person brings more to a message under either address" {
+    provide { std.sys.MemFs } {
+        for (joined, from) in [(false, "was"), (true, "was"), (true, "now")] {
+            let s = Store.memory()?
+            defer s.close()
+            for (first, second) in tries(from) {
+                s.commit([], [.Arrived { message: first.clone() }])?
+                if joined { s.commit([], [.Joined { chat: "now", was: "was" }])? }
+                let told = s.commit([], [.Arrived { message: second.clone() }])?
+                assert told.len() == 1 && told[0] is .Changed { message } && message.body == second.body && message.from == (if joined { "now" } else { "was" })
+            }
+        }
+        // And when two chats become one, with the readable copy in either of them.
+        for first_dark in [true, false] {
+            let s = Store.memory()?
+            defer s.close()
+            let (dark, clear) = (wb_model.Message { body: .Unsupported, ..from_whom("x", "1", "x", 10, "") }, from_whom("x", "1", "x", 10, "hi"))
+            let (one, two) = if first_dark { (dark, clear) } else { (clear, dark) }
+            s.save([wb_model.Message { chat: "was", from: "was", ..one }, wb_model.Message { chat: "now", from: "now", ..two }])?
+            s.commit([], [.Joined { chat: "now", was: "was" }])?
+            let all = all_of(mut s, "now")?
+            assert all.len() == 1 && all[0].body == .Text { text: "hi" }
+        }
     }
 }
 

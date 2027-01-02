@@ -183,6 +183,7 @@ priv fn Client.ask_for(mut c: Client, name: str, all: Vec<Node>) needs { Vault, 
         if tries >= MAX_RETRIES {
             // Nobody will send it any more. At least the chat shows that there was something.
             let s = c.source(plain)?
+            c.awaits_no_more(s, plain.text("id") ?? "")?
             c.events.push(.Unreadable {
                 id: plain.text("id") ?? "", chat: s.chat, from: without_device(s.from), mine: s.mine, name: ""
                 at: std.text.parse_i64(plain.text("t") ?? "") ?? 0, why: .NewIdentity, more: false
@@ -190,7 +191,7 @@ priv fn Client.ask_for(mut c: Client, name: str, all: Vec<Node>) needs { Vault, 
             continue
         }
         // It was no fault of the connection, so it starts with all its tries. The old sessions are gone, so with keys.
-        let _ = c.retries.remove(plain.text("id") ?? "")
+        let _ = c.retries.remove(tries_of(plain))
         let _ = c.ask_again(plain, true)?
         plain.attrs.push(attr(TRIES, "${tries + 1}"))
         open.push(plain)
@@ -212,6 +213,7 @@ fn Client.ask_wanted(mut c: Client) needs { Vault, std.sys.Random } fails { Vaul
 
 /// This message is here now.
 fn Client.has_come(mut c: Client, s: Source, id: str) needs { Vault } fails { VaultError } {
+    c.awaits_no_more(s, id)?
     if !c.wanting { return }
     for key in c.names("wanted/")? {
         // The list may lie under the number, and the message comes from the LID.

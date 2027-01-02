@@ -75,19 +75,21 @@ test "everything under the old number goes to the person, and what is there alre
         let text: fn(str) -> Vec<u8> = { s => std.bytes.of_str(s).clone() }
         let put: Vec<(str, Vec<u8>)> = [
             ("account/15550100002@s.whatsapp.net", text("account")), ("contact/15550100002@s.whatsapp.net", text("old")), ("contact/100000000000002@lid", text("new")),
-            ("group/77/15550100002:3@s.whatsapp.net", text("group key")), ("file/15550100002@s.whatsapp.net M1", text("file")), ("unproven/15550100002:3@s.whatsapp.net", text("x")),
+            ("group/77/15550100002:3@s.whatsapp.net", text("group key")), ("file/15550100002@s.whatsapp.net M1 15550100002@s.whatsapp.net", text("file")), ("file/15550100002@s.whatsapp.net M1 me", text("mine")), ("poll/88@g.us M2 15550100002@s.whatsapp.net", text("poll")), ("awaited/88@g.us M3 15550100002@s.whatsapp.net", text("5")), ("unproven/15550100002:3@s.whatsapp.net", text("x")),
             ("twin/15550100002@s.whatsapp.net", text("guess")), ("held/15550100002:0@s.whatsapp.net", waits("A")), ("held/100000000000002:0@lid", waits("B")),
             ("wanted/15550100002@s.whatsapp.net", waits("C")), ("wanted/100000000000002@lid", waits("D")),
             // The key of a device whose session is gone.
             ("owner/a+b/c=", text("15550100002:3@s.whatsapp.net")), ("owner/other", text("155501000021:0@s.whatsapp.net"))
             // These are about others: a longer number, a shorter one, a group and the id of a message.
-            ("contact/155501000021@s.whatsapp.net", text("a")), ("contact/1555010000@s.whatsapp.net", text("b")), ("crowd/15550100002", text("c")), ("file/88@g.us /15550100002@s.whatsapp.net", text("d"))
+            ("contact/155501000021@s.whatsapp.net", text("a")), ("contact/1555010000@s.whatsapp.net", text("b")), ("crowd/15550100002", text("c")), ("file/88@g.us /15550100002@s.whatsapp.net 5@lid", text("d")), ("poll/88@g.us M2 155501000021@s.whatsapp.net", text("e"))
         ]
         for (key, data) in put { a.disk.insert(key.clone(), data.clone()) }
         provide { Disk(a.disk) } { a.c.pair_up(new_number().user, mina().user)? }
         a.keep(a.c.finish())
-        assert a.traces(mina_number()) == ["contact/155501000021@s.whatsapp.net", "crowd/15550100002", "file/88@g.us /15550100002@s.whatsapp.net", "owner/other"]
-        for (key, want) in [("account/100000000000002@lid", "account"), ("contact/100000000000002@lid", "new"), ("group/77/100000000000002:3@lid", "group key"), ("file/100000000000002@lid M1", "file"), ("unproven/100000000000002:3@lid", "x"), ("owner/a+b/c=", "100000000000002:3@lid"), ("contact/1555010000@s.whatsapp.net", "b")] {
+        assert a.traces(mina_number()) == ["contact/155501000021@s.whatsapp.net", "crowd/15550100002", "file/88@g.us /15550100002@s.whatsapp.net 5@lid", "owner/other", "poll/88@g.us M2 155501000021@s.whatsapp.net"]
+        // The guess was about the number, not about the person.
+        assert !a.disk.contains("twin/100000000000002@lid")
+        for (key, want) in [("account/100000000000002@lid", "account"), ("contact/100000000000002@lid", "new"), ("group/77/100000000000002:3@lid", "group key"), ("file/100000000000002@lid M1 100000000000002@lid", "file"), ("file/100000000000002@lid M1 me", "mine"), ("poll/88@g.us M2 100000000000002@lid", "poll"), ("awaited/88@g.us M3 100000000000002@lid", "5"), ("unproven/100000000000002:3@lid", "x"), ("owner/a+b/c=", "100000000000002:3@lid"), ("contact/1555010000@s.whatsapp.net", "b")] {
             assert a.disk.get(key)?.eq(text(want))
         }
         provide { Disk(a.disk) } {

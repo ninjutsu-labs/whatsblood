@@ -162,7 +162,10 @@ fn Live.sort_wishes(mut l: Live, mut f: Files, w: Wire) needs { Keep, std.sys.Cl
 
 fn Live.place_of(l: Live, chat: str, id: str) -> Option<wb_protocol.Place> needs { Keep } fails { wb_protocol.VaultError } {
     let at = wb_protocol.Jid.from_chat(chat) ?? return .None
-    provide { KeepVault } { l.client.file_of(at, id)? }
+    // Others may have written with the same id, and their file is not to be seen under this name.
+    let who = Keep.author(chat, id)? ?? return .None
+    let from: Option<wb_protocol.Jid> = if who == wb_model.ME { .None } else { .Some(wb_protocol.Jid.from_chat(who) ?? return .None) }
+    provide { KeepVault } { l.client.file_of(at, id, from)? }
 }
 
 /// Pictures and voice notes, from us or from somebody in the address book. A stranger sends nothing to this disk by itself.
@@ -189,7 +192,7 @@ fn Live.get_files(mut l: Live, mut f: Files, mut line: Line, w: Wire, g: Gets) -
         if f.wishes[i].asked_phone == 0 { continue }
         let place = try { l.place_of(chat, id)? } catch { e => return .Some(.Disk(e)) }
         if found && place is .Some(p) { f.wishes[i].place = p; f.wishes[i].asked_phone = 0 }
-        else if l.settle(mut f, mut line, w, i, "", .Failed) is .Some(end) { return .Some(end) }
+        else if l.settle(mut f, w, i, "", .Failed) is .Some(end) { return .Some(end) }
     }
     if !l.ready || l.leaving > 0 { return .None }
     if (try l.sort_wishes(mut f, w)) is .Err(why) { return .Some(.Disk(why)) }
@@ -253,8 +256,8 @@ priv fn Live.brought(mut l: Live, mut f: Files, mut line: Line, w: Wire, x: Fetc
         }
     }
     match x.how {
-        .Here(path) => l.settle(mut f, mut line, w, i, path, .Ready),
-        .Wrong => l.settle(mut f, mut line, w, i, "", .Failed),
+        .Here(path) => l.settle(mut f, w, i, path, .Ready),
+        .Wrong => l.settle(mut f, w, i, "", .Failed),
         // It waits for a click.
         .TooLarge => {
             if f.wishes[i].by_hand { l.give_up_on(mut f, w, i) } else {
@@ -266,11 +269,11 @@ priv fn Live.brought(mut l: Live, mut f: Files, mut line: Line, w: Wire, x: Fetc
         .Gone => {
             let chat = wb_protocol.Jid.from_chat(x.chat) ?? return .None
             // Only for a person who waits for it: our phone has to wake up for this.
-            if !f.wishes[i].by_hand || f.wishes[i].had_phone || f.pleas >= MAX_PLEAS || !l.ready { return l.settle(mut f, mut line, w, i, "", .Failed) }
+            if !f.wishes[i].by_hand || f.wishes[i].had_phone || f.pleas >= MAX_PLEAS || !l.ready { return l.settle(mut f, w, i, "", .Failed) }
             f.pleas += 1
             f.wishes[i].had_phone = true
             f.wishes[i].asked_phone = std.sys.Clock.now()
-            let step = try { provide { KeepVault } { l.client.ask_for_file(chat, x.id)? } } catch { e => return .Some(.Disk(e)) }
+            let step = try { provide { KeepVault } { l.client.ask_for_file(chat, x.id, f.wishes[i].place.from)? } } catch { e => return .Some(.Disk(e)) }
             let none: Vec<wb_model.Event> = []
             l.perform(mut line, w, step, mut none)
         },
@@ -301,13 +304,24 @@ priv fn Live.state_over(mut l: Live, mut f: Files, mut line: Line, w: Wire, i: u
     l.perform(mut line, w, step, mut none)
 }
 
+fn Live.is_of_another(l: Live, x: Wish) -> bool needs { Keep } fails { wb_protocol.VaultError } {
+    match l.place_of(x.chat, x.id)? { .Some(now) => now.plain != x.place.plain, .None => false }
+}
+
 /// This is how it stays, also after the next start.
-priv fn Live.settle(mut l: Live, mut f: Files, mut line: Line, w: Wire, i: u64, path: str, state: wb_model.FileState) -> Option<End>
-    needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+fn Live.settle(mut l: Live, mut f: Files, w: Wire, i: u64, path: str, state: wb_model.FileState) -> Option<End>
+    needs { Keep, std.sys.Fs, std.sys.Clock } {
     let x = f.wishes[i].clone()
     let _ = f.wishes.remove(i) ?? return .None
+    // Since then the chat may have got its other name.
+    if wb_protocol.Jid.from_chat(x.chat) is .Some(j) { x.chat = (try { provide { KeepVault } { l.client.called_now(j)? } } catch { e => return .Some(.Disk(e)) }).chat() }
+    // The message may be gone meanwhile, and somebody else has written with its id. Theirs is another file.
+    if try { l.is_of_another(x)? } catch { e => return .Some(.Disk(e)) } {
+        if !path.is_empty() && !(try { Keep.shows(path)? } catch { e => return .Some(.Disk(e)) }) { std.sys.Fs.remove(path) ?? () }
+        return .None
+    }
     let events: Vec<wb_model.Event> = [.FileChanged { chat: x.chat.clone(), id: x.id.clone(), path: path.clone(), state }]
-    l.perform(mut line, w, wb_protocol.Step { changes: [], events: [], nodes: [] }, mut events)
+    l.save(w, wb_protocol.Step { changes: [], events: [], nodes: [] }, mut events)
 }
 
 /// It did not work now. After the next start nobody remembers that.

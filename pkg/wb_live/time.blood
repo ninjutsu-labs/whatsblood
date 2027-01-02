@@ -1,0 +1,31 @@
+/// The clock of this computer may be wrong, and what goes by a wrong time cannot come back. So messages go by the time of the
+/// server alone, which comes with each login; in between a clock counts on that nobody can set.
+namespace wb_live
+
+/// The time at the server now, in seconds since 1970. Only after a login.
+fn Live.server_now(l: Live) -> i64 needs { std.sys.Clock } { l.time + ((std.sys.Clock.now() - l.time_at) / SECOND).to_i64() }
+
+/// Whether messages go by themselves on this connection.
+fn Live.goes_by_time(l: Live) -> bool { l.ready && l.time > 0 && !l.doubted }
+
+/// Looks again at the latest after this time: a new message may have an end that is earlier.
+priv const LOOK: i64 = 60
+
+/// Takes away messages whose time is over, some at a time.
+fn Live.part_with(mut l: Live, w: Wire) -> Option<End> needs { Keep, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if !l.goes_by_time() || now < l.over_at { return .None }
+    let there = l.server_now()
+    let (events, next) = try { Keep.over(there)? } catch { why => return .Some(.Disk(why)) }
+    let gone: u64 = 0
+    for e in events { if e is .Gone { .. } { gone += 1 }; w.tell(e.clone()) }
+    if gone > 0 {
+        w.note(Fact.parted(gone))
+        // Their files go too.
+        l.untidy = true
+    }
+    let wait = std.num.clamp<i64>((next ?? (there + LOOK)) - there, 0, LOOK)
+    // One that is over already goes in the next step, after the window had its turn.
+    l.over_at = now + if wait == 0 { TIDY_PAUSE } else { wait.to_u64() * SECOND }
+    .None
+}

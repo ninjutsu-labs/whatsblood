@@ -149,20 +149,33 @@ message Message {
   optional string conversation = 1;
   optional SenderKeyDistributionMessage senderKeyDistributionMessage = 2;
   optional ImageMessage imageMessage = 3;
+  optional ContactMessage contactMessage = 4;
+  optional LocationMessage locationMessage = 5;
   optional ExtendedTextMessage extendedTextMessage = 6;
   optional DocumentMessage documentMessage = 7;
   optional AudioMessage audioMessage = 8;
   optional VideoMessage videoMessage = 9;
   optional ProtocolMessage protocolMessage = 12;
+  optional ContactsArrayMessage contactsArrayMessage = 13;
+  optional LiveLocationMessage liveLocationMessage = 18;
   optional StickerMessage stickerMessage = 26;
   optional DeviceSentMessage deviceSentMessage = 31;
+  optional MessageContextInfo messageContextInfo = 35;
   optional FutureProofMessage viewOnceMessage = 37;
   optional FutureProofMessage ephemeralMessage = 40;
   optional ReactionMessage reactionMessage = 46;
+  optional PollCreationMessage pollCreationMessage = 49;
+  optional PollUpdateMessage pollUpdateMessage = 50;
+  optional KeepInChatMessage keepInChatMessage = 51;
   optional FutureProofMessage documentWithCaptionMessage = 53;
   optional FutureProofMessage viewOnceMessageV2 = 55;
   optional FutureProofMessage editedMessage = 58;
   optional FutureProofMessage viewOnceMessageV2Extension = 59;
+  optional PollCreationMessage pollCreationMessageV2 = 60;
+  optional PollCreationMessage pollCreationMessageV3 = 64;
+  optional FutureProofMessage pollCreationMessageV4 = 93;
+  optional PollCreationMessage pollCreationMessageV5 = 111;
+  optional PollCreationMessage pollCreationMessageV6 = 119;
 }
 
 message ImageMessage {
@@ -254,6 +267,7 @@ message ContextInfo {
   optional Message quotedMessage = 3;
   optional string remoteJID = 4;
   repeated string mentionedJID = 15;
+  optional uint32 forwardingScore = 21;
   optional bool isForwarded = 22;
   optional uint32 expiration = 25;
   optional int64 ephemeralSettingTimestamp = 26;
@@ -263,6 +277,70 @@ message ReactionMessage {
   optional MessageKey key = 1;
   optional string text = 2;
   optional int64 senderTimestampMS = 4;
+}
+
+message ContactMessage {
+  optional string displayName = 1;
+  optional string vcard = 16;
+  optional ContextInfo contextInfo = 17;
+}
+
+message ContactsArrayMessage {
+  optional string displayName = 1;
+  repeated ContactMessage contacts = 2;
+  optional ContextInfo contextInfo = 17;
+}
+
+message LocationMessage {
+  optional double degreesLatitude = 1;
+  optional double degreesLongitude = 2;
+  optional string name = 3;
+  optional string address = 4;
+  optional bool isLive = 6;
+  optional string comment = 11;
+  optional ContextInfo contextInfo = 17;
+}
+
+message LiveLocationMessage {
+  optional double degreesLatitude = 1;
+  optional double degreesLongitude = 2;
+  optional string caption = 6;
+  optional ContextInfo contextInfo = 17;
+}
+
+message PollCreationMessage {
+  message Option {
+    optional string optionName = 1;
+  }
+  optional string name = 2;
+  repeated PollCreationMessage.Option options = 3;
+  optional uint32 selectableOptionsCount = 4;
+  optional ContextInfo contextInfo = 5;
+}
+
+message PollUpdateMessage {
+  optional MessageKey pollCreationMessageKey = 1;
+  optional PollEncValue vote = 2;
+  optional int64 senderTimestampMS = 4;
+}
+
+message PollEncValue {
+  optional bytes encPayload = 1;
+  optional bytes encIV = 2;
+}
+
+message PollVoteMessage {
+  repeated bytes selectedOptions = 1;
+}
+
+message KeepInChatMessage {
+  optional MessageKey key = 1;
+  optional int32 keepType = 2;
+  optional int64 timestampMS = 3;
+}
+
+message MessageContextInfo {
+  optional bytes messageSecret = 3;
 }
 
 message DeviceSentMessage {
@@ -373,12 +451,25 @@ message WebMessageInfo {
   optional uint64 ephemeralStartTimestamp = 32;
   optional uint32 ephemeralDuration = 33;
   repeated Reaction reactions = 41;
+  repeated PollUpdate pollUpdates = 45;
+  optional bytes messageSecret = 49;
+  optional KeepInChat keepInChat = 50;
 }
 
 message Reaction {
   optional MessageKey key = 1;
   optional string text = 2;
   optional int64 senderTimestampMS = 4;
+}
+
+message PollUpdate {
+  optional MessageKey pollUpdateMessageKey = 1;
+  optional PollVoteMessage vote = 2;
+  optional int64 senderTimestampMS = 3;
+}
+
+message KeepInChat {
+  optional int32 keepType = 1;
 }
 
 message ServerErrorReceipt {
