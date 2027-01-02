@@ -255,7 +255,9 @@ priv fn message(a: Scenery, i: u64, group: bool, t: Theme, mut v: ui.View<Msg>) 
     if m.body is .Notice { text } { notice(a, i, text, t, mut v); return }
     let (_, photos) = a.state.group(i)
     let near = v.hover_within(rows_id().index(i)) || a.state.over == .React { id: m.id.clone() } || a.state.over == .Menu { id: m.id.clone() }
-    v.col_ix(i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 38.0, top: 0.0, right: 38.0, bottom: 9.0 }, gap: 3.0, align: if mine { .End } else { .Start } }, |mut v| {
+    // While the list glides, that alone moves it.
+    let st = if a.state.is_fresh(m.id) { v.style(ui.Style { fade_enter: true, enter_dy: if a.state.glide is .Some(_) { 0.0 } else if mine { RISE_MINE } else { RISE } }) } else { ui.StyleId.none() }
+    v.col_ix(i, ui.Box { style: st, w: .Fill, h: .Hug, pad: ui.Insets { left: 38.0, top: 0.0, right: 38.0, bottom: 9.0 }, gap: 3.0, align: if mine { .End } else { .Start } }, |mut v| {
         day(a.state, i, t, mut v)
         if a.state.picked is .Some(all) {
             // A click anywhere on it chooses the message, so nothing in it can be clicked.

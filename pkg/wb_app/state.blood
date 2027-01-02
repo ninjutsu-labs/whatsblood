@@ -136,6 +136,7 @@ pub enum Msg {
     Poll { it: PollMsg }
     Crowd { it: CrowdMsg }
     Prefs { it: PrefsMsg }
+    Move { it: MoveMsg }
     Link { it: LinkMsg }
     /// The choice above the message field after an "@", see `State.calling`. Without a row the lit one is taken.
     CallBy { by: i64 }
@@ -210,6 +211,15 @@ pub struct State {
     pub linking: Linking = Linking {}
     pub storage: Storage = Storage {}
     pub prefs_tab: PrefsTab = .General
+    /// Nothing moves: for pictures and most tests.
+    pub still: bool = true
+    /// The system asks for less motion.
+    pub calm_system: bool = false
+    /// The time of the frame, in nanoseconds. It never goes back.
+    pub clock: u64 = 0
+    pub glide: Option<Glide> = .None
+    /// Messages that just came in at the end, and when.
+    pub fresh: Vec<(str, i64)> = []
     /// The time in milliseconds since 1970, and the local zone in seconds. The loop sets both.
     pub now_ms: i64 = 0
     pub zone: i64 = 0
@@ -360,7 +370,10 @@ pub fn guess(m: wb_model.Message) -> f32 {
 
 pub fn State.at_end(s: State) -> bool { s.rows.offset() + s.rows.view + ui.engine.units(24.0) >= s.rows.rows.total() }
 
+/// At once. On its way there it stays on its way.
 pub fn State.to_end(mut s: State) {
+    if s.glide is .Some(g) && g.goal is .End { s.stick = true; let _ = s.glide_on(s.clock); return }
+    s.glide = .None
     let _ = s.rows.scroll_to(s.rows.rows.total())
     s.stick = true
 }
@@ -413,8 +426,7 @@ pub fn State.seek(mut s: State) {
     if s.pages_due > 0 { return }
     if s.model.message_at(s.goal) is .Some(i) {
         // A little above it, so that one sees what it answers.
-        let _ = s.rows.scroll_to(s.rows.rows.top(i) - ui.engine.units(120.0))
-        s.stick = false
+        s.glide_to(.Message { id: s.model.messages[i].id.clone(), above: 120.0 })
         if s.enlarge == s.goal && s.over is .None && (s.model.messages[i].body is .Photo { .. } || s.is_film(s.goal)) { s.show_photo(s.goal) }
     }
     s.goal = ""
@@ -495,6 +507,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     match s.model.apply(move e) {
         .Nothing | .Chats | .Results => {}
         .All => {
+            s.glide = .None
             s.rebuild_rows()
             s.to_end()
             if joined { s.out.push(.Open { chat: s.model.current.clone() }) }
@@ -518,7 +531,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
         .Appended => {
             let last = s.model.messages.len() - 1
             if !s.rows.push(guess(s.model.messages[last]), false) { s.rebuild_rows() }
-            if mine || s.stick { s.to_end() }
+            if mine || s.stick { let id = s.model.messages[last].id.clone(); s.welcome(id) }
             s.seen()
         }
         .Inserted { index } => {
@@ -782,6 +795,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.open(s.model.chats[i].id.clone())
         }
         .Scroll { dy } => {
+            s.glide = .None
             let _ = s.rows.scroll_by(dy)
             s.stick = s.at_end()
             s.fill()
@@ -847,8 +861,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         }
         .ShowQuoted { id } => {
             let .Some(i) = s.model.message_at(id) else { return }
-            let _ = s.rows.scroll_to(s.rows.rows.top(i))
-            s.stick = false
+            s.glide_to(.Message { id: s.model.messages[i].id.clone(), above: 0.0 })
         }
         .Show { over } => { s.enlarge = ""; s.lit = .None; s.over = if s.over == over { .None } else { move over }; if s.over is .Poll { s.open_poll(); s.asks.push(.FocusPass) } }
         .Back => {
@@ -870,6 +883,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Board { it } => s.board_update(it)
         .Poll { it } => s.poll_update(it)
         .Crowd { it } => s.crowd_update(it)
+        .Move { it } => s.move_update(it)
         .Prefs { it } => s.prefs_update(it)
         .Link { it } => s.link_update(it)
         .CallBy { by } => s.call_by(by)

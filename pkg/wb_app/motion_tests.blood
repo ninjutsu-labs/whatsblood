@@ -1,0 +1,138 @@
+namespace wb_app
+
+priv const TICK_NS: u64 = 16_666_667
+
+/// A window in which things move. Its clock only goes on with `Bench.pass`.
+priv fn lively() -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+    let b = bench()?
+    b.d.a.state.still = false
+    b.pass(60)
+    b
+}
+
+/// So many frames. Gives back how far the list stood in each.
+priv fn Bench.pass(mut b: Bench, frames: u64) -> Vec<f32> needs { std.sys.Fs, ui.WindowHost } {
+    let out: Vec<f32> = []
+    for _ in 0..frames {
+        let now = b.d.scene.now_ns + TICK_NS
+        b.d.scene.input_with(mut b.d.a, .Tick { now_ns: now }, draw, on)
+        b.d.a.state.now_ms += 16
+        let _ = b.d.step(mut b.sh)
+        out.push(ui.engine.points(b.d.a.state.rows.offset()))
+    }
+    out
+}
+
+priv fn said_by(from: str, id: str) -> wb_model.Event {
+    .Arrived { message: wb_model.Message { id: id.clone(), chat: "owls", from: from.clone(), name: "Vlad", at: START / 1000, body: .Text { text: "Something that flies in" } } }
+}
+
+/// Enough messages that the list is longer than the window.
+priv fn Bench.fill_up(mut b: Bench) needs { std.sys.Fs, ui.WindowHost } {
+    for k in 0..40 { b.d.a.state.take(said_by("vlad", "fill-${k}")) }
+    b.d.scene.invalidate()
+    b.settle()
+    let _ = b.pass(60)
+}
+
+priv fn Bench.end_of(b: Bench) -> f32 { ui.engine.points(b.d.a.state.rows.rows.total() - b.d.a.state.rows.view) }
+
+test "a new message glides in, each frame a little closer, and then nothing moves and no frame is wanted" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        b.fill_up()
+        let before = ui.engine.points(b.d.a.state.rows.offset())
+        assert !b.d.scene.wants_frame() && b.d.a.state.stick
+        b.d.a.state.take(said_by("vlad", "new"))
+        b.d.scene.invalidate()
+        let way = b.pass(40)
+        // Also the first frame, in which the height of the new bubble becomes known, does not jump.
+        assert way[0] < before + 5.0 && way[0] >= before - 0.1 && b.end_of() > before + 50.0
+        for k in 1..way.len() { assert way[k] >= way[k - 1] - 0.1 }
+        assert way[39] == b.end_of() && b.d.a.state.glide is .None && b.d.a.state.stick && !b.d.scene.wants_frame()
+    }
+}
+
+test "scrolling in the middle of a glide wins at once" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        b.fill_up()
+        b.d.a.state.take(said_by("vlad", "new"))
+        b.d.scene.invalidate()
+        let way = b.pass(3)
+        b.d.a.state.update(.Scroll { dy: -300.0 })
+        b.d.scene.invalidate()
+        let after = b.pass(20)
+        assert std.num.max<f32>(after[0] - (way[2] - 300.0), (way[2] - 300.0) - after[0]) < 1.0 && after[19] == after[0] && !b.d.a.state.stick
+    }
+}
+
+test "many messages at once come without a show, and a second one in the middle does not jump" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        b.fill_up()
+        b.d.a.state.take(said_by("vlad", "one"))
+        b.d.scene.invalidate()
+        let way = b.pass(4)
+        b.d.a.state.take(said_by("vlad", "two"))
+        b.d.scene.invalidate()
+        let more = b.pass(40)
+        assert more[0] - way[3] < 20.0 && more[39] == b.end_of()
+        for k in 0..6 { b.d.a.state.take(said_by("vlad", "crowd-${k}")) }
+        b.d.scene.invalidate()
+        let _ = b.pass(40)
+        for k in 0..6 { b.d.a.state.take(said_by("vlad", "rush-${k}")) }
+        assert b.d.a.state.glide is .None && !b.d.a.state.is_fresh("rush-5")
+    }
+}
+
+test "a message nearby is glided to, one far away is there at once" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        b.fill_up()
+        let end = b.end_of()
+        b.d.a.state.go_to("fill-28")
+        b.d.scene.invalidate()
+        let way = b.pass(40)
+        let .Some(i) = b.d.a.state.model.message_at("fill-28") else { assert false; return }
+        assert way[0] < end + 0.1 && way[0] > way[39] + 50.0 && !b.d.a.state.stick
+        assert way[39] == std.num.min<f32>(ui.engine.points(b.d.a.state.rows.rows.top(i)) - 120.0, end)
+        let first = b.d.a.state.model.messages[0].id.clone()
+        b.d.a.state.glide_to(.End)
+        let _ = b.pass(60)
+        b.d.a.state.rows.view = ui.engine.units(300.0)
+        b.d.a.state.go_to(first)
+        assert b.d.a.state.glide is .None && b.d.a.state.rows.offset() == 0
+    }
+}
+
+test "reduced motion moves no list, off also fades nothing, and the system's wish counts" {
+    provide { std.sys.Host, ui.WindowHost } {
+        for (wish, calm, fades) in [(Moves.Reduced, false, true), (.Full, true, true), (.Off, false, false)] {
+            let b = lively()?
+            b.fill_up()
+            b.d.a.state.update(.Move { it: .Wish { to: wish } })
+            b.d.a.state.update(.Move { it: .System { calm } })
+            b.d.a.state.take(said_by("vlad", "new"))
+            b.d.scene.invalidate()
+            let way = b.pass(2)
+            assert way[1] == b.end_of() && b.d.a.state.glide is .None
+            assert b.d.scene.wants_frame() == fades
+            let _ = b.pass(40)
+            assert !b.d.scene.wants_frame()
+        }
+    }
+}
+
+test "the three choices for motion are real buttons" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.update(.Prefs { it: .Open })
+        b.d.scene.invalidate()
+        b.settle()
+        for (k, to) in [(2u64, Moves.Off), (1, .Reduced), (0, .Full)] {
+            b.click(over_panel().child("list").child("motion").child("choices").child("c${k}"))
+            assert b.d.a.state.prefs.moves == to && Prefs.read(b.d.a.state.prefs.text()).moves == to
+        }
+    }
+}

@@ -1,0 +1,131 @@
+/// Everything that moves. The state changes at once and only the drawing follows, so nobody waits for a movement. The springs and
+/// distances stand here and nowhere else.
+namespace wb_app
+
+/// Panels, menus and marks.
+pub const QUICK_SPRING: motion.Token = motion.Token { enter: motion.Spring { duration: 0.18, bounce: 0.0 }, exit: motion.Spring { duration: 0.12, bounce: 0.0 } }
+/// Lists that make room.
+pub const SOFT_SPRING: motion.Token = motion.Token { enter: motion.Spring { duration: 0.25, bounce: 0.0 }, exit: motion.Spring { duration: 0.2, bounce: 0.0 } }
+/// A reaction.
+pub const BOUNCY_SPRING: motion.Token = motion.Token { enter: motion.Spring { duration: 0.25, bounce: 0.3 }, exit: motion.Spring { duration: 0.15, bounce: 0.0 } }
+
+/// So far a panel rises, and a message in a chat that does not fill the window.
+pub const RISE: f32 = 8.0
+/// A message of mine comes from the text field.
+pub const RISE_MINE: f32 = 26.0
+/// So many messages in so many milliseconds are a crowd, which comes without a show.
+priv const RUSH_MOST: u64 = 3
+priv const RUSH_MS: i64 = 400
+/// From farther away than this many screens the list jumps.
+priv const GLIDE_SCREENS: f32 = 2.0
+/// Closer than this, in points, it has arrived.
+priv const ARRIVED: f32 = 0.4
+
+/// How much the person wants to see moving.
+@derive(Copy, Eq, Show)
+pub enum Moves { Full, Reduced, Off }
+
+@derive(Copy, Eq, Show)
+pub enum MoveMsg {
+    Wish { to: Moves }
+    /// The system asks for less motion, or no longer.
+    System { calm: bool }
+}
+
+/// Where the list is going.
+@derive(Eq, Show)
+pub enum Goal {
+    End
+    /// This message, with so many points above it.
+    Message { id: str, above: f32 }
+}
+
+/// The list on its way. It knows how far is left and not where it began, so it stays right when messages come in above, and when a
+/// height turns out to be another.
+pub struct Glide {
+    pub goal: Goal
+    way: motion.Segment
+    /// In nanoseconds. 0 until the first frame.
+    began: u64 = 0
+    /// What was left at the last look.
+    last: f32
+}
+
+pub fn Moves.word(m: Moves) -> str { match m { .Full => "full", .Reduced => "reduced", .Off => "off" } }
+
+/// What counts: the wish of the person, and that of the system when it asks for less.
+pub fn State.level(s: State) -> ui.MotionPref {
+    if s.still { return .Instant }
+    match s.prefs.moves { .Off => .Instant, .Reduced => .Reduced, .Full => if s.calm_system { .Reduced } else { .Full } }
+}
+
+priv fn Glide.left(g: Glide, clock: u64) -> motion.Pose {
+    if g.began == 0 || clock <= g.began { return motion.Pose { x: g.way.x0, v: g.way.v0 } }
+    motion.pose(g.way, ((clock - g.began).to_f64() / 1_000_000_000.0).to_f32())
+}
+
+priv fn State.goal_offset(s: State, goal: Goal) -> Option<i64> {
+    let most = std.num.max<i64>(s.rows.rows.total() - s.rows.view, 0)
+    match goal {
+        .End => .Some(most)
+        .Message { id, above } => if s.model.message_at(id) is .Some(i) { .Some(std.num.clamp<i64>(s.rows.rows.top(i) - ui.engine.units(above), 0, most)) } else { .None }
+    }
+}
+
+/// Sets out for a goal from where the list is, with the speed it has. Too far away, or without motion, it is there at once.
+pub fn State.glide_to(mut s: State, move goal: Goal) {
+    let speed = if s.glide is .Some(g) { g.left(s.clock).v } else { 0.0 }
+    s.stick = goal is .End
+    s.glide = .None
+    let .Some(to) = s.goal_offset(goal) else { return }
+    let left = ui.engine.points(to - s.rows.offset())
+    if s.level() is .Full && std.f32.abs(left) > ARRIVED && std.f32.abs(left) <= ui.engine.points(s.rows.view) * GLIDE_SCREENS {
+        s.glide = .Some(Glide { goal: move goal, way: motion.segment(SOFT_SPRING.enter, left, speed, 0.0), last: left })
+    } else { let _ = s.rows.scroll_to(to) }
+}
+
+/// Puts the list where it has to be now. True while it is on its way.
+pub fn State.glide_on(mut s: State, clock: u64) -> bool {
+    s.clock = clock
+    let .Some(g) = s.glide else { return false }
+    let .Some(to) = s.goal_offset(g.goal) else { s.glide = .None; return false }
+    let (way, began) = (g.way, if g.began == 0 { clock } else { g.began })
+    // The height of a new row is a guess until it is drawn. Then the goal is elsewhere, and the way goes on from here.
+    let left = ui.engine.points(to - s.rows.offset())
+    if std.f32.abs(left - g.last) > ARRIVED { way = motion.segment(SOFT_SPRING.enter, left, g.left(clock).v, 0.0); began = clock }
+    let on = Glide { goal: g.goal.clone(), way, began, last: left }
+    let p = on.left(clock)
+    if std.f32.abs(p.x) <= ARRIVED && std.f32.abs(p.v) < 20.0 && began != clock {
+        s.glide = .None
+        let _ = s.rows.scroll_to(to)
+        return false
+    }
+    let _ = s.rows.scroll_to(to - ui.engine.units(p.x))
+    on.last = ui.engine.points(to - s.rows.offset())
+    s.glide = .Some(move on)
+    true
+}
+
+/// A message came in at the end, and the list follows it.
+pub fn State.welcome(mut s: State, id: str) {
+    let now = s.now_ms
+    s.fresh.retain(|f| now - f.1 < RUSH_MS && now >= f.1)
+    s.fresh.push((id.clone(), now))
+    if s.fresh.len() > RUSH_MOST { s.glide = .None; s.to_end() } else { s.glide_to(.End) }
+}
+
+/// Just came, and not in a crowd.
+pub fn State.is_fresh(s: State, id: str) -> bool {
+    s.fresh.len() <= RUSH_MOST && s.fresh.find_index({ f => f.0 == id && s.now_ms - f.1 < RUSH_MS }) is .Some(_)
+}
+
+pub fn State.move_update(mut s: State, m: MoveMsg) {
+    match m {
+        .Wish { to } => s.prefs.moves = to
+        .System { calm } => s.calm_system = calm
+    }
+    if !(s.level() is .Full) && s.glide is .Some(g) { let goal = g.goal.clone(); s.glide_to(move goal) }
+}
+
+/// For what lies over the window: it rises a little and comes in, and goes faster.
+pub fn coming(s: ui.Style) -> ui.Style { ui.Style { fade_enter: true, fade_exit: true, enter_dy: RISE, ..s } }

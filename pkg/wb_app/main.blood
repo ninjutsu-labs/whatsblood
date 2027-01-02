@@ -185,7 +185,7 @@ priv fn Desk.first_chat(mut d: Desk, chat: str, line: Line) {
 
 /// How long the window may sleep: until the demo's next event, or the next minute for the clock.
 priv fn Desk.rest(d: Desk) -> u64 {
-    if d.scene.wants_frame_now() { return 8 }
+    if d.scene.wants_frame_now() || d.a.state.glide is .Some(_) { return 8 }
     // A wish that came up while others were carried out.
     if !d.a.state.asks.is_empty() || !d.errands.is_empty() || !d.glances.is_empty() || !d.a.state.out.is_empty() { return 1 }
     // An answer of the database is a matter of milliseconds.
@@ -207,6 +207,7 @@ priv fn Desk.rest(d: Desk) -> u64 {
 
 priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.os.Fd>, ear: Option<wb_windows.Ear>) needs { std.sys.Net, std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
     let ring: Option<ui.FdWake> = if heard is .Some(fd) { sh.watch_fd(fd.borrow().raw_fd()) } else { .None }
+    d.a.state.still = false
     // The system says when it has the keys.
     d.a.state.update(.Prefs { it: .Focus { on: false } })
     let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })

@@ -122,6 +122,7 @@ pub fn State.step_message(mut s: State, by: i64) {
     let (first, count) = s.group(at)
     let top = s.rows.rows.top(first)
     let end = if first + count < n { s.rows.rows.top(first + count) } else { s.rows.rows.total() }
+    s.glide = .None
     if top < s.rows.offset() || end - top > s.rows.view { let _ = s.rows.scroll_to(top) }
     else if end > s.rows.offset() + s.rows.view { let _ = s.rows.scroll_to(end - s.rows.view) }
     s.stick = s.at_end()
