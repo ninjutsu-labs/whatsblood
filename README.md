@@ -107,7 +107,9 @@ cannot change it yet) · ⬜ not yet · ❌ not planned
 
 | **The rest** | Windows | Linux | macOS | Real WhatsApp |
 |---|:---:|:---:|:---:|:---:|
-| Communities, with their groups and announcements | ⬜ | ⬜ | ⬜ | ⬜ |
+| Communities: announcements and all their groups in one place | ⬜ | ⬜ | ⬜ | ⬜ |
+| Join a group of a community, or ask to join | ⬜ | ⬜ | ⬜ | ⬜ |
+| Make a community, add groups to it | ⬜ | ⬜ | ⬜ | ⬜ |
 | Events: plan one, say yes or no | ⬜ | ⬜ | ⬜ | ⬜ |
 | See the status of others | ⬜ | ⬜ | ⬜ | ⬜ |
 | Post a status | ⬜ | ⬜ | ⬜ | ⬜ |
