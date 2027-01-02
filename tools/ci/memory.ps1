@@ -2,7 +2,7 @@
 # largest libraries.
 #   tools\ci\memory.ps1 -Id 1234 [-Inside]
 # With -Inside also what the large pieces look like, as shares only, never what is in them: a picture has few different values, text has letters.
-# RUNTIME: about 3 s. It changes nothing.
+# RUNTIME: about 3 s, with -Inside 10. It changes nothing.
 param([Parameter(Mandatory)][int]$Id, [switch]$Inside)
 Add-Type -TypeDefinition @"
 using System;
@@ -37,8 +37,8 @@ public static class Regions {
     }
     if (words == 0) return "nothing in use";
     var all = new List<KeyValuePair<uint, int>>(often); all.Sort((a, b) => b.Value.CompareTo(a.Value));
-    var s = String.Format("{0} different values, letters {1}%, most often", often.Count, letters * 25 / words);
-    for (int k = 0; k < Math.Min(4, all.Count); k++) s += String.Format(" {0:x8} {1}%", all[k].Key, all[k].Value * 100L / words);
+    var s = String.Format("{0} different values, letters {1}%, the most frequent ones", often.Count, letters * 25 / words);
+    for (int k = 0; k < Math.Min(4, all.Count); k++) s += String.Format(" {0}%", all[k].Value * 100L / words);
     return s;
   }
   public static List<string> Of(int id, bool inside) {

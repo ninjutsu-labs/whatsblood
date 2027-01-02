@@ -27,6 +27,8 @@ priv fn stop(why: str, watched: bool, look: Look) -> u8 needs { std.sys.Stdio, W
 /// The window with the real client. `t` has to come without a yes, see `keep_account`.
 pub fn with_client(args: Vec<str>, t: wb_live.Target) -> u8
     needs { std.sys.Fs, std.sys.FsSys, std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, WinStart, wb_windows.Win, ui.WindowHost, std.tasks.Tasks, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    // Here too, as the test server has a start of its own.
+    plain_letters()
     let args = args.clone()
     if option(args, "--store").is_empty() {
         let place = folders(std.os.target() is .Windows).account

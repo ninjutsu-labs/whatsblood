@@ -295,6 +295,8 @@ function Test-Account {
     # As long as the demo has before it is measured.
     Start-Sleep -Seconds 6
     $w.Refresh()
+    # The goal is under 100 MB, as the Task Manager shows it.
+    if ((Get-Used $w.Id) -match "in use: (\d+)" -and [int]$Matches[1] -gt 100) { throw "with an account $($Matches[1]) MB are in use" }
     "memory of its own with an account: $([math]::Round($w.PrivateMemorySize64 / 1MB)) MB"
     try { Get-Used $w.Id } catch { "no answer: $_" }
     try { & "$PSScriptRoot\memory.ps1" -Id $w.Id -Inside } catch { "no answer: $_" }

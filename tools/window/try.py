@@ -295,8 +295,8 @@ def load(s):
     s.picture("all")
     slow = [int(x.split(": ")[1].split()[0]) for x in (s.dir / "window.err").read_text().splitlines() if x.startswith("picture ")]
     s.say(f"pictures with 8 ms of work or more: {len(slow)}, the worst {max(slow, default=0)} ms")
-    if max(slow, default=0) > 16:
-        s.wrong("a picture took more than 16 ms")
+    if max(slow, default=0) > SLOWEST:
+        s.wrong(f"a picture took more than {SLOWEST} ms")
     s.rest("after the big history")
     time.sleep(15)
     s.say(f"a while later memory {s.memory()}")
@@ -309,6 +309,8 @@ def load(s):
 
 OLD = 300_000
 # With LONG=1 as often as the plan says, which takes five minutes.
+# In ms. A computer with few cores and no graphics card, as at GitHub, needs more.
+SLOWEST = int(os.environ.get("SLOWEST", "16"))
 KILLS = int(os.environ.get("KILLS", "50"))
 CUTS = 100 if os.environ.get("LONG") else 10
 AGAIN = (131, 153)
