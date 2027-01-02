@@ -49,6 +49,8 @@ struct Files {
     /// What the window has asked for, until there is a moment to look at it.
     asked: Vec<wb_model.Command> = []
     priv pleas: u64 = 0
+    /// Not before this moment is a file tried again that could not be deleted.
+    tidy_after: u64 = 0
 }
 
 /// What a helper has to do.
@@ -158,7 +160,7 @@ fn Live.sort_wishes(mut l: Live, mut f: Files, w: Wire) needs { Keep, std.sys.Cl
     }
 }
 
-priv fn Live.place_of(l: Live, chat: str, id: str) -> Option<wb_protocol.Place> needs { Keep } fails { wb_protocol.VaultError } {
+fn Live.place_of(l: Live, chat: str, id: str) -> Option<wb_protocol.Place> needs { Keep } fails { wb_protocol.VaultError } {
     let at = wb_protocol.Jid.from_chat(chat) ?? return .None
     provide { KeepVault } { l.client.file_of(at, id)? }
 }
@@ -449,7 +451,7 @@ priv fn decrypt_file(part: str, new: str, path: str, p: wb_protocol.Place) -> bo
 
 /// A new name is safe from a power cut only when its folder is on the disk too. Windows does that by itself, and does
 /// not open a folder like this.
-priv fn keep_names(dir: str) needs { std.sys.Fs } {
+fn keep_names(dir: str) needs { std.sys.Fs } {
     let .Ok(fd) = try std.sys.Fs.open(dir, .Read) else { return }
     std.sys.Fs.sync(fd, .Stable) ?? ()
     std.sys.Fs.close(move fd) ?? ()

@@ -61,13 +61,14 @@ test "a photo whose file vanished is far away again, and comes again" {
         let b = bench()?
         b.d.files = folder.clone()
         b.d.a.state.take(.Arrived { message: wb_model.Message { id: "v", chat: "owls", from: "vlad", name: "Vlad", at: START / 1000, body: .Photo { file: wb_model.File { name: "nobody-knows.jpg", mime: "image/jpeg", state: .Ready, path: "${folder}/a.jpg", width: 100, height: 100 }, caption: "" } } })
-        b.d.missing_files(["v"])
         let .Some(i) = b.d.a.state.model.message_at("v") else { assert false; return }
+        b.d.missing_files([i])
         assert wb_model.file_of(b.d.a.state.model.messages[i].body) is .Some(f) && f.state is .Ready
         assert sweep_files(folder, [])
         // Looked at once already, so only the sweep makes it look again.
-        b.d.weighed(Room {}, true)
-        b.d.missing_files(["v"])
+        b.d.weighed(Room {}, true, false)
+        assert b.d.a.state.notice == words.SWEEP_PART
+        b.d.missing_files([i])
         assert wb_model.file_of(b.d.a.state.model.messages[i].body) is .Some(f) && f.state is .Remote && f.path.is_empty()
         let _ = try std.sys.Fs.remove_tree(folder)
     }
@@ -110,4 +111,23 @@ test "the button shows one of the files in its folder" {
     s.storage.room = .Some(Room { files: 5, count: 1, one: "/files/a.jpg" })
     s.update(.Prefs { it: .Where })
     assert s.asks.contains(.ShowFile { path: "/files/a.jpg", foreign: true })
+}
+
+test "the errand that removes files knows what waits to be sent, however its path is written" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let folder = full_folder("keep")
+        let b = bench()?
+        b.d.files = folder.clone()
+        b.d.a.state.model.messages.push(wb_model.Message { id: "mine", chat: "owls", from: wb_model.ME, name: "", at: START / 1000, ticks: .Failed, body: .Photo { file: wb_model.File { name: "a.jpg", mime: "image/jpeg", state: .Failed, path: "${folder}/inside/../A.jpg" }, caption: "" } })
+        b.d.a.state.update(.Chosen { paths: ["${folder}/b.ogg"] })
+        b.d.errands = []
+        b.d.a.state.storage.room = .Some(Room { files: 1500, count: 2 })
+        b.d.a.state.update(.Prefs { it: .Sweep })
+        b.d.a.state.update(.Prefs { it: .Sweep })
+        b.d.serve()
+        let .Some(k) = b.d.errands.find_index({ e => e is .Sweep { .. } }) else { assert false; return }
+        assert b.d.errands[k] is .Sweep { files, keep, .. } && files == folder && sweep_files(files, keep.view_of())
+        for left in ["a.jpg", "b.ogg"] { assert (try std.sys.Fs.exists("${folder}/${left}")).ok() == .Some(true) }
+        let _ = try std.sys.Fs.remove_tree(folder)
+    }
 }

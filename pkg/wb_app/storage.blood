@@ -46,11 +46,15 @@ priv fn whole_files(folder: str) -> Vec<(str, u64)> needs { std.sys.Fs } {
     out
 }
 
-/// Removes the files that came here, but none of `keep`. Gives back whether all of it worked.
+priv fn name_alone(path: str) -> str { (std.path.file_name(path) ?? path.clone()).lower() }
+
+/// Removes the files that came here, but none of `keep`. The name alone decides, because a path can be written in many ways. So rather
+/// one too many stays. Gives back whether all of it worked.
 pub fn sweep_files(folder: str, keep: [str]) -> bool needs { std.sys.Fs } {
     let good = true
+    let names: Vec<str> = [name_alone(k) for k in keep]
     for (path, _) in whole_files(folder) {
-        if keep.find_index({ x => x == path }) is .Some(_) { continue }
+        if names.contains(name_alone(path)) { continue }
         std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => good = false }
     }
     good
@@ -65,17 +69,18 @@ pub fn State.needed_files(s: State) -> Vec<str> {
     out
 }
 
-/// Files can vanish: swept away here, or by somebody else. Then the message shows again that its file is not here, and it can come again.
-pub fn Desk.missing_files(mut d: Desk, ids: Vec<str>) needs { std.sys.Fs } {
+/// Files can vanish: swept away here, or by somebody else before the message was first shown. Then the message says again that its
+/// file is not here, and it can come again. `rows` are places in the model: this runs in every frame, so nothing is searched.
+pub fn Desk.missing_files(mut d: Desk, rows: Vec<u64>) needs { std.sys.Fs } {
     if d.files.is_empty() { return }
-    for id in ids {
-        if d.there.contains(id) { continue }
-        let .Some(i) = d.a.state.model.message_at(id) else { continue }
+    for i in rows {
         // Most messages have no file, and this runs in every frame.
         let .Some(f) = wb_model.file_of(d.a.state.model.messages[i].body) else { continue }
-        if d.a.state.model.messages[i].unsent() { continue }
-        if !(f.state is .Ready) || !std.path.is_under_in(std.path.host_flavor(), f.path, d.files) { continue }
+        let id = d.a.state.model.messages[i].id.clone()
+        if d.there.contains(id) || d.a.state.model.messages[i].unsent() { continue }
+        if !(f.state is .Ready) { continue }
         let _ = d.there.insert(id.clone())
+        if !std.path.is_under_in(std.path.host_flavor(), f.path, d.files) { continue }
         // A disk that does not answer is no reason to forget a file.
         if (try std.sys.Fs.exists(f.path)) is .Ok(there) && !there { let chat = d.a.state.model.messages[i].chat.clone(); d.forget_file(chat, id) }
     }
@@ -90,7 +95,8 @@ priv fn Desk.forget_file(mut d: Desk, chat: str, id: str) {
 }
 
 /// What the errand brought.
-pub fn Desk.weighed(mut d: Desk, room: Room, swept: bool) {
+pub fn Desk.weighed(mut d: Desk, room: Room, swept: bool, whole: bool) {
+    if !whole { d.a.state.say(words.SWEEP_PART) }
     d.a.state.storage = Storage { room: .Some(room.clone()) }
     // All of them are looked at again.
     if swept { d.there = Set.new<str>() }

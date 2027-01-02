@@ -109,7 +109,7 @@ pub fn State.link_update(mut s: State, m: LinkMsg) {
         }
         .Close => { if s.link_closes() { s.linking.page = .None; s.model.codes = []; s.asks.push(.FocusText) } }
         .Again => { if s.demo { s.made_up_codes() } else { s.asks.push(.LinkAgain) } }
-        .AskUnlink => s.over = .Unlink
+        .AskUnlink => if s.demo || s.can_unlink { s.over = .Unlink }
         .Unlink => {
             if !(s.over is .Unlink) { return }
             s.over = .None
@@ -164,6 +164,10 @@ pub fn Desk.show_code(mut d: Desk, mut sh: ui.Window) needs { ui.WindowHost } {
 pub fn link_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     let s = a.state
     v.col("link page", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 26.0 }, |mut v| {
+        if !s.notice.is_empty() {
+            let st_warn = fill(mut v, t.warn, 8.0, ui.Insets.xy(12.0, 6.0))
+            v.row("notice", ui.Box { style: st_warn, w: .Hug, h: .Hug }, |mut v| { v.text("text", s.notice, ink(mut v, 13.0, t.on_warn, false)) })
+        }
         v.row("name", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }, |mut v| {
             if !a.logo.is_none() { v.image("logo", ui.Size.new(46.0, 46.0), a.logo) }
             v.text("app", words.APP, ink(mut v, 24.0, t.text, true))
@@ -240,6 +244,7 @@ pub fn coming_line(s: State, t: Theme, mut v: ui.View<Msg>) {
 
 /// The part of the settings about the phone.
 priv fn account_setting(s: State, t: Theme, mut v: ui.View<Msg>) {
+    if !s.demo && !s.can_unlink { return }
     setting(mut v, "account", words.ACCOUNT, if s.demo { words.ACCOUNT_DEMO } else { words.ACCOUNT_MORE }, t) { mut v =>
         if s.demo { word_button(mut v, "try", words.LINK_TRY, false, t, .Link { it: .Try }) }
         word_button(mut v, "unlink", if s.demo { words.UNLINK_TRY } else { words.UNLINK }, false, t, .Link { it: .AskUnlink })

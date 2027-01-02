@@ -360,9 +360,10 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
     let end = std.num.min<u64>(at.end, d.a.state.model.messages.len())
     // The photos of a group belong to the row of the first.
     if end > 0 { let (first, photos) = d.a.state.group(end - 1); end = first + photos }
-    d.missing_files([d.a.state.model.messages[i].id.clone() for (i, _, _) in d.a.state.shown_photos(at.first, end)])
+    let rows = d.a.state.shown_photos(at.first, end)
+    d.missing_files([i for (i, _, _) in rows])
     let far: Vec<str> = []
-    for (i, k, photos) in d.a.state.shown_photos(at.first, end) {
+    for (i, k, photos) in rows {
         if !d.a.state.model.messages[i].unsent() && wb_model.file_of(d.a.state.model.messages[i].body) is .Some(f) && f.state is .Remote { far.push(d.a.state.model.messages[i].id.clone()) }
         let id = d.a.state.model.messages[i].id.clone()
         let (state, path) = match d.a.state.model.messages[i].body {
@@ -406,7 +407,7 @@ pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost,
             .Text => if sh.clipboard_read() is .Some(text) { d.write(text, false); d.a.state.update(.Typed) }
             .Saved => d.a.state.say(words.SAVED)
             .AtLogin { on } => d.a.state.at_login = .Some(on)
-            .Weighed { room, swept } => d.weighed(room, swept)
+            .Weighed { room, swept, whole } => d.weighed(room, swept, whole)
             .Sorry { text } => d.a.state.say(text)
         }
         d.scene.invalidate()

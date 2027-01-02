@@ -29,7 +29,8 @@ pub enum Brought {
     Saved
     /// Whether it starts with the computer now.
     AtLogin { on: bool }
-    Weighed { room: Room, swept: bool }
+    /// `whole` is false when some files could not be removed.
+    Weighed { room: Room, swept: bool, whole: bool }
     /// Something did not work; for a person.
     Sorry { text: str }
 }
@@ -100,10 +101,10 @@ priv fn on_windows(e: Errand) -> Brought needs { std.sys.Fs, wb_windows.Win } {
 
 priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, wb_windows.Win } fails { wb_desktop.Trouble } {
     // These are the same everywhere.
-    if e is .Weigh { store, files } { return .Weighed { room: weigh(store, files), swept: false } }
+    if e is .Weigh { store, files } { return .Weighed { room: weigh(store, files), swept: false, whole: true } }
     if e is .Sweep { store, files, keep } {
-        let _ = sweep_files(files, keep.view_of())
-        return .Weighed { room: weigh(store, files), swept: true }
+        let whole = sweep_files(files, keep.view_of())
+        return .Weighed { room: weigh(store, files), swept: true, whole }
     }
     if std.os.target() is .Windows { return on_windows(e) }
     match e {

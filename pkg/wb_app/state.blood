@@ -209,6 +209,8 @@ pub struct State {
     pub look: Look = .Blood
     pub demo: bool = false
     pub linking: Linking = Linking {}
+    /// There is a client that can end the link. Before that nothing offers it.
+    pub can_unlink: bool = false
     pub storage: Storage = Storage {}
     pub prefs_tab: PrefsTab = .General
     /// Nothing moves: for pictures and most tests.
