@@ -10,7 +10,7 @@ priv fn Bench.block(mut b: Bench, id: str) needs { std.sys.Fs, ui.WindowHost } {
 }
 priv fn sent_any(s: State) -> u64 {
     let n: u64 = 0
-    for c in s.out { if c is .SendText { .. } | .SendFiles { .. } | .SendPoll { .. } | .Forward { .. } | .React { .. } { n += 1 } }
+    for c in s.out { if c is .SendText { .. } | .SendFiles { .. } | .SendPoll { .. } | .Forward { .. } | .React { .. } | .Vote { .. } | .Retry { .. } | .Edit { .. } | .SetVanish { .. } | .Typing { .. } { n += 1 }; if c is .Delete { for_all: true, .. } { n += 1 } }
     n
 }
 
@@ -62,4 +62,34 @@ test "the button in the chat and the one in the settings let somebody in again" 
         b.click(over_panel().child("foot").child("keep"))
         assert b.d.a.state.over is .None
     }
+}
+
+test "a vote, another try, a change, taking back, a voice note and a chat that was chosen before do not reach them either" {
+    let s = State.new(.Blood, false)
+    s.take(.Able { can: wb_model.CAN_ALL })
+    s.now_ms = 1_000_000
+    s.take(.Chats { chats: [wb_model.Chat { id: "a", name: "A" }, wb_model.Chat { id: "b", name: "B" }] })
+    s.open("a")
+    let mine = wb_model.Message { id: "m", chat: "a", from: wb_model.ME, name: "", at: 990, body: .Text { text: "hi" }, ticks: .Sent }
+    let poll = wb_model.Message { id: "p", from: "a", name: "A", ticks: .Incoming, body: .Poll { poll: wb_model.Poll { question: "q", options: ["x", "y"] } }, ..mine.clone() }
+    let stuck = wb_model.Message { id: "f", ticks: .Failed, ..mine.clone() }
+    s.take(.History { chat: "a", messages: [mine, poll, stuck], more: false })
+    // Chosen for forwarding, and a change begun, before the phone blocks them.
+    s.act("m", .Edit)
+    s.draft = "other words"
+    let all = [Msg.Poll { it: .Choose { id: "p", option: 0 } }, .Retry { id: "f" }, .Send, .Typed, .Page { it: .Vanish { seconds: 86_400 } }, .ChatDo { id: "a", what: .Vanish { seconds: 86_400 } }]
+    s.take(.Blocked { people: ["a"] })
+    s.out.clear()
+    for m in all { s.update(m.clone()) }
+    s.over = .Delete { ids: ["m"] }
+    assert !s.can_take_back(["m"])
+    s.update(.DeleteNow { for_all: true })
+    let _ = s.recordings.insert("a", Recording { ms: 5000, path: "/v.ogg" })
+    s.update(.Voice { it: .Send })
+    s.open("b")
+    s.over = .Forward { ids: ["m"] }
+    s.passing.to = ["a", "b"]
+    s.update(.PassOn)
+    assert sent_any(s) == 0 || (sent_any(s) == 1 && s.out.find_index({ c => c is .Forward { to, .. } && to == "b" }) is .Some(_))
+    assert !s.chat_acts("a").contains(.Ask { step: .Vanish })
 }

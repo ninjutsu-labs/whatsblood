@@ -3,6 +3,13 @@ namespace wb_app
 
 pub fn State.is_blocked(s: State, person: str) -> bool { s.model.blocked.contains(person) }
 
+/// For everything that would reach somebody: says why not, and that it does not happen.
+pub fn State.not_to(mut s: State, chat: str) -> bool {
+    if !s.is_blocked(chat) { return false }
+    s.say(words.you_blocked(s.blocked_name(chat)))
+    true
+}
+
 /// The open chat is with somebody who is blocked.
 pub fn State.blocked_here(s: State) -> bool { !s.model.current.is_empty() && s.is_blocked(s.model.current) }
 

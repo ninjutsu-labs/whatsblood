@@ -280,11 +280,10 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.
     let size = d.a.state.prefs.size
     let open = true
     // A movement to look at, a moment after the start.
-    let (what, due) = (show.clone(), d.a.state.now_ms + 1500)
-    let (drawn, late, before) = (0u64, 0i64, 0i64)
+    let moves = MoveShown { what: show.clone(), due: d.a.state.now_ms + 1500 }
     let turns: u64 = 0
     while open && !d.a.state.quits {
-        if !what.is_empty() && before == 0 && d.a.state.now_ms >= due { if d.begins(what) { before = (std.perf.now_ns() / 1000).to_i64() } else { what = "" } }
+        if moves.start(mut d, (std.perf.now_ns() / 1000).to_i64()) is .Some(said) { std.sys.Stdio.eprintln(said) }
         d.set_clock(ui.WindowHost.now_ns())
         let began = std.perf.now_ns()
         let kind = d.turn(mut sh, line)
@@ -294,17 +293,8 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.
             if ms >= 8 { std.sys.Stdio.eprintln("picture ${turns}: ${ms} ms of work") }
         }
         if !(kind is .Idle) { let _ = sh.present(mut d.scene, kind, d.is_moving()) }
-        if before != 0 && !(kind is .Idle) {
-            let now = (std.perf.now_ns() / 1000).to_i64()
-            drawn += 1
-            late = std.num.max<i64>(late, now - before)
-            before = now
-            if !d.is_moving() {
-                std.sys.Stdio.eprintln("${what}: ${drawn} pictures in the window, the longest wait for one ${late / 1000} ms, motion ${match d.a.state.level() { .Full => "full", .Instant => "off", _ => "reduced" }}")
-                what = ""
-                before = 0
-            }
-        }
+        let level = match d.a.state.level() { .Full => "full", .Instant => "off", _ => "reduced" }
+        if moves.went(!(kind is .Idle), d.is_moving(), level, (std.perf.now_ns() / 1000).to_i64()) is .Some(said) { std.sys.Stdio.eprintln(said) }
         if look != d.a.state.look {
             look = d.a.state.look
             let _ = sh.set_theme(look.base())
@@ -314,7 +304,7 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.
             size = d.a.state.prefs.size
             d.scene.invalidate()
         }
-        let wait = if what.is_empty() { d.rest() } else { std.num.min<u64>(d.rest(), 50) }
+        let wait = if moves.what.is_empty() { d.rest() } else { std.num.min<u64>(d.rest(), 50) }
         open = {
             let into = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
             sh.poll_inputs_with(wait, mut into, mut d.scene, mut d.a, text, draw, on)
