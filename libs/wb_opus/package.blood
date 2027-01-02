@@ -1,0 +1,6 @@
+/// Writes speech as Opus, in the form of a voice message: one voice, 48,000 values in a second, pieces of 20 ms. Plain Blood, needs
+/// nothing. MIT licence; the parts that come from libopus are under its BSD licence, see LICENSE.
+Package {
+    name: "wb_opus"
+    test_caps: [.Fs, .Env]
+}

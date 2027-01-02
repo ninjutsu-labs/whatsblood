@@ -1,0 +1,8 @@
+/// Turns raw sound into a voice message by hand, to listen to it and to look at it with other programs:
+/// `blood run wb_opus.trial.main -- IN OUT`. IN has 48,000 values of 16 bits for each second, one voice.
+Package {
+    name: "wb_opus.trial"
+    entry: "wb_opus.trial.main"
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    deps: [Dep { name: "wb_opus" }]
+}
