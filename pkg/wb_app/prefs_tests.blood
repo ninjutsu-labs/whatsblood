@@ -122,3 +122,20 @@ test "in a low window the settings scroll and the buttons below stay" {
         assert b.d.a.state.prefs.online
     }
 }
+
+test "starting with the computer is offered when the system has said what is so, and shows what the system says" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.config = "/nowhere/config"
+        b.d.a.state.update(.Prefs { it: .Open })
+        b.d.scene.invalidate()
+        b.settle()
+        assert b.d.errands == [Errand.AtLogin { settings: "/nowhere/config", wish: .None }] && b.d.scene.rect_of(setting_choice("login", 1)) is .None
+        b.d.errands = []
+        b.d.a.state.at_login = .Some(false)
+        b.d.scene.invalidate()
+        b.settle()
+        b.click(setting_choice("login", 1))
+        assert b.d.errands == [Errand.AtLogin { settings: "/nowhere/config", wish: .Some(true) }] && b.d.a.state.at_login == .Some(false)
+    }
+}

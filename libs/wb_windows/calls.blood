@@ -169,6 +169,13 @@ pub shareable extern service Win {
     @indirect fn registry(f: u64, root: u64, @ptr key: [u16], @ptr value: [u16], kind: u32, @ptr data: [u8], len: u32) -> i32
 
     @target(os: "windows")
+    @indirect fn registry_get(f: u64, root: u64, @ptr key: [u16], @ptr value: [u16], kinds: u32, kind: u64, @ptr mut out: [u8], mut len: u32) -> i32
+    @target(os: "windows")
+    @indirect fn registry_drop(f: u64, root: u64, @ptr key: [u16], @ptr value: [u16]) -> i32
+    @target(os: "windows")
+    @indirect fn module_path(f: u64, program: u64, @ptr mut out: [u16], len: u32) -> u32
+
+    @target(os: "windows")
     @c_symbol("wb_toast_query") fn toast_query_at() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
     @target(os: "windows")
     @c_symbol("wb_toast_click") fn toast_click_at() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>

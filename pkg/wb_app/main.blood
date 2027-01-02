@@ -154,7 +154,7 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
     }
     defer sh.close()
     resize(mut sh, size_now, 100, width, HEIGHT)
-    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, width, HEIGHT), demo: move demo, files, look_file, habit_file, prefs_file, stored, owed: if stored { 1 } else { 0 } }
+    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, width, HEIGHT), demo: move demo, files, look_file, habit_file, prefs_file, config: if shot.is_empty() { std.path.parent(settings) ?? "" } else { "" }, stored, owed: if stored { 1 } else { 0 } }
     if stored { d.first_chat(chat, line) }
     d.a.logo = logo(mut sh)
     d.a.glyphs.on = std.os.target() is .Windows

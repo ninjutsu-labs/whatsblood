@@ -1,0 +1,39 @@
+/// Starting a program when the person logs in, by a file in the folder `autostart` of their settings. Every desktop has a page
+/// where they see it and can switch it off, so this file is the truth and not a note of our own.
+namespace wb_desktop
+
+priv fn login_file(settings: str, id: str) -> str { std.path.join(std.path.join(settings, "autostart"), "${id}.desktop") }
+
+/// A program's path as the line `Exec` wants it: first as a word in quotes, and then as a text of the file. `.None` for a path
+/// that no such line can hold.
+pub fn exec_line(program: str) -> Option<str> {
+    for c in program.chars() { if c < 32 || c == 127 { return .None } }
+    let word = program.replace("\\", "\\\\").replace("\"", "\\\"").replace("`", "\\`").replace("$", "\\$").replace("%", "%%")
+    .Some("\"${word.replace("\\", "\\\\")}\"")
+}
+
+/// Whether it starts at login. `settings` is the folder for settings, such as `~/.config`.
+pub fn starts_at_login(settings: str, id: str) -> bool needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text(login_file(settings, id))
+    let .Some(lines) = text else { return false }
+    for line in lines.split("\n") {
+        // So some desktops switch it off.
+        let plain = line.trim().replace(" ", "").lower()
+        if plain == "hidden=true" || plain == "x-gnome-autostart-enabled=false" { return false }
+    }
+    true
+}
+
+pub fn start_at_login(settings: str, id: str, name: str, on: bool) needs { std.sys.Fs } fails { Trouble } {
+    let file = login_file(settings, id)
+    let sorry = "Whether it starts with the computer could not be changed."
+    if !on {
+        if (try std.sys.Fs.exists(file)) is .Ok(there) && !there { return }
+        std.sys.Fs.remove(file) catch { std.sys.IoError { .. } => fail bad(sorry) }
+        return
+    }
+    let program = std.sys.Fs.read_link("/proc/self/exe") catch { std.sys.IoError { .. } => fail bad(sorry) }
+    let .Some(exec) = exec_line(program) else { fail bad(sorry) }
+    std.sys.Fs.make_dir_all(std.path.join(settings, "autostart")) catch { std.sys.IoError { .. } => fail bad(sorry) }
+    std.sys.Fs.write(file, std.bytes.of_str("[Desktop Entry]\nType=Application\nName=${name}\nExec=${exec}\nTerminal=false\n")) catch { std.sys.IoError { .. } => fail bad(sorry) }
+}

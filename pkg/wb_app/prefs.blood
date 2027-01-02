@@ -57,6 +57,7 @@ pub enum PrefsMsg {
     Online { on: bool }
     Notify { how: Notify }
     Sound { on: bool }
+    AtLogin { on: bool }
     /// The window got the keys, or lost them.
     Focus { on: bool }
 }
@@ -64,7 +65,7 @@ pub enum PrefsMsg {
 pub fn State.prefs_update(mut s: State, m: PrefsMsg) {
     let old = s.prefs
     match m {
-        .Open => { if s.over is .None { s.over = .Prefs } else if s.over is .Prefs { s.over = .None } }
+        .Open => { if s.over is .None { s.over = .Prefs; s.asks.push(.AtLogin { wish: .None }) } else if s.over is .Prefs { s.over = .None } }
         .Size { percent } => { for size in SIZES { if size == percent { s.prefs.size = size } } }
         .SizeBy { by } => {
             let at = 1i64
@@ -75,6 +76,7 @@ pub fn State.prefs_update(mut s: State, m: PrefsMsg) {
         .Online { on } => { if s.can_be_seen { s.prefs.online = on } }
         .Notify { how } => { s.prefs.notify = how; if how == .Off { s.rings_away() } else if s.ringing.up { s.ring_soon() } }
         .Sound { on } => s.prefs.ring_sound = on
+        .AtLogin { on } => s.asks.push(.AtLogin { wish: .Some(on) })
         .Focus { on } => {
             s.focused = on
             s.model.focused = on
@@ -135,6 +137,12 @@ pub fn prefs_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                 setting(mut v, "sound", words.RING_SOUND, "", t) { mut v =>
                     choice(mut v, "c0", words.ON, s.prefs.ring_sound, true, t, .Prefs { it: .Sound { on: true } })
                     choice(mut v, "c1", words.OFF, !s.prefs.ring_sound, true, t, .Prefs { it: .Sound { on: false } })
+                }
+            }
+            if s.at_login is .Some(now) {
+                setting(mut v, "login", words.AT_LOGIN, "", t) { mut v =>
+                    choice(mut v, "c0", words.OFF, !now, true, t, .Prefs { it: .AtLogin { on: false } })
+                    choice(mut v, "c1", words.ON, now, true, t, .Prefs { it: .AtLogin { on: true } })
                 }
             }
             // A client that only reads never offers it.

@@ -17,6 +17,8 @@ pub struct Desk {
     pub errands: Vec<Errand> = []
     /// Notifications on their way to the system.
     pub signs: Vec<Sign> = []
+    /// The folder where all programs of this person keep their settings. Empty when a test or a picture must not change it.
+    pub config: str = ""
     /// Errands that are not back yet.
     pub away: u64 = 0
     /// Text on its way to the clipboard.
@@ -355,6 +357,7 @@ pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost 
             .Files { paths } => d.a.state.update(.Chosen { paths })
             .Text => if sh.clipboard_read() is .Some(text) { d.write(text, false); d.a.state.update(.Typed) }
             .Saved => d.a.state.say(words.SAVED)
+            .AtLogin { on } => d.a.state.at_login = .Some(on)
             .Sorry { text } => d.a.state.say(text)
         }
         d.scene.invalidate()
@@ -386,6 +389,7 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .SaveHabit { text } => { if !d.habit_file.is_empty() { let _ = try std.sys.Fs.write(d.habit_file, std.bytes.of_str(text)) } }
             .SavePrefs { text } => { if !d.prefs_file.is_empty() { std.sys.Fs.write(d.prefs_file, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_PREFS) } } }
             .Notify { sign } => d.signs.push(sign.clone())
+            .AtLogin { wish } => if !d.config.is_empty() { d.errands.push(.AtLogin { settings: d.config.clone(), wish }) }
             .SaveLook { look } => {
                 if !d.look_file.is_empty() {
                     std.sys.Fs.write(d.look_file, std.bytes.of_str(look.word())) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_LOOK) }

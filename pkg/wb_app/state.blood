@@ -71,6 +71,8 @@ pub enum Ask {
     SavePrefs { text: str }
     /// Shows something outside the window.
     Notify { sign: Sign }
+    /// Starts with the computer, or no longer. Without a wish it only looks.
+    AtLogin { wish: Option<bool> }
     /// The next letters go into the message field.
     FocusText
     /// Replace the whole text of the composer.
@@ -233,6 +235,8 @@ pub struct State {
     /// What the client was told last.
     pub told_here: bool = false
     pub ringing: Ringing = Ringing {}
+    /// Whether it starts with the computer. Nothing until the system has said so.
+    pub at_login: Option<bool> = .None
     /// Whether the other person of this chat is there, and when they were last.
     pub seen: Option<(str, bool, i64)> = .None
     pub page: Page = Page {}

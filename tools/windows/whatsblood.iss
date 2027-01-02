@@ -46,6 +46,8 @@ Name: "{autodesktop}\Whatsblood"; Filename: "{app}\whatsblood.exe"; Tasks: deskt
 [Registry]
 ; The program writes its name there for the notifications.
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Whatsblood"; Flags: dontcreatekey uninsdeletekey
+; And here, when the person wants it to start with the computer.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Whatsblood"; Flags: dontcreatekey uninsdeletevalue
 
 [Run]
 Filename: "{app}\whatsblood.exe"; Description: "{cm:LaunchProgram,Whatsblood}"; Flags: nowait postinstall skipifsilent

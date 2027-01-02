@@ -1,0 +1,30 @@
+namespace wb_desktop
+
+test "a path stays one word and runs nothing else" {
+    assert exec_line("/opt/whats blood/app") == .Some("\"/opt/whats blood/app\"")
+    // The quotes of the word and those of the file, one after the other.
+    assert exec_line("/a\"b$(x)`y`%f\\z") == .Some("\"/a\\\\\"b\\\\$(x)\\\\`y\\\\`%%f\\\\\\\\z\"")
+    assert exec_line("/a\nHidden=true") is .None
+}
+
+test "it is switched on and off, and what the desktop wrote counts" {
+    provide { std.sys.Host } {
+        let dir = std.path.join(std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp", "wb-login-${std.time.wall_ns()}")
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        assert !starts_at_login(dir, "app")
+        start_at_login(dir, "app", "App", false)?
+        if std.os.target() is .Linux {
+            start_at_login(dir, "app", "App", true)?
+            assert starts_at_login(dir, "app")
+            let file = login_file(dir, "app")
+            let text = std.sys.Fs.read_text(file)?
+            assert text.contains("\nExec=\"/") && text.contains("\nName=App\n")
+            std.sys.Fs.write(file, std.bytes.of_str("${text}X-GNOME-Autostart-enabled = false\n"))?
+            assert !starts_at_login(dir, "app")
+            start_at_login(dir, "app", "App", true)?
+            assert starts_at_login(dir, "app")
+            start_at_login(dir, "app", "App", false)?
+        }
+        assert !starts_at_login(dir, "app")
+    }
+}
