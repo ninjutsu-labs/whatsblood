@@ -187,7 +187,7 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
         "rich" | "link" => {
             let (chat, now) = (d.a.state.model.current.clone(), d.a.state.now_ms / 1000)
             let said = "*Midnight* means _midnight_, ~not noon~. 🦇 Bring *_garlic-free_* snacks and see https://example.com/castle/how_to_get_there?by=bat&from=the%20old%20mill (or www.example.org)."
-            d.a.state.take(.Arrived { message: wb_model.Message { id: "shown-0", chat: chat.clone(), from: "vlad", name: "Vlad", at: now - 60, body: .Text { text: said.clone() }, ticks: .Incoming } })
+            d.a.state.take(.Arrived { message: wb_model.Message { id: "shown-0", chat: chat.clone(), from: "vlad", name: "Vlad", at: now - 60, body: .Text { text: said }, ticks: .Incoming } })
             d.a.state.take(.Arrived { message: wb_model.Message { id: "shown-1", chat, from: wb_model.ME.clone(), name: "You", at: now, body: .Text { text: "The door code is `1666`:\n```if night {\n    open(door)\n}```\n*Do not* tell ~anybody~ _Van Helsing_. https://example.com" }, ticks: .Read } })
             if over == "link" { d.a.state.update(.OpenLink { address: "https://bank.example@evil.example/login" }) }
         }

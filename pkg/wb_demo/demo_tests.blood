@@ -228,7 +228,7 @@ test "a message goes on to another chat, and counts how often it did" {
     let all = d.messages()
     let id = all[all.find_index({ m => m.chat == "owls" && m.body is .Photo { .. } }) ?? 0].id.clone()
     let out: Vec<wb_model.Event> = []
-    d.command(.Forward { chat: "owls", id: id.clone(), to: "grandma", new_id: "f1" }, 1_000_000_000, mut out)
+    d.command(.Forward { chat: "owls", id, to: "grandma", new_id: "f1" }, 1_000_000_000, mut out)
     assert out.len() == 1 && out[0] is .Arrived { message } && message.chat == "grandma" && message.from == wb_model.ME && message.forwarded == 1
     d.tick(1_000_001_000, mut out)
     out = []
