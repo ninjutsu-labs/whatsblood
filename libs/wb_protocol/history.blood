@@ -306,6 +306,7 @@ priv fn HistoryReader.number(r: HistoryReader, at: u64) -> Option<(u64, u64)> fa
     fail HistoryError.Damaged
 }
 
+@derive(Copy)
 priv struct Field { field: u64, wire: u64, from: u64, size: u64 }
 
 /// The next field: its value lies at `from` and has `size` bytes, which may still be to come.

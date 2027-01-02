@@ -206,3 +206,62 @@ test "the key is changed while the client works with it" {
         }
     } }
 }
+
+// The two below use real files, so they show what Linux, Windows and macOS really do.
+
+test "two windows cannot use the same keys" {
+    provide { std.sys.Host, http.DnsLookup, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let dir = std.path.join(home.path(), "keys")
+        make_folder(dir)?
+        let other = std.sys.Fs.open(std.path.join(dir, "lock"), .ReadWriteCreate)?
+        let locked = try std.sys.Fs.lock(other, .ExclusiveNonBlocking)
+        defer std.sys.Fs.close(move other) ?? ()
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let target = Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false }
+        provide { ShelfKeep(shared) } { run_sealed(w, target, dir) }
+        assert locked is .Ok(_) && heard(w) == "trouble, ?, " && std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.steps }) == 0
+        // The other window is closed: then this one may.
+        std.sys.Fs.lock(other, .Unlock)?
+        w.unlink()
+        provide { ShelfKeep(shared) } { run_sealed(w, target, dir) }
+        assert heard(w).ends_with("unlinked false, ?, ")
+    }
+}
+
+test "nobody else on this computer can read the keys" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let dir = std.path.join(home.path(), "keys")
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } { let _ = SafeKey.open(dir, NOW)? }
+        let key = std.path.join(dir, "key-1")
+        if std.os.target() is .Windows {
+            // Windows gives a new folder the rights of the one above it, and this one is in the person's own
+            // folder. Everyone, Users, Authenticated Users and Guests must not be there. These are their
+            // numbers, because the names are in the language of Windows.
+            for path in [dir, key] {
+                let list = std.path.join(home.path(), "rights")
+                let cmd = std.sys.command("icacls")
+                std.sys.arg(mut cmd, path)
+                std.sys.arg(mut cmd, "/save")
+                std.sys.arg(mut cmd, list)
+                let out = std.sys.run_bytes(cmd, 100_000)?
+                assert out.status is .Code { code } && code == 0
+                let raw = std.sys.Fs.read(list)?
+                // It is written in UTF-16, and has only plain signs.
+                raw.retain({ b => b >= 32 && b < 127 })
+                let text = std.bytes.to_str(raw) ?? ""
+                assert text.contains("(A;") && !text.contains(";WD)") && !text.contains(";BU)") && !text.contains(";AU)") && !text.contains(";BG)")
+            }
+        } else {
+            assert std.sys.Fs.stat(dir)?.mode & 0o777 == 0o700 && std.sys.Fs.stat(key)?.mode & 0o777 == 0o600
+        }
+    }
+}

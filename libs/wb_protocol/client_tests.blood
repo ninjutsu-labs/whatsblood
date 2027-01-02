@@ -994,7 +994,7 @@ test "the warning stays when a number becomes a LID" {
 }
 
 /// Something that we write to this device, as it arrives there.
-fn answered(mut a: App, to: Jid) -> Vec<u8> needs { std.sys.Random } fails { VaultError, wb_signal.SignalError } {
+fn answered(mut a: App, to: Jid) -> Vec<u8> fails { VaultError, wb_signal.SignalError } {
     let record = provide { Disk(a.disk) } { a.c.record(session_name(to))? }
     let sealed = record.seal(1, padded(text_message("x")))?
     a.disk.insert(session_key(session_name(to)), record.save())

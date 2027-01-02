@@ -10,6 +10,7 @@
 /// are gone: an SSD may keep them for a while.
 namespace wb_live
 
+@derive(Copy)
 pub struct SafeKey {
     priv number: u64
     /// When it was made, in seconds since 1970.
@@ -199,7 +200,7 @@ pub struct KeyRing {
     priv not_before: i64 = 0
 }
 
-pub fn KeyRing.new(key: SafeKey) -> KeyRing { KeyRing { key: key.clone() } }
+pub fn KeyRing.new(key: SafeKey) -> KeyRing { KeyRing { key } }
 
 priv fn key_of(ring: std.sync.Shared<std.sync.Mutex<KeyRing>>) -> SafeKey { std.sync.Shared.with_mutex<KeyRing, SafeKey>(ring, |mut r: KeyRing| { r.key }) }
 
@@ -227,7 +228,7 @@ layer KeySmith(ring: std.sync.Shared<std.sync.Mutex<KeyRing>>, dir: str): Locksm
         let got = try renew(old, dir, now)
         std.sync.Shared.with_mutex<KeyRing, ()>(ring, |mut r: KeyRing| {
             match got {
-                .Ok(new) => { r.not_before = if new.number == old.number { now + RETRY_CHANGE } else { 0 }; r.key = new.clone() },
+                .Ok(new) => { r.not_before = if new.number == old.number { now + RETRY_CHANGE } else { 0 }; r.key = new },
                 .Err(_) => r.unsure = true,
             }
         })

@@ -221,7 +221,7 @@ priv fn Live.digest_piece(mut l: Live, mut d: Digest, mut line: Line, w: Wire, l
             d.stage = .Fetching
             let _ = loads.asked.try_send(Load { urls, path: d.path.clone() })
         },
-        .Fetching => { let got = loads.done.try_recv(); if got is .Ok(l) { w.note(Fact.file(l)) }; match got {
+        .Fetching => { let got = loads.done.try_recv(); if got is .Ok(how) { w.note(Fact.file(how)) }; match got {
             .Ok(.Whole) => {
                 d.at = 0
                 d.stage = .Checking { check: p.check(), fresh: true }

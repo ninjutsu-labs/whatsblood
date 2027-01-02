@@ -24,7 +24,7 @@ fn Wire.write_down(w: Wire, dir: str) needs { std.sys.Fs, std.sys.Clock } {
     let now = std.time.format_datetime_utc(std.time.utc(std.sys.Clock.wall()))
     let out = ""
     for f in facts { out.push("${now[0..19]}Z ${f.text}\n") }
-    try { append(std.path.join(dir, LOG), out)? } catch { _ => () }
+    append(std.path.join(dir, LOG), out) ?? ()
 }
 
 priv fn append(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
