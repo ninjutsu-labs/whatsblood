@@ -244,6 +244,8 @@ test "the codes get a new secret when the server wants it, and the old one links
             let first = a.c.device.link_secret
             let s = a.on(while_linking("companion_reg_refresh", child, server_jid()))?
             assert s.events.len() == 0 && s.nodes.len() == 1 && a.c.device.link_secret != first
+            // The list that comes last counts, alone.
+            let _ = a.on(pair_device(server_jid()))?
             let .Codes(old) = a.on(pair_device(server_jid()))?.events[0].clone() else { assert false; return }
             let late = pair_success(phone_answer(a.c.device, 0)?)
             assert a.on(while_linking("companion_reg_refresh", "other", server_jid()))?.events.len() == 0
@@ -299,12 +301,12 @@ test "keys that may not have arrived go up again, and none is left over" {
         assert first.len() == FIRST_PREKEYS.to_u64()
         // The line ends before the answer, twice. Somebody has used one of them: it had arrived after all.
         let _ = a.disk.remove("prekey/3")
-        for _i in 0..2 {
+        for i in 0..2 {
             a.restart()?
             let (again, id) = a.sends_keys(0)?
             assert again.len() == first.len() - 1 && again[0] == first[0] && again[2] == first[3]
             assert a.count("prekey/") == again.len() && a.count("upload") == 1
-            if _i == 1 { let _ = a.on(answer(id, []))? }
+            if i == 1 { let _ = a.on(answer(id, []))? }
         }
         assert a.count("upload") == 0
         // Confirmed, so the next ones are new.
@@ -316,6 +318,47 @@ test "keys that may not have arrived go up again, and none is left over" {
         a.restart()?
         assert a.count("upload") == 1
         assert a.log_in(50)?.len() == 0 && a.count("upload") == 0
+    }
+}
+
+test "few keys that may not have arrived go up with new ones" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let _ = a.on(pair_success(phone_answer(a.c.device, 0)?))?
+        let _ = a.sends_keys(0)?
+        // All but the last three are used.
+        for i in 1..FIRST_PREKEYS - 2 { let _ = a.disk.remove("prekey/$i") }
+        for _i in 0..2 {
+            a.restart()?
+            let (keys, _) = a.sends_keys(0)?
+            let numbers = key_numbers(keys)
+            assert keys.len() == MORE_PREKEYS.to_u64() && a.count("prekey/") == keys.len()
+            for i in 0..keys.len() { assert numbers[i].eq(big_endian(FIRST_PREKEYS - 2 + i.to_u32(), 3)) }
+        }
+    }
+}
+
+test "without new keys the client reads all the same, and sends others the next time" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let _ = a.on(pair_success(phone_answer(a.c.device, 0)?))?
+        let (first, id) = a.sends_keys(0)?
+        let no = Node { tag: "iq", attrs: [attr("id", id), attr("type", "error")] }
+        let s = a.on(no)?
+        assert s.events.len() == 1 && s.events[0] is .Refused(_)
+        assert s.nodes.len() == 1 && s.nodes[0].child("active") is .Some(_)
+        assert a.on(answer(s.nodes[0].text("id") ?? "", []))?.events[0] is .Ready
+        // Logged in already: no second time.
+        let up = a.on(few_left(2))?.nodes[1].clone()
+        assert listed(up).len() == MORE_PREKEYS.to_u64()
+        for number in key_numbers(listed(up)) { for o in key_numbers(first) { assert !o.eq(number) } }
+        assert a.on(Node { tag: "iq", attrs: [attr("id", up.text("id") ?? ""), attr("type", "error")] })?.nodes.len() == 0
+        assert a.count("upload") == 0
+        // Nor does it stop us when the server does not count them.
+        a.restart()?
+        let question = a.on(Node { tag: "success" })?.nodes[0].clone()
+        s = a.on(Node { tag: "iq", attrs: [attr("id", question.text("id") ?? ""), attr("type", "error")] })?
+        assert s.nodes.len() == 1 && s.nodes[0].child("active") is .Some(_)
     }
 }
 

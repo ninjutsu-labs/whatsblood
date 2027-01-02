@@ -36,7 +36,7 @@ func TestOurClientSaysThatItHasNoPasskey(t *testing.T) {
 			t.Errorf("the log does not say %q:\n%s", want, log)
 		}
 	}
-	if strings.Contains(log, "a refusal") || strings.Contains(log, "pause of") {
+	if strings.Contains(log, "that counts as") || strings.Contains(log, "pause of") {
 		t.Errorf("it counts as a fault:\n%s", log)
 	}
 	// Nothing is left of it: the next start needs a yes, and links.
