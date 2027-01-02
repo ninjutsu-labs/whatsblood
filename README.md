@@ -109,7 +109,7 @@ cannot change it yet) · ⬜ not yet · ❌ not planned
 |---|:---:|:---:|:---:|:---:|
 | Status | ⬜ | ⬜ | ⬜ | ⬜ |
 | Channels | ⬜ | ⬜ | ⬜ | ⬜ |
-| Calls | ❌ | ❌ | ❌ | ❌ |
+| Voice and video calls (we prepare the buttons and pages now, the calls themselves come much later) | ⬜ | ⬜ | ⬜ | ⬜ |
 | Payments, Meta AI | ❌ | ❌ | ❌ | ❌ |
 
 There is no version for macOS yet. The first version that links a real phone will only read: it shows your chats and sends nothing.
@@ -141,7 +141,7 @@ language, and a chat client is a fun way to find out what it can do.
 
 Version 1 links to your phone by QR code and does the everyday things fast: direct and group chats, text, emoji, replies,
 reactions, search, and sending all kinds of media: photos, videos, audio, documents, stickers and voice notes. Status comes
-later. Calls are out for now.
+later. Calls come much later.
 
 - **All Blood:** see [below](#how-much-of-it-is-blood) for what is and what is not.
 - **Native:** it talks to WhatsApp directly, as a linked device. It does not wrap WhatsApp Web.
