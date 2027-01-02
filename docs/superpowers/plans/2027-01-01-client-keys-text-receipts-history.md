@@ -123,7 +123,7 @@ Files: `pkg/wb_live`, fake server: thousands of waiting messages, in many chats,
 - [x] All of them are saved once, in big steps, and the window learns how far it is.
 - [x] A crash in the middle: nothing is missing, nothing is there twice.
 - [x] Connecting again with growing pauses, and what was written meanwhile goes out.
-- [x] The client stops and waits for a person when it is locked out, unlinked, too old, or refused 15 times in a row.
+- [x] The client stops and waits for a person when it is locked out, unlinked, too old, or refused again and again.
 - [x] Measured with 20,000 messages in 300 chats and the real store: 2.4 s, highest memory 30 MB. `WB_MEASURE=20000 go test -run Measure -v .` in
   `tools/fakeserver` does it again, and reads the file with another SQLite to see that each message is there once and in order.
 

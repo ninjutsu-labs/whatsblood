@@ -55,7 +55,7 @@ pub enum News {
     /// The chat `number` is now the chat `lid`.
     Same(SamePerson)
     /// The client has ended and does not connect again by itself. An event before this says why. Only a
-    /// person may start it again, with `run_sealed`.
+    /// person may start it again, with `Wire.start` after `run_account`, or else with another `run_sealed`.
     Stopped
     /// What came while we were away: so much of it is saved. `Link.Connected` follows when all is here.
     /// The messages before that are old, and worth one notification together.
@@ -87,10 +87,12 @@ pub struct Wire {
     /// For the log.
     facts: std.sync.Channel<Fact>
     priv bell: Bell
+    /// 1 when `News.Stopped` was told and nobody has started the client since.
+    priv stopped: std.sync.Shared<std.sync.Atomic<i64>>
 }
 
 pub fn Wire.new() -> Wire {
-    Wire { asks: std.sync.Channel.unbounded<Ask>(), news: std.sync.Channel.unbounded<News>(), facts: std.sync.Channel.unbounded<Fact>(), bell: Bell.new() }
+    Wire { asks: std.sync.Channel.unbounded<Ask>(), news: std.sync.Channel.unbounded<News>(), facts: std.sync.Channel.unbounded<Fact>(), bell: Bell.new(), stopped: std.sync.Shared.new_atomic<i64>(0) }
 }
 
 pub fn Wire.ask(w: Wire, move c: wb_model.Command) {
@@ -100,17 +102,27 @@ pub fn Wire.ask(w: Wire, move c: wb_model.Command) {
 
 /// Ends the link with the phone and deletes the keys, also without a network. It cannot be taken back, so ask
 /// the person first. `News.Stopped` follows within seconds. Then close the store and call `delete_all`, whether
-/// `News.Unlinked` has come or not: without it there was trouble, and the phone does not know.
+/// `News.Unlinked` has come or not: without it there was trouble, and the phone does not know. After `News.Stopped` only
+/// `run_account` hears this; with `run_sealed` call `delete_all` at once.
 pub fn Wire.unlink(w: Wire) {
     let _ = w.asks.try_send(.Unlink)
     w.bell.ring()
 }
 
-/// Starts the client again after `News.Stopped`, see `run_account`. While it runs, nobody hears this. `agreed` is for this one
-/// start: the person has just read what can happen, and has said yes to linking.
+/// Starts the client again after `News.Stopped`, see `run_account`. One start for each `Stopped`: a second click, or one while the
+/// client runs, does nothing, also later. `agreed` is for this one start: the person has just read what can happen, and has said
+/// yes to linking.
 pub fn Wire.start(w: Wire, agreed: bool) {
+    let (_, first) = std.sync.Shared.with(w.stopped, { a => a.compare_exchange(1, 0, .SeqCst, .SeqCst) })
+    if !first { return }
     let _ = w.asks.try_send(.Start { agreed })
     w.bell.ring()
+}
+
+/// Says that the client has stopped. From now on a person may start it.
+fn Wire.tell_stopped(w: Wire) {
+    std.sync.Shared.with(w.stopped, { a => a.store(1, .SeqCst) })
+    let _ = w.news.try_send(.Stopped)
 }
 
 /// Everything that was asked for and not done. Commands that cannot be done now are given to `later`. True when the
@@ -130,7 +142,8 @@ pub fn Wire.hang_up(w: Wire) {
 }
 
 pub fn Wire.release(move w: Wire) {
-    let Wire { asks, news, facts, bell } = move w
+    let Wire { asks, news, facts, bell, stopped } = move w
+    std.sync.Shared.release_atomic<i64>(move stopped)
     facts.release()
     asks.release()
     news.release()
@@ -252,7 +265,8 @@ const LONGEST_PAUSE: u64 = 60
 const LONGEST_REFUSED: u64 = 900
 /// And when it lets us in and ends the connection after a few minutes, again and again.
 const LONGEST_SHORT: u64 = 300
-/// After so many connections in a row that the server has ended early, only a person may try again.
+/// After so many connections in a row that the server has ended early, only a person may try again. It counts on when a message was
+/// given up in between: nobody knows that the message was the reason.
 const MAX_REFUSED: u64 = 5
 /// So often a message goes out without an answer. Less often than the one above, as the message may be the reason.
 priv const MAX_SILENT: u64 = 3

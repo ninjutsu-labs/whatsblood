@@ -235,6 +235,6 @@ priv fn check_certificate(data: [u8], server_key: [u8; 32], root: [u8; 32], now:
         fail ConnError.BadCertificate
     }
     for c in [middle, leaf] {
-        if now < (c.notBefore ?? 0) || now > (c.notAfter ?? 0) { fail ConnError.WrongTime }
+        if now < (c.notBefore ?? 0) || now > (c.notAfter ?? fail ConnError.BadCertificate) { fail ConnError.WrongTime }
     }
 }

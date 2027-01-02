@@ -4,8 +4,8 @@ namespace wb_store
 /// So many go in one step, so that a question never waits long.
 priv const OVER_MOST: u64 = 200
 
-/// Takes away the messages whose time is over at `now`, in seconds, and says what the window has to hear. Whoever has the
-/// store calls it before it gives out the first page, and again at `next_over`. It may leave some for the next call.
+/// Takes away the messages whose time is over at `now`, in seconds, and says what the window has to hear. Only the
+/// client calls it, by the time of the server and never by the clock of this computer. It may leave some for the next call.
 pub fn Store.over(mut s: Store, now: i64) -> Vec<wb_model.Event> needs { std.sys.Fs } fails { bsqlite.Error } {
     let rows = s.db.query_params("SELECT chat, id FROM msg INDEXED BY msg_until WHERE until > 0 AND until <= ? ORDER BY until LIMIT ?", [.Int(now), n(OVER_MOST)])?
     if rows.is_empty() { return [] }

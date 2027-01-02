@@ -312,7 +312,7 @@ fn Wire.run(w: Wire, t: Target, dir: str) -> Over
 
 fn Wire.tell_over(w: Wire, over: Over) {
     if over is .Unlinked { phone_knows } { let _ = w.news.try_send(.Unlinked { phone_knows }) }
-    if !(over is .HungUp) { let _ = w.news.try_send(.Stopped) }
+    if !(over is .HungUp) { w.tell_stopped() }
 }
 
 priv fn Wire.work_sealed(w: Wire, t: Target, dir: str) -> Over
