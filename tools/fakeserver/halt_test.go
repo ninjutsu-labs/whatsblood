@@ -70,6 +70,32 @@ func TestOurClientStopsAfterFiveRefusals(t *testing.T) {
 	}
 }
 
+// Who was locked out stays out when the program starts anew, and one click is
+// enough, also when the program is closed soon after it.
+func TestOurClientStaysStoppedOverANewStart(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	linkProbe(t, s, file, "--read-only").quit()
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	s.RefuseLogins(waBinary.Attrs{"reason": "402", "expire": "7200"})
+	p := stays(t, s, file)
+	p.wait("halted Halt.Banned { seconds: 7200 }")
+	p.wait("stopped")
+	p.quit()
+	before := s.State().Dials
+	p = stays(t, s, file)
+	p.wait("halted Halt.Banned { seconds: 7")
+	p.wait("stopped")
+	if n := s.State().Dials - before; n != 0 {
+		t.Errorf("%d connections after a new start", n)
+	}
+	p.say("start")
+	p.wait("link Link.Connected")
+	p.quit()
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	stays(t, s, file).wait("link Link.Connected")
+}
+
 // A line that is cut after each login is a bad network: the client never stops,
 // says when it comes again, and a click ends the pause.
 func TestOurClientGoesOnWithABadNetwork(t *testing.T) {

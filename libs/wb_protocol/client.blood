@@ -437,7 +437,7 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
             c.forget()?
         } else if conflict == "replaced" {
             c.events.push(.Replaced)
-        } else if code == "515" || code == "503" {
+        } else if code == "515" || code == "500" || code == "503" {
             c.events.push(.Reconnect)
         } else {
             c.events.push(.Stopped { reason: code, seconds: 0 })

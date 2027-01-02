@@ -85,7 +85,7 @@ fn Fact.end(e: End) -> Fact {
             .LoggedOut => "logged out",
             .Replaced => "replaced by another connection",
             .Outdated => "our version is too old",
-            .Stopped => "refused for good",
+            .Locked(_) => "the account is locked",
             .Unasked => "not linked, and nobody has said yes to it",
             .Unlinked(known) => "unlinked by the person, ${if known { "confirmed" } else { "not confirmed" }}",
             .OtherAccount(known) => "the chats belong to another account, the link is taken back, ${if known { "confirmed" } else { "not confirmed" }}",

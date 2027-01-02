@@ -276,7 +276,8 @@ pub layer SealedKeep(ring: std.sync.Shared<std.sync.Mutex<KeyRing>>): Keep needs
 }
 
 /// Runs until `Wire.hang_up`, or until only a person can help: `News.Stopped` comes then. Without a
-/// linked device it shows QR codes once. It never begins to link by itself after that.
+/// linked device it shows QR codes once. It never begins to link by itself after that. Nobody can start it again here: what has made it
+/// stop is saved, and only `run_account` hears the person.
 ///
 /// `dir` is a folder for the key and for files that are there for a while, not the one of the database, and one that only the user can
 /// read: on Windows below the user's own AppData.

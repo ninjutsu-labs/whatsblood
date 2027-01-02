@@ -115,18 +115,57 @@ test "the counters last over a new start, and the pause after a refusal too" {
     let p = Patience {}
     assert p.save() is .None
     for _ in 0..4 { p.count(0, .Refused, true, .None, 1000) }
-    let q = Patience.load(p.save() ?? [])
+    let q = Patience.load(p.save() ?? [], 2000)
     assert q.refused == 4 && q.pause() == 8 && q.left(1000) == 8 && q.left(1003) == 5 && q.left(1008) == 0 && q.left(5000) == 0 && q.left(0) == 8
     q.count(0, .Refused, true, .None, 1010)
-    assert Patience.load(q.save() ?? []).stops() == .Some(.Refused)
+    assert Patience.load(q.save() ?? [], 2000).stops() == .Some(.Refused)
     // After a bad network alone the person does not wait, but the hours count on.
     let r = Patience {}
     for i in 0..6i64 { r.count(0, .Cut, true, .None, 1000 + i * 100) }
-    let s = Patience.load(r.save() ?? [])
+    let s = Patience.load(r.save() ?? [], 2000)
     assert s.cut == 500 && s.left(1500) == 0
     let u = Patience {}
     for _ in 0..3 { u.count(0, .Unclear, false, .None, 1000) }
-    assert Patience.load(u.save() ?? []).left(1000) == 4 && Patience.load(u.save() ?? []).unclear == 3
+    assert Patience.load(u.save() ?? [], 2000).left(1000) == 4 && Patience.load(u.save() ?? [], 2000).unclear == 3
     let none: Vec<u8> = []
-    for bad in [none, [1u8, 2, 3], wb_protocol.Node { tag: "patience" }.encode()] { assert Patience.load(bad).stops() is .None && Patience.load(bad).left(5) == 0 }
+    for bad in [none, [1u8, 2, 3], wb_protocol.Node { tag: "patience" }.encode()] { assert Patience.load(bad, 5).stops() is .None && Patience.load(bad, 5).left(5) == 0 }
+}
+
+test "a stop at once lasts over a new start until somebody clicks, and a newer version may try" {
+    let p = Patience {}
+    p.stop(.Banned { seconds: 3600 }, 1000)
+    let data = p.save() ?? []
+    assert p.stops() == .Some(.Banned { seconds: 3600 }) && Patience.load(data, 1600).stops() == .Some(.Banned { seconds: 3000 })
+    // When the time is over, or was never said, a person still has to want it.
+    assert Patience.load(data, 9000).stops() == .Some(.Banned { seconds: 0 })
+    p.stop(.Banned { seconds: 0 }, 1000)
+    assert Patience.load(p.save() ?? [], 1000).stops() == .Some(.Banned { seconds: 0 })
+    p.stop(.Replaced, 1000)
+    let q = Patience.load(p.save() ?? [], 1000)
+    assert q.stops() == .Some(.Replaced)
+    q.click()
+    assert q.stops() is .None && q.is_clear() && q.save() is .None
+    p.stop(.Outdated, 1000)
+    assert Patience.load(p.save() ?? [], 1000).stops() == .Some(.Outdated)
+    let n = wb_protocol.Node.decode(p.save() ?? [])?
+    for a in mut n.attrs { if a.key == "version" { a.value = .Text("1.2.3") } }
+    assert Patience.load(n.encode(), 1000).stops() is .None
+}
+
+test "the counters go when the connection holds, and not before" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            let _ = Keep.commit([wb_protocol.Change { key: PATIENCE.clone(), value: .Some([1]) }], [], [], [])?
+            let now = std.sys.Clock.now()
+            let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?), counted: true }
+            assert l.holds() == .Ok(std.u64.MAX) && l.counted
+            l.ready = true
+            l.since = now
+            assert l.holds() == .Ok(now + HELD) && Keep.secret(PATIENCE)? is .Some(_)
+            l.since = now - HELD
+            assert l.holds() == .Ok(std.u64.MAX) && Keep.secret(PATIENCE)? is .None && !l.counted
+        }
+    }
 }
