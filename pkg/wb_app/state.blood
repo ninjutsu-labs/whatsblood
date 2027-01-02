@@ -198,9 +198,8 @@ pub struct State {
     pub passing: Passing = Passing {}
     pub habit: EmojiHabit = EmojiHabit {}
     pub new_poll: NewPoll = NewPoll {}
-    /// The chat it is for, the message it went out as, and those of other chats.
+    /// The chat it is for, and those of other chats.
     pub poll_chat: str = ""
-    pub poll_sent: str = ""
     pub polls: Map<str, NewPoll> = Map.new<str, NewPoll>()
     /// The panel with the emoji, while it is open.
     pub board: Option<Board> = .None
@@ -349,7 +348,7 @@ priv fn State.chat_now(s: State, id: str) -> str {
 pub fn State.take(mut s: State, move e: wb_model.Event) {
     let mine = match e { .Arrived { message } => message.from == wb_model.ME, _ => false }
     let joined = false
-    if e is .Arrived { message } && !s.poll_sent.is_empty() && message.id == s.poll_sent { s.new_poll = NewPoll {}; s.poll_sent = "" }
+    if e is .Arrived { message } && message.body is .Poll { .. } && message.from == wb_model.ME { s.poll_arrived(message) }
     if e is .Gone { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
     if e is .Deleted { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
     if e is .Joined { chat, was } && chat != was && !chat.is_empty() && !was.is_empty() {

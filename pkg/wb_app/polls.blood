@@ -9,6 +9,8 @@ pub struct NewPoll {
     pub options: Vec<str> = ["", ""]
     /// Each person may choose more than one.
     pub many: bool = true
+    /// The message it went out as, until that one is there.
+    pub sent: str = ""
 }
 
 @derive(Eq, Show)
@@ -68,12 +70,18 @@ pub fn State.open_poll(mut s: State) {
     if !s.poll_chat.is_empty() { let _ = s.polls.insert(s.poll_chat.clone(), was) }
     let _ = s.polls.remove(here)
     s.poll_chat = here
-    s.poll_sent = ""
+}
+
+/// My message is there, so what was written for it goes.
+pub fn State.poll_arrived(mut s: State, m: wb_model.Message) {
+    if s.new_poll.sent == m.id { s.new_poll = NewPoll {}; return }
+    let other = s.polls.get(m.chat) catch { NotFound {} => return }
+    if other.sent == m.id { let _ = s.polls.remove(m.chat) }
 }
 
 pub fn State.poll_update(mut s: State, m: PollMsg) {
     // Whoever writes on wants to keep what is written.
-    if m is .Question { .. } || m is .Option { .. } || m is .Many { s.poll_sent = "" }
+    if m is .Question { .. } || m is .Option { .. } || m is .Many { s.new_poll.sent = "" }
     match m {
         .Question { text } => s.new_poll.question = cut_signs(text, SIGNS_MOST)
         .Option { at, text } => {
@@ -87,7 +95,7 @@ pub fn State.poll_update(mut s: State, m: PollMsg) {
             let poll = wb_model.Poll { question: wb_model.flat(s.new_poll.question).trim(), options: s.new_poll.answers(), most: if s.new_poll.many { 0 } else { 1 } }
             let id = s.new_id()
             // What was written goes when the message is there, not before.
-            s.poll_sent = id.clone()
+            s.new_poll.sent = id.clone()
             s.out.push(.SendPoll { chat: s.model.current.clone(), id, poll })
             s.over = .None
             s.stick = true

@@ -117,7 +117,16 @@ test "each chat has its own poll that is being written, and it goes only when th
     s.out = []
     s.poll_update(.Send)
     assert s.over is .None && s.out.len() == 1 && s.new_poll.question == "For a?"
-    let id = s.poll_sent.clone()
+    let id = s.new_poll.sent.clone()
+    // Meanwhile another chat is open, and a poll is begun there.
+    s.over = .None
+    s.model.open("b")
+    s.update(.Show { over: .Poll })
+    s.poll_update(.Question { text: "For b?" })
     s.take(.Arrived { message: wb_model.Message { id, chat: "a", from: wb_model.ME.clone(), name: "You", at: 1, body: .Poll { poll: wb_model.Poll { question: "For a?", options: ["x", "y"] } } } })
-    assert s.new_poll == NewPoll {} && s.poll_sent.is_empty()
+    assert s.new_poll.question == "For b?"
+    s.over = .None
+    s.model.open("a")
+    s.update(.Show { over: .Poll })
+    assert s.new_poll == NewPoll {}
 }

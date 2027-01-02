@@ -185,6 +185,7 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
         }
         "add" => d.a.state.update(.Show { over: .Add })
         "ask" => {
+            d.a.state.open_poll()
             d.a.state.new_poll = NewPoll { question: "What do we eat? 🦇", options: ["Blood oranges", "Steak, very rare", ""] }
             d.a.state.update(.Show { over: .Poll })
         }
