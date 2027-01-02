@@ -34,6 +34,7 @@ pub fn main() -> u8 {
             let _ = try std.sys.Stdio.write_out(std.bytes.of_str(all_licenses()).view_of())
             return 0
         }
+        plain_letters()
         let line = Line.new()
         defer Line.release(move line)
         // Other threads write a byte into the one end, and the window wakes up at the other. Windows has messages for that.
