@@ -41,7 +41,7 @@ test "every photo, panel and menu stays inside a phone" {
 
 test "the page offers nothing that needs a computer" {
     provide { std.sys.Host, ui.WindowHost } {
-        let away: Vec<str> = [words.ATTACH, words.SAVE_AS, words.SHOW_IN_FOLDER, words.NOTIFY, words.SIZE, words.AT_LOGIN, words.STICKER_MAKE]
+        let away: Vec<str> = [words.ATTACH, words.SAVE_AS, words.SHOW_IN_FOLDER, words.NOTIFY, words.SIZE, words.AT_LOGIN, words.STICKER_MAKE, words.EXPORT]
         let found: Vec<str> = []
         for name in SCREENS {
             // In a page nothing leads there.

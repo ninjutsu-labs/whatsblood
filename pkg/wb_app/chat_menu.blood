@@ -60,7 +60,7 @@ pub fn State.chat_acts(s: State, id: str) -> Vec<ChatAct> {
     if can.mute { out.push(if c.is_muted(s.now_ms / 1000) { .Mute { seconds: 0 } } else { .Ask { step: .Mute } }) }
     if if c.group { room is .Some(r) && r.may_change } else { can.vanish } { out.push(.Ask { step: .Vanish }) }
     if can.lists { out.push(.Favourite { on: !s.is_favourite(c.id) }); out.push(.ToList) }
-    out.push(.Ask { step: .Export })
+    if !s.in_page { out.push(.Ask { step: .Export }) }
     if here { out.push(.Close) }
     if can.pin && !c.archived { out.push(.Pin { on: c.pinned == 0 }) }
     if can.mark { out.push(.Mark { on: c.unread == 0 && !c.marked }) }
