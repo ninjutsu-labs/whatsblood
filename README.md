@@ -35,7 +35,7 @@ With your real WhatsApp: nothing, ha ha. But the demo mode already does a lot.
 | Polls, contacts, places, disappearing messages | ✅ | 🚧 |
 | New chats and groups, members, who has read it | ✅ | 🚧 |
 | Name people in a group with @ | ✅ | 🚧 |
-| Settings: theme, size, Enter key | ✅ | 🚧 |
+| Settings: theme, size, Enter key, privacy, storage | ✅ | 🚧 |
 | Page about a chat: media, files, links, members | ✅ | 🚧 |
 | Starred messages, filters for the chat list | ✅ | 🚧 |
 | Look at photos, videos and files | ✅ | 🚧 |
