@@ -342,7 +342,7 @@ pub fn State.seek(mut s: State) {
         // A little above it, so that one sees what it answers.
         let _ = s.rows.scroll_to(s.rows.rows.top(i) - ui.engine.units(120.0))
         s.stick = false
-        if s.enlarge == s.goal && s.over is .None { s.show_photo(s.goal) }
+        if s.enlarge == s.goal && s.over is .None && (s.model.messages[i].body is .Photo { .. } || s.is_film(s.goal)) { s.show_photo(s.goal) }
     }
     s.goal = ""
     s.enlarge = ""
@@ -686,8 +686,9 @@ pub fn State.update(mut s: State, move msg: Msg) {
             let _ = s.rows.scroll_to(s.rows.rows.top(i))
             s.stick = false
         }
-        .Show { over } => { s.lit = .None; s.over = if s.over == over { .None } else { move over }; if s.over is .Poll { s.open_poll(); s.asks.push(.FocusPass) } }
+        .Show { over } => { s.enlarge = ""; s.lit = .None; s.over = if s.over == over { .None } else { move over }; if s.over is .Poll { s.open_poll(); s.asks.push(.FocusPass) } }
         .Back => {
+            s.enlarge = ""
             if !(s.over is .None) { s.over = .None; s.reader = Reader {} }
             else if s.picked is .Some(_) { s.picked = .None; s.chosen = "" }
             else if s.editing is .Some(_) { s.stop_edit() }
