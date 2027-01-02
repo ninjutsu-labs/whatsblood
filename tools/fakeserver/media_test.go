@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -142,6 +143,43 @@ func TestOurClientGetsFiles(t *testing.T) {
 }
 
 // WB_MEASURE_FILE=1000: a file of so many megabytes.
+// Who is in the address book is a friend: small pictures come when they are on
+// the screen. For these nobody asks the phone, and a wrong size does not help.
+func TestPicturesOfFriendsComeByThemselves(t *testing.T) {
+	s := startServer(t, NoFault)
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep.db"), "--read-only")
+	x := stateOf{t, s, p}
+	if err := s.SendText("hello"); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("message")
+	x.do(s.ChangeState(people, time.Now(), false, contactEntry(minaPN, minaLID, "Mina from work")))
+	x.do(s.ShareStateKeys())
+	p.wait("renamed")
+	see := func(id string) { p.say("visible " + minaLID.String() + " " + id) }
+	plain := noise(1000, 1)
+	id := sendImage(t, s, p, plain)
+	see(id)
+	fetched(t, p, id, plain)
+
+	id = sendImage(t, s, p, noise(1000, 2))
+	s.Forget()
+	see(id)
+	p.wait("file " + id + " FileState.Failed")
+	if slices.Contains(s.State().Kinds, "receipt server-error") {
+		t.Error("the phone was asked for a picture that nobody has clicked")
+	}
+
+	// It says that it is small, and is not.
+	big, err := s.Upload(noise(20<<20, 3), whatsmeow.MediaImage)
+	x.do(err)
+	big.size = 1000
+	x.do(s.Send(big.Image("small, I promise")))
+	id = strings.Fields(p.wait("message"))[3]
+	see(id)
+	p.wait("file " + id + " FileState.Remote")
+}
+
 func TestMeasureFile(t *testing.T) {
 	size, err := strconv.Atoi(os.Getenv("WB_MEASURE_FILE"))
 	if err != nil {

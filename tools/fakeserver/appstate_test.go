@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow/appstate"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
 
@@ -265,4 +266,13 @@ func TestOurClientDoesNotBelieveAWrongState(t *testing.T) {
 	}
 	x.do(s.ShareStateKeys())
 	x.says(stateLine(minaLID, true, "0", false, true))
+}
+
+// Many people who only stand in the address book.
+func crowdPN(i int) types.JID {
+	return types.JID{User: fmt.Sprintf("155503%06d", i), Server: types.DefaultUserServer}
+}
+
+func crowdLID(i int) types.JID {
+	return types.JID{User: fmt.Sprintf("300000%09d", i), Server: types.HiddenUserServer}
 }
