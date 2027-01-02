@@ -22,8 +22,8 @@ func TestOurClientSaysThatItHasNoPasskey(t *testing.T) {
 	if err := s.Scan(code); err != nil {
 		t.Fatal(err)
 	}
-	p.wait("codes ")
 	p.wait("halted Halt.NeedsPasskey")
+	p.noEmptyCodes()
 	p.wait("stopped")
 	waitFor(t, s, "the client to hang up", inPhase("waiting"))
 	time.Sleep(1500 * time.Millisecond)

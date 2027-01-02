@@ -489,7 +489,6 @@ priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, 
                 return .GaveUp
             },
             .Passkey => {
-                w.tell(.Codes { codes: [] })
                 w.tell(.Halted { why: .NeedsPasskey })
                 return .GaveUp
             },
@@ -958,6 +957,8 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
         if e is .Groups(groups) { events.append_cloned(try { timers(groups)? } catch { why => return .Some(.Disk(why)) }) }
         match e {
             .Codes(all) => {
+                // None at all would say that the phone has read one.
+                if all.is_empty() { continue }
                 // Codes with a new secret take the place of the old ones, and the time goes on.
                 if !l.coded { l.codes_end = now + codes_last(all.len()) }
                 l.coded = true

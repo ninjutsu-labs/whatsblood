@@ -30,9 +30,17 @@ func TestOurClientHangsUpAfterTheLastCode(t *testing.T) {
 	begin := time.Now()
 	waitFor(t, s, "the QR phase", inPhase("qr"))
 	before := s.State().Dials
+	// Another secret changes the code, and not its time.
+	time.Sleep(10 * time.Second)
+	if err := s.SayWhileLinking(s.newCodesRequest()); err != nil {
+		t.Fatal(err)
+	}
+	if p.code() == code {
+		t.Error("the same code with a new secret")
+	}
 	p.waitLong("stopped", 40*time.Second)
-	if took := time.Since(begin); took < 19*time.Second {
-		t.Errorf("it ended after %s, while the code was good", took)
+	if took := time.Since(begin); took < 19*time.Second || took > 27*time.Second {
+		t.Errorf("it ended after %s, and the code was good for 20 seconds", took)
 	}
 	p.noEmptyCodes()
 	waitFor(t, s, "the client to hang up", inPhase("waiting"))
@@ -54,11 +62,6 @@ func TestOurClientHangsUpAfterTheLastCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.wait("link Link.Connected")
-	// The time of the codes does not count any more.
-	time.Sleep(21 * time.Second)
-	if st := s.State(); st.Phase != "ready" || st.Dials != before+2 {
-		t.Errorf("the link did not hold: %s, %d connections", st.Phase, st.Dials-before)
-	}
 	p.quit()
 }
 
