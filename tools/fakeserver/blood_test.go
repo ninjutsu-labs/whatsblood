@@ -47,6 +47,8 @@ type probe struct {
 	cmd   *exec.Cmd
 	in    io.WriteCloser
 	lines chan string
+	// What came while a test waited for something else.
+	skipped map[string]bool
 }
 
 // keysOf is the folder with the key for the keys in this file.
@@ -64,7 +66,7 @@ func startProbe(t *testing.T, s *Server, file string, more ...string) *probe {
 		t.Fatal(err)
 	}
 	root := s.RootKey()
-	p := &probe{t: t, lines: make(chan string, 1000)}
+	p := &probe{t: t, lines: make(chan string, 1000), skipped: map[string]bool{}}
 	p.cmd = exec.Command(path, "--url", s.URL(), "--root", hex.EncodeToString(root[:]), "--file", file, "--keys", keysOf(file))
 	p.cmd.Args = append(p.cmd.Args, more...)
 	p.cmd.Stderr = t.Output()
@@ -178,10 +180,19 @@ func (p *probe) waitLong(start string, limit time.Duration) string {
 			if strings.HasPrefix(line, start) {
 				return line
 			}
+			p.skipped[line] = true
 			p.t.Logf("client: %.100s", line)
 		case <-timeout:
 			p.t.Fatalf("timed out waiting for %q", start)
 		}
+	}
+}
+
+// hasSaid waits for a whole line, unless it has come before.
+func (p *probe) hasSaid(line string) {
+	p.t.Helper()
+	if !p.skipped[line] {
+		p.wait(line)
 	}
 }
 
@@ -451,10 +462,12 @@ func TestOurClientOnlyReads(t *testing.T) {
 	if err := s.SendText("hello"); err != nil {
 		t.Fatal(err)
 	}
-	if line := p.wait("message"); !strings.HasSuffix(line, "hello") {
-		t.Errorf("got %q", line)
+	hello := p.wait("message")
+	if !strings.HasSuffix(hello, "hello") {
+		t.Fatalf("got %q", hello)
 	}
-	if err := s.Send(edit(s.State().Sent[len(s.State().Sent)-1], "hello again")); err != nil {
+	// Not the last one that was sent: meanwhile the phone may have sent a part of the past again.
+	if err := s.Send(edit(strings.Fields(hello)[3], "hello again")); err != nil {
 		t.Fatal(err)
 	}
 	text := "from my phone"
@@ -467,7 +480,7 @@ func TestOurClientOnlyReads(t *testing.T) {
 	if line := p.wait("message"); !strings.Contains(line, "MINE1 Ticks.Failed") {
 		t.Errorf("got %q", line)
 	}
-	p.wait("past 100")
+	p.hasSaid("past 100")
 	// The state of the chats: the client asks for it, and the phone for a key that is missing.
 	if err := s.ChangeState(chats, time.Now(), false, archiveEntry(minaPN, true), unarchiveEntry(true)); err != nil {
 		t.Fatal(err)
