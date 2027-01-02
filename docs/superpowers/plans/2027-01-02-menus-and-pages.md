@@ -17,18 +17,17 @@ person and a group, the page for a new chat, and joining by link. Each: tests fi
 | Order | Answer |
 |---|---|
 | `Block { serial, person, on }` | `Blocked { people }`, always the whole list, also after each start; then `Done` |
-| `Favourite { serial, chat, on }` | `Favourites { chats }`, the whole list in its order; then `Done` |
-| `SetList { serial, list, name, chats }`, an empty `list` makes a new one | `Lists { lists }`, each with id, name and chats; then `Done` |
-| `DropList { serial, list }` | `Lists`, `Done` |
-| `AskExport { serial, chat, after }` | `ExportPage { serial, messages, more }`, the oldest first, 500 at once |
+| `NewList { serial, name, chats }`, `RenameList`, `DropList`, `PutInList { serial, list, chat, on }` | `Lists { lists }`, always all of them; then `Done` |
+| `AskExport { serial, chat, after }` | `ExportPage { serial, messages, next }`, the oldest first, 500 at once |
 | `AskCommon { serial, person }` | `Common { serial, chats }`, and never before the list is opened |
-| `AskInvite { serial, code }` | `Invite { serial, name, about, people, member, why }`; asks the server, so only after a click |
-| `JoinInvite { serial, code }` | `Opened` |
+| `AskInvite { serial, code }` | `Invite { serial, name, about, people, member, asks, why }`, `asks` when an admin has to agree; asks the server, so only after a click |
+| `JoinInvite { serial, code }` | `Opened`, or `Refused` with `Why.Waiting` when an admin has to agree first |
 | `AskShelf` with the new shelves `Stars` and `Changes` | `ShelfPage` as now |
 
+- The favourites are a list too, with a fixed id. The chats in a list stand as in the chat list. Of the lists from the phone all are shown; only our own are limited.
 - `Body.Notice` says what it is about: `Members`, `Security` or `Other`. "Member changes" needs it, and later the folding of many notices in a row.
 - `Info` gets `made_by`, `made_at` and how many groups we share. `Member` gets `phone`. All empty when not known.
-- The store: step 13 adds the favourites, the lists, the blocked people, and what a notice is about. Shelves 5 (stars of a chat) and 6 (changes) fill themselves.
+- The store: step 13 adds the lists and the blocked people, step 14, with delivery B, what a notice is about. Shelves 5 (stars of a chat) and 6 (changes) fill themselves.
 
 ## Delivery A: the menus
 
