@@ -236,7 +236,8 @@ pub fn after_seat(s: Seat, store: str) -> Next {
 pub fn after_folder(f: Folder, path: str) -> Next {
     match f {
         .Ours => .Go { say: "" }
-        .Open | .Writable => .Go { say: words.others_can_read(path) }
+        .Open => .Go { say: words.others_can_read(path) }
+        .Writable => .Go { say: words.others_can_change(path) }
         .Missing => .Go { say: words.no_folder(path) }
         .Link => .Stop { why: words.folder_link(path) }
         .Foreign => .Stop { why: words.folder_foreign(path) }

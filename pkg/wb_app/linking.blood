@@ -269,6 +269,7 @@ pub fn State.unlinked(mut s: State, phone_knows: bool, all: bool) {
     // It was the phone that has logged this computer out.
     let told = phone_knows || s.linking.halt is .Some(.LoggedOut)
     s.lost_at = 0
+    s.pause_until = 0
     s.model.trouble = ""
     s.linking = Linking { page: .Gone { phone_knows: told, all } }
 }

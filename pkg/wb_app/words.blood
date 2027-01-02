@@ -422,6 +422,7 @@ pub fn folder_foreign(path: str) -> str { "Whatsblood did not start, because the
 pub fn no_account_folder(path: str) -> str { "Whatsblood did not start, because the folder for your chats cannot be made: ${path}\n\nIs the disk full, or is something else there with this name?" }
 pub fn account_foreign(path: str) -> str { "Whatsblood did not start, because the folder for your chats belongs to another user of this computer, or others may change what is in it: ${path}\n\nPlease use another folder, one that is yours alone: start Whatsblood with --store and the name of a file in it." }
 pub fn seen_by_others(path: str) -> str { "Other users of this computer can read this folder, and with it your chats: ${path}" }
+pub fn others_can_change(path: str) -> str { "Other users of this computer may be able to read and change what is in ${path}: its rights could not be changed." }
 pub fn others_can_read(path: str) -> str { "Other users of this computer may be able to read ${path}: its rights could not be changed." }
 
 pub fn to_whom(files: u64, name: str) -> str { "${files} ${if files == 1 { "file" } else { "files" }} for ${name}" }

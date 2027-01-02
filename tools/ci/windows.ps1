@@ -84,6 +84,7 @@ function Test-Picture([string]$exe, [string]$png, [string[]]$more = @()) {
 # What the Task Manager shows as memory: what is really in use and not shared. Room that is only set aside does not count.
 function Get-Used([int]$id) {
   $found = Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "IDProcess = $id"
+  if (-not $found) { throw "no such process: $id" }
   "in use: $([math]::Round($found.WorkingSetPrivate / 1MB)) MB"
 }
 
@@ -291,7 +292,7 @@ function Test-Account {
     Start-Sleep -Seconds 6
     $w.Refresh()
     "memory of its own with an account: $([math]::Round($w.PrivateMemorySize64 / 1MB)) MB"
-    Get-Used $w.Id
+    try { Get-Used $w.Id } catch { "no answer: $_" }
     try { & "$PSScriptRoot\memory.ps1" -Id $w.Id } catch { "no answer: $_" }
     $null = Invoke-RestMethod "$($ready.control)/unlink" -Method Post
     Start-Sleep -Seconds 3
@@ -351,7 +352,7 @@ function Invoke-Try {
   $p.Refresh()
   $mb = [math]::Round($p.PrivateMemorySize64 / 1MB)
   "window: '$($p.MainWindowTitle)', memory of its own: $mb MB"
-  Get-Used $p.Id
+  try { Get-Used $p.Id } catch { "no answer: $_" }
   try { & "$PSScriptRoot\memory.ps1" -Id $p.Id } catch { "no answer: $_" }
   $p.Kill()
   # It was 92 MB on 2 January 2027, and 142 with coloured edges of letters.

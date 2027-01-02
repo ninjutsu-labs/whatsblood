@@ -195,6 +195,24 @@ def refused(reason, **more):
     return story
 
 
+def unclear(s):
+    """The server lets it in and ends the line at once, without a word. After ten times it stops and says that it does not know why.
+    The pauses grow to minutes and a click would set the count back, so this takes about 12 minutes and is played by name only."""
+    s.link()
+    s.must("/refuse-login", json.dumps([{}] * 10).encode())
+    before = s.state()["dials"]
+    s.window()
+    s.until("it came ten times", lambda: s.state()["dials"] == before + 10, 1500)
+    time.sleep(4)
+    s.picture("card")
+    s.rest("stopped")
+    time.sleep(6)
+    if s.state()["dials"] != before + 10:
+        s.wrong("it has tried again by itself")
+    s.click(*AGAIN)
+    s.until("there again after the click", lambda: s.state()["phase"] == "ready")
+
+
 def five_times(s):
     """The server says no five times. Then only a person goes on, also after a new start of the program."""
     s.link()
@@ -555,7 +573,7 @@ def hours(s):
 
 
 STORIES = {
-    "nobody-asked": nobody_asked, "reads": reads, "locked": refused("402", expire="7200"), "too-old": refused("405"), "logged-out": refused("403"), "five-times": five_times, "clock": clock, "missed": missed, "past": past, "load": load, "no-server": no_server,
+    "nobody-asked": nobody_asked, "reads": reads, "locked": refused("402", expire="7200"), "too-old": refused("405"), "logged-out": refused("403"), "five-times": five_times, "unclear": unclear, "clock": clock, "missed": missed, "past": past, "load": load, "no-server": no_server,
     "lost-key": lost_key, "damaged": damaged, "delete": delete, "delete-damaged": delete_damaged, "apart": apart, "second": second, "folders": folders, "kills": kills, "cuts": cuts, "hours": hours,
 }
 
@@ -579,7 +597,7 @@ def run(name):
 
 
 # The long ones first, so that nothing waits for them at the end.
-names = sys.argv[4:] or sorted(STORIES.keys() - {"hours"}, key=lambda n: n not in ("cuts", "kills", "load", "five-times", "clock", "past", "missed"))
+names = sys.argv[4:] or sorted(STORIES.keys() - {"hours", "unclear"}, key=lambda n: n not in ("cuts", "kills", "load", "five-times", "clock", "past", "missed"))
 with ThreadPoolExecutor(TOGETHER) as pool:
     bad = [b for found in pool.map(run, names) for b in found]
 print(f"NOT OK: {'; '.join(bad)}, fix: read the logs in {folder}" if bad else f"OK: {len(names)} stories, next: look at the pictures in {folder}")
