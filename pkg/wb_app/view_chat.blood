@@ -462,14 +462,17 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         .Keys => {
             let st_key = ink(mut v, 14.0, t.accent_text, true)
             let st_what = ink(mut v, 14.0, t.text, false)
-            panel(mut v, t, 400.0, false) { mut v =>
-                for k in 0..SHORTCUTS.len {
-                    let (key, what) = SHORTCUTS[k]
-                    v.row_ix(k, ui.Box { w: .Fill, h: .Fixed(26.0), align: .Center }, |mut v| {
-                        v.text_box("k", key, .Fixed(150.0), .Hug, st_key)
-                        v.text("w", what, st_what)
-                    })
-                }
+            middle_panel(mut v, t, 560.0) { mut v =>
+                v.text("title", words.KEYS, ink(mut v, 17.0, t.text, true))
+                v.scroll("keys", ui.Box { w: .Fill, h: .Fixed(std.num.min<f32>(SHORTCUTS.len.to_f32() * 27.0, v.vp().h - 120.0)) }, |mut v| {
+                    for k in 0..SHORTCUTS.len {
+                        let (key, what) = SHORTCUTS[k]
+                        v.row_ix(k, ui.Box { w: .Fill, h: .Fixed(27.0), align: .Center }, |mut v| {
+                            v.text_box("k", key, .Fixed(190.0), .Hug, st_key)
+                            v.text("w", what, st_what)
+                        })
+                    }
+                })
             }
         }
         .About => about(a, t, mut v)

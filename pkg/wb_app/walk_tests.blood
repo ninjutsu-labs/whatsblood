@@ -1,0 +1,91 @@
+/// A walk over everything that can be pressed, on every screen.
+namespace wb_app
+
+/// What the Tab key finds, in its order.
+priv fn Bench.stops(mut b: Bench) -> Vec<ui.Id> needs { std.sys.Fs, ui.WindowHost } {
+    let out: Vec<ui.Id> = []
+    for _ in 0..150 {
+        b.d.scene.input_with(mut b.d.a, .Key { key: .Tab }, draw, on)
+        let _ = b.d.step(mut b.sh)
+        let at = b.d.scene.focused()
+        if at.is_none() || out.contains(at) { break }
+        out.push(at)
+    }
+    out
+}
+
+/// What a press can change. Two that are the same mean that nothing happened.
+priv fn Bench.told(b: Bench) -> str {
+    let s = b.d.a.state
+    let film = if s.film is .Some(f) { "${f.going} ${f.serial}" } else { "" }
+    let find = if s.finding is .Some(f) { f.text.clone() } else { "-" }
+    "${s.over} ${s.page_open} ${s.page.tab} ${s.page_serial} ${s.look} ${s.prefs} ${s.model.current} ${s.filter} ${s.query} ${s.chosen} ${s.draft} ${s.reply.is_none()} ${s.editing.is_none()} ${s.picked.is_none()} ${s.crowd.step} ${s.crowd.picked} ${s.crowd_serial} ${s.new_poll} ${s.passing.to} ${s.passing.query} ${find} ${film} ${s.habit.tone} ${s.reader.page} ${s.out.len()} ${s.asks.len()} ${s.expanded.len()} ${s.rows.offset()} ${s.zoom}"
+}
+
+priv const SCREENS: [str; 20] = [
+    "chat", "find", "info", "people", "narrow", "stars", "crowd", "group", "rename", "leave", "member", "poll", "add", "menu", "delete", "forward", "readers", "prefs", "about", "photo"
+]
+
+priv fn screen(name: str) -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+    let b = bench()?
+    if name == "narrow" { b.d.scene = ui.Scene.open<Msg>(1024, 900.0, 800.0); b.settle() }
+    if name == "info" || name == "people" || name == "narrow" || name == "rename" || name == "leave" || name == "member" {
+        b.d.a.state.update(.Page { it: .Open })
+        b.d.scene.invalidate()
+        b.settle()
+    }
+    let (mine, photo) = ("", "")
+    for m in b.d.a.state.model.messages {
+        if m.from == wb_model.ME && m.body is .Text { .. } { mine = m.id.clone() }
+        if m.body is .Photo { .. } { photo = m.id.clone() }
+    }
+    match name {
+        "find" => b.d.a.state.update(.OpenFind)
+        "people" => b.d.a.state.update(.Page { it: .Turn { tab: .People } })
+        "stars" => b.d.a.state.update(.Page { it: .Stars })
+        "crowd" => b.d.a.state.update(.Crowd { it: .Start { step: .Chat } })
+        "group" => b.d.a.state.update(.Crowd { it: .Start { step: .Group } })
+        "rename" => b.d.a.state.update(.Crowd { it: .Start { step: .Rename } })
+        "leave" => b.d.a.state.update(.Crowd { it: .Start { step: .Leave } })
+        "member" => b.d.a.state.update(.Crowd { it: .Member { member: wb_model.Member { id: "vlad", name: "Vlad", admin: true } } })
+        "poll" => b.d.a.state.update(.Show { over: .Poll })
+        "add" => b.d.a.state.update(.Show { over: .Add })
+        "menu" => b.d.a.state.update(.Show { over: .Menu { id: mine } })
+        "delete" => b.d.a.state.update(.Show { over: .Delete { ids: [mine] } })
+        "forward" => b.d.a.state.update(.Show { over: .Forward { ids: [mine] } })
+        "readers" => b.d.a.state.act(mine, .Readers)
+        "prefs" => b.d.a.state.update(.Prefs { it: .Open })
+        "about" => b.d.a.state.update(.ReadPage { page: 0 })
+        "photo" => b.d.a.state.show_photo(photo)
+        _ => {}
+    }
+    b.d.scene.invalidate()
+    b.settle()
+    b
+}
+
+test "on every screen everything that Tab finds can be pressed and does something" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dead = ""
+        let pressed: u64 = 0
+        for name in SCREENS {
+            let first = screen(name)?
+            let stops = first.stops()
+            // Behind a panel that asks, Tab finds nothing.
+            if first.d.a.state.asks_first() { assert !stops.contains(editor_id()) && !stops.contains(ui.key("window").child("parts").child("rail").child("prefs")) }
+            for k in 0..stops.len() {
+                let b = screen(name)?
+                let .Some(r) = b.d.scene.rect_of(stops[k]) else { continue }
+                let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+                if b.d.scene.rect_of(b.d.scene.focused()) is .Some(f) && f.w < 1000.0 && x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h { continue }
+                let was = (b.told(), b.d.scene.focused())
+                for e in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] { b.d.scene.input_with(mut b.d.a, e, draw, on) }
+                pressed += 1
+                if was == (b.told(), b.d.scene.focused()) { dead.push("${name} ${k}: ${r.x.to_i64()},${r.y.to_i64()} ${r.w.to_i64()}x${r.h.to_i64()}\n") }
+                b.settle()
+            }
+        }
+        // A text field that has the keys already may do nothing.
+        assert dead == "" && pressed > 350
+    }
+}

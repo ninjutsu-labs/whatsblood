@@ -54,8 +54,9 @@ priv fn rows_id() -> ui.Id { ui.key("window").child("parts").child("main").child
 priv fn chats_id() -> ui.Id { ui.key("window").child("parts").child("side").child("chats") }
 priv fn search_id() -> ui.Id { ui.key("window").child("parts").child("side").child("search") }
 priv fn find_id() -> ui.Id { ui.key("window").child("parts").child("main").child("find").child("text") }
-priv fn pass_id() -> ui.Id { ui.key("window").child("over").child("panel").child("search") }
-priv fn viewer_id() -> ui.Id { ui.key("window").child("photo").child("viewer") }
+fn front_id() -> ui.Id { ui.key("window").child("front") }
+priv fn pass_id() -> ui.Id { front_id().child("over").child("panel").child("search") }
+priv fn viewer_id() -> ui.Id { front_id().child("photo").child("viewer") }
 priv fn editor_id() -> ui.Id {
     ui.key("window").child("parts").child("main").child("compose").child("bar").child("write").child("text")
 }
@@ -135,7 +136,7 @@ priv fn Desk.keep_focus(mut d: Desk) {
     if !d.scene.pressed().is_none() { return }
     let at = d.scene.focused()
     if d.a.state.over is .Photo { .. } {
-        if at == editor_id() || at == search_id() || at == find_id() { d.scene.input_with(mut d.a, .Focus { id: viewer_id() }, draw, on) }
+        if at.is_none() || at == editor_id() || at == search_id() || at == find_id() { d.scene.input_with(mut d.a, .Focus { id: viewer_id() }, draw, on) }
         return
     }
     if d.a.state.over is .Forward { .. } {
@@ -146,13 +147,15 @@ priv fn Desk.keep_focus(mut d: Desk) {
         return
     }
     if d.a.state.over is .Poll || d.a.state.over is .Crowd {
-        let first = ui.key("window").child("over").child("panel").child(if d.a.state.over is .Poll { "question" } else { "field" })
+        let first = front_id().child("over").child("panel").child(if d.a.state.over is .Poll { "question" } else { "field" })
         if d.to_pass && d.scene.rect_of(first) is .Some(_) {
             d.to_pass = false
             if at != first { d.scene.input_with(mut d.a, .Focus { id: first }, draw, on) }
         }
         return
     }
+    // The others have no field. What is behind them cannot have the keys.
+    if d.a.state.asks_first() { return }
     if d.a.state.choosing() {
         // Typing searches the emoji at first. After one was taken it writes again.
         if d.to_pass && d.scene.rect_of(pass_id()) is .Some(_) {

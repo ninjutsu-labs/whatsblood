@@ -132,7 +132,7 @@ test "every chat of the demo draws inside the window, in all themes" {
     }
 }
 
-priv fn over_panel() -> ui.Id { ui.key("window").child("over").child("panel") }
+priv fn over_panel() -> ui.Id { front_id().child("over").child("panel") }
 
 pub fn Bench.reactions(b: Bench, i: u64) -> Vec<(str, u64, bool)> {
     [(r.emoji.clone(), r.count, r.mine) for r in wb_model.tally(b.d.a.state.model.messages[i].reactions)]
@@ -428,7 +428,7 @@ test "the page about the app opens, reads, copies and closes with real clicks, a
         for (w, h) in [(1280.0f32, 800.0f32), (820.0, 520.0)] {
             b.put(.Resize { width: w, height: h })
             b.click(ui.key("window").child("parts").child("rail").child("about"))
-            let page = ui.key("window").child("over").child("about")
+            let page = front_id().child("over").child("about")
             assert b.d.scene.rect_of(page) is .Some(r) && r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= w && r.y + r.h <= h
             b.click(page.child("pages").index(1))
             assert b.d.a.state.reader.page == 1
@@ -609,7 +609,7 @@ test "photos in a row are one group: real clicks open, cancel and react, and key
         b.click(group.index(0).child("t1"))
         assert b.d.a.state.over == .Photo { id: "p2" }
         b.see()
-        let all = ui.key("window").child("photo")
+        let all = front_id().child("photo")
         for (key, want) in [(ui.KeyIn.Right, "p3"), (.Right, "p4"), (.Right, "p5"), (.Right, "p5"), (.Left, "p4")] {
             b.put(.Key { key })
             assert b.d.a.state.over == .Photo { id: want.clone() }
@@ -650,7 +650,7 @@ test "saving and showing a file are asked for with real clicks" {
         b.click(rows_id().index(row).child("line").child("tools").child("save"))
         assert b.d.errands.len() == 1 && b.d.errands[0] is .Save { name, foreign, .. } && name == "castle.jpg" && !foreign
         b.click(bubble_id(row))
-        let bar = ui.key("window").child("photo").child("edges").child("bar")
+        let bar = front_id().child("photo").child("edges").child("bar")
         b.click(bar.child("folder"))
         b.click(bar.child("save"))
         assert b.d.errands.len() == 3 && b.d.errands[1] is .Show { path } && path == "/castle.jpg" && b.d.errands[2] is .Save { .. }

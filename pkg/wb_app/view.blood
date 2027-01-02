@@ -303,16 +303,30 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
                 if a.state.page_open && a.state.wide { line(mut v, "l4", t, true); info_page(a, t, mut v) }
             })
         }
-        overlay(a, t, mut v)
+        if !(a.state.over is .None) {
+            // Behind what wants an answer nothing can be reached, with the mouse or with a key, until it is closed.
+            let holds = a.state.asks_first()
+            let st_front = v.style(ui.Style { overlay: holds, blocks_input: holds })
+            v.stack("front", ui.Box { style: st_front, w: .Fill, h: .Fill }, |mut v| {
+                overlay(a, t, mut v)
+                if holds { keys(a.state, mut v) }
+            })
+        }
         if a.state.hanging { hanging(a, t, mut v) }
     })
-    keys(mut v, a.state.over is .About, !a.state.tray.files.is_empty(), a.state.over is .Photo { .. }, a.state.covered())
+    if a.state.asks_first() { return }
+    keys(a.state, mut v)
     // Not over something that is being answered or written.
     if a.state.over is .None {
         v.key(letter('i'), ui.Mods { cmd: true }, .Page { it: .Open })
         if !a.state.covered() { v.key(letter('n'), ui.Mods { cmd: true }, .Crowd { it: .Start { step: .Chat } }) }
     }
     if a.state.picked is .Some(_) && a.state.over is .None { v.key(.Delete, ui.Mods {}, .ActAll { what: .Delete }) }
+}
+
+/// Something lies over the window that wants an answer, or to be closed. Beside the others one goes on writing.
+pub fn State.asks_first(s: State) -> bool {
+    !(s.over is .None || s.over is .Emoji || s.over is .EmojiFor { .. } || s.over is .React { .. } || s.over is .Menu { .. } || s.over is .Add)
 }
 
 priv fn nothing_open(t: Theme, mut v: ui.View<Msg>) {
@@ -327,10 +341,10 @@ priv fn nothing_open(t: Theme, mut v: ui.View<Msg>) {
 
 priv fn letter(ch: u8) -> ui.KeyIn { .Char { ch: ch.to_u32() } }
 
-priv fn keys(mut v: ui.View<Msg>, reading: bool, files: bool, photo: bool, covered: bool) {
+priv fn keys(s: State, mut v: ui.View<Msg>) {
     let cmd = ui.Mods { cmd: true }
     v.key(.Escape, ui.Mods {}, .Back)
-    if photo {
+    if s.over is .Photo { .. } {
         v.key(.Left, ui.Mods {}, .StepPhoto { by: -1 })
         v.key(.Right, ui.Mods {}, .StepPhoto { by: 1 })
         v.key(letter(' '), ui.Mods {}, .PlayFilm)
@@ -343,16 +357,21 @@ priv fn keys(mut v: ui.View<Msg>, reading: bool, files: bool, photo: bool, cover
     v.key(letter('='), cmd, .Prefs { it: .SizeBy { by: 1 } })
     v.key(letter('-'), cmd, .Prefs { it: .SizeBy { by: -1 } })
     v.key(letter('0'), cmd, .Prefs { it: .SizeBy { by: 0 } })
-    if covered { return }
-    v.key(letter(','), cmd, .Prefs { it: .Open })
+    if s.over is .About {
+        v.key(.PageUp, ui.Mods {}, .ScrollText { by: -25 })
+        v.key(.PageDown, ui.Mods {}, .ScrollText { by: 25 })
+    }
+    v.key(letter('1'), cmd, .SetLook { look: .Blood })
+    v.key(letter('2'), cmd, .SetLook { look: .Dark })
+    v.key(letter('3'), cmd, .SetLook { look: .Light })
+    if s.over is .None || s.over is .Prefs { v.key(letter(','), cmd, .Prefs { it: .Open }) }
+    // The rest is for the chat.
+    if s.covered() || s.asks_first() { return }
     v.key(.Up, cmd, .Step { by: -1 })
     v.key(.Down, cmd, .Step { by: 1 })
     v.key(.Tab, cmd, .Step { by: 1 })
     v.key(.Tab, ui.Mods { cmd: true, shift: true }, .Step { by: -1 })
-    if reading {
-        v.key(.PageUp, ui.Mods {}, .ScrollText { by: -25 })
-        v.key(.PageDown, ui.Mods {}, .ScrollText { by: 25 })
-    } else if files {
+    if !s.tray.files.is_empty() {
         v.key(.PageUp, ui.Mods {}, .StepFile { by: -1 })
         v.key(.PageDown, ui.Mods {}, .StepFile { by: 1 })
         v.key(.PageUp, ui.Mods { shift: true }, .MoveFile { by: -1 })
@@ -362,9 +381,6 @@ priv fn keys(mut v: ui.View<Msg>, reading: bool, files: bool, photo: bool, cover
         v.key(.PageDown, ui.Mods {}, .Scroll { dy: 500.0 })
     }
     v.key(.End, cmd, .Newest)
-    v.key(letter('1'), cmd, .SetLook { look: .Blood })
-    v.key(letter('2'), cmd, .SetLook { look: .Dark })
-    v.key(letter('3'), cmd, .SetLook { look: .Light })
     v.key(letter('e'), cmd, .Show { over: .Emoji })
     v.key(letter('o'), cmd, .Attach)
     v.key(letter('k'), cmd, .FocusSearch)

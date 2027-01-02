@@ -610,7 +610,7 @@ priv fn State.send(mut s: State) {
     if s.over is .Discard { s.over = .None; return }
     if s.over is .Menu { .. } { s.take_lit(); return }
     // Nor is anything sent from behind a panel. Beside these one still writes.
-    if !(s.over is .None || s.over is .Emoji || s.over is .React { .. } || s.over is .EmojiFor { .. } || s.over is .Add) { return }
+    if s.asks_first() { return }
     let text = s.draft.trim().clone()
     if s.model.current.is_empty() { return }
     if (s.editing is .Some(_) || !s.tray.files.is_empty() || !text.is_empty()) && !s.write_open() { return }
