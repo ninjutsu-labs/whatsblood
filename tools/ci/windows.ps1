@@ -70,6 +70,7 @@ function Test-Picture([string]$exe, [string]$png, [string[]]$more = @()) {
 }
 
 function Save-Screen([string]$png) {
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
   $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
   $b = New-Object Drawing.Bitmap $r.Width, $r.Height
   $g = [Drawing.Graphics]::FromImage($b)
@@ -165,6 +166,20 @@ function Invoke-Try {
   "window: '$($p.MainWindowTitle)', memory of its own: $([math]::Round($p.PrivateMemorySize64 / 1MB)) MB"
   try { & "$PSScriptRoot\memory.ps1" -Id $p.Id } catch { "no answer: $_" }
   $p.Kill()
+
+  "without coloured edges of letters"
+  foreach ($way in "0", "1") {
+    $env:BLOOD_UI_CLEARTYPE = $way
+    Test-Picture $exe "$out\pictures\whatsblood-windows-letters-$way.png"
+    $p = Start-Process $exe -PassThru
+    Start-Sleep -Seconds 8
+    $p.Refresh()
+    "letters $($way): memory of its own: $([math]::Round($p.PrivateMemorySize64 / 1MB)) MB"
+    & "$PSScriptRoot\memory.ps1" -Id $p.Id | Select-Object -First 12
+    Save-Screen "$out\pictures\whatsblood-windows-letters-screen-$way.png"
+    $p.Kill()
+  }
+  Remove-Item Env:BLOOD_UI_CLEARTYPE
 
   "a notification"
   # It only tells what it sees: whether Windows shows one depends on the computer, and a person looks at the pictures.
