@@ -81,6 +81,7 @@ priv fn line_of(m: wb_model.Message) -> str {
         .Contacts { contacts } => "<cards ${std.text.join(["${c.name} ${std.text.join(c.phones, "/")}" for c in contacts], ", ")}>"
         .Place { place } => "<${if place.live { "live " } else { "" }}place ${place.name} ${place.lat} ${place.lon}>"
         .Poll { poll } => "<poll ${poll.question} ${std.text.join(poll.options, "/")} ${poll.most}>"
+        .Deleted => "<deleted>"
         _ => "<unsupported>" }
     if !m.mentions.is_empty() { body.push(" (names ${std.text.join([x.person.clone() for x in m.mentions], ",")})") }
     if m.forwarded > 0 { body.push(" (forwarded ${m.forwarded})") }

@@ -19,7 +19,8 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
                 ticks: if mine { .Sent } else { .Incoming }
                 forwarded: beside.forwarded, until: wb_protocol.goes_at(at, beside.lives)
             }
-            if said.is_message() {
+            if stands_alone(said, id) {
+                m.edited = beside.edited
                 l.fill(mut m, said, beside.named, from)?
                 return .Some(.Arrived { message: m })
             }
@@ -229,8 +230,8 @@ fn lifetime(seconds: u64) -> u32 { std.num.min<u64>(seconds, 4_000_000_000).to_u
 /// `titles` has the names that this step has brought.
 fn Live.new_chat(mut l: Live, e: wb_protocol.Event, same: [SamePerson], titles: Map<str, str>) -> Option<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
     let chat = match e {
-        .Message { chat, said, .. } => {
-            if chat.server != wb_protocol.GROUP_SERVER && !said.is_message() { return .None }
+        .Message { id, chat, said, .. } => {
+            if chat.server != wb_protocol.GROUP_SERVER && !stands_alone(said, id) { return .None }
             chat.clone()
         },
         .GroupNews { chat, .. } => chat.clone(),
@@ -291,6 +292,30 @@ fn titles_in(c: wb_protocol.Client, all: [wb_protocol.StateChange]) -> Vec<(str,
         out.push((who.chat(), now))
     }
     out
+}
+
+/// Whether it has a place of its own in the chat. One that was deleted before it came has the order as its content.
+priv fn stands_alone(said: wb_protocol.Said, id: str) -> bool { said.is_message() || (if said is .Delete { of, .. } { of == id } else { false }) }
+
+/// The orders in this event for messages that are not here. They are kept until the message comes.
+fn Live.too_early(l: Live, e: wb_protocol.Event, same: [SamePerson], before: [wb_model.Event]) -> Vec<wb_protocol.Early> needs { Keep } fails { wb_protocol.VaultError } {
+    let out: Vec<wb_protocol.Early> = []
+    match e {
+        .Message { id, chat, from, mine, said, at, beside, .. } => {
+            if chat.server == wb_protocol.BROADCAST_SERVER || stands_alone(said, id) { return out }
+            let writer: wb_protocol.Writer = if mine { .Sender } else { .Other(from.clone()) }
+            match said {
+                .Delete { of, by } => out.push(wb_protocol.Early { chat: chat.clone(), id: of.clone(), by: if by is .Sender { writer } else { by.clone() }, fate: .Deleted, at }),
+                .Edit { of, text } => out.push(wb_protocol.Early { chat: chat.clone(), id: of.clone(), by: writer, fate: .Edited { text: text.clone(), named: beside.named.clone() }, at }),
+                _ => (),
+            }
+        },
+        .State(all) => for x in all { if x is .Gone { chat, id, by } { out.push(wb_protocol.Early { chat: chat.clone(), id: id.clone(), by: by.clone(), fate: .Gone, at: l.time }) } },
+        _ => (),
+    }
+    let missing: Vec<wb_protocol.Early> = []
+    for x in out { if writer_of(name_now(x.chat, same), x.id, same, before)? is .None { missing.push(x.clone()) } }
+    missing
 }
 
 /// What has changed in the state of the chats, in the words of the window.

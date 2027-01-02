@@ -20,9 +20,15 @@ fn Client.pair_up(mut c: Client, number: str, lid: str) needs { Vault } fails { 
     c.events.push(.Person { lid: who, number: now })
 }
 
+/// Whether it is named by `kept_as`.
+priv fn is_kept(key: str) -> bool {
+    for what in ["file/", "poll/", "vote/", "awaited/", "early/", "unjudged/"] { if key.starts_with(what) { return true } }
+    false
+}
+
 /// The name of an entry once the person in it is called by the LID. `.None` when it is about somebody else.
 priv fn renamed_entry(key: str, old: Jid, who: Jid) -> Option<str> {
-    if !key.starts_with("file/") && !key.starts_with("poll/") && !key.starts_with("vote/") && !key.starts_with("awaited/") { return renamed_place(key, old, who) }
+    if !is_kept(key) { return renamed_place(key, old, who) }
     // The chat stands first and who wrote it last, see `kept_as`.
     let at = key.rfind(" ") ?? return .None
     let (place, by) = (key[0..at].clone(), key[at + 1..].clone())

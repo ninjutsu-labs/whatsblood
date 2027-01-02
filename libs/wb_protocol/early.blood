@@ -1,0 +1,229 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+/// What has happened to a message before it came. A message that could not be read comes again later, and an old one comes out
+/// of the history. By then it may be deleted or edited, and nobody says that once more. So the order is kept until the message
+/// is here, and then nobody sees what was taken back.
+///
+/// Only the app knows which messages are here. It calls `keep_early` for an order that finds none.
+namespace wb_protocol
+
+/// So many orders wait for their message, and so many in one chat.
+priv const MAX_ORDERS: u64 = 1000
+priv const MAX_ORDERS_HERE: u64 = 200
+/// The longest text that people can write is shorter.
+priv const MAX_WORDS: u64 = 70_000
+
+@derive(std.Eq, std.Show)
+pub enum Fate {
+    /// For everybody. That there was something stays to be seen.
+    Deleted
+    /// For us alone, without a trace.
+    Gone
+    Edited { text: str, named: Vec<Named> }
+}
+
+/// An order for a message that is not here. `by` is who wrote the message, and `.Sender` means us.
+@derive(std.Eq, std.Show)
+pub struct Early {
+    pub chat: Jid
+    pub id: str
+    pub by: Writer
+    pub fate: Fate
+    pub at: i64
+}
+
+/// Keeps these orders. It belongs to the step that has just ended: what it returns has to be saved with that one.
+/// When nobody says who wrote the message, the order is left out.
+pub fn Client.keep_early(mut c: Client, all: [Early]) -> Vec<Change> needs { Vault } fails { VaultError } {
+    let (fresh, rooms): (Map<str, Vec<u8>>, Map<str, u64>) = (Map.new(), Map.new())
+    let first = if all.len() > MAX_ORDERS { all.len() - MAX_ORDERS } else { 0 }
+    for i in first..all.len() {
+        let e = all[i]
+        let by: Option<Jid> = match e.by { .Unsaid => continue, .Sender => .None, .Other(j) => if c.is_me(j) { .None } else { .Some(c.canonical(without_device(j))?) } }
+        if e.fate is .Edited { text, .. } && text.len() > MAX_WORDS { continue }
+        let key = c.kept_by("early", e.chat, e.id, by)? ?? kept_as("early", e.chat, e.id, by)
+        let before: Option<Vec<u8>> = if (try fresh.get(key)) is .Ok(data) { .Some(data.clone()) } else { c.entry(key)? }
+        if before is .Some(data) {
+            if Early.load(data) is .Some((old, at)) && !takes_over(old, at, e) { continue }
+        } else {
+            let room = "early/${e.chat.chat()} "
+            let many = rooms.get(room) ?? 0
+            if many >= MAX_ORDERS_HERE { continue }
+            let _ = rooms.insert(room, many + 1)
+        }
+        let _ = fresh.insert(key, e.save())
+    }
+    // First in the chat, so that nobody takes the room of the others.
+    let new: u64 = 0
+    for (room, many) in rooms.entries() { c.make_room(room, many, MAX_ORDERS_HERE)?; new += many }
+    c.make_room("early/", new, MAX_ORDERS)?
+    for (key, data) in fresh.entries() { c.put(key, .Some(data.clone())) }
+    if fresh.len() > 0 { c.early = .Some(true) }
+    c.finish_more()
+}
+
+/// Whether the order `e` counts more than the one that is kept. What is deleted stays deleted.
+priv fn takes_over(old: Fate, at: i64, e: Early) -> bool {
+    match old { .Gone => false, .Deleted => e.fate is .Gone, .Edited { .. } => !(e.fate is .Edited { .. }) || e.at >= at }
+}
+
+priv fn Early.save(e: Early) -> Vec<u8> {
+    let what = match e.fate { .Deleted => "deleted", .Gone => "gone", .Edited { .. } => "edited" }
+    let inside: Vec<Node> = []
+    if e.fate is .Edited { text, named } {
+        inside.push(Node { tag: "text", content: .Bytes(std.bytes.of_str(text).clone()) })
+        for n in named { inside.push(Node { tag: "name", attrs: [attr("as", n.written), address("jid", n.who)] }) }
+    }
+    (Node { tag: "early", attrs: [attr("t", "${e.at}"), attr("what", what)], content: .Nodes(inside) }).encode()
+}
+
+/// `.None` when it is damaged.
+priv fn Early.load(data: [u8]) -> Option<(Fate, i64)> {
+    let .Ok(n) = try Node.decode(data) else { return .None }
+    let at = std.text.parse_i64(n.text("t") ?? "") ?? return .None
+    match n.text("what") ?? "" {
+        "deleted" => .Some((.Deleted, at)),
+        "gone" => .Some((.Gone, at)),
+        "edited" => {
+            let .Ok(text) = try std.text.from_utf8((n.child("text") ?? return .None).bytes()) else { return .None }
+            let named: Vec<Named> = []
+            if n.content is .Nodes(all) { for x in all { if x.tag == "name" { named.push(Named { written: x.text("as") ?? "", who: x.address("jid") ?? continue }) } } }
+            .Some((.Edited { text, named }, at))
+        },
+        _ => .None,
+    }
+}
+
+/// The message is here now: what has happened to it already? `by` is `.None` when it is ours.
+fn Client.fate_of(mut c: Client, chat: Jid, id: str, by: Option<Jid>) -> Option<Fate> needs { Vault } fails { VaultError } {
+    if !c.has_early()? { return .None }
+    let key = c.kept_by("early", chat, id, by)? ?? return .None
+    let data = c.entry(key)? ?? return .None
+    c.put(key, .None)
+    // Perhaps it was the last one.
+    c.early = .None
+    let (fate, _) = Early.load(data) ?? return .None
+    .Some(fate)
+}
+
+priv fn Client.has_early(mut c: Client) -> bool needs { Vault } fails { VaultError } {
+    let has = c.early ?? !c.names("early/")?.is_empty()
+    c.early = .Some(has)
+    has
+}
+
+/// A message with other words, where it has any.
+fn with_words(said: Said, text: str) -> Said {
+    match said {
+        .Text { quote, .. } => .Text { text: text.clone(), quote: quote.clone() },
+        .Unsupported { .. } => .Text { text: text.clone(), quote: .None },
+        .File(f) => {
+            let now = f.clone()
+            match f.kind { .Photo | .Video | .Gif | .Document => now.caption = text.clone(), _ => () }
+            .File(now)
+        },
+        _ => said.clone(),
+    }
+}
+
+/// Old messages as they are now. The ones that are gone for us are left out.
+fn Client.by_now(mut c: Client, chat: Jid, move all: Vec<PastMessage>) -> Vec<PastMessage> needs { Vault } fails { VaultError } {
+    if !c.has_early()? { return all }
+    // There are many messages and few orders.
+    let ids: Map<str, bool> = Map.new()
+    for place in c.both_names(chat)? {
+        let start = "early/${place.chat()} "
+        for key in c.names(start)? { let _ = ids.insert(key[start.len()..key.rfind(" ") ?? continue].clone(), true) }
+    }
+    let out: Vec<PastMessage> = []
+    for m in mut all {
+        if ids.contains(m.id) {
+            let by: Option<Jid> = if m.mine { .None } else { .Some((m.from ?? chat).clone()) }
+            match c.fate_of(chat, m.id.clone(), by)? {
+                .Some(.Gone) => continue,
+                .Some(.Deleted) => {
+                    m.said = .Delete { of: m.id.clone(), by: .Sender }
+                    m.reactions = []
+                    m.votes = []
+                },
+                .Some(.Edited { text, named }) => {
+                    m.said = with_words(m.said, text)
+                    m.edited = true
+                    m.beside.named = named.clone()
+                },
+                .None => (),
+            }
+        }
+        out.push(m.clone())
+    }
+    out
+}
+
+/// The chat is emptied up to this time. The words of an edit go too, and its message does not come any more.
+fn Client.clear_early(mut c: Client, chat: Jid, until: i64) needs { Vault } fails { VaultError } {
+    if !c.has_early()? { return }
+    for place in c.both_names(chat)? {
+        for key in c.names("early/${place.chat()} ")? {
+            let (fate, at) = Early.load(c.entry(key)? ?? continue) ?? continue
+            if fate is .Edited { .. } && at <= until { c.put(key, .Some((Early { chat: place.clone(), id: "", by: .Sender, fate: .Gone, at }).save())) }
+        }
+    }
+}
+
+/// When so many more do not find room, the older half goes, or as many as it takes. What they are about does not come any more.
+/// Each entry is a node that says in "t" when it came.
+fn Client.make_room(mut c: Client, start: str, more: u64, most: u64) needs { Vault } fails { VaultError } {
+    let all = c.names(start)?
+    if all.len() + more <= most { return }
+    let old: Vec<(i64, str)> = []
+    for key in all {
+        // One that cannot be read goes first.
+        let at = if (try Node.decode(c.entry(key)? ?? continue)) is .Ok(n) { std.text.parse_i64(n.text("t") ?? "") ?? -1 } else { -1 }
+        old.push((at, key.clone()))
+    }
+    old.sort_by({ a, b => a.0.cmp(b.0) })
+    let drop = std.num.min(old.len(), std.num.max(old.len() / 2, all.len() + more - most))
+    for i in 0..drop { c.put(old[i].1, .None) }
+}
+
+// ---- An admin deletes, and we do not know yet who the admins are
+
+/// Keeps the order until the server has told us about the group. Of each person one for each message.
+fn Client.keep_asked(mut c: Client, chat: Jid, of: str, writer: Option<Jid>, s: Source, l: Letter) needs { Vault } fails { VaultError } {
+    let key = kept_as("unjudged", chat, of, if s.mine { .None } else { .Some(without_device(s.from)) })
+    if c.entry(key)? is .None {
+        c.make_room("unjudged/${chat.chat()} ", 1, MAX_ORDERS_HERE)?
+        c.make_room("unjudged/", 1, MAX_ORDERS)?
+    }
+    let attrs: Vec<Attr> = [attr("t", "${l.at}"), attr("id", l.id), attr("name", l.name)]
+    if writer is .Some(j) { attrs.push(address("writer", j)) }
+    c.put(key, .Some((Node { tag: "unjudged", attrs }).encode()))
+}
+
+/// Now we know who is in this group, so the orders that wait for it count, or not.
+fn Client.judge(mut c: Client, chat: Jid) needs { Vault } fails { VaultError } {
+    let start = "unjudged/${chat.chat()} "
+    for key in c.names(start)? {
+        let data = c.entry(key)?
+        c.put(key, .None)
+        let .Ok(n) = try Node.decode(data ?? continue) else { continue }
+        let at = key.rfind(" ") ?? continue
+        if at < start.len() { continue }
+        let (of, name) = (key[start.len()..at].clone(), key[at + 1..].clone())
+        let mine = name == "me"
+        let from = if mine { c.address() ?? continue } else { c.canonical(Jid.from_chat(name) ?? continue)? }
+        let id = n.text("id") ?? ""
+        if !c.leads(chat, if mine { .None } else { .Some(from.clone()) })? {
+            c.events.push(.NoAdmin { id })
+            continue
+        }
+        let writer: Option<Jid> = if n.address("writer") is .Some(j) { .Some(c.canonical(j)?) } else { .None }
+        c.forget_file(chat, of, writer)?
+        let by: Writer = .Other(writer ?? c.address() ?? continue)
+        c.events.push(.Message {
+            id, chat: chat.clone(), from, mine, name: n.text("name") ?? "", at: std.text.parse_i64(n.text("t") ?? "") ?? 0, said: .Delete { of, by }, beside: Beside {}
+        })
+    }
+}

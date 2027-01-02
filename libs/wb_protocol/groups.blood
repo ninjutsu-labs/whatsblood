@@ -161,6 +161,7 @@ fn Client.on_group_answer(mut c: Client, n: Node) needs { Vault } fails { VaultE
     for g in mut all {
         for (chat, what, by) in late { if chat == g.jid { g.change(what, by) } }
         c.keep_crowd(g)
+        c.judge(g.jid)?
     }
     c.events.push(.Groups(all))
 }
@@ -190,7 +191,7 @@ fn Client.on_group_notice(mut c: Client, n: Node) needs { Vault } fails { VaultE
             }
         }
     }
-    if known { c.keep_crowd(g) } else { c.wonder(chat)? }
+    if known { c.keep_crowd(g); c.judge(chat)? } else { c.wonder(chat)? }
     let id = n.text("id") ?? ""
     for i in 0..news.len() {
         c.events.push(.GroupNews { id: "$id/$i", chat: chat.clone(), by: by.clone(), name: n.text("notify") ?? "", at: std.text.parse_i64(n.text("t") ?? "") ?? 0, what: news[i].clone() })
