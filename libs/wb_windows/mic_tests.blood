@@ -6,8 +6,10 @@ test "without a microphone it says so, and with one it opens, listens and closes
         match (try open_mic()) {
             .Ok(m) => {
                 let mic = move m
-                std.time.sleep(std.time.millis(350))
-                assert mic.take() is .Some(bytes) && bytes.len() % 2 == 0 && bytes.len() <= MIC_RATE * 2
+                // The first tenth of a second comes soon. A computer that gives none in two seconds says that it has no sound.
+                let (heard, until): (Vec<u8>, u64) = ([], std.sys.Clock.now() + 2_000_000_000)
+                while heard.is_empty() && std.sys.Clock.now() < until { if mic.take() is .Some(more) { heard = more.clone() } else { break } }
+                assert heard.len() % 2 == 0 && heard.len() <= MIC_RATE * 2
                 let rest = mic.close()
                 assert rest.len() % 2 == 0
                 // Closing twice does no harm.

@@ -245,12 +245,14 @@ test "what was recorded and never sent is gone after the next start, and what a 
 
 test "Windows hears what we wrote" {
     provide { std.sys.Host, std.Unsafe, wb_windows.Win } {
-        if !(std.os.target() is .Windows) { return }
         let w = wb_opus.Writer.new(1)
         let sound: Vec<i16> = [(std.f32.sin(i.to_f32() * 0.06) * 9000.0).to_i16() for i in 0..48_000u64]
         let file = w.add(sound.view_of())
         file.append_move(w.end())
-        let .Some(v) = wb_windows.read_voice(file.view_of()) else { assert false; return }
+        let read = wb_windows.read_voice(file.view_of())
+        assert read is .Some(v) && v.length_ms == 1000
+        if !(std.os.target() is .Windows) { return }
+        let .Some(v) = read else { return }
         // Some editions of Windows have nothing that plays sound.
         let opened = try wb_windows.open_opus(move v)
         let .Ok(o) = move opened else { return }
