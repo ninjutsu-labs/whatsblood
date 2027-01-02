@@ -121,7 +121,7 @@ func TestOurClientReadsTheHistory(t *testing.T) {
 		t.Errorf("a file is still there: %q, %v", left, err)
 	}
 	waitFor(t, s, "the client to take note", func(st State) bool { return len(st.Parts) == 4 && s.Waiting() == 0 })
-	p.say("quit")
+	p.quit()
 	waitFor(t, s, "the goodbye", inPhase("closed"))
 	checkPast(t, file, past)
 }
@@ -140,7 +140,7 @@ func TestOurClientGetsSpoiledFilesAgain(t *testing.T) {
 	if st := s.State(); len(st.Parts) != 4 || st.Fetched != 4 {
 		t.Errorf("%d parts and %d downloads", len(st.Parts), st.Fetched)
 	}
-	p.say("quit")
+	p.quit()
 	waitFor(t, s, "the goodbye", inPhase("closed"))
 	checkPast(t, file, past)
 }
@@ -166,7 +166,7 @@ func TestOurClientFetchesAgainLater(t *testing.T) {
 			if st := s.State(); st.Fetched != 2 || len(st.Parts) != 1 {
 				t.Errorf("%d downloads and %d parts", st.Fetched, len(st.Parts))
 			}
-			p.say("quit")
+			p.quit()
 			waitFor(t, s, "the goodbye", inPhase("closed"))
 			checkPast(t, file, past)
 		})
@@ -192,7 +192,7 @@ func TestOurClientDoesNotBelieveAnOldFile(t *testing.T) {
 	if st := s.State(); st.Fetched != 1 || len(st.Parts) != 1 {
 		t.Errorf("%d downloads and %d parts", st.Fetched, len(st.Parts))
 	}
-	p.say("quit")
+	p.quit()
 	waitFor(t, s, "the goodbye", inPhase("closed"))
 	checkPast(t, file, past)
 }
@@ -216,7 +216,7 @@ func TestOurClientGoesOnWithTheHistory(t *testing.T) {
 			select {
 			case line := <-p.lines:
 				if line == "past 100" {
-					p.say("quit")
+					p.quit()
 					waitFor(t, s, "the goodbye", inPhase("closed"))
 					if kills < 3 {
 						t.Errorf("the client was killed only %d times", kills)
