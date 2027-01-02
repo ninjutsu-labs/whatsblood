@@ -51,7 +51,7 @@ test "a file that cannot be fetched is tried less and less often" {
 
 test "a message that is never confirmed is given up before the client gives up itself" {
     let p = Patience {}
-    for i in 1u64..5 {
+    for i in 1u64..3 {
         p.count(0, true, .Some("A"))
         assert p.hopeless() is .None && p.refused == i
         // Without a network nobody can say anything about the message, or has let us in.
@@ -61,12 +61,12 @@ test "a message that is never confirmed is given up before the client gives up i
     p.count(0, true, .Some("A"))
     assert p.hopeless() == .Some("A") && p.hopeless() is .None && p.refused < MAX_REFUSED
     // Another message begins at one, and a connection that held begins all anew.
-    for _ in 0..4 { p.count(0, true, .Some("B")) }
+    for _ in 0..2 { p.count(0, true, .Some("B")) }
     p.count(0, true, .Some("C"))
     assert p.hopeless() is .None
     p.count(STEADY, true, .None)
     assert p.tries == 0 && p.refused == 0 && p.pause() == 0
-    for _ in 0..4 { p.count(0, true, .Some("C")) }
+    for _ in 0..2 { p.count(0, true, .Some("C")) }
     assert p.hopeless() is .None
 }
 
@@ -100,6 +100,11 @@ struct Shelf {
     /// How many steps were saved.
     steps: u64 = 0
     full: bool = false
+    /// The time of the server has jumped.
+    jumps: bool = false
+    /// When the one message with an end goes, and the times at which somebody asked.
+    ends: i64 = 0
+    asked_at: Vec<i64> = []
     reached: Vec<wb_store.Reached> = []
 }
 
@@ -145,6 +150,13 @@ layer ShelfKeep(shared: std.sync.Shared<std.sync.Mutex<Shelf>>): Keep {
     }
     fn gone(_again: bool) -> Option<Vec<wb_store.Gone>> { .None }
     fn shows(_path: str) -> bool { false }
+    fn trusts(_server: i64, _here: i64) -> bool { std.sync.Shared.with_mutex<Shelf, bool>(shared, |mut s: Shelf| { !s.jumps }) }
+    fn over(now: i64) -> (Vec<wb_model.Event>, Option<i64>) {
+        std.sync.Shared.with_mutex<Shelf, (Vec<wb_model.Event>, Option<i64>)>(shared, |mut s: Shelf| {
+            s.asked_at.push(now)
+            if s.ends > 0 && s.ends <= now { s.ends = 0; ([.Gone { chat: "1@lid", id: "E" }], .None) } else { ([], if s.ends > 0 { .Some(s.ends) } else { .None }) }
+        })
+    }
     fn tidied(_done: [wb_store.Gone], _stuck: [wb_store.Gone]) {}
     fn commit(secrets: [wb_protocol.Change], _same: [SamePerson], events: [wb_model.Event], reached: [wb_store.Reached]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let full = std.sync.Shared.with_mutex<Shelf, bool>(shared, |mut s: Shelf| {
@@ -177,6 +189,8 @@ fn heard(w: Wire) -> str {
             .Event(.Deleted { chat, id }) => out.push("$chat $id deleted, "),
             .Event(.ChatState { chat, archived, .. }) => out.push("$chat archived $archived, "),
             .Event(.Trouble { .. }) => out.push("trouble, "),
+            .Event(.Halted { why }) => out.push("$why, "),
+            .Event(.Gone { id, .. }) => out.push("$id gone, "),
             .Event(.Sorry { why }) => out.push("sorry ${shown_why(why)}, "),
             .Event(.Linked { link }) => out.push("$link, "),
             .Event(.Ticked { id, ticks, .. }) => out.push("$id $ticks, "),

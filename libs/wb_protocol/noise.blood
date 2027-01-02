@@ -28,8 +28,10 @@ pub const MAX_FRAME: u64 = 1 << 24
 pub enum ConnError {
     /// Something in the handshake is missing or malformed.
     BadHandshake
-    /// The certificate does not lead back to the root key, belongs to another server or is not valid now.
+    /// The certificate does not lead back to the root key, or belongs to another server.
     BadCertificate
+    /// The certificate is a good one and not valid now. Most often the clock of this computer is wrong.
+    WrongTime
     /// A frame was changed, repeated, left out or swapped.
     BadFrame
     /// A frame larger than the protocol allows, or too many of them.
@@ -233,6 +235,6 @@ priv fn check_certificate(data: [u8], server_key: [u8; 32], root: [u8; 32], now:
         fail ConnError.BadCertificate
     }
     for c in [middle, leaf] {
-        if now < (c.notBefore ?? 0) || now > (c.notAfter ?? 0) { fail ConnError.BadCertificate }
+        if now < (c.notBefore ?? 0) || now > (c.notAfter ?? 0) { fail ConnError.WrongTime }
     }
 }

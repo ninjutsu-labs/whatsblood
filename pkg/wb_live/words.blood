@@ -59,7 +59,7 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
         .NotSigned { device } => .Some(.Trouble { text: "WhatsApp names a device of ${device.user} that is not theirs. It gets no messages." }),
         .Moved { number, .. } => .Some(.Trouble { text: "The phone number +${number.user} belongs to another person now. Their messages come in a chat of their own." }),
         .Refused(why) => .Some(.Trouble { text: "WhatsApp refused: $why" }),
-        .Stopped { reason, seconds } => .Some(.Trouble { text: if reason == "402" { "WhatsApp has locked this account for ${seconds / 3600 + 1} hours. Whatsblood has stopped and does not try again by itself." } else { "WhatsApp does not let Whatsblood in (reason $reason). It has stopped and does not try again by itself." } }),
+        .Stopped { reason, seconds } => .Some(.Halted { why: if reason == "402" { .Banned { seconds } } else { .Refused } }),
         .PartBroken { lost: true } => .Some(.Trouble { text: "Some of your old messages could not be read. They are still on your phone." }),
         .Sent { id, chat, .. } => .Some(.Ticked { chat: name_now(chat, same), id: id.clone(), ticks: .Sent }),
         .NotSent { id, chat, .. } => .Some(.Ticked { chat: name_now(chat, same), id: id.clone(), ticks: .Failed }),

@@ -38,6 +38,8 @@ layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs
     fn counted(_chat: str, _id: str) -> wb_store.ReachCount { wb_store.ReachCount {} }
     fn gone(_again: bool) -> Option<Vec<wb_store.Gone>> { .None }
     fn shows(_path: str) -> bool { false }
+    fn trusts(_server: i64, _here: i64) -> bool { true }
+    fn over(_now: i64) -> (Vec<wb_model.Event>, Option<i64>) { ([], .None) }
     fn tidied(_done: [wb_store.Gone], _stuck: [wb_store.Gone]) {}
     fn commit(secrets: [wb_protocol.Change], same: [wb_live.SamePerson], events: [wb_model.Event], _reached: [wb_store.Reached]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let (path, text) = std.sync.Shared.with_mutex<Box, (str, str)>(shared, |mut box: Box| {
@@ -119,6 +121,7 @@ priv fn event_line(e: wb_model.Event) -> str {
         .Arrived { message } => line_of(message),
         .Linked { link } => "link $link",
         .Trouble { text } => "trouble $text",
+        .Halted { why } => "halted $why",
         .NewKey { person, name, waiting, digits } => "new key $person $name $waiting $digits",
         .Codes { codes } => "codes ${if codes.len() > 0 { codes[0].text.clone() } else { "" }}",
         .Ticked { id, ticks, .. } => "ticked $id $ticks",

@@ -35,6 +35,8 @@ pub enum Event {
     Outdated
     /// Logged in, messages arrive from here on.
     Ready
+    /// The time at the server, in seconds since 1970. Comes with each login, before `Ready`.
+    ServerTime(i64)
     /// So many messages, receipts and the like have waited at the server and come now.
     Behind(u64)
     /// All of them have come. What follows is new.
@@ -357,6 +359,8 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
             c.device.lid = .Some(lid)
             c.put(DEVICE_KEY, .Some(c.device.save()))
         }
+        let at: Option<i64> = try std.text.parse_i64(n.text("t") ?? "")
+        if at is .Some(t) && t > 0 { c.events.push(.ServerTime(t)) }
         c.ask(.Count, "get", "encrypt", [Node { tag: "count" }])
     } else if n.tag == "message" {
         c.on_message(n)?

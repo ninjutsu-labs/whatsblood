@@ -17,6 +17,20 @@ pub fn Store.over(mut s: Store, now: i64) -> Vec<wb_model.Event> needs { std.sys
     heard
 }
 
+/// How far the time of the server may jump against the clock of this computer, from one login to the next.
+priv const JUMP: i64 = 24 * 3600
+
+/// Whether messages may go by this time. What goes by a wrong time cannot come back. So the server's time is compared with the
+/// last one that was saved, and with what has passed here since then. `here` is the clock of this computer; both in seconds.
+pub fn Store.trusts(mut s: Store, server: i64, here: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let was = s.db.query_params("SELECT a.value, b.value FROM note a, note b WHERE a.what = 'server time' AND b.what = 'time here'", [])?
+    let good = was.is_empty() || ((server - int(was, 0, 0)) - (here - int(was, 0, 1))).abs() <= JUMP
+    s.db.transaction({ mut db =>
+        for (what, value) in [("server time", server), ("time here", here)] { let _ = db.exec_params("INSERT OR REPLACE INTO note VALUES (?, ?)", [t(what), .Int(value)])? }
+    })?
+    good
+}
+
 /// When the next message goes, in seconds. `.None` when none does.
 pub fn Store.next_over(mut s: Store) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } {
     let rows = s.db.query_params("SELECT until FROM msg INDEXED BY msg_until WHERE until > 0 ORDER BY until LIMIT 1", [])?

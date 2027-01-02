@@ -789,9 +789,9 @@ func TestOurClientSendsUntilAnswered(t *testing.T) {
 func TestOurClientGivesUpOneMessage(t *testing.T) {
 	s := startServer(t, NoFault)
 	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep"))
-	s.LoseAnswers(5)
+	s.LoseAnswers(3)
 	p.say("send " + minaLID.String() + " POISON one")
-	p.waitLong("ticked POISON Ticks.Failed", time.Minute) // with the pauses between five connections
+	p.waitLong("ticked POISON Ticks.Failed", time.Minute) // with the pauses between three connections
 	p.say("send " + minaLID.String() + " GOOD two")
 	p.waitLong("ticked GOOD Ticks.Sent", time.Minute)
 	if err := s.SendText("still here"); err != nil {
@@ -877,7 +877,7 @@ func TestOurClientSealsItsKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	third := startProbe(t, s, file)
-	third.wait("trouble The key for the link with your phone is missing")
+	third.wait("halted Halt.KeyLost")
 	third.wait("stopped")
 	if s.State().Phase != "closed" {
 		t.Errorf("it has connected without its keys: %+v", s.State())

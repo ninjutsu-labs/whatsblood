@@ -23,6 +23,10 @@ pub service Keep {
     fn reached(chat: str, id: str) -> Vec<wb_store.Reached> fails { wb_protocol.VaultError };
     /// How many people that are, without naming them. Cheap in a big group too.
     fn counted(chat: str, id: str) -> wb_store.ReachCount fails { wb_protocol.VaultError };
+    /// Whether messages may go by this time of the server, see `wb_store.Store.trusts`. Once after each login.
+    fn trusts(server: i64, here: i64) -> bool fails { wb_protocol.VaultError };
+    /// Takes away some of the messages whose time is over at `now`. Gives what the window has to hear, and when the next one goes.
+    fn over(now: i64) -> (Vec<wb_model.Event>, Option<i64>) fails { wb_protocol.VaultError };
     /// Saves all of it in one transaction, and returns when it is safe on the disk. First the chats of
     /// `same` are joined, then come the events. Gives back what the window has to hear: a message that was
     /// there before is not new again. `reached` says who has my messages by now.
@@ -213,6 +217,13 @@ struct Live {
     asked_hosts_at: u64 = 0
     watch: Watch = Watch {}
     orders: Vec<OpenOrder> = []
+    /// The time of the server at the login, and the moment of that here. 0 before it.
+    time: i64 = 0
+    time_at: u64 = 0
+    /// It has jumped, so no message goes by it.
+    doubted: bool = false
+    /// When to look for messages whose time is over.
+    over_at: u64 = 0
     /// Somebody has a new key, and the window has asked about it.
     doubts: bool = false
 }
@@ -224,9 +235,9 @@ const LONGEST_REFUSED: u64 = 900
 /// And when it lets us in and ends the connection after a few minutes, again and again.
 const LONGEST_SHORT: u64 = 300
 /// After so many connections in a row that the server has ended early, only a person may try again.
-const MAX_REFUSED: u64 = 15
-/// So often a message goes out without an answer.
-priv const MAX_SILENT: u64 = 5
+const MAX_REFUSED: u64 = 5
+/// So often a message goes out without an answer. Less often than the one above, as the message may be the reason.
+priv const MAX_SILENT: u64 = 3
 /// A connection that held for so long was not refused.
 const HELD: u64 = 60 * SECOND
 /// And after so long the next one comes at once.
@@ -347,6 +358,10 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
     sweep(f.dir, std.time.wall_ns())
     defer f.drop(w)
     let watch = Watch {}
+    // The time of the server has jumped, so nothing goes by it until the next start.
+    let doubted = false
+    // The window knows that the clock is wrong.
+    let halted = false
     loop {
         let opened = open_saved(t)
         if opened is .Err(.Unasked) {
@@ -360,7 +375,7 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
         let coded = false
         match move opened {
             .Ok(client) => {
-                let l = Live { client, local: t.is_local(), dir: dir.clone(), watch: watch.clone() }
+                let l = Live { client, local: t.is_local(), dir: dir.clone(), watch: watch.clone(), doubted }
                 // A question without an answer comes again after each start. If the disk fails, `talk` says so.
                 if p.tries == 0 { l.tell_new_keys(w) ?? () }
                 // Also when there is no network for a long time.
@@ -369,6 +384,8 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
                 end = if lost is .Some(why) { why } else { provide { Wakeful(w.bell.ring) } { l.talk(w, t, mut d, loads, mut f, gets) } }
                 coded = l.coded && !l.linked
                 watch = l.watch.clone()
+                doubted = l.doubted
+                if l.shown { halted = false }
                 l.orders_late(w, std.u64.MAX)
                 let held = if l.ready { std.sys.Clock.now() - l.since } else { 0 }
                 // Also when the server breaks the line because of the message.
@@ -392,19 +409,24 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
             .Unlinked(phone_knows) => return .Unlinked { phone_knows },
             .LoggedOut => {
                 w.tell(.Linked { link: .LoggedOut })
+                w.tell(.Halted { why: .LoggedOut })
                 return .GaveUp
             },
             .Replaced => {
                 w.tell(.Linked { link: .Replaced })
+                w.tell(.Halted { why: .Replaced })
                 return .GaveUp
             },
             .Outdated => {
-                w.tell(.Trouble { text: "WhatsApp does not accept this version of Whatsblood any more. Please update it." })
+                w.tell(.Halted { why: .Outdated })
                 return .GaveUp
             },
             .Stopped | .Unasked => return .GaveUp,
             .Disk(why) => w.tell(.Trouble { text: trouble(why) }),
-            .Broken(_) => (),
+            .Broken(why) => if why.is_about_time() && !halted {
+                halted = true
+                w.tell(.Halted { why: .WrongClock { server: 0 } })
+            },
         }
         if p.hopeless() is .Some(id) {
             w.abandon(id, t)
@@ -415,7 +437,7 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
             return .GaveUp
         }
         if p.refused >= MAX_REFUSED {
-            w.tell(.Trouble { text: "WhatsApp has ended the connection ${p.refused} times in a row. Whatsblood does not try again by itself." })
+            w.tell(.Halted { why: .Refused })
             return .GaveUp
         }
         w.note(Fact.pause(p.pause()))
@@ -562,6 +584,7 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
         }
         if l.get_files(mut f, mut line, w, gets) is .Some(end) { return end }
         if l.digest(mut d, mut line, w, loads) is .Some(end) { return end }
+        if l.part_with(w) is .Some(end) { return end }
         if l.tidy(mut f, w) is .Some(end) { return end }
         if (try l.tell_watched(w)) is .Err(why) { return .Disk(why) }
         let wake = l.wakes(d, f)
@@ -609,6 +632,7 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
 /// When there is something to do again, also if nobody says anything.
 fn Live.wakes(l: Live, d: Digest, f: Files) -> u64 needs { std.sys.Clock } {
     let at = if l.untidy { std.sys.Clock.now() + TIDY_PAUSE } else { std.num.min(d.wakes(), f.wakes(l)) }
+    if l.goes_by_time() { at = std.num.min(at, l.over_at) }
     if l.watch.waits() { std.num.min(at, l.watch.rest) } else { at }
 }
 
@@ -663,10 +687,18 @@ priv fn Live.chase(mut l: Live, mut line: Line, w: Wire) -> Option<End>
     if step is .Some(s) { l.perform(mut line, w, s, mut more) } else { .None }
 }
 
-priv fn Live.caught_up(mut l: Live, w: Wire) {
+/// So far the clock may be off, in seconds, before the person hears of it.
+priv const WRONG: i64 = 300
+
+priv fn Live.caught_up(mut l: Live, w: Wire) needs { std.sys.Clock } {
     if l.shown { return }
     l.shown = true
     w.tell(.Linked { link: .Connected })
+    let off = now_seconds() - l.server_now()
+    if l.time > 0 && off.abs() > WRONG {
+        w.note(Fact.clock(off))
+        w.tell(.Halted { why: .WrongClock { server: l.server_now() } })
+    }
 }
 
 /// Saves, tells the window, sends; in this order. `events` come before those of the step.
@@ -725,6 +757,14 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
             .Linked => {
                 w.tell(.Codes { codes: [] })
                 l.linked = true
+            },
+            .ServerTime(t) => {
+                l.time = t
+                l.time_at = now
+                if !(try { Keep.trusts(t, now_seconds())? } catch { why => return .Some(.Disk(why)) }) {
+                    l.doubted = true
+                    w.note(Fact.jumped())
+                }
             },
             .Ready => {
                 l.ready = true

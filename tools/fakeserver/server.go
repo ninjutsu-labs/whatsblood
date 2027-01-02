@@ -120,6 +120,9 @@ type Server struct {
 	troubles    []Trouble               // for the next downloads
 	refuse      int                     // the error for the next message
 	loseAnswers int
+	signer      *Root
+	clock       time.Duration    // how far our clock is ahead
+	noLogin     []waBinary.Attrs // what the next logins are told; without attributes the line just ends
 	group       *group
 	crowds      []waBinary.Node           // more groups, in which nothing ever happens
 	again       map[string]*waE2E.Message // what Mina's new phone sends once more, by id
@@ -173,7 +176,8 @@ func NewServer(opts Options) (*Server, error) {
 	if opts.Fault == WrongRoot {
 		signer = NewRoot()
 	}
-	if s.chain, err = signer.Chain(*s.static.Pub, time.Now()); err != nil {
+	s.signer = signer
+	if err = s.SetClock(0); err != nil {
 		return nil, err
 	}
 	if s.listen, err = listenLocal(opts.Port); err != nil {
@@ -270,7 +274,10 @@ func (s *Server) talk(ctx context.Context, ws *websocket.Conn) error {
 	defer cancel()
 	step, stop := context.WithTimeout(ctx, stepTimeout)
 	defer stop()
-	conn, payload, noise, err := acceptNoise(step, &frames{ws: ws}, s.static, s.chain)
+	s.lock.Lock()
+	chain := s.chain
+	s.lock.Unlock()
+	conn, payload, noise, err := acceptNoise(step, &frames{ws: ws}, s.static, chain)
 	if err != nil {
 		return err
 	}
@@ -486,6 +493,41 @@ func (s *Server) Scan(text string) error {
 
 // --- logged in ---
 
+// SetClock makes the server's clock run ahead, or behind when it is negative:
+// its time at the login and the days of its certificate.
+func (s *Server) SetClock(ahead time.Duration) error {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.clock = ahead
+	var err error
+	s.chain, err = s.signer.Chain(*s.static.Pub, time.Now().Add(ahead))
+	return err
+}
+
+// RefuseLogins gives each of the next logins one of these answers: the
+// attributes of a failure, or none to let the client in and end the line.
+func (s *Server) RefuseLogins(answers ...waBinary.Attrs) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.noLogin = append(s.noLogin, answers...)
+}
+
+func sayNo(ctx context.Context, conn *noiseConn, answer waBinary.Attrs, clock time.Duration) error {
+	n := waBinary.Node{Tag: "failure", Attrs: answer}
+	if len(answer) == 0 {
+		n = waBinary.Node{Tag: "success", Attrs: waBinary.Attrs{"t": time.Now().Add(clock).Unix(), "lid": deviceLID}}
+	}
+	if err := conn.WriteNode(ctx, n); err != nil {
+		return err
+	}
+	if len(answer) > 0 {
+		wait, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		_, _ = conn.ReadNode(wait)
+	}
+	return errors.New("login refused, as the test wants it")
+}
+
 func (s *Server) login(ctx context.Context, conn *noiseConn, payload *waWa6.ClientPayload, noise [32]byte) error {
 	s.lock.Lock()
 	device := s.linked
@@ -500,8 +542,18 @@ func (s *Server) login(ctx context.Context, conn *noiseConn, payload *waWa6.Clie
 		return errors.New("login refused: this is not the linked device")
 	}
 	s.lock.Lock()
-	s.online = conn
+	var no []waBinary.Attrs
+	if len(s.noLogin) > 0 {
+		no, s.noLogin = s.noLogin[:1], s.noLogin[1:]
+	}
+	clock := s.clock
+	if no == nil {
+		s.online = conn
+	}
 	s.lock.Unlock()
+	if no != nil {
+		return sayNo(ctx, conn, no[0], clock)
+	}
 	defer func() {
 		s.lock.Lock()
 		mine := s.online == conn
@@ -512,7 +564,7 @@ func (s *Server) login(ctx context.Context, conn *noiseConn, payload *waWa6.Clie
 		s.lock.Unlock()
 	}()
 	err := conn.WriteNode(ctx, waBinary.Node{Tag: "success", Attrs: waBinary.Attrs{
-		"t": time.Now().Unix(), "lid": deviceLID, "location": "fake"}})
+		"t": time.Now().Add(clock).Unix(), "lid": deviceLID, "location": "fake"}})
 	if err != nil {
 		return err
 	}

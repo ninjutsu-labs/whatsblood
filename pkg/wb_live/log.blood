@@ -69,6 +69,10 @@ fn Fact.file(l: Loaded) -> Fact {
 }
 fn Fact.file_checked(good: bool) -> Fact { Fact { text: if good { "file is right" } else { "file is damaged" } } }
 
+fn Fact.jumped() -> Fact { Fact { text: "the time of the server has jumped, so no message goes by time until the next start" } }
+fn Fact.clock(off: i64) -> Fact { Fact { text: "the clock here is ${if off > 0 { "ahead" } else { "behind" }}, by ${if off.abs() < 48 * 3600 { "${off.abs() / 60} minutes" } else { "${std.num.min(off.abs() / 86400, 99999)} days" }}" } }
+fn Fact.parted(n: u64) -> Fact { Fact { text: "$n messages are gone, their time was over" } }
+
 fn Fact.end(e: End) -> Fact {
     Fact {
         text: "end, ${match e {
@@ -104,6 +108,7 @@ fn Fact.event(e: wb_protocol.Event) -> Option<Fact> {
         .Codes(all) => "${all.len()} codes",
         .Linked => "linked",
         .Ready => "logged in",
+        .ServerTime(_) => return .None,
         .Behind(n) => "$n waiting",
         .CaughtUp => "caught up",
         .Unreadable { why, more, .. } => "unreadable, ${signal_word(why)}, ${if more { "asked again" } else { "given up" }}",
@@ -182,10 +187,22 @@ priv fn line_word(e: LineFault) -> str {
         .Socket(.Transport(.NoAddress { .. })) => "no address for the server",
         .Socket(.Transport(.Timeout {})) => "the network timed out",
         .Socket(.Transport(.Network { .. })) => "a network error",
-        .Socket(.Transport(.Tls { .. })) => "a TLS error",
+        .Socket(.Transport(.Tls { err })) => match err {
+            .Cert { fault: .Expired, .. } => "a TLS certificate that has expired, or a wrong clock",
+            .Cert { fault: .NotYetValid, .. } => "a TLS certificate that is not valid yet, or a wrong clock",
+            .Cert { fault: .UnknownIssuer, .. } => "a TLS certificate from nobody we know",
+            .Cert { fault: .NameMismatch, .. } => "a TLS certificate for another name",
+            .Cert { .. } => "a TLS certificate that is no good",
+            .Alert { code, .. } => "a TLS alert, $code",
+            .Protocol { .. } => "a TLS error",
+            .Truncated { .. } => "TLS was cut off",
+            .Io { .. } => "a network error under TLS",
+            .Disabled => "no TLS",
+        },
         .Socket(.Transport(_)) => "no connection",
         .Untrusted(.BadHandshake) => "bad handshake",
         .Untrusted(.BadCertificate) => "bad certificate",
+        .Untrusted(.WrongTime) => "a certificate that is not valid now, or a wrong clock",
         .Untrusted(.BadFrame) => "bad frame",
         .Untrusted(.TooLarge) => "too large",
         .Untrusted(.NoRandom) | .NoRandom => "no random",
