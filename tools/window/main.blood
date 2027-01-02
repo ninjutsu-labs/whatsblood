@@ -1,0 +1,26 @@
+/// The window with the real client, for a server of a test on this computer. `tools/window/build.sh` puts this in the place of
+/// `pkg/wb_app/main.blood`, in a copy of the source. So the app itself knows no way to another server.
+///   --url URL     ws://127.0.0.1:PORT/...
+///   --root HEX    the key that signs the certificate of that server
+///   --agreed      as if somebody had read what can happen and said yes: this program has nobody who clicks
+///   --writes      the client may write; without it, it only reads, as in the app
+/// and everything that the app knows.
+namespace wb_app
+
+priv fn root_key(text: str) -> Option<[u8; 32]> {
+    let b = std.bytes.of_str(text)
+    if b.len() != 64 { return .None }
+    let out: [u8; 32] = [0; 32]
+    for i in 0..32u64 { out[i] = (std.enc.hex_nibble(b[2 * i]) ?? return .None) << 4 | (std.enc.hex_nibble(b[2 * i + 1]) ?? return .None) }
+    .Some(out)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.sys.FsSys, std.os.Libc, WinStart, std.Unsafe, wb_windows.Win, ui.WindowHost, http.DnsLookup, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let url = option(args, "--url")
+        if !url.starts_with("ws://127.0.0.1:") { std.sys.Stdio.eprintln("--url has to be on this computer"); return 2 }
+        let root = root_key(option(args, "--root")) ?? { std.sys.Stdio.eprintln("--root needs 64 hex digits"); return 2 }
+        with_client(args, wb_live.Target { url, root, read_only: !args.contains("--writes"), agreed: args.contains("--agreed") })
+    }
+}

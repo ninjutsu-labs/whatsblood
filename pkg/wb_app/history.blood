@@ -10,6 +10,8 @@ pub enum Job {
     Tell { event: wb_model.Event }
     /// Which files wait to be sent, in any chat.
     Needed
+    /// The list of chats once more, because the client has saved old ones.
+    List
     /// The link has ended and everything is to be deleted, so the store is closed.
     Over
     /// What the full check of the file found.
@@ -21,6 +23,8 @@ pub struct Answer {
     /// The job is done. A search that goes on sends what it has with `false`.
     pub last: bool = true
     pub needed: Needed = .NotAsked
+    /// The link has ended, and everything here was deleted, or not all of it.
+    pub deleted: Option<bool> = .None
 }
 
 /// The files that have to stay because their messages wait to be sent.
@@ -50,6 +54,9 @@ pub struct Line {
     clicks: std.sync.Channel<bool>
     /// A word when the chats could be read. Before that no client may start: over a file that is damaged somebody would link anew.
     listed: std.sync.Channel<bool>
+    /// The client, and what it says. In the demo nobody is at the other end.
+    wire: wb_live.Wire
+    told: std.sync.Channel<wb_live.News>
 }
 
 pub fn Line.new() -> Line {
@@ -58,13 +65,14 @@ pub fn Line.new() -> Line {
         glances: std.sync.Channel.new<Glance>(0), sights: std.sync.Channel.new<Sight>(0)
         films: std.sync.Channel.new<FilmAsk>(0), film_news: std.sync.Channel.new<(u64, FilmNews)>(0), film_shots: std.sync.Channel.new<FilmShot>(SHOTS)
         mics: std.sync.Channel.new<(u64, MicAsk, str)>(0), mic_news: std.sync.Channel.new<(u64, MicNews)>(0)
-        signs: std.sync.Channel.new<wb_desktop.Note>(0), clicks: std.sync.Channel.new<bool>(0), listed: std.sync.Channel.new<bool>(0) }
+        signs: std.sync.Channel.new<wb_desktop.Note>(0), clicks: std.sync.Channel.new<bool>(0), listed: std.sync.Channel.new<bool>(0), wire: wb_live.Wire.new(), told: std.sync.Channel.new<wb_live.News>(0) }
 }
 
 /// Ends the threads after the job they are at.
 pub fn Line.hang_up(l: Line) {
     std.sync.Channel.close(l.asks)
     std.sync.Channel.close(l.listed)
+    l.wire.hang_up()
     std.sync.Channel.close(l.doubts)
     std.sync.Channel.close(l.errands)
     std.sync.Channel.close(l.signs)
@@ -74,7 +82,9 @@ pub fn Line.hang_up(l: Line) {
 }
 
 pub fn Line.release(move l: Line) {
-    let Line { asks, answers, doubts, errands, brought, glances, sights, films, film_news, film_shots, mics, mic_news, signs, clicks, listed } = move l
+    let Line { asks, answers, doubts, errands, brought, glances, sights, films, film_news, film_shots, mics, mic_news, signs, clicks, listed, wire, told } = move l
+    wire.release()
+    std.sync.Channel.release(move told)
     std.sync.Channel.release(move listed)
     std.sync.Channel.release(move signs)
     std.sync.Channel.release(move clicks)
@@ -211,7 +221,7 @@ fn answer_without(l: Line) {
         match l.asks.recv() catch { std.sync.ChannelClosed => return } {
             .Ask { command, now } => l.say(no_answer(command, now), true)
             .Save { quiet, .. } => if !quiet { l.say([], true) }
-            .Tell { .. } => l.say([], true)
+            .Tell { .. } | .List => l.say([], true)
             .Needed => { let _ = l.answers.try_send(Answer { events: [], needed: .Unknown }) }
             .Over | .Health { .. } => {}
         }
@@ -251,6 +261,7 @@ priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job
         // A message that still waits to be saved goes first, or it would come back after it was deleted.
         .Tell { event } => { while !k.saves.is_empty() && (try k.save(mut s, l)) is .Ok(_) {}; let _ = try s.commit([], [move event]); l.say([], true) }
         .Over => k.over = true
+        .List => match try s.chats() { .Ok(list) => l.say([.Chats { chats: list }], true), .Err(_) => l.say([], true) }
         .Needed => {
             while !k.saves.is_empty() && (try k.save(mut s, l)) is .Ok(_) {}
             let names: Option<Vec<str>> = if k.saves.is_empty() { try s.names_waiting() } else { .None }

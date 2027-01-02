@@ -77,8 +77,12 @@ pub enum Ask {
     SavePrefs { text: str }
     /// Shows something outside the window.
     Notify { sign: Sign }
-    /// New codes to link with.
-    LinkAgain
+    /// Starts the client again. Only with `agreed` it may ask for codes to link with.
+    Start { agreed: bool }
+    /// The client has saved chats without telling them one by one.
+    ReadAgain
+    /// Shows the log of the client in its folder.
+    ShowLog
     /// Takes this computer off the phone and deletes everything. `State.unlinked` follows.
     Unlink
     /// Starts with the computer, or no longer. Without a wish it only looks.
@@ -216,6 +220,10 @@ pub struct State {
     pub look: Look = .Blood
     pub demo: bool = false
     pub linking: Linking = Linking {}
+    /// The client only reads, so nothing here offers to write.
+    pub reads: bool = false
+    /// The person wants to close the window.
+    pub quits: bool = false
     /// There is a client that can end the link. Before that nothing offers it.
     pub can_unlink: bool = false
     pub storage: Storage = Storage {}
@@ -537,6 +545,8 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
         // The search may have begun before the two became one.
         e = .Found { serial, hits: [wb_model.Hit { chat: s.chat_now(h.chat), ..h.clone() } for h in hits] }
     }
+    if e is .Halted { why } { s.halts(why) }
+    if e is .Linked { link } && link is .Connected { s.linking.halt = .None; s.linking.stopped = false; if s.linking.coming is .Missed { .. } { s.linking.coming = .Nothing } }
     let codes = e is .Codes { .. }
     defer s.link_hears(codes)
     match s.model.apply(move e) {
@@ -705,6 +715,7 @@ pub fn State.in_group(s: State) -> bool { if s.model.chat_at(s.model.current) is
 
 /// Whether I may write in the open chat. `.None`: the client did not say it yet.
 pub fn State.may_write(s: State) -> Option<bool> {
+    if s.reads { return .Some(false) }
     if !s.in_group() { return .Some(true) }
     if s.room is .Some(i) { .Some(i.may_write) } else { .None }
 }
@@ -718,7 +729,7 @@ pub fn State.field_says(s: State) -> str {
 pub fn State.write_open(mut s: State) -> bool {
     match s.may_write() {
         .Some(true) => true
-        .Some(false) => { s.say(words.ONLY_ADMINS); false }
+        .Some(false) => { s.say(s.closed_words()); false }
         .None => { s.say(words.NOT_KNOWN_YET); false }
     }
 }
@@ -818,6 +829,7 @@ pub fn State.next_photo(s: State, id: str, by: i64) -> Option<str> {
 }
 
 pub fn State.update(mut s: State, move msg: Msg) {
+    if s.reads && writes(msg) { return }
     match move msg {
         .OpenChat { id } => { if id == s.model.current { s.unmark(id) }; s.open(id) }
         .ChatMenu { id, head } => { s.menu_at_head = head; s.chat_do(id, .Ask { step: .Menu }) }

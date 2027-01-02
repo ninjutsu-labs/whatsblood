@@ -14,6 +14,11 @@ pub struct Desk {
     /// The file of the newest recording.
     pub tape: str = ""
     pub owed: u64 = 0
+    /// There is a client, and no demo.
+    pub account: bool = false
+    pub wishes: Vec<Wish> = []
+    /// The client has said more than could be taken in at once.
+    pub more_news: bool = false
     /// The demo's messages were handed to the database, which happens at the first search.
     priv indexed: bool = false
     pub errands: Vec<Errand> = []
@@ -303,7 +308,8 @@ pub fn Desk.talk(mut d: Desk) needs { std.sys.Fs } {
     for _ in 0..50 {
         let out = std.mem.replace(mut d.a.state.out, [])
         for c in out {
-            if c is .Fetch { chat, id } { events.push(d.fetch(chat, id)) }
+            if d.account { d.pass(c) }
+            else if c is .Fetch { chat, id } { events.push(d.fetch(chat, id)) }
             else if c is .Visible { chat, ids } {
                 // Photos and voice notes come by themselves. The real client also asks whether I know the person.
                 for id in ids { if d.a.state.model.message_at(id) is .Some(i) && comes_alone(d.a.state.model.messages[i].body) { events.push(d.fetch(chat, id)) } }
@@ -338,7 +344,8 @@ pub fn Desk.exchange(mut d: Desk, l: Line) {
     loop {
         match l.answers.try_recv() {
             .Ok(answer) => {
-                let Answer { events, last, needed } = move answer
+                let Answer { events, last, needed, deleted } = move answer
+                if deleted is .Some(all) { d.a.state.unlinked(d.a.state.linking.phone_knows, all); d.scene.invalidate() }
                 d.sweep(needed)
                 if last { d.owed = d.owed.saturating_sub(1) }
                 if !events.is_empty() { d.scene.invalidate() }
@@ -494,8 +501,11 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .FocusText => { d.to_text = true; d.to_find = false }
             .FocusPass => d.to_pass = true
             .FocusFind => { d.to_find = true; d.to_text = false }
-            // For whoever runs the real client. Without one nobody can wish for it.
-            .LinkAgain | .Unlink => {}
+            // Without a client nobody can wish for these.
+            .Start { agreed } => d.wishes.push(.Start { agreed })
+            .Unlink => d.wishes.push(.Unlink)
+            .ReadAgain => d.jobs.push(.List)
+            .ShowLog => if d.account { d.errands.push(.Show { path: std.path.join(keys_folder(d.store), "log"), foreign: false }) }
             .Weigh { sweep: false } => d.errands.push(.Weigh { store: d.store.clone(), files: d.files.clone() })
             // Messages wait to be sent in any chat, and here are only those of the open one.
             .Weigh { .. } => if d.stored { d.jobs.push(.Needed) } else {
@@ -538,6 +548,7 @@ pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind
     d.show_film(mut sh, l)
     d.show_mic(l)
     d.show_code(mut sh)
+    if d.account { d.exchange_news(l) }
     d.talk()
     d.exchange(l)
     d.photos(mut sh)

@@ -21,13 +21,6 @@ priv fn until_stopped(w: wb_live.Wire) -> Vec<wb_live.News> {
     all
 }
 
-/// The next events, also when nobody asked for them.
-priv fn next_events(l: Line) -> Vec<wb_model.Event> {
-    let got = l.answers.recv() catch { std.sync.ChannelClosed => return [] }
-    let Answer { events, .. } = move got
-    events
-}
-
 priv fn asks_to_link(news: [wb_live.News]) -> bool {
     for n in news { if n is .ToLink { return true } }
     false
@@ -44,23 +37,21 @@ test "without a yes the client looks for no server, and the chats are there all 
         defer std.sync.Channel.release(move looked)
         let l = Line.new()
         defer Line.release(move l)
-        let w = wb_live.Wire.new()
-        defer wb_live.Wire.release(move w)
         provide { NoNet(looked) } { scope {
-            let t = fork { keep_account(path, l, 0, "", 0, w, nowhere(), keys) }
+            let t = fork { keep_account(path, l, 0, "", 0, nowhere(), keys) }
             let first = answer(l)
             assert first.len() == 1 && first[0] is .Chats { chats } && chats.len() == 1
-            let news = until_stopped(w)
+            let news = until_stopped(l.wire)
             assert asks_to_link(news) && looked.len() == 0
             // The store answers while the client is there.
             ask(l, .Open { chat: "a" })
             assert !answer(l).is_empty()
             // "Try again" is no yes.
-            w.start(false)
-            let _ = until_stopped(w)
+            l.wire.start(false)
+            let _ = until_stopped(l.wire)
             assert looked.len() == 0
             // With a yes it does look, so the lines above say something.
-            w.start(true)
+            l.wire.start(true)
             assert looked.recv_timeout(20_000_000_000) is .Ok(host) && host == "whatsblood.invalid"
             l.hang_up()
             let _ = std.tasks.Task.join(move t)
@@ -80,19 +71,17 @@ test "over a damaged file the client never starts, also when somebody says yes" 
         defer std.sync.Channel.release(move looked)
         let l = Line.new()
         defer Line.release(move l)
-        let w = wb_live.Wire.new()
-        defer wb_live.Wire.release(move w)
         provide { NoNet(looked) } { scope {
-            let t = fork { keep_account(path, l, 0, "", 0, w, nowhere(), keys) }
+            let t = fork { keep_account(path, l, 0, "", 0, nowhere(), keys) }
             let first = answer(l)
             assert first.len() == 1 && first[0] is .Trouble { .. }
-            w.start(true)
+            l.wire.start(true)
             ask(l, .Search { serial: 1, text: "bat" })
             assert !answer(l).is_empty()
             l.hang_up()
             let _ = std.tasks.Task.join(move t)
         } }
-        assert looked.len() == 0 && w.news.len() == 0 && !std.sys.Fs.exists(keys)?
+        assert looked.len() == 0 && l.wire.news.len() == 0 && !std.sys.Fs.exists(keys)?
     }
 }
 
@@ -109,15 +98,12 @@ test "after the end of the link everything is gone, and the window hears it" {
         defer std.sync.Channel.release(move looked)
         let l = Line.new()
         defer Line.release(move l)
-        let w = wb_live.Wire.new()
-        defer wb_live.Wire.release(move w)
         provide { NoNet(looked) } { scope {
-            let t = fork { keep_account(path, l, 0, "", 0, w, nowhere(), keys) }
+            let t = fork { keep_account(path, l, 0, "", 0, nowhere(), keys) }
             let _ = answer(l)
-            let _ = until_stopped(w)
-            w.unlink()
-            let end = next_events(l)
-            assert end.len() == 2 && end[0] is .Chats { chats } && chats.is_empty() && end[1] is .Trouble { text } && text.is_empty()
+            let _ = until_stopped(l.wire)
+            l.wire.unlink()
+            assert l.answers.recv_timeout(20_000_000_000) is .Ok(end) && end.deleted == .Some(true)
             // Questions after that still get an answer.
             ask(l, .Search { serial: 1, text: "bat" })
             assert !answer(l).is_empty()
@@ -126,4 +112,15 @@ test "after the end of the link everything is gone, and the window hears it" {
         } }
         assert !std.sys.Fs.exists(path)? && !std.sys.Fs.exists("$path-files")? && !std.sys.Fs.exists(keys)? && looked.len() == 0
     }
+}
+
+test "a window that only reads sends the client nothing that others could notice" {
+    let (chat, id) = ("a", "m")
+    for c in [
+        wb_model.Command.MarkRead { chat: chat.clone() }, .Typing { chat: chat.clone(), on: true }, .Here { on: true }, .Receipts { on: true }
+        .React { chat: chat.clone(), id: id.clone(), emoji: "🦇" }, .Delete { chat: chat.clone(), id: id.clone(), for_all: false }, .Star { chat: chat.clone(), id: id.clone(), on: true }
+        .SendText { chat: chat.clone(), id: id.clone(), text: "bat", reply: .None, mentions: [] }, .NewChat { serial: 1, phone: "1" }, .Pin { serial: 1, chat: chat.clone(), on: true }
+        .Leave { serial: 1, chat: chat.clone() }, .Vote { chat: chat.clone(), id: id.clone(), chosen: [] }, .SetVanish { chat: chat.clone(), seconds: 1 }
+    ] { assert way_of(c, true) == .Nobody && way_of(c, false) == .Client }
+    assert way_of(.Open { chat: chat.clone() }, true) == .Store && way_of(.Trust { person: chat.clone() }, true) == .Client
 }

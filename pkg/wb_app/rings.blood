@@ -95,6 +95,8 @@ pub fn State.ring_clicked(mut s: State) {
 /// Shows what is due.
 pub fn State.ring_turn(mut s: State) {
     if s.ringing.due == 0 || s.now_ms < s.ringing.due { return }
+    // What came while the computer was off is one sign, when all of it is here.
+    if s.linking.coming is .Missed { .. } { s.ringing.due = s.now_ms + GATHER_MS; return }
     s.ringing.due = 0
     if s.ringing.list.is_empty() { s.rings_away(); return }
     let loud = s.prefs.ring_sound && s.now_ms - s.ringing.loud_at >= LOUD_MS

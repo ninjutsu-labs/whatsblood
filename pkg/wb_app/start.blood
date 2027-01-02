@@ -11,6 +11,8 @@ pub struct Folders {
     pub cache: str
     /// Where version 0.1.0 had its settings, empty where that is the same place.
     pub before: str = ""
+    /// Chats and keys of an account. Nothing else lies there.
+    pub account: str
 }
 
 priv fn from_env(name: str, other: str) -> str needs { std.sys.Env } { std.sys.Env.var_non_empty(name) ?? other.clone() }
@@ -21,17 +23,18 @@ pub fn folders(windows: bool) -> Folders needs { std.sys.Env } {
         let home = from_env("USERPROFILE", ".")
         // Not below APPDATA: companies copy that one to other computers, and chats and keys belong to this one.
         let ours = "${from_env("LOCALAPPDATA", "${home}\\AppData\\Local")}\\${words.APP}"
-        return Folders { settings: ours.clone(), cache: "${ours}\\cache", before: "${from_env("APPDATA", "${home}\\AppData\\Roaming")}\\${words.APP}" }
+        return Folders { settings: ours.clone(), cache: "${ours}\\cache", account: "${ours}\\account", before: "${from_env("APPDATA", "${home}\\AppData\\Roaming")}\\${words.APP}" }
     }
     let home = from_env("HOME", ".")
     Folders {
         settings: "${from_env("XDG_CONFIG_HOME", "${home}/.config")}/${words.APP_ID}"
         cache: "${from_env("XDG_CACHE_HOME", "${home}/.cache")}/${words.APP_ID}"
+        account: "${from_env("XDG_DATA_HOME", "${home}/.local/share")}/${words.APP_ID}/account"
     }
 }
 
 /// On Windows the program has no console of its own, because a black window beside ours would be ugly.
-priv extern service WinStart {
+pub extern service WinStart {
     @target(os = "linux", os = "macos")
     fn chmod(@ptr path: [u8], mode: u32) -> i32 = "chmod"
     @target(os = "linux", os = "macos")

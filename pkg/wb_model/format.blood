@@ -31,8 +31,13 @@ pub fn day_label(at: i64, now: i64, zone: i64) -> str {
     let ago = day_of(now, zone) - day
     if ago == 0 { return "Today" }
     if ago == 1 { return "Yesterday" }
-    let date = std.time.civil_from_days(day)
-    if ago > 1 && ago < 7 { return std.time.weekday_long(std.time.weekday(date)).clone() }
+    if ago > 1 && ago < 7 { return std.time.weekday_long(std.time.weekday(std.time.civil_from_days(day))).clone() }
+    date(at, zone)
+}
+
+/// `25 Dec 2026`, also for today.
+pub fn date(at: i64, zone: i64) -> str {
+    let date = std.time.civil_from_days(day_of(at, zone))
     "${date.day.to_u64()} ${std.time.month_short(date.month)} ${date.year}"
 }
 

@@ -1,0 +1,19 @@
+/// A window that only reads. Nothing in it offers to write, and should a button or a key be forgotten, it does nothing: what would
+/// write is stopped here, before it becomes a command. The client refuses it once more.
+namespace wb_app
+
+/// What is left of the menu of a message, and of the buttons below chosen ones.
+pub fn Action.only_reads(a: Action) -> bool { a is .OpenLink | .Copy | .Save | .Folder | .Readers | .Select }
+
+/// Whether this changes something that others, or my phone, could notice.
+pub fn writes(m: Msg) -> bool {
+    match m {
+        .Reply { .. } | .React { .. } | .ChatMenu { .. } | .ChatDo { .. } | .Poll { .. } | .Voice { .. } | .Stickers { .. } | .DeleteNow { .. }
+        | .PassTo { .. } | .PassEnter | .PassOn | .Cancel { .. } | .CancelGroup { .. } | .Retry { .. } | .Attach | .Paste | .Send => true
+        .Act { what, .. } | .ActChosen { what } | .ActAll { what } => !what.only_reads()
+        .Crowd { it } => !(it is .Member { .. } | .Write)
+        .Page { it } => it is .Vanish { .. }
+        .Show { over } => over is .Emoji | .EmojiFor { .. } | .React { .. } | .Add | .Poll | .Forward { .. } | .Delete { .. } | .Chat { .. }
+        _ => false
+    }
+}
