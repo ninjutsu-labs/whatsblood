@@ -226,3 +226,26 @@ test "nothing is forwarded into the open group while it is closed" {
     s.pass_on()
     assert s.out.len() == 1
 }
+
+test "who joins while people are being added is no longer offered" {
+    let s = State.new(.Blood, true)
+    s.take(.Chats { chats: [wb_model.Chat { id: "g", name: "G", group: true }] })
+    s.update(.OpenChat { id: "g" })
+    s.page_update(.Open)
+    s.take(.Info { info: wb_model.Info { chat: "g", may_add: true } })
+    s.crowd_update(.Start { step: .Add })
+    s.take(.People { serial: 1, people: [wb_model.Person { id: "z", name: "Zoe" }] })
+    assert s.crowd.rows == [0]
+    s.take(.Info { info: wb_model.Info { chat: "g", may_add: true, members: [wb_model.Member { id: "z", name: "Zoe" }] } })
+    assert s.crowd.rows.is_empty()
+}
+
+test "who has read it is a question only for what has gone out" {
+    let s = State.new(.Blood, true)
+    s.take(.Chats { chats: [wb_model.Chat { id: "g", name: "G", group: true }] })
+    s.update(.OpenChat { id: "g" })
+    s.take(.Arrived { message: wb_model.Message { id: "m", chat: "g", from: wb_model.ME.clone(), name: "You", at: 1, body: .Text { text: "t" }, ticks: .Waiting } })
+    assert !s.actions("m").contains(.Readers)
+    s.take(.Ticked { chat: "g", id: "m", ticks: .Sent })
+    assert s.actions("m").contains(.Readers)
+}

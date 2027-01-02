@@ -47,3 +47,9 @@ test "what a role does not allow is refused, and after leaving nothing is allowe
     let info = room_in(d, "owls")
     assert !info.may_write && !info.may_change && !info.may_add && !info.may_manage && info.members.find_index({ m => m.me }) is .None
 }
+
+test "leaving a chat that is not there is answered too" {
+    let d = quiet_one()
+    let out = told(mut d, .Leave { serial: 4, chat: "nope" })
+    assert out.contains(.Done { serial: 4, why: .Other })
+}
