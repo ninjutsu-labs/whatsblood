@@ -21,11 +21,104 @@ test "an old list of chats does not overwrite what is here" {
             ] }], [])?
             let out = ""
             for c in l.chats_of([listed("1@lid", "", 5), listed("2@lid", "Anna", 5), listed("3@lid", "", 5), listed(TEAM, "", 2), listed("155@s.whatsapp.net", "", 0)])? { out.push(row(c)) }
-            // A chat that is new and has no name gets one from its first message.
-            assert out == "1@lid Mina 0, 2@lid Anna 1, 3@lid  5, $TEAM Group 2 group, 155@s.whatsapp.net +155 0, "
+            assert out == "1@lid Mina 0, 2@lid Anna 1, 3@lid Somebody 5, $TEAM Group 2 group, 155@s.whatsapp.net +155 0, "
             let named = ""
             for c in l.named([(at("1@lid"), "Other"), (at("2@lid"), "Anna"), (at("9@lid"), "Nobody")])? { named.push(row(c)) }
             assert named == "2@lid ~Anna 1, "
+            // "Somebody" and a number are there until a message or the phone says the name. The number may come after the title.
+            let _ = Keep.commit([wb_protocol.Change { key: "number/4", value: .Some(std.bytes.of_str("15550100004").clone()) }], [], [], [])?
+            let new = l.chats_of([listed("3@lid", "", 5), listed("4@lid", "", 0), listed("6@lid", "", 0)])?
+            out = ""
+            for c in new { out.push(row(c)) }
+            assert out == "3@lid Somebody 5, 4@lid +15550100004 0, 6@lid Somebody 0, "
+            let _ = Keep.commit([wb_protocol.Change { key: "number/6", value: .Some(std.bytes.of_str("15550100006").clone()) }], [], [.Chats { chats: new }], [])?
+            named = ""
+            for c in l.named([(at("3@lid"), ""), (at("4@lid"), "Dora"), (at("6@lid"), "Finn")])? { named.push(row(c)) }
+            assert named == "4@lid ~Dora 0, 6@lid ~Finn 0, "
+        }
+    }
+}
+
+priv fn entry_of(key: str, value: str) -> wb_protocol.Change { wb_protocol.Change { key: key.clone(), value: .Some(std.bytes.of_str(value).clone()) } }
+
+priv fn hello(from: str, chat: str, name: str) -> wb_protocol.Event {
+    .Message { id: "N$from$name", chat: at(chat), from: at(from), mine: false, name: name.clone(), at: 9, said: .Text { text: "hi", quote: .None }, beside: wb_protocol.Beside {} }
+}
+
+priv fn told(w: Wire) -> str {
+    let all: Vec<News> = []
+    let _ = w.news.drain(mut all)
+    let out = ""
+    for n in all { if n is .Event(.Renamed { chat, name }) { out.push("$chat $name, ") } }
+    out
+}
+
+test "a stopgap is the title of a chat until somebody says a name, in an old message or a new one" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        provide { ShelfKeep(shared) } {
+            let names = [("1", "Mina"), ("2", "Somebody"), ("3", "Somebody"), ("4", "+15550100004"), ("5", "+15550100005"), ("6", "Somebody")]
+            let _ = Keep.commit([entry_of("number/4", "15550100004"), entry_of("number/5", "15550100055")], [], [.Chats { chats: [wb_model.Chat { id: "$id@lid", name: name.clone() } for (id, name) in names] }], [])?
+            // A group of which nobody knows the name yet is not called like the one who writes there.
+            let _ = Keep.commit([], [], [.Chats { chats: [wb_model.Chat { id: TEAM, name: TEAM, group: true }] }], [])?
+            // Nothing of it is only in memory, so it holds over a new start.
+            let l = me_here(true)?
+            let none: Vec<wb_model.Event> = []
+            let old = wb_protocol.PastMessage { id: "A", chat: 0, from: .Some(at("2@lid")), mine: false, name: "", at: 7, edited: false, progress: .Read, said: .Text { text: "yes", quote: .None }, reactions: [] }
+            let mine = old.clone()
+            mine.mine = true
+            mine.name = "Me"
+            let named = old.clone()
+            named.name = "Cleo"
+            // What I am called is no title, and who is silent about it changes nothing.
+            assert l.save(w, wb_protocol.Step { changes: [], events: [.Past { chat: at("2@lid"), messages: [mine.clone(), old.clone()] }], nodes: [] }, mut none) is .None && told(w) == ""
+            assert l.save(w, wb_protocol.Step { changes: [], events: [.Past { chat: at("2@lid"), messages: [mine, old, named.clone()] }, .Past { chat: at("1@lid"), messages: [named] }], nodes: [] }, mut none) is .None
+            assert told(w) == "2@lid ~Cleo, "
+            for (from, chat, name) in [("3@lid", "3@lid", ""), ("3@lid", TEAM, "Ben"), ("3@lid", "3@lid", "Ben"), ("3@lid", "3@lid", "Benjamin"), ("4@lid", "4@lid", "Dora"), ("5@lid", "5@lid", "Eve"), ("1@lid", "1@lid", "Other")] {
+                assert l.save(w, wb_protocol.Step { changes: [], events: [hello(from, chat, name)], nodes: [] }, mut none) is .None
+            }
+            // The number of 5 is another one, so somebody has chosen that title.
+            assert told(w) == "3@lid ~Ben, 4@lid ~Dora, "
+            // The number comes, and nobody has said a name yet. For a chat with a title it changes nothing.
+            let _ = Keep.commit([entry_of("number/$u", "1555010000$u") for u in ["1", "6"]], [], [], [])?
+            for u in ["1", "6"] {
+                let number = wb_protocol.Jid { user: "1555010000$u", server: "s.whatsapp.net" }
+                assert l.save(w, wb_protocol.Step { changes: [], events: [.Person { lid: at("$u@lid"), number }], nodes: [] }, mut none) is .None
+            }
+            assert told(w) == "6@lid +15550100006, "
+            // The store has made one chat out of two, and that one has no name yet.
+            assert l.save(w, wb_protocol.Step { changes: [], events: [.Person { lid: at("7@lid"), number: at("15550100007@s.whatsapp.net") }], nodes: [] }, mut none) is .None
+            let _ = Keep.commit([entry_of("number/7", "15550100007")], [], [.Chats { chats: [wb_model.Chat { id: "7@lid", name: "+15550100007" }] }], [])?
+            assert l.save(w, wb_protocol.Step { changes: [], events: [hello("7@lid", "7@lid", "Gus")], nodes: [] }, mut none) is .None && told(w) == "7@lid ~Gus, "
+        }
+    }
+}
+
+test "the title of a chat is no name when it is only a stopgap" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            let _ = Keep.commit([entry_of("number/3", "15550100003"), entry_of("name/2@lid", "Cleo"), entry_of("name/10@lid", "Me")], [], [.Chats { chats: [
+                wb_model.Chat { id: "2@lid", name: "Somebody" }, wb_model.Chat { id: "3@lid", name: "Somebody" }, wb_model.Chat { id: "10@lid", name: "Somebody" }, wb_model.Chat { id: "4@lid", name: "Somebody" }
+            ] }], [])?
+            let l = me_here(true)?
+            for (who, name) in [("2@lid", "~Cleo"), ("3@lid", "+15550100003"), ("4@lid", "somebody")] { assert l.member(wb_protocol.GroupMember { jid: at(who) })? == name }
+            // Who is in the address book keeps that name, and the phone's list of names has me in it too.
+            let _ = l.contacts.insert("4@lid", "Somebody")
+            let out = ""
+            for c in l.named([(at("2@lid"), "Cleo"), (at("4@lid"), "Dora"), (at("10@lid"), "Me")])? { out.push(row(c)) }
+            assert out == "2@lid ~Cleo 0, "
+            assert l.first_name(at("4@lid"), "4@lid", "Dora")? is .None
+            let _ = Keep.commit([entry_of("name/8@lid", "Hal")], [], [], [])?
+            let me = at("1@s.whatsapp.net")
+            for (who, name) in [(at("8@lid"), "~Hal"), (at("9@lid"), "Somebody"), (me, "You")] {
+                let c = l.row_for(who, [], Map.new(), true, false)? ?? wb_model.Chat { id: "", name: "none" }
+                assert c.name == name
+            }
         }
     }
 }
@@ -42,8 +135,8 @@ test "an old message looks like a new one" {
                 reactions: [wb_protocol.PastReaction { from: .None, emoji: "👍" }, wb_protocol.PastReaction { from: .Some(at("3@lid")), emoji: "🎉" }, wb_protocol.PastReaction { from: .Some(at("3@lid")), emoji: "❤" }]
             }
             let m = l.past_of(at(TEAM), old)?
-            assert m.chat == TEAM && m.from == "2@lid" && m.name == "2" && m.at == 7 && m.edited && m.ticks is .Incoming
-            assert m.body == .Text { text: "yes" } && m.quote == .Some(wb_model.Quote { id: "Q", name: "3", text: "now?" })
+            assert m.chat == TEAM && m.from == "2@lid" && m.name == "Somebody" && m.at == 7 && m.edited && m.ticks is .Incoming
+            assert m.body == .Text { text: "yes" } && m.quote == .Some(wb_model.Quote { id: "Q", name: "Somebody", text: "now?" })
             assert m.reactions == [wb_model.Reaction { from: wb_model.ME, emoji: "👍" }, wb_model.Reaction { from: "3@lid", emoji: "❤" }]
             old.mine = true
             old.said = .Delete { of: "A", by: .Sender }
@@ -70,7 +163,7 @@ test "an old chat knows how long its messages live, and what is known here count
             let said: wb_protocol.Said = .Poll(wb_protocol.Question { text: "When?", options: ["now", "la\nter"], most: 1 })
             let m = l.past_of(at(TEAM), wb_protocol.PastMessage { id: "P", chat: 0, from: .Some(at("2@lid")), mine: false, name: "", at: 7, edited: false, progress: .Read, said, reactions: [], votes })?
             assert m.body is .Poll { poll } && poll.question == "When?" && poll.options == ["now", "la ter"] && poll.most == 1
-            assert m.body is .Poll { poll } && ["${v.from} ${v.name} ${v.chosen}" for v in poll.votes] == ["2@lid 2 [1]", "${wb_model.ME} You [0]"]
+            assert m.body is .Poll { poll } && ["${v.from} ${v.name} ${v.chosen}" for v in poll.votes] == ["2@lid Somebody [1]", "${wb_model.ME} You [0]"]
         }
     }
 }
