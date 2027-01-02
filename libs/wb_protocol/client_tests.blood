@@ -273,12 +273,15 @@ test "after the login the server gets one-time keys, and each of them is saved f
         let more = a.on(few_left(2))?
         assert more.nodes.len() == 2 && more.nodes[0].tag == "ack"
         let second = listed(more.nodes[1])
-        assert second.len() == FIRST_PREKEYS.to_u64()
+        assert second.len() == MORE_PREKEYS.to_u64()
         let old = key_numbers(first)
         for number in key_numbers(second) { for o in old { assert !o.eq(number) } }
         // Asked twice, it answers once, and the login is not done again.
         assert a.on(few_left(2))?.nodes.len() == 1
         assert a.on(answer(more.nodes[1].text("id") ?? "", []))?.nodes.len() == 0
+        // All of them were used while the client was away.
+        a.restart()?
+        assert a.log_in(0)?.len() == MORE_PREKEYS.to_u64()
     }
 }
 

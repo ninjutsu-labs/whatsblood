@@ -10,8 +10,9 @@
 /// save, what happened, and what to send. The caller owns the network, the clock and the disk.
 namespace wb_protocol
 
-/// How many prekeys the server gets when it has none of ours.
+/// How many prekeys the server gets from a new device, and how many later, when few are left.
 priv const FIRST_PREKEYS: u32 = 812
+priv const MORE_PREKEYS: u32 = 50
 /// Below this many on the server we upload more.
 priv const LOW_PREKEYS: u64 = 5
 priv const MAX_RETRIES: u64 = 4
@@ -608,7 +609,9 @@ priv fn key_node(tag: str, id: u32, public: [u8; 32]) -> Node {
 priv fn Client.upload_prekeys(mut c: Client) needs { std.sys.Random } {
     c.low = false
     let keys: Vec<Node> = []
-    for _i in 0..FIRST_PREKEYS {
+    // The first one has the number 1.
+    let count = if c.device.next_prekey == 1 { FIRST_PREKEYS } else { MORE_PREKEYS }
+    for _i in 0..count {
         keys.push(c.new_prekey() ?? {
             c.events.push(.Refused("the system gives no random numbers for new keys"))
             return

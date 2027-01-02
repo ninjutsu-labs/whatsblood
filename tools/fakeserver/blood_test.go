@@ -1047,8 +1047,11 @@ func TestOurClientReadsAllKinds(t *testing.T) {
 		return &waCommon.MessageKey{RemoteJID: &chat, FromMe: &mine, ID: &id}
 	}
 	first := send(s.Send, &waE2E.Message{Conversation: new("Are you there?")})
+	p.wait("message " + minaLID.String() + " " + minaLID.String() + " " + first)
 	mine := send(s.SendFromPhone, &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: new("Only at night"),
 		ContextInfo: &waE2E.ContextInfo{StanzaID: &first, Participant: new(minaLID.String()), QuotedMessage: &waE2E.Message{Conversation: new("Are you there?")}}}})
+	// Each in a step of its own. What I write gives the chat no other name.
+	p.wait("message " + minaLID.String() + " me " + mine)
 	send(s.Send, &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Key: key(mine, false), Text: new("🦇"), SenderTimestampMS: new(int64(1))}})
 	send(s.Send, edit(first, "Are you awake?"))
 	// Mina may not change or delete what I wrote.
@@ -1071,7 +1074,7 @@ func TestOurClientReadsAllKinds(t *testing.T) {
 	chat := minaLID.String()
 	want := []string{
 		"message " + chat + " " + chat + " " + first + " Ticks.Incoming Are you there?",
-		"message " + chat + " me " + mine + " Ticks.Sent Only at night (to " + first + " of " + minaLID.User + ": Are you there?)",
+		"message " + chat + " me " + mine + " Ticks.Sent Only at night (to " + first + " of ~Mina: Are you there?)",
 		"reacted " + mine + " " + chat + " 🦇",
 		"edited " + first + " Are you awake?",
 		"message " + chat + " " + chat + " FAKE" + got[len(got)-2][strings.Index(got[len(got)-2], "FAKE")+4:][:6] + " Ticks.Incoming <photo my cellar 0 FileState.Failed small 0>",

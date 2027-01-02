@@ -70,10 +70,10 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
         // `tell_new_keys` says it, once the message is saved.
         .Untrusted { .. } => .None,
         .Impostor { from, .. } => .Some(.Trouble {
-            text: if l.client.is_me(from) { "Somebody tried to write in your name. Look at the linked devices on your phone." } else { "A message in the name of ${from.user} came from a device that is not theirs. It is not shown." }
+            text: if l.client.is_me(from) { "Somebody tried to write in your name. Look at the linked devices on your phone." } else { "A message in the name of ${l.member(wb_protocol.GroupMember { jid: from.clone() })?} came from a device that is not theirs. It is not shown." }
         }),
-        .Unproven { from, .. } => .Some(.Trouble { text: "A message of ${from.user} came from a device that could not show that it is theirs. It is shown, but be careful with it." }),
-        .NotSigned { device } => .Some(.Trouble { text: "WhatsApp names a device of ${device.user} that is not theirs. It gets no messages." }),
+        .Unproven { from, .. } => .Some(.Trouble { text: "A message of ${l.member(wb_protocol.GroupMember { jid: from.clone() })?} came from a device that could not show that it is theirs. It is shown, but be careful with it." }),
+        .NotSigned { device } => .Some(.Trouble { text: "WhatsApp names a device of ${l.member(wb_protocol.GroupMember { jid: device.clone() })?} that is not theirs. It gets no messages." }),
         .Moved { number, .. } => .Some(.Trouble { text: "The phone number +${number.user} belongs to another person now. Their messages come in a chat of their own." }),
         .Refused(why) => .Some(.Trouble { text: "WhatsApp refused: $why" }),
         .Stopped { reason, seconds } => if reason == LOCKED { .Some(.Halted { why: .Banned { seconds } }) } else { .None },
@@ -240,24 +240,45 @@ fn Live.new_chat(mut l: Live, e: wb_protocol.Event, same: [SamePerson], titles: 
         .GroupNews { chat, .. } => chat.clone(),
         _ => return .None,
     }
-    l.row_for(chat, same, titles, false)?
+    l.row_for(chat, same, titles, false, e is .Message { mine: false, name, .. } && !name.is_empty())?
 }
 
-/// The same for a chat. With `wanted` a person has asked for it, so it gets its row in any case.
-fn Live.row_for(mut l: Live, chat: wb_protocol.Jid, same: [SamePerson], titles: Map<str, str>, wanted: bool) -> Option<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
+/// The chats in our list, and whether their title is only a stopgap, which one of a group never is. Put it back into `chats`.
+priv fn Live.chats_known(mut l: Live) -> Map<str, bool> needs { Keep } fails { wb_protocol.VaultError } {
+    if std.mem.replace(mut l.chats, .None) is .Some(all) { return all }
+    let all: Map<str, bool> = Map.new()
+    for c in Keep.chats()? { let _ = all.insert(c.id.clone(), is_stopgap(l.client, c)?) }
+    all
+}
+
+/// Somebody says in a chat with them what they are called. When its title was only a stopgap, that is the title now.
+fn Live.first_name(mut l: Live, who: wb_protocol.Jid, id: str, name: str) -> Option<wb_model.Event> needs { Keep } fails { wb_protocol.VaultError } {
+    if name.is_empty() { return .None }
+    let known = l.chats_known()?
+    let waits = known.get(id) ?? false
+    if waits { let _ = known.insert(id.clone(), false) }
+    l.chats = .Some(known)
+    if !waits || l.contact(who)? is .Some(_) { return .None }
+    .Some(.Renamed { chat: id.clone(), name: neat(self_named(name)) })
+}
+
+/// Whether the title of this chat is only a stopgap.
+fn Live.is_unnamed(mut l: Live, id: str) -> bool needs { Keep } fails { wb_protocol.VaultError } {
+    let known = l.chats_known()?
+    let waits = known.get(id) ?? false
+    l.chats = .Some(known)
+    waits
+}
+
+/// The same for a chat. With `wanted` a person has asked for it, so it gets its row in any case. `named` when the first message says a
+/// name: the chat is called like that without a row from here.
+fn Live.row_for(mut l: Live, chat: wb_protocol.Jid, same: [SamePerson], titles: Map<str, str>, wanted: bool, named: bool) -> Option<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
     let group = chat.server == wb_protocol.GROUP_SERVER
     if !group && chat.server != wb_protocol.USER_SERVER && chat.server != wb_protocol.LID_SERVER { return .None }
-    let known = match std.mem.replace(mut l.chats, .None) {
-        .Some(all) => all,
-        .None => {
-            let all: Map<str, bool> = Map.new()
-            for c in Keep.chats()? { let _ = all.insert(c.id.clone(), true) }
-            all
-        },
-    }
     let id = name_now(chat, same)
+    let known = l.chats_known()?
     let new = !known.contains(id)
-    if new { let _ = known.insert(id.clone(), true) }
+    if new { let _ = known.insert(id.clone(), !group && !named) }
     l.chats = .Some(known)
     if !new { return .None }
     let out = wb_model.Chat { id: id.clone(), name: id, group }
@@ -267,7 +288,7 @@ fn Live.row_for(mut l: Live, chat: wb_protocol.Jid, same: [SamePerson], titles: 
         if provide { KeepVault } { l.client.group(chat)? } is .Some(g) { out.vanish = lifetime(g.expires) }
         return .Some(out)
     }
-    if l.contact(chat)? is .Some(name) { out.name = name } else if wanted { out.name = l.member(wb_protocol.GroupMember { jid: chat.clone(), number: l.number(chat)? })? } else if out.pinned == 0 && out.muted == 0 && !out.archived && !out.marked { return .None }
+    if l.contact(chat)? is .Some(name) { out.name = name } else if wanted { out.name = if l.client.is_me(chat) { "You" } else { neat(l.called(chat)?) } } else if out.pinned == 0 && out.muted == 0 && !out.archived && !out.marked { return .None }
     .Some(out)
 }
 
@@ -289,7 +310,7 @@ fn titles_in(c: wb_protocol.Client, all: [wb_protocol.StateChange]) -> Vec<(str,
         if now.is_empty() {
             now = match provide { KeepVault } { c.name_of(who)? } {
                 .Some(own) => neat(self_named(own)),
-                .None => "+${(provide { KeepVault } { c.number_of(who)? } ?? who.clone()).user}",
+                .None => stopgap(c, who)?,
             }
         }
         out.push((who.chat(), now))
@@ -340,6 +361,7 @@ fn Live.state_events(l: Live, all: [wb_protocol.StateChange], same: [SamePerson]
 
 /// What we call this person now: as in the address book, or as they call themselves.
 fn Live.calls(mut l: Live, who: wb_protocol.Jid, own: str) -> str needs { Keep } fails { wb_protocol.VaultError } {
+    if own.is_empty() { return l.called(who)? }
     // They have changed it, so it is looked up again when somebody asks.
     if (try l.names.get(who.chat())) is .Ok(old) && old != self_named(own) { let _ = l.names.remove(who.chat()) }
     if l.contact(who)? is .Some(name) { name } else { self_named(own) }
@@ -401,7 +423,7 @@ fn name_now(chat: wb_protocol.Jid, same: [SamePerson]) -> str {
 
 fn Live.quote_of(mut l: Live, q: wb_protocol.Quoted, from: wb_protocol.Jid, name: str) -> wb_model.Quote needs { Keep } fails { wb_protocol.VaultError } {
     let mine = match q.from { .Some(j) => l.client.is_me(j), .None => false }
-    let who = if mine { "You" } else if q.from is .Some(j) { if j.user == from.user { name.clone() } else { j.user.clone() } } else { "" }
+    let who = if mine { "You" } else if q.from is .Some(j) { if j.user == from.user { name.clone() } else { l.called(j)? } } else { "" }
     wb_model.Quote { id: q.id.clone(), name: who, text: l.with_names(q.text, q.named)?.0, mine }
 }
 
@@ -460,10 +482,10 @@ fn Live.waits_for(l: Live, person: str) -> Option<u64> needs { Keep } fails { wb
     .None
 }
 
-/// What the list of chats calls this person, or what they call themselves, or the number.
+/// What the list of chats calls this person, or else see `called`.
 fn Live.title_of(mut l: Live, who: wb_protocol.Jid) -> str needs { Keep } fails { wb_protocol.VaultError } {
     let id = who.chat()
-    for c in Keep.chats()? { if c.id == id && c.name != id && !c.name.is_empty() { return c.name.clone() } }
+    for c in Keep.chats()? { if c.id == id && !is_stopgap(l.client, c)? { return c.name.clone() } }
     l.called(who)?
 }
 
@@ -511,9 +533,11 @@ fn Live.member(mut l: Live, m: wb_protocol.GroupMember) -> str needs { Keep } fa
     if m.number is .Some(number) { both.push(number.clone()) }
     for j in both {
         let name = neat(l.title_of(j)?)
-        if !name.is_empty() && name != j.user { return name }
+        if !name.is_empty() && name != stopgap(l.client, j)? { return name }
     }
-    if m.number is .Some(j) { "+${j.user}" } else { "somebody" }
+    if m.number is .Some(j) { return "+${j.user}" }
+    let phone = phone_of(l.client, m.jid)?
+    if phone.is_empty() { "somebody" } else { phone }
 }
 
 /// What has happened in a group, as a sentence.

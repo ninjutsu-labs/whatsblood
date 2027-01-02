@@ -514,9 +514,11 @@ priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, 
         // Without a link there is nothing to keep: each start needs a person.
         if linked { w.remember(p, mut counted) }
         if !stopped { if p.stops() is .Some(why) { w.halt(why); stopped = true } }
-        if !stopped { w.note(Fact.pause(p.pause())) }
+        // At least a second: a server that lets everybody go at once does not get all of them back in the same moment.
+        let pause = std.num.max(p.pause(), 1)
+        if !stopped { w.note(Fact.pause(pause)) }
         w.write_down(dir)
-        if w.rest(if stopped { .None } else { .Some(p.pause()) }, t, mut f, mut watch, mut p, mut counted, mut click, mut d, loads) is .Some(over) { return over }
+        if w.rest(if stopped { .None } else { .Some(pause) }, t, mut f, mut watch, mut p, mut counted, mut click, mut d, loads) is .Some(over) { return over }
     }
 }
 
@@ -895,11 +897,23 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
     let asks = false
     let same: Vec<SamePerson> = []
     // First of all who is who: an earlier message of this step may still name the number.
-    for e in step.events { if e is .Person { lid, number } { same.push(SamePerson { lid: lid.chat(), number: number.chat() }) } }
+    for e in step.events {
+        if e is .Person { lid, number } {
+            same.push(SamePerson { lid: lid.chat(), number: number.chat() })
+            let _ = l.names.remove(lid.chat())
+        }
+    }
     // Who has my messages by now, and which of them are in groups.
     let reached: Vec<wb_store.Reached> = []
     let crowds: Map<str, Crowd> = Map.new<str, Crowd>()
     let titles: Map<str, str> = Map.new()
+    // Who was "Somebody" has a number now.
+    for s in same {
+        if try { l.is_unnamed(s.lid)? } catch { why => return .Some(.Disk(why)) } {
+            let who = wb_protocol.Jid.from_chat(s.lid) ?? continue
+            let _ = titles.insert(s.lid.clone(), neat(try { l.called(who)? } catch { why => return .Some(.Disk(why)) }))
+        }
+    }
     for e in step.events {
         let all: Vec<(str, str)> = match e {
             .Groups(groups) => [(g.jid.chat(), g.name.clone()) for g in groups],
@@ -992,6 +1006,11 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
                 if !chats.is_empty() { events.push(.Chats { chats }) }
             },
             .Past { chat, messages } => {
+                for m in messages {
+                    if m.mine || m.name.is_empty() { continue }
+                    if try { l.first_name(chat, chat.chat(), m.name)? } catch { why => return .Some(.Disk(why)) } is .Some(it) { events.push(it) }
+                    break
+                }
                 let old: Vec<wb_model.Message> = []
                 for m in messages { old.push(try { l.past_of(chat, m)? } catch { why => return .Some(.Disk(why)) }) }
                 events.push(.History { chat: chat.chat(), messages: old, more: true })
@@ -1020,6 +1039,9 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
                 if left is .Some(count) { events.push(.Unread { chat: name_now(chat, same), count }) }
             },
             _ => {
+                if e is .Message { chat, mine: false, name, .. } {
+                    if try { l.first_name(chat, name_now(chat, same), name)? } catch { why => return .Some(.Disk(why)) } is .Some(it) { events.push(it) }
+                }
                 if try { l.new_chat(e, same, titles)? } catch { why => return .Some(.Disk(why)) } is .Some(chat) { events.push(.Chats { chats: [chat] }) }
                 let shown = try { l.event_of(e, same, events)? } catch { why => return .Some(.Disk(why)) }
                 if shown is .Some(.Arrived { message }) {
@@ -1044,6 +1066,8 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
     if changes.len() > 0 || same.len() > 0 || events.len() > 0 || reached.len() > 0 {
         events = try { Keep.commit(changes, same, events, reached)? } catch { why => { l.chats = .None; return .Some(.Disk(why)) } }
         l.client.saved()
+        // Two chats may be one now, and a title may be another one.
+        if !same.is_empty() || titles.len() > 0 { l.chats = .None }
         l.orders_done(events)
     }
     for s in same { let _ = w.news.try_send(.Same(s.clone())) }

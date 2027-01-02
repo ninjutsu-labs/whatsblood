@@ -96,7 +96,7 @@ priv fn why_not(h: wb_protocol.Hindrance) -> wb_model.Why {
 fn Live.order_told(mut l: Live, serial: u64, chat: Option<wb_protocol.Jid>, why: Option<wb_protocol.Hindrance>, refused: [(wb_protocol.Jid, wb_protocol.Hindrance)], same: [SamePerson], titles: Map<str, str>) -> Vec<wb_model.Event> needs { Keep } fails { wb_protocol.VaultError } {
     let out: Vec<wb_model.Event> = []
     // The chat is there in any case.
-    if chat is .Some(j) { if l.row_for(j, same, titles, true)? is .Some(row) { out.push(.Chats { chats: [row] }) } }
+    if chat is .Some(j) { if l.row_for(j, same, titles, true, false)? is .Some(row) { out.push(.Chats { chats: [row] }) } }
     let at = l.orders.find_index({ o => o.serial == serial }) ?? return out
     let command = l.orders[at].command.clone()
     let people: Vec<wb_model.Refusal> = [wb_model.Refusal { person: name_now(r.0, same), why: why_not(r.1) } for r in refused]

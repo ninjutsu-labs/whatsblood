@@ -22,20 +22,26 @@ test "a message that is never confirmed is given up before the client gives up i
     for _ in 0..2 { p.count(0, .Refused, true, .Some("B"), 0) }
     p.count(0, .Refused, true, .Some("C"), 0)
     assert p.hopeless() is .None
-    p.count(STEADY, .Cut, true, .None, 0)
+    p.count(HELD, .Cut, true, .None, 0)
     assert p.tries == 0 && p.refused == 0 && p.pause() == 0
     for _ in 0..2 { p.count(0, .Refused, true, .Some("C"), 0) }
     assert p.hopeless() is .None
 }
 
-test "a server that ends each connection after a minute does not get one every minute" {
+test "a connection that held for a minute begins the pauses anew, and a shorter one does not" {
     let p = Patience {}
     let pauses: Vec<u64> = []
     for _ in 0..12 {
-        p.count(HELD, .Cut, true, .None, 0)
+        p.count(HELD - 1, .Cut, true, .None, 0)
         pauses.push(p.pause())
     }
     assert pauses == [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300, 300] && p.refused == 0
+    // A line that drops every few minutes, the whole day long.
+    for _ in 0..3 {
+        p.count(HELD, .Cut, true, .None, 0)
+        assert p.pause() == 0
+    }
+    for _ in 0..12 { p.count(0, .Cut, true, .None, 0) }
     // Refused is worse. And without a network it looks again sooner.
     p.count(0, .Refused, true, .None, 0)
     assert p.pause() == LONGEST_REFUSED
