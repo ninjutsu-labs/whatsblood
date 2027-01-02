@@ -131,6 +131,9 @@ fn squared(p: image.Image) -> image.Image {
 pub fn make_sticker(path: str, into: str, stamp: i64) -> Brought needs { std.sys.Fs } {
     let .Some((bytes, side)) = sticker_of(path) else { return .Sorry { text: words.STICKER_BAD } }
     let place = std.path.join(into, "sticker-${stamp}.webp")
+    // One after the other makes them, so a name that is free now stays free.
+    let at = stamp
+    while std.sys.Fs.exists(place) ?? false { at += 1; place = std.path.join(into, "sticker-${at}.webp") }
     let len = bytes.len()
     std.sys.Fs.write(place, bytes) catch { std.sys.IoError { .. } => return .Sorry { text: words.NO_ROOM } }
     .Sticker { it: Sticker { path: place, w: side, h: side, bytes: len } }

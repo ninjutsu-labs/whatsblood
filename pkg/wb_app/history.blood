@@ -8,6 +8,8 @@ pub enum Job {
     Save { messages: Vec<wb_model.Message>, quiet: bool }
     /// What happened to messages that are saved already.
     Tell { event: wb_model.Event }
+    /// Which files wait to be sent, in any chat.
+    Needed
     /// What the full check of the file found.
     Health { health: wb_store.Health, now: i64 }
 }
@@ -16,6 +18,16 @@ pub struct Answer {
     pub events: Vec<wb_model.Event>
     /// The job is done. A search that goes on sends what it has with `false`.
     pub last: bool = true
+    pub needed: Needed = .NotAsked
+}
+
+/// The files that have to stay because their messages wait to be sent.
+@derive(Eq, Show)
+pub enum Needed {
+    NotAsked
+    Files { names: Vec<str> }
+    /// The store cannot say, so none may go.
+    Unknown
 }
 
 pub struct Line {
@@ -180,6 +192,7 @@ pub fn keep_history(path: str, l: Line, now: i64, files: str = "", calm_ns: u64 
             .Ask { command, now } => l.say(no_answer(command, now), true)
             .Save { quiet, .. } => if !quiet { l.say([], true) }
             .Tell { .. } => l.say([], true)
+            .Needed => { let _ = l.answers.try_send(Answer { events: [], needed: .Unknown }) }
             .Health { .. } => {}
         }
     }
@@ -217,6 +230,11 @@ priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job
         // Only the demo does this, whose store lies in memory: what fails there is not worth a word.
         // A message that still waits to be saved goes first, or it would come back after it was deleted.
         .Tell { event } => { while !k.saves.is_empty() && (try k.save(mut s, l)) is .Ok(_) {}; let _ = try s.commit([], [move event]); l.say([], true) }
+        .Needed => {
+            while !k.saves.is_empty() && (try k.save(mut s, l)) is .Ok(_) {}
+            let names: Option<Vec<str>> = if k.saves.is_empty() { try s.names_waiting() } else { .None }
+            let _ = l.answers.try_send(Answer { events: [], needed: match move names { .Some(all) => .Files { names: move all }, .None => .Unknown } })
+        }
         .Health { health, now } => match health {
             .Fine => { let _ = try s.checked(now) }
             .Damaged { why } => {

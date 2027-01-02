@@ -11,6 +11,8 @@ pub struct Desk {
     pub stored: bool = false
     /// Jobs for the thread with the database, and how many answers it still owes.
     pub jobs: Vec<Job> = []
+    /// The file of the newest recording.
+    pub tape: str = ""
     pub owed: u64 = 0
     /// The demo's messages were handed to the database, which happens at the first search.
     priv indexed: bool = false
@@ -336,7 +338,8 @@ pub fn Desk.exchange(mut d: Desk, l: Line) {
     loop {
         match l.answers.try_recv() {
             .Ok(answer) => {
-                let Answer { events, last } = move answer
+                let Answer { events, last, needed } = move answer
+                d.sweep(needed)
                 if last { d.owed = d.owed.saturating_sub(1) }
                 if !events.is_empty() { d.scene.invalidate() }
                 for e in move events { d.a.state.take(move e) }
@@ -481,7 +484,11 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
                 }
             }
             .Film { ask } => d.film_asks.push(ask.clone())
-            .Mic { ask } => d.mic_asks.push((d.a.state.mic, ask, std.path.join(d.files, "${RECORDED}${d.a.state.now_ms}-${d.a.state.mic}${RECORD_END}")))
+            .Mic { ask } => {
+                let path = std.path.join(d.files, "${RECORDED}${d.a.state.now_ms}-${d.a.state.mic}${RECORD_END}")
+                if ask is .Open { d.tape = path.clone() }
+                d.mic_asks.push((d.a.state.mic, ask, path))
+            }
             .DropFile { path } => d.errands.push(.Drop { path: path.clone() })
             .FocusSearch => {}
             .FocusText => { d.to_text = true; d.to_find = false }
@@ -489,7 +496,11 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .FocusFind => { d.to_find = true; d.to_text = false }
             // For whoever runs the real client. Without one nobody can wish for it.
             .LinkAgain | .Unlink => {}
-            .Weigh { sweep } => d.errands.push(if sweep { .Sweep { store: d.store.clone(), files: d.files.clone(), keep: d.a.state.needed_files() } } else { .Weigh { store: d.store.clone(), files: d.files.clone() } })
+            .Weigh { sweep: false } => d.errands.push(.Weigh { store: d.store.clone(), files: d.files.clone() })
+            // Messages wait to be sent in any chat, and here are only those of the open one.
+            .Weigh { .. } => if d.stored { d.jobs.push(.Needed) } else {
+                d.sweep(.Files { names: [f.path.clone() for m in d.demo.messages() if m.unsent() && wb_model.file_of(m.body) is .Some(f)] })
+            }
         }
         d.scene.invalidate()
     }

@@ -243,7 +243,7 @@ priv fn put_vote(mut db: bsqlite.Database, row: i64, v: wb_model.Vote) needs { s
     let _ = db.exec_params("INSERT INTO vote VALUES (?, ?, ?, ?, ?)", [.Int(row), t(v.from), t(v.name), .Int(v.at), t(chosen)])?
 }
 
-priv fn tick_code(x: wb_model.Ticks) -> u64 { match x { .Incoming => 0, .Waiting => 1, .Sent => 2, .Delivered => 3, .Read => 4, .Failed => 5 } }
+fn tick_code(x: wb_model.Ticks) -> u64 { match x { .Incoming => 0, .Waiting => 1, .Sent => 2, .Delivered => 3, .Read => 4, .Failed => 5 } }
 fn tick_from(x: i64) -> wb_model.Ticks { match x { 1 => .Waiting, 2 => .Sent, 3 => .Delivered, 4 => .Read, 5 => .Failed, _ => .Incoming } }
 // A download that was running when the program ended has to start again.
 priv fn state_code(x: wb_model.FileState) -> u64 { match x { .Remote | .Loading => 0, .Ready => 1, .Failed => 2 } }

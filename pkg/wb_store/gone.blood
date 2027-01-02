@@ -77,6 +77,12 @@ pub fn Store.names_with(mut s: Store, start: str) -> Vec<str> needs { std.sys.Fs
     [word(rows, r, 0) for r in 0..rows.len()]
 }
 
+/// The names of the files of all messages that are not sent yet, in any chat, in small letters. Nobody else may have these files.
+pub fn Store.names_waiting(mut s: Store) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT lower(stored) FROM msg INDEXED BY msg_stored WHERE stored > '' AND ticks IN (?, ?)", [n(tick_code(.Waiting)), n(tick_code(.Failed))])?
+    [word(rows, r, 0) for r in 0..rows.len()]
+}
+
 /// The files of `done` are deleted, and those of `stuck` could not be: nothing else waits for them. Goes on with what is being
 /// cleared, and then empties some of the free pages, and the log beside the file when that was all. Call it until `gone` has
 /// nothing more.

@@ -48,14 +48,170 @@ test "only the owner can read the file and the files beside it" {
 }
 
 test "nobody else can look into the folder of the files" {
-    provide { std.sys.Host, std.Unsafe, WinStart } {
+    provide { std.sys.Host, std.os.Libc, std.Unsafe, WinStart } {
         let home = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move home)
         let folder = std.path.join(home.path(), "one.db-files")
         for _ in 0..2u64 {
-            make_private_folder(folder)?
+            assert private_folder(folder) is .Ours
             assert std.sys.Fs.stat(folder)?.kind is .Dir
             assert std.os.target() is .Windows || std.sys.Fs.stat(folder)?.mode & 0o777 == 0o700
+        }
+    }
+}
+
+test "a folder for the files that leads elsewhere, or that others could open, is noticed" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.os.Libc, std.Unsafe, WinStart } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let (real, link, file) = (home.join("real")?, home.join("link")?, home.join("file")?)
+        std.sys.Fs.make_dir_all(real)?
+        let _ = WinStart.chmod(std.bytes.of_str("${real}\0").view_of(), 0o755)
+        std.sys.Fs.symlink(real, link)?
+        assert private_folder(link) is .Link
+        // Nobody touched the rights of the place behind it.
+        assert std.sys.Fs.stat(real)?.mode & 0o777 == 0o755
+        assert private_folder(real) is .Ours && std.sys.Fs.stat(real)?.mode & 0o777 == 0o700
+        // The folders above may be links: many keep their files on another disk.
+        assert private_folder(std.path.join(link, "one.db-files")) is .Ours
+        // A whole home that is a link, and the folders in it are not there yet.
+        let (moved, house) = (home.join("moved home")?, home.join("home")?)
+        std.sys.Fs.make_dir_all(moved)?
+        std.sys.Fs.symlink(moved, house)?
+        let demo = files_folder("", std.path.join(house, ".cache/wb"))
+        assert private_folder(demo) is .Ours && private_folder(demo) is .Ours
+        assert std.sys.Fs.stat(std.path.join(moved, ".cache/wb/demo"))?.mode & 0o777 == 0o700
+        // One file, whether one comes by the link or not.
+        let seat = take_seat(std.path.join(house, "chats.db"))
+        let same = take_seat(std.path.join(moved, "chats.db"))
+        let (first, second) = (seat is .Ours { .. }, same is .Taken { .. })
+        same.leave()
+        seat.leave()
+        assert first && second
+        std.sys.Fs.write(file, [1u8])?
+        assert private_folder(file) is .Missing
+        // One that nobody may open, as somebody else's often is, is told apart by its owner.
+        assert closed_folder("/usr") is .Foreign || WinStart.me() == 0
+        assert closed_folder(real) is .Missing && closed_folder(link) is .Link
+        // This one belongs to the system, unless it is the system that runs the test.
+        assert private_folder("/usr") is .Foreign || WinStart.me() == 0
+    }
+}
+
+priv fn taken(move s: Seat) -> Option<u32> needs { std.sys.Fs } {
+    match move s {
+        .Taken { process } => .Some(process)
+        .Ours { lock } => { std.sys.Fs.Lock.release(move lock); .None }
+        .Unknown | .Fetched => .None
+    }
+}
+
+test "the file of a lock lies beside the store, however a path is written on this system" {
+    assert lock_file("/a/one.db", .Posix) == "/a/.one.db.lock" && lock_file("one.db", .Posix) == ".one.db.lock"
+    assert lock_file("C:\\Me\\one.db", .Windows) == "C:\\Me\\.one.db.lock"
+    assert lock_file("C:\\Me\\cache/demo", .Windows).ends_with(".demo.lock")
+    assert name_alone("C:\\Me\\one.db-files\\Recorded-1.ogg", .Windows) == "recorded-1.ogg" && name_alone("C:\\Me/Recorded-1.ogg", .Windows) == "recorded-1.ogg"
+}
+
+test "one store has one window, and the next one learns which" {
+    provide { std.sys.Host, std.Unsafe, WinStart } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let (one, two) = (home.join("one.db")?, home.join("two.db")?)
+        // What a crash leaves behind: the file is there, and nobody has the lock.
+        std.sys.Fs.write(lock_file(one), std.bytes.of_str("4242"))?
+        let link = home.join("another name.db")?
+        if !(std.os.target() is .Windows) { std.sys.Fs.symlink("one.db", link)? }
+        let nowhere = home.join("no such folder")?
+        let first = take_seat(one)
+        assert first is .Ours { .. }
+        assert taken(take_seat(one)) == .Some(std.os.current_pid())
+        if !(std.os.target() is .Windows) {
+            assert taken(take_seat(link)) is .Some(_)
+            assert (try std.sys.Fs.stat(lock_file(one))) is .Ok(x) && x.mode & 0o777 == 0o600
+        }
+        let other = take_seat(two)
+        assert other is .Ours { .. }
+        other.leave()
+        first.leave()
+        let again = take_seat(one)
+        assert again is .Ours { .. }
+        again.leave()
+        // Nothing can be written there, and that is no second window.
+        let none = take_seat(std.path.join(nowhere, "x.db"))
+        assert none is .Unknown
+        none.leave()
+    }
+}
+
+test "a window that is just closing gets a moment for it" {
+    provide { std.sys.Host, std.Unsafe, WinStart, wb_windows.Win, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let one = home.join("one.db")?
+        let (has, never) = (std.sync.Channel.new<bool>(0), std.sync.Channel.new<bool>(0))
+        defer std.sync.Channel.release(move has)
+        defer std.sync.Channel.release(move never)
+        scope {
+            let t = fork {
+                let lock = try std.sys.Fs.try_lock_path(one)
+                let _ = has.try_send(lock is .Ok(.Some(_)))
+                // So long it still closes.
+                let _ = never.recv_timeout(150_000_000)
+                match move lock { .Ok(.Some(x)) => x.release(), .Ok(.None) => {}, .Err(_) => {} }
+            }
+            assert (try has.recv()) is .Ok(yes) && yes
+            let now = take_seat(one)
+            assert now is .Taken { .. }
+            now.leave()
+            let later = find_seat(one)
+            assert later is .Ours { .. }
+            later.leave()
+            let _ = std.tasks.Task.join(move t)
+        }
+    }
+}
+
+priv fn next_of(move s: Seat, store: str) -> Next needs { std.sys.Fs } {
+    let next = after_seat(s, store)
+    s.leave()
+    next
+}
+
+test "what the start does after a look at the lock and at the folder" {
+    assert needs_seat("", true) && needs_seat("/a.db", true) && needs_seat("/a.db", false) && !needs_seat("", false)
+    provide { std.sys.MemFs } {
+        for store in ["", "/a.db"] { assert next_of(.Taken { process: 7 }, store) == .Stop { why: words.OPEN_ALREADY } }
+        assert next_of(.Fetched, "/a.db") is .Done
+        // A disk without locks is no reason to keep anybody from their chats.
+        assert next_of(.Unknown, "/a.db") == .Go { say: words.NO_LOCK }
+        assert next_of(.Unknown, "") == .Go { say: "" }
+    }
+    assert after_folder(.Ours, "/f") == .Go { say: "" }
+    for f in [Folder.Open, .Missing] { assert after_folder(f, "/f") is .Go { say } && say.contains("/f") }
+    for f in [Folder.Link, .Foreign] { assert after_folder(f, "/f") is .Stop { why } && why.contains("/f") && why.contains("--store") }
+}
+
+priv const LONG_PATH: str = "/home/somebody/a rather long name of a folder/and another one inside it/and one more/chats.db-files"
+
+test "the reason why nothing starts stands there whole, with one button" {
+    provide { std.sys.Host, ui.WindowHost } {
+        for why in [words.OPEN_ALREADY.clone(), words.folder_link(LONG_PATH), words.folder_foreign(LONG_PATH)] {
+            let scene = ui.Scene.open<Msg>(64, REASON_W, REASON_H)
+            defer scene.close()
+            let sh = ui.Window.headless(.Dark)
+            for _ in 0..2 { let _ = scene.step_host_with(why, mut sh, { text, mut v => reason(text, Look.Blood.theme(), mut v) }) }
+            let (button, text) = (ui.key("reason").child("ok"), ui.key("reason").child("why"))
+            let .Some(r) = scene.rect_of(button) else { assert false; return }
+            assert r.y + r.h <= REASON_H
+            assert scene.rect_of(text) is .Some(w) && w.w <= REASON_W - 48.0 && w.h > 0.0 && w.y + w.h <= r.y
+            let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+            let pressed = ""
+            for e in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] {
+                scene.input_with(mut pressed, e, { _text, mut v => reason(why, Look.Blood.theme(), mut v) }, { mut text, move msg, move cmds => { if msg is .Back { text.push("once") }; move cmds } })
+            }
+            assert pressed == "once"
         }
     }
 }

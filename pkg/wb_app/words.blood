@@ -68,9 +68,10 @@ pub const RECORD_GONE: str = "The microphone is gone. What you said until then i
 pub const STORAGE: str = "Storage"
 pub const NO_FILES: str = "No downloaded files."
 pub const SWEEP_PART: str = "Some files could not be removed."
-pub const SWEEP: str = "Remove downloaded files"
+pub const SWEEP_NOT: str = "Nothing was removed, because it is not known which files still wait to be sent."
+pub const SWEEP: str = "Remove files"
 pub const SWEEP_REALLY: str = "Really remove them"
-pub const SWEEP_MORE: str = "Your messages stay, and your phone keeps its files. What you open again is downloaded again, if WhatsApp or your phone still has it."
+pub const SWEEP_MORE: str = "Your messages stay, and so does what still waits to be sent. Your phone keeps its files. What you open again is downloaded again, if WhatsApp or your phone still has it."
 pub fn room(chats: str, files: str, count: u64) -> str { "Chats: ${chats}. ${room_files(files, count)}" }
 pub fn room_files(files: str, count: u64) -> str { "${count} downloaded ${if count == 1 { "file" } else { "files" }}: ${files}." }
 pub const MEDIA_COMES: str = "Photos and voice messages"
@@ -359,6 +360,14 @@ pub fn of_link(link: wb_model.Link) -> str {
     match link { .LoggedOut => LOGGED_OUT, .Replaced => REPLACED, _ => NO_LINK }
 }
 
+pub const OK: str = "OK"
+pub const OPEN_ALREADY: str = "Whatsblood is open already, with the same chats. Please use that window."
+pub fn no_folder(path: str) -> str { "Cannot write to the folder ${path}; files will not open." }
+pub const NO_LOCK: str = "This disk cannot tell whether another window has the same chats open. Please open only one."
+/// A way that always works, for whoever wanted the files on another disk.
+priv const OTHER_DISK: str = "To keep your chats on another disk, put all of them there: start Whatsblood with --store and the name of a file on that disk."
+pub fn folder_link(path: str) -> str { "Whatsblood did not start, because the folder for your files is a link to another place: ${path}\n\nPlease remove the link. ${OTHER_DISK}" }
+pub fn folder_foreign(path: str) -> str { "Whatsblood did not start, because the folder for your files belongs to another user of this computer: ${path}\n\n${OTHER_DISK}" }
 pub fn others_can_read(path: str) -> str { "Other users of this computer may be able to read ${path}: its rights could not be changed." }
 
 pub fn to_whom(files: u64, name: str) -> str { "${files} ${if files == 1 { "file" } else { "files" }} for ${name}" }
