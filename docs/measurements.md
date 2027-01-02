@@ -53,6 +53,8 @@ What caused it is not known.
 With the names after an @, the settings and the notifications, still on 2 January and under a load of 34 to 46 (two runs): opening a chat took
 up to 27 ms, the biggest one up to 12 ms, a frame while scrolling up to 5.9 ms of our own work (1200 frames), while typing up to 1.1 ms, and
 doing nothing still 0 ms. The memory was 150 MB.
+With files, the state of the chats and the kept names merged, under a load of about 30: a chat up to 28 ms, the biggest 14 ms, a frame while
+scrolling up to 8.8 ms (600 frames), typing 1.1 ms, 150 MB. At rest one of four rounds counted 10 ms, the smallest step there is, the others 0.
 
 The two searches were that slow in the one run that also brought the file to a new version. In the run after it they took 36 ms and
 34 ms.
