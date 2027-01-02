@@ -46,6 +46,11 @@ pub fn Client.keep_early(mut c: Client, all: [Early]) -> Vec<Change> needs { Vau
         let by: Option<Jid> = match e.by { .Unsaid => continue, .Sender => .None, .Other(j) => if c.is_me(j) { .None } else { .Some(c.canonical(without_device(j))?) } }
         if e.fate is .Edited { text, .. } && text.len() > MAX_WORDS { continue }
         let what = if e.fate is .Gone { "hidden" } else { "early" }
+        // What is gone needs no other order, and the words of an edit must not stay.
+        if e.fate is .Gone {
+            if c.kept_by("early", e.chat, e.id, by)? is .Some(old) { c.put(old, .None) }
+            let _ = fresh.remove(kept_as("early", e.chat, e.id, by))
+        } else if c.kept_by("hidden", e.chat, e.id, by)? is .Some(_) || fresh.contains(kept_as("hidden", e.chat, e.id, by)) { continue }
         let key = c.kept_by(what, e.chat, e.id, by)? ?? kept_as(what, e.chat, e.id, by)
         let before: Option<Vec<u8>> = if (try fresh.get(key)) is .Ok(data) { .Some(data.clone()) } else { c.entry(key)? }
         if before is .Some(data) {
@@ -161,7 +166,7 @@ fn Client.by_now(mut c: Client, chat: Jid, move all: Vec<PastMessage>) -> Vec<Pa
                 .Some(.Gone) => continue,
                 .Some(.Deleted) => {
                     m.said = .Delete { of: m.id.clone(), by: .Sender }
-                    m.beside = Beside { deleted: true }
+                    m.beside = Beside { deleted: true, lives: m.beside.lives }
                     m.reactions = []
                     m.votes = []
                 },
@@ -192,17 +197,16 @@ fn Client.clear_early(mut c: Client, chat: Jid, until: i64) needs { Vault } fail
 }
 
 /// When `more` of them do not find room, about half of them go. Who has the most loses first: each person keeps the same number, the
-/// newest, so that nobody pushes out the others with many. The last word of each name says whose it is, and each
+/// newest, so that nobody pushes out the others with many. The newest of each stays as long as there is room at all. The last word of each name says whose it is, and each
 /// entry is a node that says in "t" when it came.
 fn Client.make_room(mut c: Client, start: str, more: u64, most: u64) needs { Vault } fails { VaultError } {
     let all = c.names(start)?
     if all.len() + more <= most { return }
-    let room = std.num.min(most / 2, if more >= most { 0 } else { most - more })
     let old: Vec<(i64, str)> = []
     for key in all {
-        // One that cannot be read goes first.
-        let at = if (try Node.decode(c.entry(key)? ?? continue)) is .Ok(n) { std.text.parse_i64(n.text("t") ?? "") ?? -1 } else { -1 }
-        old.push((at, key.clone()))
+        // One that cannot be read helps nobody.
+        let .Ok(n) = try Node.decode(c.entry(key)? ?? continue) else { c.put(key, .None); continue }
+        old.push((std.text.parse_i64(n.text("t") ?? "") ?? -1, key.clone()))
     }
     // The newest first.
     old.sort_by({ a, b => b.0.cmp(a.0) })
@@ -216,6 +220,7 @@ fn Client.make_room(mut c: Client, start: str, more: u64, most: u64) needs { Vau
         turns.push((n, i))
     }
     turns.sort()
+    let room = std.num.min(if more >= most { 0 } else { most - more }, std.num.max(most / 2, many.len()))
     for k in room..turns.len() { c.put(old[turns[k].1].1, .None) }
 }
 

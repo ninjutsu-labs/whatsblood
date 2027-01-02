@@ -145,7 +145,7 @@ test "orders do not fill the disk, and no chat takes the room of the others" {
         a.misses(many)?
         assert a.count("early/") <= 1000 && a.count("early/") > 900 && !a.disk.contains("early/5@lid Y 5@lid") && a.disk.contains("early/59@lid 4999 me")
         // What is gone for us has a room of its own, also limited.
-        for m in mut many { m.fate = .Gone }
+        for m in mut many { m.fate = .Gone; m.id = "G${m.id}" }
         let others = a.count("early/")
         a.misses(many)?
         a.misses([Early { chat: jid("77", "lid", 0), id: "1", by: .Sender, fate: .Gone, at: 901 }])?
@@ -176,6 +176,12 @@ test "who has many orders loses them first" {
         for i in 0..1000i64 { a.misses([in_crew("40", "X$i", i + 100)])? }
         for i in 0..5 { assert a.disk.contains("early/${crew.chat()} $i 20@lid") && a.disk.contains("early/${crew.chat()} $i 30@lid") }
         assert a.count("early/") <= 200 && a.disk.contains("early/${crew.chat()} X999 40@lid")
+        // The only order of each of many people stays too.
+        let b = linked_app()?
+        for i in 0..150u64 { b.misses([in_crew("${i + 1000}", "A", 1)])? }
+        for i in 0..300i64 { b.misses([in_crew("40", "X$i", i + 100)])? }
+        for i in 0..150 { assert b.disk.contains("early/${crew.chat()} A ${i + 1000}@lid") }
+        assert b.count("early/") <= 200 && b.disk.contains("early/${crew.chat()} X299 40@lid")
         // The same over all chats. So many at once leave room for ten, and of each person the newest stay.
         let more: Vec<Early> = []
         for i in 0..990u64 { let e = in_crew("40", "Y$i", 5000); e.chat = jid("${i % 6}", "g.us", 0); more.push(e) }
@@ -195,6 +201,26 @@ test "of two orders under two names the stronger one stays" {
             a.keep(a.c.finish())
             assert heard_in(a.on(message("M", mina(), p.record.seal(4711, padded(text_message("hi")))?))?) == want
         }
+    }
+}
+
+test "the words of an edit go when the message is gone for us" {
+    provide { std.sys.Host } {
+        let hers: Writer = .Other(mina())
+        let (edit, gone) = (order_for("M", hers, words("secret"), 2), order_for("M", hers, .Gone, 1))
+        for all in [[edit.clone(), gone.clone()], [gone.clone(), edit.clone()]] {
+            for at_once in [true, false] {
+                let a = linked_app()?
+                if at_once { a.misses(all)? } else { for o in all { a.misses([o.clone()])? } }
+                assert a.count("early/") == 0 && a.count("hidden/") == 1
+            }
+        }
+        // A deleted message that would have gone by itself still does.
+        let a = linked_app()?
+        let p = peer(a, true)?
+        a.misses([order_for("M", hers, .Deleted, 1)])?
+        let m = schema.Message { extendedTextMessage: .Some(std.Box.new(schema.ExtendedTextMessage { text: .Some("hi"), contextInfo: .Some(std.Box.new(schema.ContextInfo { expiration: .Some(60) })) })) }
+        assert a.on(message("M", mina(), p.record.seal(4711, padded(m))?))?.events.any({ e => e is .Message { beside, .. } && beside.deleted && beside.lives == 60 })
     }
 }
 

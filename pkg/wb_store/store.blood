@@ -299,6 +299,10 @@ priv fn put_all(mut db: bsqlite.Database, messages: [wb_model.Message]) -> Was n
         put(mut db, messages[i], chat, .None)?
         // It was deleted before it came, and answers to it may be here already.
         if messages[i].body is .Deleted { unquote(mut db, messages[i].chat, messages[i].id)? }
+        // And an answer may come after the message was deleted.
+        if messages[i].quote is .Some(q) && find(mut db, messages[i].chat, q.id)? is .Some(row) {
+            if int(db.query_params("SELECT kind FROM msg WHERE n = ?", [.Int(row)])?, 0, 0) == 5 { unquote(mut db, messages[i].chat, q.id)? }
+        }
         let best = newest.get(messages[i].chat) catch { NotFound {} => i }
         if messages[i].at >= messages[best].at { let _ = newest.insert(messages[i].chat.clone(), i) }
     }

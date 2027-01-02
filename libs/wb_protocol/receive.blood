@@ -267,7 +267,7 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str,
         if it.is_message() && !moved && chat.server != BROADCAST_SERVER {
             match c.fate_of(chat, l.id, if s.mine { .None } else { .Some(from.clone()) })? {
                 .Some(.Gone) => { c.events.push(.TakenBack { id: l.id.clone() }); return },
-                .Some(.Deleted) => { it = .Delete { of: l.id.clone(), by: .Sender }; more = Beside { deleted: true } },
+                .Some(.Deleted) => { it = .Delete { of: l.id.clone(), by: .Sender }; more = Beside { deleted: true, lives: more.lives } },
                 .Some(.Edited { text, named }) => { it = with_words(it, text); more.named = named.clone(); more.edited = true },
                 .None => (),
             }
