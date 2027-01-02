@@ -283,7 +283,9 @@ func TestMeasureState(t *testing.T) {
 }
 
 // WB_MEASURE_CLEAR=20000 go test -run MeasureClear -v . tells how long it
-// takes to clear a chat of so many messages.
+// takes to clear a chat with so many messages, and how long new ones wait
+// meanwhile. From 90,000 on it ends red: the count in the log then looks like
+// the number of a phone.
 func TestMeasureClear(t *testing.T) {
 	count, err := strconv.Atoi(os.Getenv("WB_MEASURE_CLEAR"))
 	if err != nil {

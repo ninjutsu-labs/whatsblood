@@ -1,0 +1,87 @@
+/// The power goes out at every single moment of saving, as `std.sim.sim_fs_cut_sweep` does it. That sweep is one long test.
+/// Here each test takes its share of the moments, so that they run side by side.
+namespace wb_store
+
+priv const CUT: str = "/wb.db"
+/// What is not on the disk yet can get lost in so many ways after each cut.
+priv const WAYS: u64 = std.sim.CUT_CRASH_SEEDS
+priv const SHARES: u64 = 6
+
+priv fn two(from: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        let s = Store.open(CUT)?
+        defer s.close()
+        s.save([msg("${from}", from, "a bat"), msg("${from + 1}", from + 1, "more bats")])?
+    } catch { _ => fail std.sys.IoError { kind: .NotFound, path: CUT.clone() } }
+}
+
+/// The first two messages are there, and the second two are there together or not at all.
+priv fn none_lost() -> bool needs { std.sys.Fs } {
+    let whole = try {
+        let s = Store.open(CUT)?
+        defer s.close()
+        let (page, _) = s.page("a", "", 10)?
+        let found = s.search("bat", 10)?.len()
+        (page.len() == 2 || page.len() == 4) && found == page.len()
+    }
+    whole is .Ok(x) && x
+}
+
+/// Saves two messages, then two more, and the power goes out before or after write `at` of the second time; with 0 after all
+/// of it. Gives how many writes there were, and whether the power went out.
+priv fn cut_at(at: u64, before: bool, way: u64) -> (u64, bool) needs { std.sim.Disk, std.sys.Fs } fails { std.sys.IoError } {
+    let _ = std.sim.Disk.run(.Reset)?
+    two(1)?
+    let _ = std.sim.Disk.run(.Cut { at, before })?
+    let done = try { two(3)? }
+    // Without a cut it has to work.
+    if at == 0 { done? }
+    let (writes, hit): (u64, bool) = if std.sim.Disk.run(.CutState)? is .Cut { edges, hit } { (edges, hit) } else { (0, false) }
+    let _ = std.sim.Disk.run(.CutCrash { seed: way })?
+    (writes, hit)
+}
+
+/// All moments of a share: the number of the write, and whether the cut is before it. The first one is after everything.
+priv fn moments(writes: u64, share: u64) -> Vec<(u64, bool)> {
+    let all: Vec<(u64, bool)> = [(0, true)]
+    for at in 1..writes + 1 { for before in [true, false] { all.push((at, before)) } }
+    [all[i] for i in 0..all.len() if i % SHARES == share]
+}
+
+priv fn cuts(share: u64, healthy: bool) fails { std.sys.IoError } {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let (writes, _) = cut_at(0, true, 0)?
+        assert writes > 3
+        for (at, before) in moments(writes, share) {
+            for way in 0..WAYS {
+                let (_, hit) = cut_at(at, before, way)?
+                assert hit == (at > 0)
+                let fine = if healthy { check(CUT) is .Fine } else { none_lost() }
+                if !fine { let _ = dbg("cut at $at of $writes, before: $before, way $way") }
+                assert fine
+            }
+        }
+    }
+}
+
+test "the shares have every moment once" {
+    let all: Vec<(u64, bool)> = []
+    for share in 0..SHARES { all.append_move(moments(40, share)) }
+    assert all.len() == 81
+    for at in 1u64..41 { for before in [true, false] { assert all.contains((at, before)) } }
+    assert all.contains((0, true))
+}
+
+test "a power cut while saving loses no older message and never half a save, share 0" { cuts(0, false)? }
+test "a power cut while saving loses no older message and never half a save, share 1" { cuts(1, false)? }
+test "a power cut while saving loses no older message and never half a save, share 2" { cuts(2, false)? }
+test "a power cut while saving loses no older message and never half a save, share 3" { cuts(3, false)? }
+test "a power cut while saving loses no older message and never half a save, share 4" { cuts(4, false)? }
+test "a power cut while saving loses no older message and never half a save, share 5" { cuts(5, false)? }
+
+test "a power cut while saving leaves a whole file, share 0" { cuts(0, true)? }
+test "a power cut while saving leaves a whole file, share 1" { cuts(1, true)? }
+test "a power cut while saving leaves a whole file, share 2" { cuts(2, true)? }
+test "a power cut while saving leaves a whole file, share 3" { cuts(3, true)? }
+test "a power cut while saving leaves a whole file, share 4" { cuts(4, true)? }
+test "a power cut while saving leaves a whole file, share 5" { cuts(5, true)? }
