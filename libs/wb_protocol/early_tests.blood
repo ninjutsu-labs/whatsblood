@@ -154,15 +154,53 @@ test "orders do not fill the disk, and no chat takes the room of the others" {
 
 test "the words of an edit go when the chat is emptied" {
     provide { std.sys.Host } {
+        for whole in [false, true] {
+            let a = linked_app()?
+            let p = peer(a, true)?
+            a.misses([order_for("A", .Other(mina()), words("secret"), 10), order_for("B", .Other(mina()), words("later"), 11), order_for("C", .Other(mina()), .Deleted, 1)])?
+            let range = schema.SyncActionMessageRange { lastMessageTimestamp: .Some(10) }
+            let e = if whole { Entry { on: true, index: ["deleteChat", mina().chat(), "0"], action: schema.SyncActionValue { deleteChatAction: .Some(schema.DeleteChatAction { messageRange: .Some(range) }) } } }
+                else { Entry { on: true, index: ["clearChat", mina().chat(), "1", "0"], action: schema.SyncActionValue { clearChatAction: .Some(schema.ClearChatAction { messageRange: .Some(range) }) } } }
+            provide { Disk(a.disk) } { a.c.tell_state([e])? }
+            a.keep(a.c.finish())
+            for (_, data) in a.disk.entries() { assert !std.text.from_utf8_lossy(data).contains("secret") }
+            let told = ""
+            for id in ["A", "B", "C"] { told.push(heard_in(a.on(message(id, mina(), p.record.seal(4711, padded(text_message("hi")))?))?)) }
+            assert told == "A taken back, later*, delete C, "
+        }
+    }
+}
+
+test "an order counts without a new start, with its names, and only for what was surely written in the group" {
+    provide { std.sys.Host } {
         let a = linked_app()?
-        let p = peer(a, true)?
-        a.misses([order_for("A", .Other(mina()), words("secret"), 10), order_for("B", .Other(mina()), words("later"), 11), order_for("C", .Other(mina()), .Deleted, 1)])?
-        provide { Disk(a.disk) } { a.c.clear_early(mina(), 10)? }
-        a.keep(a.c.finish())
-        for (_, data) in a.disk.entries() { assert !std.text.from_utf8_lossy(data).contains("secret") }
-        let told = ""
-        for id in ["A", "B", "C"] { told.push(heard_in(a.on(message(id, mina(), p.record.seal(4711, padded(text_message("hi")))?))?)) }
-        assert told == "A taken back, later*, delete C, "
+        let m = member(a, mina())?
+        let _ = a.on(m.writes(CREW, "0", "hi", true)?)?
+        let order = Early { chat: jid(CREW, "g.us", 0), id: "1", by: .Other(mina()), fate: .Edited { text: "@1 new", named: [Named { written: "1", who: mina() }] }, at: 1 }
+        // Somebody has looked already, and there was none.
+        assert a.c.early == .Some(false)
+        a.keep(Step { changes: provide { Disk(a.disk) } { a.c.keep_early([order])? }, events: [], nodes: [] })
+        // Only the server says that this one belongs to the group.
+        let private = message("1", mina(), m.peer.record.seal(4711, padded(text_message("old")))?)
+        let _ = a.on(in_group(CREW, "1", mina(), parts_of(private)))?
+        assert a.count("early/") == 1
+        let s = a.on(m.writes(CREW, "1", "old", false)?)?
+        assert heard_in(s) == "@1 new*, " && s.events.any({ e => e is .Message { beside, .. } && beside.named == [Named { written: "1", who: mina() }] })
+    }
+}
+
+test "orders in a group that we do not know do not fill the disk" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let m = member(a, mina())?
+        let waits: fn(u64) -> Vec<u8> = { t => (Node { tag: "unjudged", attrs: [attr("t", "$t")] }).encode() }
+        for i in 0..200 { let _ = a.disk.insert("unjudged/$CREW@g.us ${i + 1000} 7@lid", waits(i)) }
+        let _ = a.on(m.sends(CREW, "1", takes_away(jid("100000000000009", "lid", 0)), true)?)?
+        assert a.count("unjudged/$CREW@g.us ") == 101 && !a.disk.contains("unjudged/$CREW@g.us 1099 7@lid")
+        for i in 0..1000 { let _ = a.disk.insert("unjudged/$i@g.us 1 7@lid", waits(i)) }
+        let ben = member(a, jid("100000000000003", "lid", 0))?
+        let _ = a.on(ben.sends(CREW, "2", takes_away(jid("100000000000009", "lid", 0)), true)?)?
+        assert a.count("unjudged/") < 1000
     }
 }
 
