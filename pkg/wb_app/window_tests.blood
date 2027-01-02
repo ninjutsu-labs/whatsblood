@@ -88,7 +88,7 @@ test "the send button sends, and an emoji goes in at the caret" {
 test "a click opens a chat and the wheel scrolls it" {
     provide { std.sys.Host, ui.WindowHost } {
         let b = bench()?
-        b.click(chats_id().index(3))
+        b.click(chat_row_id(b.d.a.state.model.chats[3].id))
         assert b.d.a.state.model.current == "grandma" && b.d.a.state.stick
         let .Some(r) = b.d.scene.rect_of(rows_id()) else { assert false; return }
         let before = b.d.a.state.rows.offset()
@@ -169,7 +169,7 @@ test "a real click on the smile and on an emoji reacts, and a click on the react
             // A click anywhere else closes the choice, and does nothing more.
             b.click(row.child("line").child("tools").child("react"))
             let chat = b.d.a.state.model.current.clone()
-            b.click(chats_id().index(3))
+            b.click(chat_row_id(b.d.a.state.model.chats[3].id))
             assert b.d.a.state.over is .None && b.d.a.state.model.current == chat && b.reactions(i).is_empty()
             tried += 1
         }
@@ -184,7 +184,7 @@ test "whoever just starts to write, writes a message" {
         let b = bench()?
         b.type_only("at the start ")
         assert b.d.a.state.draft == "at the start "
-        b.click(chats_id().index(3))
+        b.click(chat_row_id(b.d.a.state.model.chats[3].id))
         b.type_only("after a click ")
         assert b.d.a.state.draft.contains("after a click ")
         b.put(.Key { key: .Down, mods: ui.Mods { cmd: true } })

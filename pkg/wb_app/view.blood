@@ -149,15 +149,34 @@ priv fn badge(mut v: ui.View<Msg>, count: u64, t: Theme) {
     })
 }
 
-priv fn chat_row(a: Scenery, c: wb_model.Chat, ix: u64, t: Theme, mut v: ui.View<Msg>) {
+pub fn chat_key(chat: str) -> str { "chat ${chat}" }
+
+/// The ground of the open chat. It lies behind all rows, so it can glide from one to the next.
+priv fn chat_mark(s: State, t: Theme, mut v: ui.View<Msg>) {
+    let .Some(at) = s.model.chat_at(s.model.current) else { return }
+    let .Some(row) = s.passing_chats.find_index({ i => i == at }) else { return }
+    // Another filter is another list, and there the mark does not come from anywhere.
+    let top = v.spring("mark ${s.filter}", row.to_f32() * CHAT_ROW, SOFT_SPRING) - ui.engine.points(s.chats.offset())
+    let y = std.num.max<f32>(top, 0.0)
+    let h = CHAT_ROW + top - y
+    if h <= 0.0 || y > v.vp().h { return }
+    v.col("mark place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: y, right: 0.0, bottom: 0.0 } }, |mut v| {
+        v.rect("mark", ui.Box { style: fill(mut v, t.hover, 10.0, ui.Insets.zero()), w: .Fill, h: .Fixed(h) })
+    })
+}
+
+/// `marked`: with a ground of its own, where no mark lies behind the rows.
+priv fn chat_row(a: Scenery, c: wb_model.Chat, marked: bool, t: Theme, mut v: ui.View<Msg>) {
     let s = a.state
-    let on = c.id == s.model.current
     let st = v.style(ui.Style {
         radius: 10.0, pad: ui.Insets.xy(10.0, 0.0), hover_bg: .Some(t.hover)
-        bg: if on { .Some(t.hover) } else { .None }
+        bg: if marked { .Some(t.hover) } else { .None }
+        // Only after the order changed. Otherwise scrolling would also be a movement.
+        transition: if s.now_ms < s.sliding_until { .Curve(SOFT_SPRING.enter) } else { .Inherit }
     })
     let st_time = ink(mut v, 12.0, if c.unread > 0 { t.accent_text } else { t.muted }, false)
-    v.row_ix(ix, ui.Box { style: st, w: .Fill, h: .Fixed(CHAT_ROW), gap: 12.0, align: .Center }, |mut v| {
+    // By its name and not by its place, so that it is known when it goes elsewhere.
+    v.row(chat_key(c.id), ui.Box { style: st, w: .Fill, h: .Fixed(CHAT_ROW), gap: 12.0, align: .Center }, |mut v| {
         avatar(mut v, c.id, c.name, 46.0)
         v.col("middle", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
             v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
@@ -208,7 +227,7 @@ priv fn found(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         v.text("chats", words.CHATS, st_head)
         for i in 0..s.model.chats.len() {
             if shown < 8 && s.model.chats[i].name.lower().contains(wanted) {
-                chat_row(a, s.model.chats[i], i, t, mut v)
+                chat_row(a, s.model.chats[i], s.model.chats[i].id == s.model.current, t, mut v)
                 shown += 1
             }
         }
@@ -247,10 +266,13 @@ priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             archive_row(s, t, mut v)
             if s.listed() == 0 { v.text("nothing", nothing_passes(s.filter), ink(mut v, 14.0, t.muted, false)) }
             let at = s.chats.shown()
-            v.list("chats", ui.Box { w: .Fill, h: .Fill }, at, |mut v| {
-                for i in at.first..at.end { if s.chat_of_row(i) is .Some(k) { chat_row(a, s.model.chats[k], i, t, mut v) } }
+            v.stack("chat area", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fill, h: .Fill }, |mut v| {
+                chat_mark(s, t, mut v)
+                v.list("chats", ui.Box { w: .Fill, h: .Fill }, at, |mut v| {
+                    for i in at.first..at.end { if s.chat_of_row(i) is .Some(k) { chat_row(a, s.model.chats[k], false, t, mut v) } }
+                })
+                wheel(mut v, true)
             })
-            wheel(mut v, true)
         } else { found(a, t, mut v) }
     })
 }

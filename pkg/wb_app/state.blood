@@ -220,6 +220,9 @@ pub struct State {
     /// The time of the frame, in nanoseconds. It never goes back.
     pub clock: u64 = 0
     pub glide: Option<Glide> = .None
+    /// The chats on screen in their order, and until when they slide to another one.
+    pub stood: Vec<str> = []
+    pub sliding_until: i64 = 0
     /// Messages that just came in at the end, and when.
     pub fresh: Vec<(str, i64)> = []
     /// The time in milliseconds since 1970, and the local zone in seconds. The loop sets both.
@@ -397,6 +400,7 @@ priv fn State.rebuild_rows(mut s: State) {
 
 pub fn State.rebuild_chats(mut s: State) {
     s.sift()
+    s.chats_moved()
     let want = s.listed()
     if s.chats.len() == want { return }
     let (view, offset) = (s.chats.view, s.chats.offset())
@@ -803,7 +807,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.fill()
             s.seen()
         }
-        .ScrollChats { dy } => { let _ = s.chats.scroll_by(dy) }
+        .ScrollChats { dy } => { s.sliding_until = 0; let _ = s.chats.scroll_by(dy); s.stood = s.standing() }
         .Filter { to } => s.set_filter(to)
         .Newest => { s.newest(); s.seen() }
         .Search { text } => {

@@ -136,3 +136,30 @@ test "the three choices for motion are real buttons" {
         }
     }
 }
+
+test "a chat with a new message slides to the top, and the mark of the open chat glides with it" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        let last = b.d.a.state.model.chats[5].id.clone()
+        let row = chat_row_id(last)
+        b.d.a.state.update(.OpenChat { id: last.clone() })
+        b.d.scene.invalidate()
+        let _ = b.pass(60)
+        let .Some(was) = b.d.scene.rect_of(row) else { assert false; return }
+        b.d.a.state.take(.Arrived { message: wb_model.Message { id: "up", chat: last.clone(), from: "vlad", name: "Vlad", at: START / 1000 + 5, body: .Text { text: "To the top" } } })
+        b.d.scene.invalidate()
+        let _ = b.pass(3)
+        let .Some(way) = b.d.scene.rect_of(row) else { assert false; return }
+        assert way.y < was.y && way.y > was.y - 5.0 * CHAT_ROW + 20.0
+        // The chat can be opened in the middle of it.
+        b.d.a.state.update(.OpenChat { id: "owls" })
+        b.d.scene.invalidate()
+        let _ = b.pass(60)
+        let .Some(now) = b.d.scene.rect_of(row) else { assert false; return }
+        assert now.y == was.y - 5.0 * CHAT_ROW && !b.d.scene.wants_frame()
+        // Scrolling is no movement of that kind: the row is at once where it has to be.
+        b.d.a.state.chats.view = ui.engine.units(200.0)
+        b.d.a.state.update(.ScrollChats { dy: 40.0 })
+        assert b.d.a.state.sliding_until == 0
+    }
+}

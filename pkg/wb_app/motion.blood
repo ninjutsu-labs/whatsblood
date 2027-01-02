@@ -16,6 +16,8 @@ pub const RISE_MINE: f32 = 26.0
 /// So many messages in so many milliseconds are a crowd, which comes without a show.
 priv const RUSH_MOST: u64 = 3
 priv const RUSH_MS: i64 = 400
+/// So long the rows of chats know that they slide. Longer than the spring needs.
+priv const SLIDE_MS: i64 = 600
 /// From farther away than this many screens the list jumps.
 priv const GLIDE_SCREENS: f32 = 2.0
 /// Closer than this, in points, it has arrived.
@@ -117,6 +119,22 @@ pub fn State.welcome(mut s: State, id: str) {
 /// Just came, and not in a crowd.
 pub fn State.is_fresh(s: State, id: str) -> bool {
     s.fresh.len() <= RUSH_MOST && s.fresh.find_index({ f => f.0 == id && s.now_ms - f.1 < RUSH_MS }) is .Some(_)
+}
+
+/// The chats on screen, from the top.
+pub fn State.standing(s: State) -> Vec<str> {
+    let at = s.chats.shown()
+    let out: Vec<str> = []
+    for row in at.first..at.end { if s.chat_of_row(row) is .Some(i) { out.push(s.model.chats[i].id.clone()) } }
+    out
+}
+
+/// Lets the chats slide when something changed their order.
+pub fn State.chats_moved(mut s: State) {
+    let now = s.standing()
+    if now == s.stood { return }
+    if !s.stood.is_empty() { s.sliding_until = s.now_ms + SLIDE_MS }
+    s.stood = move now
 }
 
 pub fn State.move_update(mut s: State, m: MoveMsg) {

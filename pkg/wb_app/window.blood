@@ -62,7 +62,10 @@ pub struct Desk {
 }
 
 priv fn rows_id() -> ui.Id { ui.key("window").child("parts").child("main").child("talk").child("rows") }
-priv fn chats_id() -> ui.Id { ui.key("window").child("parts").child("side").child("chats") }
+priv fn chats_id() -> ui.Id { ui.key("window").child("parts").child("side").child("chat area").child("chats") }
+
+/// The row of a chat in the list.
+fn chat_row_id(chat: str) -> ui.Id { chats_id().child(chat_key(chat)) }
 priv fn search_id() -> ui.Id { ui.key("window").child("parts").child("side").child("search") }
 priv fn find_id() -> ui.Id { ui.key("window").child("parts").child("main").child("find").child("text") }
 fn front_id() -> ui.Id { ui.key("window").child("front") }
@@ -213,8 +216,8 @@ priv fn Desk.find_spot(mut d: Desk) {
         if s.menu_at_head { now = d.scene.rect_of(parts.child("main").child("head").child("menu")) }
         else if s.model.chat_at(id) is .Some(at) {
             // While somebody searches, the chats that were found stand there under their place in the model.
-            if !s.query.trim().is_empty() { now = d.scene.rect_of(parts.child("side").child("found").index(at)) }
-            else if s.passing_chats.find_index({ i => i == at }) is .Some(k) { now = d.scene.rect_of(parts.child("side").child("chats").index(k)) }
+            if !s.query.trim().is_empty() { now = d.scene.rect_of(parts.child("side").child("found").child(chat_key(s.model.chats[at].id))) }
+            else { now = d.scene.rect_of(chat_row_id(s.model.chats[at].id)) }
         }
     }
     if now == d.a.spot { return }
