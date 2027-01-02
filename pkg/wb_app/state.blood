@@ -35,6 +35,7 @@ pub enum Ask {
     OpenWebsite
     Copy { text: str }
     FocusSearch
+    FocusFind
     /// The next letters go into the message field.
     FocusText
     /// Replace the whole text of the composer.
@@ -51,6 +52,12 @@ pub enum Msg {
     ScrollChats { dy: f32 }
     Newest
     Search { text: str }
+    /// Opens the search inside this chat.
+    OpenFind
+    Find { text: str }
+    /// To an older (1) or a newer (-1) message that was found.
+    StepFound { by: i64 }
+    CloseFind
     /// Opens the chat of a search result.
     OpenHit { index: u64 }
     Send
@@ -118,6 +125,8 @@ pub struct State {
     pub stick: bool = true
     pub query: str = ""
     pub serial: u64 = 0
+    /// The search inside the open chat, while its bar is there.
+    pub finding: Option<Finding> = .None
     /// The composer's text as last seen. The editor itself belongs to the window.
     pub draft: str = ""
     pub drafts: Map<str, str> = Map.new<str, str>()
@@ -146,7 +155,9 @@ pub struct State {
     pub edits: Vec<ui.EditorChange> = []
     priv typing: bool = false
     /// A message to go to as soon as it is loaded.
-    priv goal: str = ""
+    pub goal: str = ""
+    /// How many pages round a message are still on their way for the open chat.
+    pub pages_due: u64 = 0
     priv sent: u64 = 0
 }
 
@@ -174,6 +185,8 @@ pub fn guess(m: wb_model.Message) -> f32 {
         .Deleted | .Unsupported => 42.0
     }
 }
+
+pub fn State.at_end(s: State) -> bool { s.rows.offset() + s.rows.view + ui.engine.units(24.0) >= s.rows.rows.total() }
 
 pub fn State.to_end(mut s: State) {
     let _ = s.rows.scroll_to(s.rows.rows.total())
@@ -221,8 +234,10 @@ priv fn State.insert_row(mut s: State, index: u64) {
 }
 
 /// Goes to the message a search result named, once it is there.
-priv fn State.seek(mut s: State) {
+pub fn State.seek(mut s: State) {
     if s.goal.is_empty() || s.model.loading { return }
+    // Somebody who steps on fast is further than this page. The next one has the message.
+    if s.pages_due > 0 { return }
     if s.model.message_at(s.goal) is .Some(i) {
         // A little above it, so that one sees what it answers.
         let _ = s.rows.scroll_to(s.rows.rows.top(i) - ui.engine.units(120.0))
@@ -266,6 +281,8 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
         let _ = s.joined.insert(was.clone(), chat.clone())
         let _ = s.joined.remove(chat)
     }
+    if e is .Around { chat, .. } && chat == s.model.current { s.pages_due = s.pages_due.saturating_sub(1) }
+    if e is .FoundIn { serial, ids, done } { s.found_in(serial, ids.clone(), done); return }
     if e is .Found { serial, hits } && !s.joined.is_empty() {
         // The search may have begun before the two became one.
         e = .Found { serial, hits: [wb_model.Hit { chat: s.chat_now(h.chat), ..h.clone() } for h in hits] }
@@ -355,6 +372,8 @@ priv fn State.open(mut s: State, id: str) {
     s.rebuild_rows()
     s.stick = true
     s.goal = ""
+    s.pages_due = 0
+    s.finding = .None
     s.reply = .None
     s.over = .None
     s.expanded = Set.new<str>()
@@ -474,7 +493,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         }
         .Scroll { dy } => {
             let _ = s.rows.scroll_by(dy)
-            s.stick = s.rows.offset() + s.rows.view + ui.engine.units(24.0) >= s.rows.rows.total()
+            s.stick = s.at_end()
             s.fill()
             s.seen()
         }
@@ -486,18 +505,22 @@ pub fn State.update(mut s: State, move msg: Msg) {
             if s.query.trim().is_empty() { s.model.hits = [] }
             else { s.out.push(.Search { serial: s.serial, text: s.query.clone() }) }
         }
+        .OpenFind => {
+            if s.model.current.is_empty() || !s.tray.files.is_empty() { return }
+            s.over = .None
+            if s.finding is .None { s.finding = .Some(Finding {}) }
+            s.asks.push(.FocusFind)
+        }
+        .Find { text } => s.find(text)
+        .StepFound { by } => s.step_found(by)
+        .CloseFind => { s.finding = .None; s.asks.push(.FocusText) }
         .OpenHit { index } => {
             if index >= s.model.hits.len() { return }
             let id = s.model.hits[index].id.clone()
             let chat = s.model.hits[index].chat.clone()
             s.open(chat)
             if s.model.current != chat { return }
-            s.goal = id.clone()
-            if s.model.message_at(id) is .Some(_) { s.seek(); return }
-            // Not the newest page but the one around it.
-            s.out.retain({ c => !(c is .Open { .. }) })
-            s.model.loading = true
-            s.out.push(.OpenAt { chat, id })
+            s.go_to(id)
         }
         .Send => s.send()
         .Edit { change } => s.edits.push(move change)
@@ -530,6 +553,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             else if s.tray.files.len() > 1 { s.over = .Discard }
             else if !s.tray.files.is_empty() { s.throw_away() }
             else if s.reply is .Some(_) { s.reply = .None }
+            else if s.finding is .Some(_) { s.finding = .None }
             else if !s.query.is_empty() { s.query = ""; s.model.hits = [] }
             s.asks.push(.FocusText)
         }

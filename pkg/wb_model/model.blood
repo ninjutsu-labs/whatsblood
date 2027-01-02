@@ -504,6 +504,8 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             for h in mut m.hits { if m.chats.find_index({ c => c.id == h.chat }) is .Some(i) { h.chat_name = m.chats[i].name.clone() } }
             .Results
         }
+        // The window keeps these itself.
+        .FoundIn { .. } => .Nothing
         .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } | .Progress { .. } | .Gone { .. } => .Nothing
     }
 }

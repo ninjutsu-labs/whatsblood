@@ -2,7 +2,7 @@
 namespace wb_app
 
 @derive(Copy, Eq, Show)
-pub enum Icon { Chats, Theme, Keys, Search, Plus, Smile, Send, Close, Again, Save, Folder, Reply, File, Photo, Play, Sound, Down, Left, Right, Clock, Alert, Info, Tick, Ticks }
+pub enum Icon { Chats, Theme, Keys, Search, Plus, Smile, Send, Close, Again, Save, Folder, Reply, File, Photo, Play, Sound, Down, Up, Left, Right, Clock, Alert, Info, Tick, Ticks }
 
 priv fn stroke(mut c: ui.canvas.Ctx, k: f32, ink: ui.Color, width: f32, points: [(f32, f32)]) {
     let st = ui.canvas.StrokeStyle { width, ink }
@@ -86,6 +86,7 @@ priv fn paint(mut c: ui.canvas.Ctx, icon: Icon, size: f32, ink: ui.Color) {
             }
         }
         .Down => stroke(mut c, k, ink, w, [(5.0, 9.0), (12.0, 16.0), (19.0, 9.0)])
+        .Up => stroke(mut c, k, ink, w, [(5.0, 16.0), (12.0, 9.0), (19.0, 16.0)])
         .Left => stroke(mut c, k, ink, w, [(15.0, 5.0), (8.0, 12.0), (15.0, 19.0)])
         .Right => stroke(mut c, k, ink, w, [(9.0, 5.0), (16.0, 12.0), (9.0, 19.0)])
         .Clock => {

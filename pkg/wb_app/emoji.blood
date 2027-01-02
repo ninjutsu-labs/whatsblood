@@ -9,6 +9,8 @@ pub struct Piece {
     pub text: str
     pub emoji: bool = false
     pub gap: bool = false
+    /// What somebody looks for.
+    pub mark: bool = false
 }
 
 /// An emoji and the side of its picture in pixels.
@@ -147,6 +149,12 @@ priv fn draw_line(a: Scenery, mut v: ui.View<Msg>, line: [Piece], width: f32, si
         } else {
             let w = v.measure_text(line[k].text, face) + 1.0
             // The library puts dots where a box ends before its text.
+            if line[k].mark && w + 2.0 <= left {
+                let st_mark = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(MARK, 1.0)), radius: 3.0 })
+                v.row("w${k}", ui.Box { style: st_mark, w: .Hug, h: .Hug }, |mut v| { v.text("t", line[k].text, ink(mut v, size, ui.Color.from_rgb(ON_MARK, 1.0), bold)) })
+                left -= w
+                continue
+            }
             if w > left { if left > size { v.text_box("w${k}", line[k].text, .Fixed(left), .Fixed((size * 1.4).ceil()), st) }; return }
             v.text("w${k}", line[k].text, st)
             left -= w
@@ -158,14 +166,18 @@ priv fn space_of(mut v: ui.View<Msg>, face: ui.Font) -> f32 { v.measure_text("a 
 
 /// Text of one or more lines, with emoji in colour.
 priv fn words_box(a: Scenery, mut v: ui.View<Msg>, key: str, text: str, width: f32, size: f32, color: ui.Color) -> bool {
-    if !a.glyphs.wanted(text) { return false }
+    let marks = a.state.marks_for(text)
+    if !a.glyphs.wanted(text) && marks.is_empty() { return false }
     let face = font(size, ui.FACE_REGULAR)
     let space = space_of(mut v, face)
     let side = side_of(size)
     let lines = wrap(text, width, side, space) { part => v.measure_text(part, face) }
     v.col(key, ui.Box { w: .Hug, h: .Hug, max_w: width + 4.0 }, |mut v| {
         for i in 0..lines.len() {
-            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed((size * 1.4).ceil()), align: .Center }, |mut v| { draw_line(a, mut v, lines[i].view_of(), width + 4.0, size, color, false) })
+            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed((size * 1.4).ceil()), align: .Center }, |mut v| {
+                let line = if marks.is_empty() { lines[i].clone() } else { mark_pieces(lines[i], marks) }
+                draw_line(a, mut v, line.view_of(), width + 4.0, size, color, false)
+            })
         }
     })
     v.describe_label(text)

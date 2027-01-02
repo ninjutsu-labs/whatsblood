@@ -390,6 +390,7 @@ pub fn Store.answer(mut s: Store, c: wb_model.Command) -> Option<wb_model.Event>
             .Some(.Around { chat: chat.clone(), messages, more, newer })
         }
         .Search { serial, text } => .Some(.Found { serial, hits: s.search(text, 50)? })
+        .SearchIn { serial, chat, text } => .Some(.FoundIn { serial, ids: [h.id.clone() for h in s.search_in(chat, text, 1000)?], done: true })
         .MarkRead { chat } => {
             s.set_unread(chat, 0)?
             .Some(.Unread { chat: chat.clone(), count: 0 })

@@ -234,10 +234,11 @@ priv fn head(a: Scenery, c: wb_model.Chat, t: Theme, mut v: ui.View<Msg>) {
     v.row("head", ui.Box { style: st, w: .Fill, h: .Fixed(63.0), gap: 12.0, align: .Center }, |mut v| {
         avatar(mut v, c.id, c.name, 40.0)
         v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
-            words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, a.glyphs.width - RAIL_W - SIDE_W - 100.0, 20.0, 15.5, t.text, true)
+            words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, a.glyphs.width - RAIL_W - SIDE_W - 150.0, 20.0, 15.5, t.text, true)
             if !c.typing.is_empty() { v.text("sub", shown(typing_line(c)), st_sub) }
             else if s.demo { v.text("sub", words.DEMO, st_sub) }
         })
+        if s.tray.files.is_empty() { icon_button(mut v, "find", words.FIND, .Search, 40.0, t, t.muted, if s.finding is .Some(_) { .CloseFind } else { .OpenFind }) }
     })
 }
 
@@ -260,6 +261,7 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
                 if a.state.model.chat_at(a.state.model.current) is .Some(i) {
                     head(a, a.state.model.chats[i], t, mut v)
                     line(mut v, "l3", t, false)
+                    find_bar(a, t, mut v)
                     if a.state.tray.files.is_empty() { conversation(a, t, mut v) } else { tray(a, a.state.model.chats[i].name, t, mut v) }
                     composer(a, t, mut v)
                 } else { nothing_open(t, mut v) }
@@ -317,5 +319,5 @@ priv fn keys(mut v: ui.View<Msg>, reading: bool, files: bool, photo: bool) {
     v.key(letter('e'), cmd, .Show { over: .Emoji })
     v.key(letter('o'), cmd, .Attach)
     v.key(letter('k'), cmd, .FocusSearch)
-    v.key(letter('f'), cmd, .FocusSearch)
+    v.key(letter('f'), cmd, .OpenFind)
 }

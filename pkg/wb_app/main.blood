@@ -197,6 +197,12 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
             d.a.state.now_ms += 1500
             d.talk()
         }
+        "find" => {
+            d.a.state.update(.OpenFind)
+            d.a.state.update(.Find { text: "the" })
+            let _ = d.turn(mut sh, line)
+            while d.owed > 0 { std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 }); let _ = d.turn(mut sh, line) }
+        }
         "photo" | "zoom" => {
             let id = ""
             for m in d.a.state.model.messages { if m.body is .Photo { .. } { id = m.id.clone() } }
