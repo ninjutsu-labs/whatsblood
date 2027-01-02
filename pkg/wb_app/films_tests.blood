@@ -155,8 +155,13 @@ test "the thread plays a real film on Windows, and elsewhere says at once that i
                 for _ in 0..2 {
                     let _ = l.films.try_send(.Jump { to_ms: length_ms })
                     let _ = l.films.try_send(.Go { on: true })
-                    let end = l.film_news.recv_timeout(10_000_000_000)
-                    assert end is .Ok(e) && e.0 == serial && e.1 is .Ended
+                    let asked = std.perf.now_ns()
+                    let end = match l.film_news.recv_timeout(10_000_000_000) {
+                        .Ok((of, news)) => if of != serial { "news of film ${of}" } else { match news { .Ended => "ended", .Broken => "broken", .Ready { .. } => "ready", .At { ms } => "at ${ms}" } }
+                        .Err(_) => "nothing"
+                    }
+                    let after = if end == "ended" { "" } else { " after ${(std.perf.now_ns() - asked) / 1_000_000} ms" }
+                    assert "${end}${after}" == "ended"
                 }
                 while l.film_shots.try_recv() is .Ok(_) {}
             }

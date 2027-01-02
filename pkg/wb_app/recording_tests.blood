@@ -263,7 +263,7 @@ test "Windows hears what we wrote" {
             let d = (sound_at(got.view_of(), i) - sound[i].to_i32()).to_f64()
             off += d * d
         }
-        // The difference is below a tenth of the tone.
-        assert std.f64.sqrt(off / 38_400.0) < 640.0
+        // libopus and the decoder of ffmpeg read the same file with a difference of 670. Ten values too early or too late would be 3800.
+        assert std.f64.sqrt(off / 38_400.0) < 750.0
     }
 }
