@@ -1,9 +1,6 @@
 /// Runs the window: takes input, lets `State` decide, carries its wishes out, and draws.
 namespace wb_app
 
-/// After so many turns without the clock a movement waits for somebody to look.
-pub const HALTED_MOST: u64 = 125
-
 pub struct Desk {
     pub a: Scenery
     pub scene: ui.Scene<Msg>
@@ -61,9 +58,6 @@ pub struct Desk {
     priv to_pass: bool = false
     /// Where the chosen look is kept, empty for nowhere.
     pub look_file: str = ""
-    /// So many turns the clock of the pictures has stood still. It does in a window that nobody sees, and then nothing that moves can
-    /// arrive.
-    pub halted: u64 = 0
     /// When the system was asked last whether it wants less motion.
     pub calm_at: i64 = 0
     /// The file with the last used emoji, empty when nothing is kept.
@@ -239,13 +233,20 @@ priv fn Desk.find_spot(mut d: Desk) {
     d.scene.invalidate()
 }
 
+/// Whether the next picture differs from this one by itself, because something is on its way.
+pub fn Desk.is_moving(d: Desk) -> bool { d.scene.wants_frame_now() || d.a.state.glide is .Some(_) || d.a.state.has_motion() }
+
+/// The library lets its clock stand as long as nothing moves. Whatever begins then would begin in the past, and be over with the next
+/// picture. So the clock is set before every turn, and a movement also ends in a window that nobody sees.
+pub fn Desk.set_clock(mut d: Desk, now_ns: u64) {
+    if now_ns > d.scene.now_ns { d.scene.input_with(mut d.a, .Tick { now_ns }, draw, on) }
+}
+
 /// Draws until every height on screen is right, which takes one or two rounds.
 pub fn Desk.step(mut d: Desk, mut sh: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost } {
     d.scene.prefer(d.a.state.level())
     // One more frame after the last step, for the place where it ends.
     let on_its_way = d.a.state.glide is .Some(_)
-    let moves = on_its_way || d.scene.wants_frame_now()
-    d.halted = if moves && d.scene.now_ns == d.a.state.clock { std.num.min<u64>(d.halted + 1, HALTED_MOST) } else { 0 }
     if d.a.state.glide_on(d.scene.now_ns) || on_its_way { d.scene.invalidate() }
     if d.a.state.move_on(d.scene.now_ns) { d.scene.invalidate() }
     d.find_spot()

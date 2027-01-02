@@ -144,6 +144,12 @@ needs only random numbers, take `seed: u64` and make them yourself. It runs nati
 - **`View.shared` needs the mark in the picture before.** Mark the small one always, and take the mark away when the large one has it.
 - **`Style.rotation` of a plain box is not drawn** in the pictures we take without a window. We draw the turned shape instead.
 - `View.spring` begins at its goal, so nothing new can pop up with it. We count the time ourselves, see `pkg/wb_app/motion.blood`.
+- **With a loop of one's own the clock of the pictures stands while nothing moves.** `Window.poll_inputs_with` sends ticks only as long as
+  the last `present` said that something moves. What begins after a rest then begins in the past and is over at once. Give the scene a
+  `.Tick` with `ui.WindowHost.now_ns()` before every turn.
+- **What moves by our own count must be said twice**: to `present`, and to whoever decides how long the window sleeps.
+- **Pictures with a clock moved by hand prove nothing about the window.** All ours looked right while nothing moved in the real one. Film the
+  screen: `--move NAME` without `--shot` shows a movement 1.5 seconds after the start.
 - The library does not know that the system asks for less motion. We ask Windows and the desktop ourselves.
 
 ## Found while repairing clicks and emoji

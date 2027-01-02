@@ -117,7 +117,7 @@ priv fn Desk.until_rest(mut d: Desk, mut sh: ui.Window, line: Line, mut ours: Ti
     for _ in 0..90 {
         d.tick()
         ours.all.push(d.beat(mut sh, line, mut showing))
-        if !d.scene.wants_frame() { return }
+        if !d.is_moving() { return }
     }
 }
 

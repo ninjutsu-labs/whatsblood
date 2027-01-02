@@ -183,7 +183,7 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
     let start: Option<i64> = try std.num.parse_i64(option(args, "--pace"))
     if start is .Some(at) { d.pace(mut sh, line, at); return 0 }
     if shot.is_empty() { d.target = wb_windows.Target.new(wb_windows.window_called(words.APP)) }
-    if shot.is_empty() { d.live(mut sh, line, heard, ear); 0 } else { d.picture(mut sh, line, option(args, "--over"), option(args, "--move"), shot) }
+    if shot.is_empty() { d.live(mut sh, line, heard, ear, option(args, "--move")); 0 } else { d.picture(mut sh, line, option(args, "--over"), option(args, "--move"), shot) }
 }
 
 priv fn logo(mut sh: ui.Window) -> ui.ImageId needs { ui.WindowHost } {
@@ -212,7 +212,7 @@ pub fn Desk.ask_calm(mut d: Desk) {
 
 /// How long the window may sleep: until the demo's next event, or the next minute for the clock.
 pub fn Desk.rest(d: Desk) -> u64 {
-    if d.scene.wants_frame_now() || d.a.state.glide is .Some(_) { return if d.halted < HALTED_MOST { 8 } else { 250 } }
+    if d.is_moving() { return 8 }
     // A wish that came up while others were carried out.
     if !d.a.state.asks.is_empty() || !d.errands.is_empty() || !d.glances.is_empty() || !d.a.state.out.is_empty() { return 1 }
     // An answer of the database is a matter of milliseconds.
@@ -233,7 +233,7 @@ pub fn Desk.rest(d: Desk) -> u64 {
     if wake <= now { 1 } else { (wake - now).to_u64() }
 }
 
-priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.os.Fd>, ear: Option<wb_windows.Ear>) needs { std.sys.Net, std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
+priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.os.Fd>, ear: Option<wb_windows.Ear>, show: str) needs { std.sys.Net, std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
     let ring: Option<ui.FdWake> = if heard is .Some(fd) { sh.watch_fd(fd.borrow().raw_fd()) } else { .None }
     d.a.state.still = false
     // The system says when it has the keys.
@@ -244,9 +244,13 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.
     let look = d.a.state.look
     let size = d.a.state.prefs.size
     let open = true
+    // A movement to look at, a moment after the start.
+    let (what, due) = (show.clone(), d.a.state.now_ms + 1500)
     while open {
+        if !what.is_empty() && d.a.state.now_ms >= due { let _ = d.begins(what); what = "" }
+        d.set_clock(ui.WindowHost.now_ns())
         let kind = d.turn(mut sh, line)
-        if !(kind is .Idle) { let _ = sh.present(mut d.scene, kind, d.scene.wants_frame()) }
+        if !(kind is .Idle) { let _ = sh.present(mut d.scene, kind, d.is_moving()) }
         if look != d.a.state.look {
             look = d.a.state.look
             let _ = sh.set_theme(look.base())
@@ -256,7 +260,7 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.
             size = d.a.state.prefs.size
             d.scene.invalidate()
         }
-        let wait = d.rest()
+        let wait = if what.is_empty() { d.rest() } else { std.num.min<u64>(d.rest(), 50) }
         open = {
             let into = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
             sh.poll_inputs_with(wait, mut into, mut d.scene, mut d.a, text, draw, on)

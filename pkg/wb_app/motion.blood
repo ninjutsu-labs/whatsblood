@@ -189,9 +189,12 @@ pub fn drop_of_blood(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     })
 }
 
+/// Whether one of the movements goes on that the library knows nothing of.
+pub fn State.has_motion(s: State) -> bool { !s.pops.is_empty() || s.blend is .Some(_) || s.drop is .Some(_) }
+
 /// Goes on with what moves by the clock. True while something does.
 pub fn State.move_on(mut s: State, clock: u64) -> bool {
-    if s.pops.is_empty() && s.blend is .None && s.drop is .None { return false }
+    if !s.has_motion() { return false }
     s.clock = clock
     if s.blend is .Some(b) { s.blend = if b.began == 0 { .Some(Blend { from: b.from, began: clock }) } else if past(b.began, clock) < POP_NS { .Some(b) } else { .None } }
     if s.drop is .Some(began) { s.drop = if began == 0 { .Some(clock) } else if since(began, clock) < FALL + DRY { .Some(began) } else { .None } }
