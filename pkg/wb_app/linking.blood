@@ -116,7 +116,11 @@ fn State.link_hears(mut s: State, codes: bool) {
     if !(s.linking.page is .Code) { s.linking.since = s.now_ms }
     s.linking.page = if s.model.codes.is_empty() { .None } else { .Code }
     // Linked, or it has ended without that. Whoever links again reads it again.
-    if s.model.codes.is_empty() { s.linking.agreed = false }
+    if s.model.codes.is_empty() {
+        s.linking.agreed = false
+        // Until here there was a connection, whatever the client called it.
+        if s.lost_at != 0 { s.lost_at = std.num.max<i64>(s.now_ms, 1) }
+    }
 }
 
 /// What the time brings: another code, or none any more.
@@ -172,7 +176,7 @@ priv fn State.link_stops(mut s: State) {
     s.linking.coming = .Nothing
     if std.mem.replace(mut s.linking.wants, .None) is .Some(agreed) { s.start_client(agreed); return }
     // Without a reason the time of the codes was over.
-    if s.linking.page is .Code || s.linking.page is .Waiting { s.linking.page = .Old; s.model.codes = [] }
+    if s.linking.page is .Code || s.linking.page is .Waiting { s.linking.page = .Old; s.model.codes = []; s.lost_at = 0 }
 }
 
 /// There is no connection, and the person has to know why. The chats stay.
@@ -200,17 +204,20 @@ priv fn State.start_client(mut s: State, agreed: bool) {
 /// So long a connection may be away before the window says so. Most come back at once.
 pub const CUT_MS: i64 = 3000
 
+/// Nothing is said about the connection: the card says it better, or there is a code, which only comes over a good one.
+priv fn State.cut_is_quiet(s: State) -> bool { s.is_halted() || s.linking.page is .Code || s.linking.page is .Old }
+
 /// There is no connection for a while now, and the client goes on trying.
-pub fn State.is_cut(s: State) -> bool { s.lost_at != 0 && !s.is_halted() && (s.now_ms < s.lost_at || s.now_ms >= s.lost_at + CUT_MS) }
+pub fn State.is_cut(s: State) -> bool { s.lost_at != 0 && !s.cut_is_quiet() && (s.now_ms < s.lost_at || s.now_ms >= s.lost_at + CUT_MS) }
 
 /// What the window says about it, or nothing.
 pub fn State.cut_words(s: State) -> str {
-    if s.is_halted() { "" } else if s.pause_until > 0 { words.breaks(s.pause_until - s.now_ms) } else if s.is_cut() { words.NO_LINK } else { "" }
+    if s.cut_is_quiet() { "" } else if s.pause_until > 0 { words.breaks(s.pause_until - s.now_ms) } else if s.is_cut() { words.NO_LINK } else { "" }
 }
 
 /// When these words change by themselves.
 pub fn State.cut_due(s: State) -> Option<i64> {
-    if s.lost_at == 0 || s.is_halted() { return .None }
+    if s.lost_at == 0 || s.cut_is_quiet() { return .None }
     if s.pause_until > 0 {
         // Under a minute the words stay until the client says something.
         let whole = (s.pause_until - s.now_ms - 1) / 60_000

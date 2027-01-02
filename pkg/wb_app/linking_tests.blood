@@ -259,6 +259,30 @@ test "a short break of the connection is no word worth, a longer one is, and a h
     assert s.is_cut()
 }
 
+test "nobody reads that there is no connection above a good code, nor right after the phone has read it" {
+    let s = State.new(.Blood, false)
+    s.linking.agreed = true
+    s.now_ms = 10_000
+    s.take(.Linked { link: .Connecting })
+    s.take(.Codes { codes: [wb_model.Code { text: "a" }, wb_model.Code { text: "b" }] })
+    // Until a phone has read a code the client only says that it connects.
+    s.now_ms = 50_000
+    assert s.linking.page is .Code && !s.is_cut() && s.cut_words() == "" && s.cut_due() is .None
+    s.take(.Codes { codes: [] })
+    assert s.linking.page is .None && !s.is_cut() && s.cut_due() == .Some(50_000 + CUT_MS)
+    s.now_ms = 50_000 + CUT_MS
+    assert s.is_cut()
+    // When the codes are over nobody tries any more.
+    let old = State.new(.Blood, false)
+    old.linking.agreed = true
+    old.now_ms = 10_000
+    old.take(.Linked { link: .Connecting })
+    old.take(.Codes { codes: [wb_model.Code { text: "a" }] })
+    old.now_ms = 71_000
+    old.hear(.Stopped)
+    assert old.linking.page is .Old && old.cut_words() == "" && old.cut_due() is .None && old.lost_at == 0
+}
+
 test "with a damaged file everything can be deleted, after the question" {
     let s = State.new(.Blood, false)
     s.take(.Trouble { text: "broken" })
