@@ -1,0 +1,296 @@
+// Copyright (c) 2021 Tulir Asokan
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// Ported from whatsmeow, group.go (GetJoinedGroups, getGroupInfo, parseGroupNode, parseGroupChange) and
+// notification.go (handlePictureNotification) at commit 64f7de68a738.
+
+/// Who is in a group, what it is called and what its settings are. All of this is only what the server says.
+namespace wb_protocol
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Role { Member, Admin, Owner }
+
+@derive(std.Eq, std.Show)
+pub struct GroupMember {
+    /// The LID, when the server names it.
+    pub jid: Jid
+    /// Unknown when the group hides it. It stays here and joins no chats: only a message that proves genuine does that.
+    pub number: Option<Jid> = .None
+    pub role: Role = .Member
+}
+
+@derive(std.Eq, std.Show)
+pub struct GroupInfo {
+    pub jid: Jid
+    pub name: str = ""
+    pub about: str = ""
+    pub members: Vec<GroupMember> = []
+    pub only_admins_write: bool = false
+    /// Only admins may change the name, the picture and the description.
+    pub only_admins_change: bool = false
+    /// After so many seconds messages go. 0 means never.
+    pub expires: u64 = 0
+    /// The community that this group belongs to.
+    pub community: Option<Jid> = .None
+    /// No group but a community, which only holds others together.
+    pub is_community: bool = false
+}
+
+/// What has happened in a group.
+@derive(std.Eq, std.Show)
+pub enum GroupNews {
+    Made
+    Ended
+    /// Came by a link, by themselves.
+    Joined
+    Left
+    Added(Vec<GroupMember>)
+    Removed(Vec<GroupMember>)
+    Promoted(Vec<GroupMember>)
+    Demoted(Vec<GroupMember>)
+    Named(str)
+    About(str)
+    OnlyAdminsWrite(bool)
+    OnlyAdminsChange(bool)
+    Expires(u64)
+    /// A new picture, or with false none any more.
+    Picture(bool)
+}
+
+const GROUP_QUESTION: str = "wb-group-"
+/// On the disk once the server has told all groups.
+priv const GROUPS_KNOWN: str = "groups"
+
+/// At how many logins we have asked for all groups and heard nothing.
+priv const GROUPS_TRIES: str = "asked/groups"
+priv const MAX_GROUPS_TRIES: u8 = 3
+
+priv fn crowd_key(group: Jid) -> str { "crowd/${group.user}" }
+
+/// What was asked on this connection.
+struct Asking {
+    /// The id of each question, and its group. An empty user means all groups.
+    priv open: Map<str, Jid>
+    priv asked: Map<str, bool>
+}
+
+fn Asking.new() -> Asking { Asking { open: Map.new(), asked: Map.new() } }
+
+/// What we know about a group.
+pub fn Client.group(c: Client, group: Jid) -> Option<GroupInfo> needs { Vault } fails { VaultError } {
+    let data = c.entry(crowd_key(group))? ?? return .None
+    GroupInfo.read(try { Node.decode(data)? } catch { _ => fail VaultError.Damaged })
+}
+
+priv fn Client.keep_crowd(mut c: Client, g: GroupInfo) { c.put(crowd_key(g.jid), .Some(g.node().encode())) }
+
+/// After each login, until the server has answered once.
+fn Client.ask_groups(mut c: Client) needs { Vault } fails { VaultError } {
+    if c.entry(GROUPS_KNOWN)? is .Some(_) { return }
+    let tries: u8 = if c.entry(GROUPS_TRIES)? is .Some(n) && n.len() == 1 { n[0] } else { 0 }
+    if tries >= MAX_GROUPS_TRIES {
+        // Perhaps the answer itself breaks the line, and then it would do so for ever. `wonder` asks for one at a time.
+        c.put(GROUPS_KNOWN, .Some([1u8]))
+        c.put(GROUPS_TRIES, .None)
+        return
+    }
+    c.put(GROUPS_TRIES, .Some([tries + 1]))
+    c.ask_group(Jid { user: "", server: GROUP_SERVER }, Node { tag: "participating", content: .Nodes([Node { tag: "participants" }, Node { tag: "description" }]) })
+}
+
+/// Somebody writes in this group. Asks for it when we know nothing about it, once on each connection.
+fn Client.wonder(mut c: Client, group: Jid) needs { Vault } fails { VaultError } {
+    if group.server != GROUP_SERVER || c.asking.asked.contains(group.user) { return }
+    // While we wait for all groups, this one may be among them.
+    if c.entry(GROUPS_KNOWN)? is .None || c.entry(crowd_key(group))? is .Some(_) { return }
+    c.ask_group(group, Node { tag: "query", attrs: [attr("request", "interactive")] })
+}
+
+priv fn Client.ask_group(mut c: Client, to: Jid, what: Node) {
+    c.question += 1
+    let id = "$GROUP_QUESTION${c.question}"
+    let _ = c.asking.asked.insert(to.user.clone(), true)
+    let _ = c.asking.open.insert(id.clone(), to.clone())
+    c.out.push(Node { tag: "iq", attrs: [attr("id", id), attr("xmlns", "w:g2"), attr("type", "get"), address("to", to)], content: .Nodes([what.clone()]) })
+}
+
+/// The answer to one of the two questions above. A refusal is no news: the next login asks again.
+fn Client.on_group_answer(mut c: Client, n: Node) needs { Vault } fails { VaultError } {
+    let group = c.asking.open.remove(n.text("id") ?? "") ?? return
+    if group.user.is_empty() { c.put(GROUPS_TRIES, .None) }
+    if n.text("type") != .Some("result") { return }
+    let all: Vec<GroupInfo> = []
+    if group.user.is_empty() {
+        let answer = n.child("groups") ?? return
+        if answer.content is .Nodes(nodes) { for g in nodes { if g.tag == "group" && GroupInfo.read(g) is .Some(it) { all.push(it) } } }
+        c.put(GROUPS_KNOWN, .Some([1u8]))
+    } else {
+        let it = GroupInfo.read(n.child("group") ?? return) ?? return
+        if it.jid != group { return }
+        all.push(it)
+    }
+    for g in all { c.keep_crowd(g) }
+    c.events.push(.Groups(all))
+}
+
+/// Something has changed in a group.
+fn Client.on_group_notice(mut c: Client, n: Node) needs { Vault } fails { VaultError } {
+    let chat = n.address("from") ?? return
+    if chat.server != GROUP_SERVER { return }
+    let by: Option<Jid> = match n.address("participant") { .Some(j) => .Some(c.canonical(without_device(person(j)))?), .None => .None }
+    let found = c.group(chat)?
+    let known = found is .Some(_)
+    let g = found ?? GroupInfo { jid: chat.clone() }
+    let news: Vec<GroupNews> = []
+    if n.content is .Nodes(all) {
+        for child in all {
+            if child.tag == "create" {
+                let made = GroupInfo.read(child.child("group") ?? continue) ?? continue
+                if made.jid != chat { continue }
+                g = made.clone()
+                known = true
+                c.events.push(.Groups([made]))
+                news.push(.Made)
+            } else if what_happened(child, by, g.members) is .Some(it) {
+                g.change(it, by)
+                news.push(it)
+            }
+        }
+    }
+    if known { c.keep_crowd(g) } else { c.wonder(chat)? }
+    let id = n.text("id") ?? ""
+    for i in 0..news.len() {
+        c.events.push(.GroupNews { id: "$id/$i", chat: chat.clone(), by: by.clone(), name: n.text("notify") ?? "", at: std.text.parse_i64(n.text("t") ?? "") ?? 0, what: news[i].clone() })
+    }
+}
+
+/// A group has another picture. Those of people are no news.
+fn Client.on_picture_notice(mut c: Client, n: Node) needs { Vault } fails { VaultError } {
+    let .Nodes(all) = n.content else { return }
+    for i in 0..all.len() {
+        let chat = all[i].address("jid") ?? n.address("from") ?? continue
+        if chat.server != GROUP_SERVER { continue }
+        let on = match all[i].tag { "set" | "add" => true, "delete" => false, _ => continue }
+        let by: Option<Jid> = match all[i].address("author") { .Some(j) => .Some(c.canonical(without_device(person(j)))?), .None => .None }
+        c.events.push(.GroupNews { id: "${n.text("id") ?? ""}/$i", chat, by, name: n.text("notify") ?? "", at: std.text.parse_i64(n.text("t") ?? "") ?? 0, what: .Picture(on) })
+    }
+}
+
+/// `known` are the members before this. They may have a number that the notice leaves out.
+priv fn what_happened(n: Node, by: Option<Jid>, known: [GroupMember]) -> Option<GroupNews> {
+    let people = members_in(n)
+    for p in mut people { if p.number is .None { for m in known { if m.jid == p.jid { p.number = m.number.clone(); break } } } }
+    match n.tag {
+        "add" | "remove" | "promote" | "demote" => {
+            if people.is_empty() { return .None }
+            let alone = people.len() == 1 && by is .Some(j) && (j == people[0].jid || people[0].number == .Some(j.clone()))
+            .Some(match n.tag {
+                "add" => if alone { .Joined } else { .Added(people) },
+                "remove" => if alone { .Left } else { .Removed(people) },
+                "promote" => .Promoted(people),
+                _ => .Demoted(people),
+            })
+        },
+        "subject" => .Some(.Named(n.text("subject") ?? return .None)),
+        "description" => if n.child("delete") is .Some(_) { .Some(.About("")) } else { .Some(.About(about_in(n) ?? return .None)) },
+        "announcement" => .Some(.OnlyAdminsWrite(true)),
+        "not_announcement" => .Some(.OnlyAdminsWrite(false)),
+        "locked" => .Some(.OnlyAdminsChange(true)),
+        "unlocked" => .Some(.OnlyAdminsChange(false)),
+        "ephemeral" => .Some(.Expires(std.text.parse_u64(n.text("expiration") ?? "") ?? return .None)),
+        "not_ephemeral" => .Some(.Expires(0)),
+        "delete" => .Some(.Ended),
+        _ => .None,
+    }
+}
+
+priv fn GroupInfo.change(mut g: GroupInfo, what: GroupNews, by: Option<Jid>) {
+    match what {
+        .Joined => if by is .Some(j) { g.add(GroupMember { jid: j.clone() }) },
+        .Left => if by is .Some(j) { g.drop(j) },
+        .Added(all) => for m in all { g.add(m) },
+        .Removed(all) => for m in all { g.drop(m.jid) },
+        .Promoted(all) => for m in all { g.set_role(m.jid, .Admin) },
+        .Demoted(all) => for m in all { g.set_role(m.jid, .Member) },
+        .Ended => g.members = [],
+        .Named(t) => g.name = t.clone(),
+        .About(t) => g.about = t.clone(),
+        .OnlyAdminsWrite(on) => g.only_admins_write = on,
+        .OnlyAdminsChange(on) => g.only_admins_change = on,
+        .Expires(seconds) => g.expires = seconds,
+        .Made | .Picture(_) => (),
+    }
+}
+
+priv fn GroupInfo.drop(mut g: GroupInfo, who: Jid) { g.members.retain({ m => m.jid != who && m.number != .Some(who.clone()) }) }
+
+priv fn GroupInfo.add(mut g: GroupInfo, m: GroupMember) {
+    g.drop(m.jid)
+    g.members.push(m.clone())
+}
+
+priv fn GroupInfo.set_role(mut g: GroupInfo, who: Jid, role: Role) { for m in mut g.members { if m.jid == who || m.number == .Some(who.clone()) { m.role = role } } }
+
+priv fn about_in(n: Node) -> Option<str> {
+    let body = n.child("body") ?? return .None
+    .Some((std.bytes.to_str(body.bytes()) ?? return .None).clone())
+}
+
+priv fn members_in(n: Node) -> Vec<GroupMember> {
+    let out: Vec<GroupMember> = []
+    if n.content is .Nodes(all) {
+        for p in all {
+            if p.tag != "participant" { continue }
+            let one = without_device(person(p.address("jid") ?? continue))
+            let other: Option<Jid> = match p.address(if one.server == LID_SERVER { "phone_number" } else { "lid" }) { .Some(j) => .Some(without_device(person(j))), .None => .None }
+            let role: Role = match p.text("type") ?? "" { "superadmin" => .Owner, "admin" => .Admin, _ => .Member }
+            if one.server == LID_SERVER { out.push(GroupMember { jid: one, number: other, role }) }
+            else if other is .Some(lid) { out.push(GroupMember { jid: lid, number: .Some(one), role }) }
+            else { out.push(GroupMember { jid: one.clone(), number: .Some(one), role }) }
+        }
+    }
+    out
+}
+
+/// A group as the server describes it, and as it lies on our disk.
+priv fn GroupInfo.read(n: Node) -> Option<GroupInfo> {
+    let id = n.text("id") ?? return .None
+    if id.is_empty() { return .None }
+    // Some answers name it with the server.
+    let user = match Jid.from_chat(id) { .Some(j) => j.user.clone(), .None => id }
+    let g = GroupInfo { jid: Jid { user, server: GROUP_SERVER }, name: n.text("subject") ?? "", members: members_in(n) }
+    if n.content is .Nodes(all) {
+        for child in all {
+            match child.tag {
+                "description" => g.about = about_in(child) ?? "",
+                "announcement" => g.only_admins_write = true,
+                "locked" => g.only_admins_change = true,
+                "ephemeral" => g.expires = std.text.parse_u64(child.text("expiration") ?? "") ?? 0,
+                "linked_parent" => g.community = child.address("jid"),
+                "parent" => g.is_community = true,
+                _ => (),
+            }
+        }
+    }
+    .Some(g)
+}
+
+priv fn GroupInfo.node(g: GroupInfo) -> Node {
+    let all: Vec<Node> = []
+    for m in g.members {
+        let attrs: Vec<Attr> = [address("jid", m.jid)]
+        if m.number is .Some(number) { if m.jid.server == LID_SERVER { attrs.push(address("phone_number", number)) } }
+        if m.role != .Member { attrs.push(attr("type", if m.role == .Owner { "superadmin" } else { "admin" })) }
+        all.push(Node { tag: "participant", attrs })
+    }
+    if !g.about.is_empty() { all.push(Node { tag: "description", content: .Nodes([Node { tag: "body", content: .Bytes(std.bytes.of_str(g.about).clone()) }]) }) }
+    if g.only_admins_write { all.push(Node { tag: "announcement" }) }
+    if g.only_admins_change { all.push(Node { tag: "locked" }) }
+    if g.expires > 0 { all.push(Node { tag: "ephemeral", attrs: [attr("expiration", "${g.expires}")] }) }
+    if g.community is .Some(j) { all.push(Node { tag: "linked_parent", attrs: [address("jid", j)] }) }
+    if g.is_community { all.push(Node { tag: "parent" }) }
+    Node { tag: "group", attrs: [attr("id", g.jid.user), attr("subject", g.name)], content: .Nodes(all) }
+}

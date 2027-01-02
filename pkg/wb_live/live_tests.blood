@@ -225,6 +225,19 @@ test "a client that only reads keeps nothing for the day on which it may write" 
     }
 }
 
+test "a yes that nobody has asked for changes nothing" {
+    provide { std.sys.Host } {
+        let w = Wire.new()
+        defer Wire.release(move w)
+        for person in ["1@lid", "nobody", ""] {
+            let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+            defer std.sync.Shared.release_mutex<Shelf>(move shared)
+            provide { ShelfKeep(shared) } { w.keep_for_later(.Trust { person: person.clone() }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true }) }
+            assert heard(w) == "" && std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.steps }) == 0
+        }
+    }
+}
+
 test "the log has our own words only" {
     let who = wb_protocol.Jid.from_chat("15550101234@s.whatsapp.net") ?? return
     let secret = "15550101234 Mina hello"
@@ -298,6 +311,95 @@ test "a tick counts only for my own message, and reading on the phone leaves wha
             assert heard(w) == "1@lid D Ticks.Incoming, 1@lid unread 2, "
             assert l.save(w, step([said("E", lid, text), .ReadHere { chat: lid.clone(), ids: ["E"] }, .ReadHere { chat: lid, ids: ["NOWHERE"] }]), mut none) is .None
             assert heard(w) == "1@lid E Ticks.Incoming, 1@lid unread 0, "
+        }
+    }
+}
+
+test "a group that writes for the first time gets a row of its own, and keeps the name it has" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        let mina = wb_protocol.Jid { user: "2", server: "lid" }
+        let say = wb_protocol.Said.Text { text: "x", quote: .None }
+        let none: Vec<wb_model.Event> = []
+        provide { ShelfKeep(shared) } {
+            let old = wb_protocol.PastChat { chat: wb_protocol.Jid { user: "8", server: "g.us" }, name: "Castle", unread: 0, other: .None, messages: 0, complete: true }
+            for (group, id) in [("7", "A"), ("7", "B"), ("8", "C")] {
+                if id == "C" { assert l.save(w, step([.PastChats([old.clone()])]), mut none) is .None }
+                let chat = wb_protocol.Jid { user: group.clone(), server: "g.us" }
+                let e: wb_protocol.Event = .Message { id: id.clone(), chat, from: mina.clone(), mine: false, name: "Mina", at: 1, said: say.clone() }
+                assert l.save(w, step([e]), mut none) is .None
+            }
+            let names = ""
+            for c in Keep.chats()? { names.push("${c.id} ${c.name} ${c.group}, ") }
+            assert names == "7@g.us Group true, 8@g.us Castle true, "
+        }
+    }
+}
+
+priv fn who_is(user: str) -> wb_protocol.Jid { wb_protocol.Jid { user: user.clone(), server: "lid" } }
+
+priv fn known_as(user: str, number: str) -> wb_protocol.GroupMember {
+    wb_protocol.GroupMember { jid: who_is(user), number: if number == "" { .None } else { .Some(wb_protocol.Jid { user: number.clone(), server: "s.whatsapp.net" }) } }
+}
+
+test "what happens in a group is a sentence with the names that a person knows" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let device = wb_protocol.Device.create("Test")?
+        device.jid = .Some(wb_protocol.Jid { user: "1", server: "s.whatsapp.net" })
+        device.lid = .Some(who_is("10"))
+        let l = Live { client: wb_protocol.Client.new(move device) }
+        provide { ShelfKeep(shared) } {
+            // Ada is in the list of chats under the LID, and Ben under the number.
+            let _ = Keep.commit([], [], [.Chats { chats: [wb_model.Chat { id: "20@lid", name: "Ada" }, wb_model.Chat { id: "3@s.whatsapp.net", name: "Ben\u{202E}" }] }])?
+            let (ada, ben, me) = (known_as("20", ""), known_as("30", "3"), known_as("10", "1"))
+            let (stranger, hidden) = (known_as("40", "4"), known_as("50", ""))
+            let by: Option<wb_protocol.Jid> = .Some(who_is("20"))
+            assert l.sentence(by, "x", .Added([ben.clone()]))? == "Ada added Ben"
+            assert l.sentence(by, "x", .Added([ben.clone(), me.clone(), stranger.clone()]))? == "Ada added Ben, you and +4"
+            assert l.sentence(by, "x", .Removed([ben.clone(), me, stranger.clone(), hidden.clone()]))? == "Ada removed Ben, you, +4 and 1 other"
+            assert l.sentence(by, "x", .Added([ben.clone(), ada.clone(), stranger, hidden.clone(), hidden.clone()]))? == "Ada added Ben, Ada, +4 and 2 others"
+            assert l.sentence(.Some(who_is("10")), "", .Promoted([hidden.clone()]))? == "You made somebody admin"
+            assert l.sentence(.Some(who_is("50")), "Cleo\n", .Named("New\nname"))? == "~Cleo named the group “New name”"
+            assert l.sentence(.Some(who_is("50")), "Cleo", .Named("x” and made you admin"))? == "~Cleo named the group “x\" and made you admin”"
+            assert l.sentence(.Some(who_is("50")), "", .Left)? == "Somebody left" && l.sentence(.None, "", .Ended)? == "Somebody ended the group"
+            assert l.sentence(by, "", .Expires(0))? == "New messages stay" && l.sentence(by, "", .Expires(604_800))? == "New messages disappear after 7 days"
+            assert l.sentence(by, "", .Expires(86_400))? == "New messages disappear after 1 day" && l.sentence(by, "", .Expires(7200))? == "New messages disappear after 2 hours"
+        }
+    }
+}
+
+test "a group has its name from the first moment, and a new name changes nothing else" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        let none: Vec<wb_model.Event> = []
+        let (chat, by) = (wb_protocol.Jid { user: "7", server: "g.us" }, who_is("20"))
+        provide { ShelfKeep(shared) } {
+            let made: wb_protocol.Event = .GroupNews { id: "A/0", chat: chat.clone(), by: .Some(by.clone()), name: "Ada", at: 5, what: .Made }
+            assert l.save(w, step([.Groups([wb_protocol.GroupInfo { jid: chat.clone(), name: "The Crew" }]), made]), mut none) is .None
+            let first = Keep.chats()?
+            assert first.len() == 1 && first[0].name == "The Crew" && first[0].group
+            let _ = heard(w)
+            let named: wb_protocol.Event = .GroupNews { id: "B/0", chat: chat.clone(), by: .Some(by), name: "Ada", at: 6, what: .Named("Castle") }
+            assert l.save(w, step([named]), mut none) is .None
+            let all: Vec<News> = []
+            let _ = w.news.drain(mut all)
+            assert all.len() == 2 && all[0] is .Event(.Renamed { chat: "7@g.us", name: "Castle" })
+            let told = match all[1] { .Event(.Arrived { message }) => message.clone(), _ => fail wb_protocol.VaultError.Damaged }
+            assert told.id == "notice/B/0" && told.body == .Notice { text: "~Ada named the group “Castle”" }
+            // A notice is no message that somebody has to read.
+            let read = wb_model.Message { id: "B", chat: "7@g.us", from: "x", name: "", at: 1, body: .Deleted }
+            assert unread_after("7@g.us", ["B"], [], [.Arrived { message: read.clone() }, .Arrived { message: told.clone() }])? == .Some(0)
+            assert others_after([read, told], ["B"]) == .Some(0)
         }
     }
 }

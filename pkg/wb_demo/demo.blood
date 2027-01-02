@@ -56,6 +56,7 @@ priv fn demo_file(name: str, kind: wb_model.Kind) -> wb_model.File {
 priv fn body_of(line: str) -> wb_model.Body {
     if line == "[gone]" { return .Deleted }
     if line == "[poll]" { return .Unsupported }
+    if line.starts_with("[notice] ") { return .Notice { text: line[9..line.len()].clone() } }
     for (word, kind) in [("photo", wb_model.Kind.Photo), ("video", .Video), ("audio", .Audio), ("doc", .Document)] {
         let head = "[${word} "
         if line.starts_with(head) {
@@ -376,6 +377,6 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
         }
         // The host answers these two: it has the disk and the search index.
         .Fetch { .. } | .Search { .. } | .SearchIn { .. } => {}
-        .Typing { .. } => {}
+        .Typing { .. } | .Trust { .. } => {}
     }
 }

@@ -1,0 +1,426 @@
+namespace wb_protocol
+
+const CREW: str = "120363000000000001"
+const CLUB: str = "120363000000000002"
+
+/// One device of a member: its session with us, and its key for the group.
+struct Member {
+    at: Jid
+    peer: Peer
+    key: wb_signal.GroupSender
+    /// What its account has signed, for a device that is no phone.
+    proof: Option<schema.ADVSignedDeviceIdentity> = .None
+}
+
+fn member(a: App, at: Jid) -> Member needs { std.sys.Random } fails { wb_signal.CryptoError, wb_signal.SignalError } {
+    Member { at: at.clone(), peer: own_peer(a, wb_signal.KeyPair.generate()?)?, key: wb_signal.GroupSender.new()? }
+}
+
+priv fn Member.invitation(m: Member, group: str) -> schema.Message {
+    schema.Message { senderKeyDistributionMessage: .Some(schema.SenderKeyDistributionMessage { groupID: .Some("$group@g.us"), axolotlSenderKeyDistributionMessage: .Some(m.key.invitation()) }) }
+}
+
+/// A message in `group`, as the server hands it on. `with_key` puts the sender's key beside it.
+fn Member.writes(mut m: Member, group: str, id: str, text: str, with_key: bool) -> Node needs { std.sys.Random } fails { wb_signal.SignalError } {
+    m.sends(group, id, text_message(text), with_key)?
+}
+
+priv fn Member.sends(mut m: Member, group: str, id: str, what: schema.Message, with_key: bool) -> Node needs { std.sys.Random } fails { wb_signal.SignalError } {
+    let parts: Vec<Node> = []
+    if with_key {
+        let n = message(id, m.at, m.peer.record.seal(4711, padded(m.invitation(group)))?)
+        if n.content is .Nodes(all) { parts.append_cloned(all) }
+        if m.proof is .Some(p) { parts.push(Node { tag: "device-identity", content: .Bytes(p.encode()) }) }
+    }
+    parts.push(Node { tag: "enc", attrs: [attr("v", "2"), attr("type", "skmsg")], content: .Bytes(m.key.seal(padded(what))?) })
+    in_group(group, id, m.at, parts)
+}
+
+/// A message that says `text` to us alone, as an answer when we have asked again.
+priv fn Member.again(mut m: Member, group: str, id: str, text: str, names: str) -> Node fails { wb_signal.SignalError } {
+    let what = if names == "" { schema.Message {} } else { m.invitation(names) }
+    what.conversation = .Some(text.clone())
+    let n = message(id, m.at, m.peer.record.seal(4711, padded(what))?)
+    in_group(group, id, m.at, match n.content { .Nodes(all) => all.clone(), _ => [] })
+}
+
+priv fn in_group(group: str, id: str, who: Jid, parts: Vec<Node>) -> Node {
+    Node {
+        tag: "message"
+        attrs: [attr("id", id), address("from", jid(group, "g.us", 0)), address("participant", who), attr("type", "text"), attr("notify", who.user), attr("t", "1800000000")]
+        content: .Nodes(parts.clone())
+    }
+}
+
+/// Where each message of a step is shown, and what it says.
+fn shown_in(s: Step) -> str {
+    let out = ""
+    for e in s.events { if e is .Message { chat, from, mine, said, .. } { out.push("${chat.user}/${if mine { "me" } else { from.user }}: ${said_line(said)}, ") } }
+    out
+}
+
+test "messages in a group are read, and the sender hears that they have arrived" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let m = member(a, mina())?
+        let s = a.on(m.writes(CREW, "1", "hello", true)?)?
+        assert shown_in(s) == "$CREW/100000000000002: hello, "
+        assert s.nodes.len() == 1 && s.nodes[0].tag == "receipt" && s.nodes[0].text("type") == .Some("inactive")
+        assert s.nodes[0].address("to") == .Some(jid(CREW, "g.us", 0)) && s.nodes[0].address("participant") == .Some(mina())
+        // Now the key is known, also after a new start, and in any order.
+        a.restart()?
+        let two = m.writes(CREW, "2", "two", false)?
+        let three = m.writes(CREW, "3", "three", false)?
+        assert shown_in(a.on(three)?) == "$CREW/100000000000002: three, "
+        assert shown_in(a.on(two)?) == "$CREW/100000000000002: two, "
+        // What comes a second time is confirmed and not shown.
+        assert outcome(mut a, three)? == "repeated | receipt:inactive"
+        let again = m.writes(CREW, "4", "with the key again", true)?
+        assert outcome(mut a, again)? == "100000000000002: with the key again | receipt:inactive"
+        assert outcome(mut a, again)? == "repeated | receipt:inactive"
+    }
+}
+
+test "nobody can write in the name of another member, not even the server" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let m = member(a, mina())?
+        let eve = member(a, jid("100000000000009", "lid", 0))?
+        let _ = a.on(m.writes(CREW, "1", "hello", true)?)?
+        let _ = a.on(eve.writes(CREW, "2", "hi", true)?)?
+        // Eve's message under Mina's name.
+        let n = eve.writes(CREW, "3", "I am Mina", false)?
+        let parts = match n.content { .Nodes(all) => all.clone(), _ => [] }
+        assert outcome(mut a, in_group(CREW, "3", mina(), parts.clone()))? == "unreadable ${wb_signal.SignalError.NoSession} | receipt:retry ack"
+        // The same from another device of Eve, and in another group.
+        assert outcome(mut a, in_group(CREW, "3", jid("100000000000009", "lid", 4), parts.clone()))?.starts_with("unreadable")
+        assert outcome(mut a, in_group(CLUB, "3", eve.at.clone(), parts.clone()))?.starts_with("unreadable")
+        assert shown_in(a.on(in_group(CREW, "3", eve.at, parts))?) == "$CREW/100000000000009: I am Mina, "
+        // Eve knows Mina's key, as everybody does, and gives it to us as her own. It is Eve who writes then.
+        let copy = member(a, eve.at)?
+        copy.peer = eve.peer
+        copy.key = m.key.clone()
+        assert shown_in(a.on(copy.writes(CREW, "4", "trick", true)?)?) == "$CREW/100000000000009: trick, "
+        assert shown_in(a.on(m.writes(CREW, "5", "still me", false)?)?) == "$CREW/100000000000002: still me, "
+    }
+}
+
+test "the server cannot move a message into another group" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let m = member(a, mina())?
+        // The key is for the team, and the server says that all of it happened in the club.
+        let n = m.writes(CREW, "1", "only for the team", true)?
+        let parts = match n.content { .Nodes(all) => all.clone(), _ => [] }
+        assert outcome(mut a, in_group(CLUB, "1", mina(), parts))? == "unreadable ${wb_signal.SignalError.NoSession} | receipt:retry ack"
+        assert a.count("group/") == 0
+    }
+}
+
+test "a message without its key is asked for, and its second copy lands in the group" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let m = member(a, mina())?
+        let lost = m.writes(CREW, "1", "hello", false)?
+        let s = a.on(lost)?
+        // Keys at once: the sender thinks that we have all we need, so its session with us is no use.
+        assert s.nodes.len() == 2 && s.nodes[0].text("type") == .Some("retry") && s.nodes[0].child("keys") is .Some(_)
+        assert s.nodes[0].address("participant") == .Some(mina())
+        assert s.events[0] is .Unreadable { more: true, .. }
+        assert shown_in(a.on(m.again(CREW, "1", "hello", CREW)?)?) == "$CREW/100000000000002: hello, "
+        assert shown_in(a.on(m.writes(CREW, "2", "and now", false)?)?) == "$CREW/100000000000002: and now, "
+        // When only the server says that it belongs to the group, or the sender says another one, it is not shown there.
+        assert shown_in(a.on(m.again(CREW, "3", "only for you", "")?)?) == "$CREW/100000000000002: <group>, "
+        assert shown_in(a.on(m.again(CREW, "4", "for the club", CLUB)?)?) == "$CREW/100000000000002: <group>, "
+    }
+}
+
+test "in a group each device shows whose it is" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let account = wb_signal.KeyPair.generate()?
+        let m = member(a, jid("100000000000002", "lid", 3))?
+        // In a chat of two a stranger may do without.
+        assert outcome(mut a, m.writes(CREW, "1", "hello", true)?)? == "unreadable ${wb_signal.SignalError.Malformed} | receipt:retry ack"
+        assert a.count("group/") == 0 && a.count("session/") == 0
+        m.proof = .Some(signed_for(wb_signal.KeyPair.generate()?, account.public)?)
+        assert outcome(mut a, m.writes(CREW, "1", "hello", true)?)? == "impostor | ack"
+        m.proof = .Some(signed_for(account, m.peer.keys.public)?)
+        assert outcome(mut a, m.writes(CREW, "1", "hello", true)?)? == "100000000000002: hello | receipt:inactive"
+    }
+}
+
+test "what I write in a group on my phone is mine" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let m = member(a, jid("100000000000001", "lid", 0))?
+        m.peer = own_peer(a, a.account.clone())?
+        let s = a.on(m.writes(CREW, "1", "from my phone", true)?)?
+        assert shown_in(s) == "$CREW/me: from my phone, " && s.nodes[0].text("type") == .Some("sender")
+        assert shown_in(a.on(m.writes(CREW, "2", "again", false)?)?) == "$CREW/me: again, "
+        assert shown_in(a.on(m.again(CREW, "3", "alone", CREW)?)?) == "$CREW/me: alone, "
+    }
+}
+
+test "the key of a member stays good when the number becomes a LID" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let m = member(a, mina_number())?
+        assert outcome(mut a, m.writes(CREW, "1", "hello", true)?)? == "15550100002: hello | receipt:inactive"
+        m.at = mina()
+        let n = with(m.writes(CREW, "2", "I have a LID", false)?, address("participant_pn", mina_number()))
+        let s = a.on(n)?
+        assert shown_in(s) == "$CREW/100000000000002: I have a LID, "
+        assert a.count("group/") == 1 && a.count("group/$CREW/100000000000002:0@lid") == 1
+    }
+}
+
+test "edit, delete and reaction work in a group, and a new account key makes the old group keys worthless" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let m = member(a, mina())?
+        let vlad = member(a, jid("100000000000003", "lid", 0))?
+        let _ = a.on(vlad.writes(CREW, "0", "me too", true)?)?
+        assert shown_in(a.on(m.sends(CREW, "1", edit_of("E1", true, "better"), true)?)?) == "$CREW/100000000000002: edit E1 better, "
+        assert shown_in(a.on(m.sends(CREW, "2", ordered(schema.ProtocolMessage { key: key_of("D1", true) }), false)?)?) == "$CREW/100000000000002: delete D1, "
+        let _ = a.trusts(mina())?
+        assert outcome(mut a, m.writes(CREW, "3", "the old phone", false)?)?.starts_with("unreadable")
+        assert outcome(mut a, vlad.writes(CREW, "4", "not me", false)?)? == "100000000000003: not me | receipt:inactive"
+    }
+}
+
+/// The messages that this step asks for once more.
+priv fn asked_again(s: Step) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in s.nodes { if n.text("type") == .Some("retry") { out.push((n.text("id") ?? "").clone()) } }
+    out
+}
+
+fn App.waits(a: App) -> Vec<(Jid, u64)> fails { VaultError } { provide { Disk(a.disk) } { a.c.waiting_for_trust()? } }
+
+test "a member with a new phone waits for a yes, and then the messages come" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let m = member(a, mina_number())?
+        let _ = a.on(m.writes(CREW, "1", "hello", true)?)?
+        assert a.waits()?.is_empty()
+        let new = member(a, mina_number())?
+        for id in ["2", "3"] { assert outcome(mut a, new.writes(CREW, id, "my new phone", true)?)? == "untrusted | ack" }
+        a.restart()?
+        assert a.waits()? == [(mina_number(), 2)]
+        // Meanwhile the old phone tells the LID, so the same person has another address now.
+        assert outcome(mut a, with(m.writes(CREW, "4", "the old one", false)?, address("participant_lid", mina())))? == "15550100002 is 100000000000002 15550100002: the old one | receipt:inactive"
+        assert a.waits()? == [(mina(), 2)]
+        // What comes under the new address counts for the same person.
+        new.at = mina()
+        assert outcome(mut a, new.writes(CREW, "5", "me again", true)?)? == "untrusted | ack"
+        assert a.waits()? == [(mina(), 3)]
+        assert a.trusts(mina())? == "| receipt:retry 2 receipt:retry 3 receipt:retry 5"
+        // The line breaks before anybody has heard this. So the client asks once more after the next login.
+        a.restart()?
+        let asked = asked_again(a.logs_in(50)?.1)
+        asked.sort()
+        assert asked == ["2", "3", "5"]
+        assert a.waits()?.is_empty() && a.count("held/") == 0 && a.count("group/") == 0
+        for id in ["2", "5"] { assert shown_in(a.on(new.writes(CREW, id, "my new phone", true)?)?) == "$CREW/100000000000002: my new phone, " }
+        // Somebody else uses the same number for a message of their own.
+        let other = member(a, jid("100000000000009", "lid", 0))?
+        assert shown_in(a.on(other.writes(CLUB, "3", "not hers", true)?)?) == "$CLUB/100000000000009: not hers, "
+        // Number 3 never comes. After a few logins the chat says that it is missing, and that is the end of it.
+        for i in 0..3 {
+            a.restart()?
+            let last = a.logs_in(50)?.1
+            if i < 2 { assert asked_again(last) == ["3"] && last.events.len() == 1 } else {
+                assert asked_again(last).is_empty() && last.events[1] is .Unreadable { id: "3", more: false, .. }
+            }
+        }
+        assert a.count("wanted/") == 0
+    }
+}
+
+test "a stranger without a proof who has written to me alone cannot go on in a group" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let m = member(a, jid("100000000000002", "lid", 3))?
+        assert outcome(mut a, message("1", m.at, m.peer.record.seal(1, padded(text_message("hi")))?))?.starts_with("unproven")
+        m.peer.record.open(answered(mut a, m.at)?)?
+        let n = m.writes(CREW, "2", "hello all", true)?
+        let parts = match n.content { .Nodes(all) => all.clone(), _ => [] }
+        assert parts[0].text("type") == .Some("msg")
+        assert outcome(mut a, n)? == "unreadable ${wb_signal.SignalError.Malformed} | receipt:retry ack" && a.count("group/") == 0
+    }
+}
+
+priv fn parts_of(n: Node) -> Vec<Node> { match n.content { .Nodes(all) => all.clone(), _ => [] } }
+
+test "a changed message, a mixed one and a false history in a group" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let m = member(a, jid("100000000000001", "lid", 0))?
+        m.peer = own_peer(a, a.account.clone())?
+        let first = m.writes(CREW, "1", "one", true)?
+        assert outcome(mut a, first)? == "to $CREW: one | receipt:sender"
+        // One changed letter is an accident of the way. Keys for a new session come only when it happens again.
+        let bad = m.writes(CREW, "2", "two", false)?
+        let body = parts_of(bad)[0].bytes().clone()
+        body[20] = body[20] ^ 1
+        let changed = in_group(CREW, "2", m.at, [Node { tag: "enc", attrs: [attr("v", "2"), attr("type", "skmsg")], content: .Bytes(body) }])
+        let s = a.on(changed)?
+        assert s.nodes[0].text("type") == .Some("retry") && s.nodes[0].child("keys") is .None
+        // A new letter with the key, and beside it a message that we have read before. Nothing is shown twice.
+        let mixed = parts_of(m.writes(CREW, "3", "three", true)?)
+        let _ = mixed.pop()?
+        let old = parts_of(first)
+        mixed.push(old[old.len() - 1].clone())
+        assert outcome(mut a, in_group(CREW, "1", m.at, mixed))? == "| receipt:sender"
+        // The phone gives us the history alone, never in front of a group.
+        let note = schema.HistorySyncNotification { directPath: .Some("/x"), mediaKey: .Some([1u8 for _ in 0..32]), fileEncSHA256: .Some([2u8 for _ in 0..32]) }
+        let false_one = ordered(schema.ProtocolMessage { historySyncNotification: .Some(note) })
+        assert outcome(mut a, m.sends(CREW, "4", false_one, false)?)? == "| receipt:sender" && a.count("part/") == 0
+    }
+}
+
+test "a second new phone does not make us forget what we still wait for from the first" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        // After this login nothing is on the list.
+        let _ = a.logs_in(50)?
+        let first = member(a, mina())?
+        let _ = a.on(first.writes(CREW, "1", "hello", true)?)?
+        let second = member(a, mina())?
+        for id in ["2", "3"] { let _ = a.on(second.writes(CREW, id, "my new phone", true)?)? }
+        assert a.trusts(mina())? == "| receipt:retry 2 receipt:retry 3"
+        // This one comes, so the key of the second phone is the one we know.
+        assert shown_in(a.on(second.writes(CREW, "5", "hello again", true)?)?) == "$CREW/100000000000002: hello again, "
+        let third = member(a, mina())?
+        // Number 3 comes again, now with yet another key, and is asked for once.
+        for id in ["3", "4"] { assert outcome(mut a, third.writes(CREW, id, "and another", true)?)? == "untrusted | ack" }
+        assert a.trusts(mina())? == "| receipt:retry 2 receipt:retry 3 receipt:retry 4"
+        for id in ["2", "3", "4"] { assert shown_in(a.on(third.writes(CREW, id, "here", true)?)?) == "$CREW/100000000000002: here, " }
+        assert a.count("wanted/") == 0
+    }
+}
+
+test "a new key under the LID is not taken in silence when the server leaves out the number" {
+    for in_crew in [false, true] { provide { std.sys.Host } {
+        let a = linked_app()?
+        let old = member(a, mina_number())?
+        assert outcome(mut a, old.writes(CREW, "1", "hello", true)?)? == "15550100002: hello | receipt:inactive"
+        // A message for the whole group tells us the LID. The key of the account still lies under the number.
+        assert outcome(mut a, with(old.writes(CREW, "2", "hi", false)?, address("participant_lid", mina())))? == "15550100002 is 100000000000002 15550100002: hi | receipt:inactive"
+        let false_one = member(a, mina())?
+        let n = if in_crew { false_one.writes(CREW, "3", "trust me", true)? } else { message("3", mina(), false_one.peer.record.seal(4711, padded(text_message("trust me")))?) }
+        assert outcome(mut a, n)? == "untrusted | ack"
+        // Mina herself goes on with her session, and everything moves to the LID.
+        let real = message("4", mina(), old.peer.record.seal(1, padded(text_message("it is me")))?)
+        assert outcome(mut a, real)? == "Mina: it is me | receipt:inactive"
+        assert a.count("session/15550100002") == 0 && a.count("account/15550100002") == 0
+    } }
+}
+
+test "a yes is for the key that the question was about, and for no other" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let old = member(a, mina())?
+        let _ = a.on(old.writes(CREW, "1", "hello", true)?)?
+        let (new, false_one) = (member(a, mina())?, member(a, mina())?)
+        assert outcome(mut a, new.writes(CREW, "2", "my new phone", true)?)? == "untrusted | ack"
+        // Whoever comes later does not get in by the same yes.
+        assert outcome(mut a, false_one.writes(CREW, "3", "me too", true)?)? == "untrusted | ack"
+        let _ = a.trusts(mina())?
+        assert a.count("doubted/") == 0
+        assert outcome(mut a, false_one.writes(CREW, "3", "me too", true)?)? == "untrusted | ack"
+        assert outcome(mut a, new.writes(CREW, "2", "my new phone", true)?)? == "100000000000002: my new phone | receipt:inactive"
+        // Only a second yes lets the other one in.
+        let second = a.trusts(mina())?
+        assert second == "| receipt:retry 3"
+    }
+}
+
+test "a laptop with a new account is let in by its account" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let old = member(a, mina())?
+        let _ = a.on(old.writes(CREW, "1", "hello", true)?)?
+        let account = wb_signal.KeyPair.generate()?
+        let laptop = member(a, jid("100000000000002", "lid", 3))?
+        laptop.proof = .Some(signed_for(account, laptop.peer.keys.public)?)
+        assert outcome(mut a, laptop.writes(CREW, "2", "from my laptop", true)?)? == "untrusted | ack"
+        let _ = a.trusts(mina())?
+        assert (a.disk.get("account/100000000000002@lid") ?? []) == account.public.to_vec()
+        assert outcome(mut a, laptop.writes(CREW, "2", "from my laptop", true)?)? == "100000000000002: from my laptop | receipt:inactive"
+    }
+}
+
+test "after a yes the sender gets keys for a new session at once" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let old = member(a, mina())?
+        let _ = a.on(old.writes(CREW, "1", "hello", true)?)?
+        let new = member(a, mina())?
+        let _ = a.on(new.writes(CREW, "2", "my new phone", true)?)?
+        let s = provide { Disk(a.disk) } { a.c.trust(mina())? }
+        assert s.nodes.len() == 1 && s.nodes[0].child("keys") is .Some(_)
+    }
+}
+
+test "a status update that waited for a yes is asked for until it is here" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let old = member(a, mina())?
+        let _ = a.on(old.writes(CREW, "1", "hello", true)?)?
+        let new = member(a, mina())?
+        let all = new.writes("status", "2", "my day", true)?
+        all.attrs[1] = address("from", jid("status", "broadcast", 0))
+        assert outcome(mut a, all)? == "untrusted | ack"
+        assert a.trusts(mina())? == "| receipt:retry 2" && a.count("wanted/") == 1
+        let alone = new.writes("status", "2", "my day", false)?
+        alone.attrs[1] = address("from", jid("status", "broadcast", 0))
+        let _ = a.on(alone)?
+        assert a.count("wanted/") == 0
+    }
+}
+
+test "a key beside a picture is no message of its own" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let m = member(a, mina())?
+        let n = m.writes(CREW, "1", "look", true)?
+        let parts = parts_of(n)
+        for p in mut parts { p.attrs.push(attr("mediatype", "image")) }
+        assert outcome(mut a, in_group(CREW, "1", m.at, parts))? == "100000000000002: look | receipt:inactive"
+    }
+}
+
+test "somebody with a new key is asked about, however many others wait" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let m = member(a, mina())?
+        let _ = a.on(m.writes(CREW, "1", "hello", true)?)?
+        for i in 0..MAX_HOLDERS { let _ = a.disk.insert("held/${i}:0@lid", (Node { tag: "held", content: .Nodes([message("$i", jid("$i", "lid", 0), .Later([1]))]) }).encode()) }
+        let new = member(a, mina())?
+        assert outcome(mut a, new.writes(CREW, "2", "my new phone", true)?)? == "untrusted | ack"
+        assert a.waits()?.find_index({ w => w.0 == mina() && w.1 == 1 }) is .Some(_)
+        let _ = a.trusts(mina())?
+        assert a.waits()?.find_index({ w => w.0 == mina() }) is .None
+    }
+}
+
+test "no question stays when nothing waits and the known key is still in use" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let (old, one, two) = (member(a, mina())?, member(a, mina())?, member(a, mina())?)
+        let _ = a.on(old.writes(CREW, "1", "hello", true)?)?
+        // So many others wait that her message is not remembered, only the question.
+        for i in 0..MAX_HOLDERS { let _ = a.disk.insert("held/${i}:0@lid", (Node { tag: "held", content: .Nodes([message("$i", jid("$i", "lid", 0), .Later([1]))]) }).encode()) }
+        let _ = a.on(one.writes(CREW, "2", "my new phone", true)?)?
+        assert a.count("doubted/") == 1
+        let _ = a.on(old.writes(CREW, "3", "still me", true)?)?
+        assert a.count("doubted/") == 0
+        // But a message that waits is a reason to ask.
+        let _ = a.disk.remove("held/0:0@lid")
+        let _ = a.on(two.writes(CREW, "4", "my new phone", true)?)?
+        let _ = a.on(old.writes(CREW, "5", "still me", true)?)?
+        assert a.count("doubted/") == 1
+    }
+}

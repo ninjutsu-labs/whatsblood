@@ -25,8 +25,14 @@ pub enum Changed {
     Results
 }
 
+/// A person with a new security key, and how many messages wait until somebody says yes to it.
+@derive(Eq, Show)
+pub struct KeyQuestion { pub person: str, pub name: str, pub waiting: u64 }
+
 pub struct Model {
     pub chats: Vec<Chat> = []
+    /// New security keys that nobody has said yes to yet, the oldest first.
+    pub new_keys: Vec<KeyQuestion> = []
     /// The id of the open chat, empty when none is open.
     pub current: str = ""
     /// Messages of the open chat, oldest first.
@@ -82,7 +88,7 @@ pub fn file_of(body: Body) -> Option<view File> from { body } {
         .Video { file, .. } => .Some(file)
         .Audio { file } => .Some(file)
         .Document { file, .. } => .Some(file)
-        .Text { .. } | .Deleted | .Unsupported => .None
+        .Text { .. } | .Deleted | .Unsupported | .Notice { .. } => .None
     }
 }
 
@@ -126,7 +132,7 @@ priv fn Model.sort_chats(mut m: Model) {
 /// The preview line of `msg`, with the writer's name in front when it is a group.
 pub fn chat_line(msg: Message, group: bool) -> str {
     let line = preview(msg.body)
-    if group && msg.from != ME && !(msg.body is .Deleted) { "${one_line(msg.name)}: ${line}" } else { line }
+    if group && msg.from != ME && !(msg.body is .Deleted || msg.body is .Notice { .. }) { "${one_line(msg.name)}: ${line}" } else { line }
 }
 
 /// Makes the list row follow the newest loaded message after that message changed.
@@ -163,7 +169,7 @@ priv fn Model.arrived(mut m: Model, move msg: Message) -> Changed {
     let .Some(c) = m.chat_at(msg.chat) else { return .Nothing }
     if !mine {
         m.chats[c].typing = ""
-        if !(here && m.focused) { m.chats[c].unread += 1 }
+        if !(here && m.focused) && !(msg.body is .Notice { .. }) { m.chats[c].unread += 1 }
     }
     if msg.at >= m.chats[c].last_at {
         m.chats[c].last = chat_line(msg, m.chats[c].group)
@@ -317,7 +323,7 @@ pub fn Message.may_edit(m: Message, now: i64) -> bool {
 pub fn Message.may_take_back(m: Message, now: i64) -> bool { m.is_out() && !(m.body is .Deleted) && now - m.at <= TAKE_BACK_FOR }
 
 /// Whether there is something in it that can go to another chat.
-pub fn Message.may_forward(m: Message) -> bool { !(m.body is .Deleted || m.body is .Unsupported) && !(m.from == ME && !m.is_out()) }
+pub fn Message.may_forward(m: Message) -> bool { !(m.body is .Deleted || m.body is .Unsupported || m.body is .Notice { .. }) && !(m.from == ME && !m.is_out()) }
 
 /// The same message came once more. What happened to it since then stays. It can only bring more: later
 /// ticks, the content of one that could not be read, an edit, or that it was deleted.
@@ -343,7 +349,7 @@ pub fn words_of(body: Body) -> Option<str> {
     match body {
         .Text { text } => .Some(text.clone())
         .Photo { caption, .. } | .Video { caption, .. } | .Document { caption, .. } => .Some(caption.clone())
-        .Audio { .. } | .Unsupported | .Deleted => .None
+        .Audio { .. } | .Unsupported | .Deleted | .Notice { .. } => .None
     }
 }
 
@@ -356,6 +362,7 @@ priv fn with_text(move body: Body, text: str) -> Body {
         .Audio { file } => .Audio { file }
         .Text { .. } | .Unsupported => .Text { text: text.clone() }
         .Deleted => .Deleted
+        .Notice { text: said } => .Notice { text: said }
     }
 }
 
@@ -410,6 +417,7 @@ priv fn with_done(move body: Body, done: u64) -> Body {
         .Text { text } => .Text { text }
         .Deleted => .Deleted
         .Unsupported => .Unsupported
+        .Notice { text } => .Notice { text }
     }
 }
 
@@ -423,6 +431,7 @@ pub fn with_file(move body: Body, path: str, state: FileState) -> Body {
         .Text { text } => .Text { text }
         .Deleted => .Deleted
         .Unsupported => .Unsupported
+        .Notice { text } => .Notice { text }
     }
 }
 
@@ -535,6 +544,18 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
         }
         // The window keeps these itself.
         .FoundIn { .. } => .Nothing
+        .Renamed { chat, name } => {
+            let .Some(i) = m.chat_at(chat) else { return .Nothing }
+            m.chats[i].name = move name
+            .Chats
+        }
+        .NewKey { person, name, waiting } => {
+            let at = m.new_keys.find_index({ k => k.person == person })
+            if waiting == 0 { if at is .Some(_) { m.new_keys.retain({ k => k.person != person }) } }
+            else if at is .Some(i) { m.new_keys[i] = KeyQuestion { person: move person, name: move name, waiting } }
+            else { m.new_keys.push(KeyQuestion { person: move person, name: move name, waiting }) }
+            .Chats
+        }
         .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } | .Progress { .. } | .Gone { .. } | .Starred { .. } => .Nothing
     }
 }

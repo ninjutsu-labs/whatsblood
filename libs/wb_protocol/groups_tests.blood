@@ -1,0 +1,212 @@
+namespace wb_protocol
+
+priv fn leaf(tag: str, attrs: Vec<Attr>) -> Node { Node { tag: tag.clone(), attrs: attrs.clone() } }
+
+priv fn in_lid_group(user: str, role: str, number: str) -> Node {
+    let attrs: Vec<Attr> = [address("jid", jid(user, "lid", 0))]
+    if !role.is_empty() { attrs.push(attr("type", role)) }
+    if !number.is_empty() { attrs.push(address("phone_number", jid(number, "s.whatsapp.net", 0))) }
+    leaf("participant", attrs)
+}
+
+/// The team, as the server describes it: we, Mina who leads it, and a third one.
+priv fn crew_node(id: str) -> Node {
+    Node { tag: "group", attrs: [attr("id", id), attr("subject", "The team"), attr("addressing_mode", "lid"), attr("creation", "1700000000")], content: .Nodes([
+        in_lid_group("100000000000001", "", "15550100001"), in_lid_group("100000000000002", "superadmin", "15550100002"), in_lid_group("100000000000009", "", ""),
+        Node { tag: "description", attrs: [attr("id", "D1")], content: .Nodes([Node { tag: "body", content: .Bytes(std.bytes.of_str("We meet on Monday").clone()) }]) },
+        leaf("announcement", []), leaf("ephemeral", [attr("expiration", "86400")]), leaf("something_new", []),
+    ]) }
+}
+
+priv fn about_groups(s: Step) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for n in s.nodes { if n.text("xmlns") == .Some("w:g2") { out.push(n.clone()) } }
+    out
+}
+
+priv fn answer_from(question: Node, children: Vec<Node>) -> Node {
+    Node { tag: "iq", attrs: [attr("id", question.text("id") ?? ""), attr("type", "result"), address("from", question.address("to") ?? server_jid())], content: .Nodes(children.clone()) }
+}
+
+priv fn all_groups(question: Node, groups: Vec<Node>) -> Node { answer_from(question, [Node { tag: "groups", content: .Nodes(groups.clone()) }]) }
+
+priv fn group_notice(id: str, group: str, by: Jid, changes: Vec<Node>) -> Node {
+    Node {
+        tag: "notification"
+        attrs: [attr("id", id), attr("type", "w:gp2"), address("from", jid(group, "g.us", 0)), address("participant", by), attr("t", "1800000000"), attr("notify", "Mina")]
+        content: .Nodes(changes.clone())
+    }
+}
+
+priv fn members_line(g: GroupInfo) -> str {
+    let out = ""
+    for m in g.members { out.push("${m.jid.user[12..15]}:${m.role} ") }
+    out
+}
+
+priv fn App.crew(a: App, id: str) -> Option<GroupInfo> fails { VaultError } { provide { Disk(a.disk) } { a.c.group(jid(id, "g.us", 0))? } }
+
+/// Linked, logged in, and the server has told all groups.
+priv fn app_with_crew() -> App needs { std.sys.Random } fails { VaultError, LinkError, wb_signal.SignalError, wb_signal.CryptoError } {
+    let a = linked_app()?
+    let question = about_groups(a.logs_in(50)?.1)[0].clone()
+    let _ = a.on(all_groups(question, [crew_node(CREW)]))?
+    a
+}
+
+test "all groups are asked for once, and what the server says about them is kept" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let asked = about_groups(a.logs_in(50)?.1)
+        assert asked.len() == 1 && asked[0].text("type") == .Some("get") && asked[0].address("to") == .Some(Jid { user: "", server: "g.us" })
+        let what = asked[0].child("participating") ?? leaf("none", [])
+        assert what.child("participants") is .Some(_) && what.child("description") is .Some(_)
+        // No answer: the next login asks again.
+        a.restart()?
+        let question = about_groups(a.logs_in(50)?.1)[0].clone()
+        let s = a.on(all_groups(question, [crew_node(CREW), leaf("group", []), leaf("noise", [])]))?
+        assert s.events.len() == 1 && s.events[0] is .Groups(all) && all.len() == 1
+        // The notice names Mina by the LID alone, and we know her number.
+        let gone = a.on(group_notice("1", CREW, mina(), [Node { tag: "demote", content: .Nodes([in_lid_group("100000000000002", "", "")]) }]))?
+        assert gone.events[0] is .GroupNews { what: .Demoted(people), .. } && people[0].number == .Some(mina_number())
+        a.restart()?
+        assert about_groups(a.logs_in(50)?.1).is_empty()
+        let g = a.crew(CREW)? ?? fail VaultError.Damaged
+        assert g.name == "The team" && g.about == "We meet on Monday" && g.expires == 86_400 && g.only_admins_write && !g.only_admins_change && !g.is_community
+        assert members_line(g) == "001:${Role.Member} 002:${Role.Member} 009:${Role.Member} "
+        assert g.members[1].number == .Some(mina_number()) && g.members[2].number is .None
+    }
+}
+
+test "the server refuses to tell our groups, and nothing else suffers" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let question = about_groups(a.logs_in(50)?.1)[0].clone()
+        let s = a.on(Node { tag: "iq", attrs: [attr("id", question.text("id") ?? ""), attr("type", "error")], content: .Nodes([leaf("error", [attr("code", "429")])]) })?
+        // Not again on this connection, or a server under load would hear us all the time.
+        assert s.events.is_empty() && s.nodes.is_empty()
+        let m = member(a, mina())?
+        assert about_groups(a.on(m.writes(CREW, "1", "hello", true)?)?).is_empty()
+        a.restart()?
+        assert about_groups(a.logs_in(50)?.1).len() == 1
+    }
+}
+
+test "when the answer about all groups never comes, they are asked for one by one" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        for i in 0..5 {
+            assert about_groups(a.logs_in(50)?.1).len() == (if i < 3 { 1 } else { 0 })
+            a.restart()?
+        }
+        let _ = a.logs_in(50)?
+        let m = member(a, mina())?
+        let asked = about_groups(a.on(m.writes(CREW, "1", "hello", true)?)?)
+        assert asked.len() == 1 && asked[0].child("query") is .Some(_) && a.count("asked/") == 0
+    }
+}
+
+test "a group that we do not know is asked for once, when somebody writes in it" {
+    provide { std.sys.Host } {
+        let a = app_with_crew()?
+        let m = member(a, mina())?
+        assert about_groups(a.on(m.writes(CREW, "1", "hello", true)?)?).is_empty()
+        let s = a.on(m.writes(CLUB, "2", "welcome", true)?)?
+        let asked = about_groups(s)
+        assert shown_in(s) == "$CLUB/100000000000002: welcome, "
+        assert asked.len() == 1 && asked[0].address("to") == .Some(jid(CLUB, "g.us", 0)) && asked[0].child("query") is .Some(_)
+        assert about_groups(a.on(m.writes(CLUB, "3", "hello?", false)?)?).is_empty()
+        // An answer about another group is no answer.
+        assert a.on(answer_from(asked[0], [crew_node(CREW)]))?.events.is_empty() && a.crew(CLUB)? is .None
+        a.restart()?
+        let _ = a.logs_in(50)?
+        let next = about_groups(a.on(m.writes(CLUB, "4", "hello?", false)?)?)
+        let told = a.on(answer_from(next[0], [crew_node(CLUB)]))?
+        assert told.events[0] is .Groups(all) && all[0].jid.user == CLUB
+        assert a.crew(CLUB)? is .Some(_)
+    }
+}
+
+priv fn change(mut a: App, id: str, children: Vec<Node>) -> str needs { std.sys.Random } fails { VaultError } { news_of(a.on(group_notice(id, CREW, mina(), children))?) }
+
+test "a notice changes the group, and is told once" {
+    provide { std.sys.Host } {
+        let a = app_with_crew()?
+        assert change(mut a, "1", [Node { tag: "add", content: .Nodes([in_lid_group("100000000000008", "", "15550100008")]) }])? == "1/0 002 Mina added 008 | ack"
+        assert change(mut a, "2", [Node { tag: "promote", content: .Nodes([in_lid_group("100000000000008", "", "")]) }])? == "2/0 002 Mina made admin 008 | ack"
+        assert members_line(a.crew(CREW)? ?? fail VaultError.Damaged) == "001:${Role.Member} 002:${Role.Owner} 009:${Role.Member} 008:${Role.Admin} "
+        assert change(mut a, "3", [Node { tag: "demote", content: .Nodes([in_lid_group("100000000000008", "", "")]) }, Node { tag: "remove", content: .Nodes([in_lid_group("100000000000009", "", "")]) }])? == "3/0 002 Mina no admin 008 3/1 002 Mina removed 009 | ack"
+        assert change(mut a, "4", [leaf("subject", [attr("subject", "New name")]), leaf("not_announcement", []), leaf("locked", []), leaf("not_ephemeral", [])])? == "4/0 002 Mina name New name 4/1 002 Mina write false 4/2 002 Mina change true 4/3 002 Mina expires 0 | ack"
+        assert change(mut a, "5", [Node { tag: "description", attrs: [attr("id", "D2")], content: .Nodes([leaf("delete", [])]) }, leaf("something_new", [])])? == "5/0 002 Mina about  | ack"
+        a.restart()?
+        let g = a.crew(CREW)? ?? fail VaultError.Damaged
+        assert g.name == "New name" && g.about == "" && g.expires == 0 && !g.only_admins_write && g.only_admins_change
+        assert members_line(g) == "001:${Role.Member} 002:${Role.Owner} 008:${Role.Member} "
+    }
+}
+
+test "somebody goes, comes by a link, or makes a group with us" {
+    provide { std.sys.Host } {
+        let a = app_with_crew()?
+        let gone = jid("100000000000009", "lid", 0)
+        assert news_of(a.on(group_notice("1", CREW, gone, [Node { tag: "remove", content: .Nodes([in_lid_group("100000000000009", "", "")]) }]))?) == "1/0 009 Mina left | ack"
+        assert news_of(a.on(group_notice("2", CREW, gone, [Node { tag: "add", attrs: [attr("reason", "invite")], content: .Nodes([in_lid_group("100000000000009", "", "")]) }]))?) == "2/0 009 Mina joined | ack"
+        let s = a.on(group_notice("3", CLUB, mina(), [Node { tag: "create", content: .Nodes([crew_node(CLUB)]) }]))?
+        assert news_of(s) == "3/0 002 Mina made | ack" && s.events[0] is .Groups(_) && about_groups(s).is_empty()
+        assert a.crew(CLUB)? is .Some(_)
+        // We are taken out. The group stays, without us.
+        let out = a.on(group_notice("4", CLUB, mina(), [Node { tag: "remove", content: .Nodes([in_lid_group("100000000000001", "", "")]) }]))?
+        assert news_of(out) == "4/0 002 Mina removed 001 | ack"
+        assert members_line(a.crew(CLUB)? ?? fail VaultError.Damaged) == "002:${Role.Owner} 009:${Role.Member} "
+    }
+}
+
+test "a new picture of a group is told, and one of a person is not" {
+    provide { std.sys.Host } {
+        let a = app_with_crew()?
+        for (tag, whose, want) in [("set", jid(CREW, "g.us", 0), "1/0 002 Mina picture true | ack"), ("add", jid(CREW, "g.us", 0), "1/0 002 Mina picture true | ack"), ("delete", jid(CREW, "g.us", 0), "1/0 002 Mina picture false | ack"), ("set", mina(), "| ack"), ("other", jid(CREW, "g.us", 0), "| ack")] {
+            let n = group_notice("1", CREW, mina(), [leaf(tag, [address("jid", whose), address("author", mina()), attr("id", "5")])])
+            n.attrs[1] = attr("type", "picture")
+            assert news_of(a.on(n)?) == want
+        }
+    }
+}
+
+test "no notice from the server can stop the client" {
+    provide { std.sys.Host } {
+        let a = app_with_crew()?
+        for n in [leaf("add", []), leaf("subject", []), leaf("description", []), leaf("ephemeral", [attr("expiration", "many")]), leaf("create", []), Node { tag: "add", content: .Nodes([leaf("participant", [])]) }] {
+            let s = a.on(group_notice("1", CREW, mina(), [n.clone()]))?
+            assert s.nodes.len() == 1 && s.nodes[0].tag == "ack"
+        }
+        // A notice that names no group changes nothing.
+        let wrong = group_notice("2", CREW, mina(), [leaf("subject", [attr("subject", "x")])])
+        wrong.attrs[2] = address("from", mina())
+        assert news_of(a.on(wrong)?) == "| ack"
+        assert (a.crew(CREW)? ?? fail VaultError.Damaged).name == "The team"
+    }
+}
+
+priv fn people_line(all: [GroupMember]) -> str {
+    let out = ""
+    for m in all { out.push(" ${m.jid.user[12..15]}") }
+    out
+}
+
+/// What the notices of a step say, and what goes out.
+priv fn news_of(s: Step) -> str {
+    let out = ""
+    for e in s.events { if e is .GroupNews { id, by, name, what, .. } {
+        let who = if by is .Some(j) { j.user[12..15].clone() } else { "nobody" }
+        out.push("$id $who $name ${match what {
+            .Made => "made", .Ended => "ended", .Joined => "joined", .Left => "left"
+            .Added(all) => "added${people_line(all)}", .Removed(all) => "removed${people_line(all)}"
+            .Promoted(all) => "made admin${people_line(all)}", .Demoted(all) => "no admin${people_line(all)}"
+            .Named(t) => "name $t", .About(t) => "about $t", .OnlyAdminsWrite(on) => "write $on", .OnlyAdminsChange(on) => "change $on"
+            .Expires(seconds) => "expires $seconds", .Picture(on) => "picture $on"
+        }} ")
+    } }
+    out.push("|")
+    for n in s.nodes { if n.text("xmlns") != .Some("w:g2") { out.push(" ${n.tag}") } }
+    out
+}

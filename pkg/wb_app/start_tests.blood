@@ -13,11 +13,12 @@ test "the program writes where programs write on that system" {
         provide { FewNames([("APPDATA", "C:\\Users\\v\\AppData\\Roaming"), ("LOCALAPPDATA", "D:\\Local")]) } {
             let f = folders(true)
             assert f.settings == "D:\\Local\\Whatsblood" && f.cache == "D:\\Local\\Whatsblood\\cache"
+            assert f.before == "C:\\Users\\v\\AppData\\Roaming\\Whatsblood"
         }
         provide { FewNames([("USERPROFILE", "C:\\Users\\v")]) } { assert folders(true).cache == "C:\\Users\\v\\AppData\\Local\\Whatsblood\\cache" }
         provide { FewNames([("HOME", "/h"), ("XDG_CACHE_HOME", "/c")]) } {
             let f = folders(false)
-            assert f.settings == "/h/.config/wb-desktop" && f.cache == "/c/wb-desktop"
+            assert f.settings == "/h/.config/wb-desktop" && f.cache == "/c/wb-desktop" && f.before == ""
         }
     }
 }

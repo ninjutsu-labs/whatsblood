@@ -24,6 +24,7 @@ test "everything in a message survives saving" {
             wb_model.Message { body: .Document { file, caption: "x" }, ..msg("4", 13, "") }
             wb_model.Message { body: .Deleted, ..msg("5", 14, "") }
             wb_model.Message { body: .Unsupported, ..msg("6", 15, "") }
+            wb_model.Message { body: .Notice { text: "Anna added Bert" }, ..msg("8", 15, "") }
             msg("7", 16, "plain 'quotes' and שלום")
         ]
         s.save(all.view_of())?

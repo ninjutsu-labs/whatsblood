@@ -116,6 +116,8 @@ needs only random numbers, take `seed: u64` and make them yourself. It runs nati
 - When a C file does not compile, Blood hides the message of the C compiler. Run the compiler by hand to read it.
 - Tests of a package with C libraries are never taken from the cache.
 - Blood proves that a thread touches nothing unsafe. Reading the environment counts as unsafe, so do it on the main thread.
+- **A websocket takes messages of 1 MiB at most**, or 4 MiB in parts, and then ends with `TooLarge`. Set `WsDialConfig.client` when
+  the other side may send more.
 - A database must be closed on every path, also after an error. The compiler insists, which found two places here.
 - `bsqlite.Database.open_rw` reads the whole file; `open_rw_trusted` does not. Only for our own file, with a check beside it.
 

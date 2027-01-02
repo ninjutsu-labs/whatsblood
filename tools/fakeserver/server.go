@@ -63,20 +63,21 @@ type Options struct {
 
 // State is what the server knows about the client.
 type State struct {
-	Phase     string   `json:"phase"` // waiting, qr, scanned, linked, ready or closed
-	PreKeys   int      `json:"prekeys"`
-	Sent      []string `json:"sent"`      // ids of the messages sent
-	Delivered []string `json:"delivered"` // ids the client confirmed
-	Retried   []string `json:"retried"`   // ids the client could not read and asked for again
-	Received  []string `json:"received"`  // texts the client wrote to the contact
-	Reached   []string `json:"reached"`   // each device and what it read
-	Unread    []string `json:"unread"`    // each device and the id it could not read
-	Twice     []string `json:"twice"`     // each device and the id that came again
-	Asked     int      `json:"asked"`     // questions for the devices of somebody
-	Parts     []string `json:"parts"`     // ids of the parts of the history that the client has taken note of
-	Fetched   int      `json:"fetched"`   // downloads of files
-	Kinds     []string `json:"kinds"`     // each kind of thing that the client has ever said, once
-	LastError string   `json:"last_error"`
+	Phase      string   `json:"phase"` // waiting, qr, scanned, linked, ready or closed
+	PreKeys    int      `json:"prekeys"`
+	Sent       []string `json:"sent"`        // ids of the messages sent
+	Delivered  []string `json:"delivered"`   // ids the client confirmed
+	Retried    []string `json:"retried"`     // ids the client could not read and asked for again
+	Received   []string `json:"received"`    // texts the client wrote to the contact
+	Reached    []string `json:"reached"`     // each device and what it read
+	Unread     []string `json:"unread"`      // each device and the id it could not read
+	Twice      []string `json:"twice"`       // each device and the id that came again
+	Asked      int      `json:"asked"`       // questions for the devices of somebody
+	Parts      []string `json:"parts"`       // ids of the parts of the history that the client has taken note of
+	Fetched    int      `json:"fetched"`     // downloads of files
+	Kinds      []string `json:"kinds"`       // each kind of thing that the client has ever said, once
+	GroupsTold int      `json:"groups_told"` // answers about who is in a group
+	LastError  string   `json:"last_error"`
 }
 
 // Server plays WhatsApp's server, one phone and one contact.
@@ -112,6 +113,9 @@ type Server struct {
 	troubles    []Trouble               // for the next downloads
 	refuse      int                     // the error for the next message
 	loseAnswers int
+	group       *group
+	crowds      []waBinary.Node           // more groups, in which nothing ever happens
+	again       map[string]*waE2E.Message // what Mina's new phone sends once more, by id
 }
 
 type scan struct {
@@ -539,6 +543,11 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 			return s.startSending(ctx, conn)
 		case space == "w:m" && kind == "set":
 			return conn.WriteNode(ctx, result(id, s.mediaHosts()))
+		case space == "w:g2" && kind == "get":
+			if err := conn.WriteNode(ctx, s.aboutGroups(id, node)); err != nil {
+				return err
+			}
+			s.update(func(st *State) { st.GroupsTold++ })
 		case space == "md" && kind == "set":
 			return s.logOut(ctx, conn, node)
 		default:
@@ -566,8 +575,11 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 				st.Delivered = append(st.Delivered, id)
 			}
 		})
-		return conn.WriteNode(ctx, waBinary.Node{Tag: "ack", Attrs: waBinary.Attrs{
-			"class": "receipt", "id": id, "from": node.Attrs["to"]}})
+		if err := conn.WriteNode(ctx, waBinary.Node{Tag: "ack", Attrs: waBinary.Attrs{
+			"class": "receipt", "id": id, "from": node.Attrs["to"]}}); err != nil || kind != "retry" {
+			return err
+		}
+		return s.writeAgain(ctx, node)
 	}
 	if node.Tag == "ack" {
 		s.confirmed(id)
@@ -801,6 +813,25 @@ func (s *Server) send(from *contact, message *waE2E.Message, more waBinary.Attrs
 	return s.sendWith(from, message, more, nil)
 }
 
+// meet starts a session of a device with the client, if there is none. It
+// needs the lock.
+func (s *Server) meet(ctx context.Context, from *contact) error {
+	if from.session {
+		return nil
+	}
+	device := s.linked
+	if len(device.once) == 0 {
+		return errors.New("the client has uploaded no prekeys")
+	}
+	one := device.once[0]
+	device.once = device.once[1:]
+	s.state.PreKeys = len(device.once)
+	return from.startSession(ctx, deviceLID.SignalAddress(), prekey.NewBundle(device.registration, uint32(deviceLID.Device),
+		optional.NewOptionalUint32(one.KeyID), device.signed.KeyID,
+		ecc.NewDjbECPublicKey(*one.Pub), ecc.NewDjbECPublicKey(*device.signed.Pub), *device.signed.Signature,
+		identity.NewKey(ecc.NewDjbECPublicKey(device.identity))))
+}
+
 // sendWith sends a message, which may announce a file.
 func (s *Server) sendWith(from *contact, message *waE2E.Message, more waBinary.Attrs, file *historyFile) error {
 	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
@@ -810,23 +841,10 @@ func (s *Server) sendWith(from *contact, message *waE2E.Message, more waBinary.A
 	if s.linked == nil {
 		return fmt.Errorf("no client is linked (phase %s)", s.state.Phase)
 	}
-	to, device := deviceLID.SignalAddress(), s.linked
-	if !from.session {
-		if len(device.once) == 0 {
-			return errors.New("the client has uploaded no prekeys")
-		}
-		one := device.once[0]
-		device.once = device.once[1:]
-		s.state.PreKeys = len(device.once)
-		bundle := prekey.NewBundle(device.registration, uint32(deviceLID.Device),
-			optional.NewOptionalUint32(one.KeyID), device.signed.KeyID,
-			ecc.NewDjbECPublicKey(*one.Pub), ecc.NewDjbECPublicKey(*device.signed.Pub), *device.signed.Signature,
-			identity.NewKey(ecc.NewDjbECPublicKey(device.identity)))
-		if err := from.startSession(ctx, to, bundle); err != nil {
-			return err
-		}
+	if err := s.meet(ctx, from); err != nil {
+		return err
 	}
-	body, kind, err := from.encrypt(ctx, to, message)
+	body, kind, err := from.encrypt(ctx, deviceLID.SignalAddress(), message)
 	if err != nil {
 		return err
 	}
@@ -859,6 +877,9 @@ func (s *Server) sendWith(from *contact, message *waE2E.Message, more waBinary.A
 			parts = append(parts, proof)
 		}
 		node := waBinary.Node{Tag: "message", Attrs: attrs, Content: parts}
+		if s.again != nil && from == s.mina {
+			s.again[id] = message
+		}
 		s.wait(node)
 		s.state.Sent = append(s.state.Sent, id)
 		if s.online == nil || s.state.Phase != "ready" {

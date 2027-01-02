@@ -274,11 +274,7 @@ priv fn Client.is_this_device(c: Client, d: Jid) -> bool {
 priv fn Client.needs_keys(mut c: Client, device: Jid, e: Errand) -> bool needs { Vault } fails { VaultError } {
     if e.again is .Some(a) { if a.renew && !e.asked { return true } }
     let d = person(device)
-    if d.server == LID_SERVER {
-        if c.entry("number/${d.user}")? is .Some(data) {
-            c.adopt(d, Jid { user: (std.bytes.to_str(data) ?? fail VaultError.Damaged).clone(), server: USER_SERVER, device: d.device })?
-        }
-    }
+    if c.number_of(d)? is .Some(number) { c.adopt(d, number)? }
     if c.desk.unsigned.contains(session_name(d)) { return false }
     if c.entry(session_key(session_name(d)))? is .None || c.entry(unproven_key(d))? is .Some(_) { return true }
     d.device == 0 && c.entry(stale_key(person_name(d)))? is .Some(_)
@@ -381,8 +377,9 @@ priv fn Client.start_session(mut c: Client, wire: Jid, n: Node) -> bool needs { 
     let name = session_name(d)
     if c.entry(owner_key(bundle.identity))? is .Some(holder) { if !holder.eq(std.bytes.of_str(name).clone()) { return false } }
     let proof = (keys.child("device-identity") ?? n.child("device-identity") ?? Node { tag: "" }).bytes()
-    match c.vouch(d, .None, bundle.identity, proof)? {
+    match c.vouch(d, c.number_of(d)?, bundle.identity, proof)? {
         .Err(.NewAccount) => {
+            c.doubt(d, bundle.identity, proof)?
             c.desk.doubted.insert(person_name(d), true)
             return false
         },

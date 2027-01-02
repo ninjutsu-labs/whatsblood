@@ -236,3 +236,12 @@ test "stars and how often a message was passed on are saved, also in a file of t
         result?
     }
 }
+
+test "a chat that gets another name keeps everything else" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let _ = s.commit([], [.Chats { chats: [wb_model.Chat { id: "g", name: "Old", group: true, unread: 2, last: "hi", last_at: 7 }] }, .Renamed { chat: "g", name: "New" }, .Renamed { chat: "x", name: "No" }])?
+        assert s.chats()? == [wb_model.Chat { id: "g", name: "New", group: true, unread: 2, last: "hi", last_at: 7 }]
+    }
+}

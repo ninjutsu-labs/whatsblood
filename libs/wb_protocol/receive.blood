@@ -31,105 +31,160 @@ fn session_name(j: Jid) -> str { "${j.user}:${j.device}@${j.server}" }
 /// Kinds of the outside that mean: this is for the program, not for a person.
 const PEER: str = "peer"
 
+/// What the outside of a message says about it.
+priv struct Letter {
+    id: str
+    name: str
+    at: i64
+    /// There is a part for the whole group in it.
+    beside: bool = false
+}
+
 fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random } fails { VaultError } {
-    let id = n.text("id") ?? ""
+    let l = Letter { id: n.text("id") ?? "", name: n.text("notify") ?? "", at: std.text.parse_i64(n.text("t") ?? "") ?? 0 }
     let s = c.source(n)?
     if s.false_name {
-        c.events.push(.Impostor { id, from: s.from.clone() })
+        c.events.push(.Impostor { id: l.id.clone(), from: s.from.clone() })
         c.acknowledge(n)
         return
     }
-    let name = n.text("notify") ?? ""
-    let at = std.text.parse_i64(n.text("t") ?? "") ?? 0
-    let sealed = n.child("enc") ?? Node { tag: "enc" }
-    let kind = sealed.text("mediatype") ?? ""
-    // We cannot read groups yet, and nobody can help by sending the message again.
-    let grouped = false
-    if n.content is .Nodes(parts) {
-        for p in parts { if p.tag == "enc" && p.text("type") == .Some("skmsg") { grouped = true } }
-    }
-    if grouped { kind = "group" }
-    let from = without_device(s.from)
-    if sealed.text("type") == .Some("skmsg") {
-        c.events.push(.Message { id, chat: s.chat.clone(), from, mine: s.mine, name, at, said: .Unsupported { kind } })
-        c.acknowledge(n)
-        return
-    }
-    let known: Option<str> = .None
-    let result: Result<Vec<u8>, wb_signal.SignalError> = try { .Ok(c.decrypt(s, n, sealed)?) } catch {
-        VaultError.Unreadable => fail VaultError.Unreadable,
-        VaultError.Damaged => fail VaultError.Damaged,
-        KnownAs { name: other } => {
-            known = .Some(other)
-            .Err(.NewIdentity)
-        },
-        Impostor {} => {
-            c.events.push(.Impostor { id, from: s.from.clone() })
+    let parts: Vec<Node> = []
+    if n.content is .Nodes(all) { for p in all { if p.tag == "enc" { parts.push(p.clone()) } } }
+    if parts.is_empty() { parts.push(Node { tag: "enc" }) }
+    for p in parts { if p.text("type") == .Some("skmsg") { l.beside = true } }
+    // To a group each device writes once for all. Who does not have its key yet gets that beside it, in a
+    // message of two, and that one comes first.
+    let (direct, opened, repeated) = (false, false, false)
+    for p in parts {
+        let shared = p.text("type") == .Some("skmsg")
+        if shared && s.chat.server != GROUP_SERVER {
+            // Status updates. Nobody can help by sending them again.
+            c.events.push(.Message { id: l.id.clone(), chat: s.chat.clone(), from: without_device(s.from), mine: s.mine, name: l.name.clone(), at: l.at, said: .Unsupported { kind: "group" } })
             c.acknowledge(n)
+            c.has_come(s, l.id)?
             return
-        },
-        // The first message of a new session always brings the proof along, so we ask for one.
-        Unproved {} => {
-            let more = c.ask_again(n)?
-            c.events.push(.Unreadable { id, chat: s.chat.clone(), from, mine: s.mine, name, at, why: .Malformed, more })
-            c.acknowledge(n)
-            return
-        },
-        e => .Err(e),
-    }
-    match result {
-        .Ok(plain) => {
-            c.learn(s)
-            c.read(s, plain, id, name, at, kind)?
-            if !grouped { c.receipt(n, s.mine); return }
-        },
-        .Err(.Repeated) => {
-            c.events.push(.Repeated(id.clone()))
-            c.confirm_part(id)?
-            // Perhaps we ended before the first receipt went out, and the sender still waits for it.
-            if !grouped { c.receipt(n, s.mine); return }
-        },
-        .Err(.NewIdentity) => match known {
-            .Some(owner) => c.events.push(.WrongName { id, from: s.from.clone(), owner }),
-            .None => {
-                c.hold(s.from, n)?
-                c.events.push(.Untrusted { id, from: s.from.clone() })
+        }
+        match if shared { c.open_for_all(s, n, p, l, !direct)? } else { c.open_direct(s, n, p, l)? } {
+            .Read(plain) => {
+                if !opened { c.learn(s) }
+                opened = true
+                c.read(s, plain, l, p.text("mediatype") ?? "", shared)?
             },
-        },
-        .Err(why) => {
-            let more = c.ask_again(n)?
-            c.events.push(.Unreadable { id, chat: s.chat.clone(), from, mine: s.mine, name, at, why, more })
-        },
+            .Repeated => repeated = true,
+            .Nothing => return,
+        }
+        if !shared { direct = true }
     }
+    if repeated && !opened {
+        c.events.push(.Repeated(l.id.clone()))
+        c.confirm_part(l.id)?
+    }
+    c.has_come(s, l.id)?
+    c.wonder(s.chat)?
+    // Also when it came before. Perhaps we ended before the first receipt went out, and the sender still waits for it.
+    c.receipt(n, s.mine)
+}
+
+/// Says that this could not be read, and asks for it once more.
+priv fn Client.unreadable(mut c: Client, s: Source, n: Node, l: Letter, why: wb_signal.SignalError, fresh: bool) needs { Vault, std.sys.Random } fails { VaultError } {
+    let more = c.ask_again(n, fresh)?
+    c.events.push(.Unreadable { id: l.id.clone(), chat: s.chat.clone(), from: without_device(s.from), mine: s.mine, name: l.name.clone(), at: l.at, why, more })
     c.acknowledge(n)
 }
 
+priv enum Opened {
+    Read(Vec<u8>)
+    Repeated
+    /// It is dealt with, and nothing of the message counts.
+    Nothing
+}
+
+/// Opens what was written once for the whole group. `alone`: the sender has put no key beside it.
+priv fn Client.open_for_all(mut c: Client, s: Source, n: Node, sealed: Node, l: Letter, alone: bool) -> Opened needs { Vault, std.sys.Random } fails { VaultError } {
+    try { .Read(c.open_shared(s, sealed)?) } catch {
+        VaultError.Unreadable => fail VaultError.Unreadable,
+        VaultError.Damaged => fail VaultError.Damaged,
+        wb_signal.SignalError.Repeated => .Repeated,
+        e => {
+            // The sender believes that we have the key, so perhaps our whole session is lost there.
+            c.unreadable(s, n, l, e, alone && e == .NoSession)?
+            .Nothing
+        },
+    }
+}
+
+/// Opens what was written for this device alone.
+priv fn Client.open_direct(mut c: Client, s: Source, n: Node, sealed: Node, l: Letter) -> Opened needs { Vault, std.sys.Random } fails { VaultError } {
+    try { .Read(c.decrypt(s, n, sealed)?) } catch {
+        VaultError.Unreadable => fail VaultError.Unreadable,
+        VaultError.Damaged => fail VaultError.Damaged,
+        KnownAs { name } => {
+            c.events.push(.WrongName { id: l.id.clone(), from: s.from.clone(), owner: name })
+            c.acknowledge(n)
+            .Nothing
+        },
+        Impostor {} => {
+            c.events.push(.Impostor { id: l.id.clone(), from: s.from.clone() })
+            c.acknowledge(n)
+            .Nothing
+        },
+        // The first message of a new session always brings the proof along, so we ask for one.
+        Unproved {} => {
+            c.unreadable(s, n, l, .Malformed, false)?
+            .Nothing
+        },
+        wb_signal.SignalError.Repeated => .Repeated,
+        wb_signal.SignalError.NewIdentity => {
+            c.hold(s.from, n)?
+            if (try wb_signal.PreKeyMessage.parse(sealed.bytes())) is .Ok(first) { c.doubt(s.from, first.identity, (n.child("device-identity") ?? Node { tag: "" }).bytes())? }
+            c.events.push(.Untrusted { id: l.id.clone(), from: s.from.clone() })
+            c.acknowledge(n)
+            .Nothing
+        },
+        e => {
+            c.unreadable(s, n, l, e, false)?
+            .Nothing
+        },
+    }
+}
+
 /// Turns the inside of a genuine message into an event.
-priv fn Client.read(mut c: Client, s: Source, plain: [u8], id: str, name: str, at: i64, kind: str) needs { Vault } fails { VaultError } {
+/// `shared` says that it was written with the sender's key for this group, so that nobody can have moved it here.
+priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str, shared: bool) needs { Vault } fails { VaultError } {
     let chat = s.chat.clone()
     let from = without_device(s.from)
     let strange: Said = .Unsupported { kind: if kind == "" { "unknown" } else { kind.clone() } }
     let .Ok(whole) = try schema.Message.decode(plain, proto.Options {}) else {
-        c.events.push(.Message { id: id.clone(), chat, from, mine: s.mine, name: name.clone(), at, said: strange })
+        c.events.push(.Message { id: l.id.clone(), chat, from, mine: s.mine, name: l.name.clone(), at: l.at, said: strange })
         return
     }
     let m = whole.clone()
+    let here = shared
     // From anybody else the wrapper counts for nothing: only our own devices may say "sent by you".
     if s.mine {
         // Without this wrapper the chat is only the server's word, so the message goes to no other person.
-        chat = c.canonical(without_device(s.from))?
+        if !shared { chat = c.canonical(without_device(s.from))? }
         if sent_to(m) is .Some((to, inner)) {
-            chat = without_device(c.canonical(person(to))?)
+            if !shared { chat = without_device(c.canonical(person(to))?) }
             m = inner.clone()
         }
     }
+    if !shared && s.chat.server == GROUP_SERVER && m.senderKeyDistributionMessage is .Some(key) {
+        // Who sends a message again to us alone names the group in this way.
+        if c.learn_group_key(s, key)? {
+            here = true
+            chat = s.chat.clone()
+        }
+    }
     let what = meaning(m, kind)
+    // The key for the group came with it, and the message itself is beside it.
+    if l.beside && !shared && m.senderKeyDistributionMessage is .Some(_) && what is .Said(.Unsupported { .. }) { return }
     // Only our own devices have a history for us.
-    if what is .History(h) { if s.mine { c.announced(id, h) } }
+    if what is .History(h) { if s.mine && !shared { c.announced(l.id, h) } }
     if what is .Said(it) {
         // Only the server says that this was written in a group, and it could be a private message.
-        let said: Said = if chat.server == GROUP_SERVER || chat.server == BROADCAST_SERVER { if s.mine { it.clone() } else { .Unsupported { kind: "group" } } } else { it.clone() }
-        c.events.push(.Message { id: id.clone(), chat, from, mine: s.mine, name: name.clone(), at, said })
+        let moved = (chat.server == GROUP_SERVER || chat.server == BROADCAST_SERVER) && !s.mine && !here
+        c.events.push(.Message { id: l.id.clone(), chat, from, mine: s.mine, name: l.name.clone(), at: l.at, said: if moved { .Unsupported { kind: "group" } } else { it.clone() } })
     }
 }
 
@@ -143,8 +198,8 @@ priv fn Client.receipt(mut c: Client, n: Node, mine: bool) {
 }
 
 /// Tells the sender that we could not read a message, at most four times. False when we
-/// have given up.
-fn Client.ask_again(mut c: Client, n: Node) -> bool needs { Vault, std.sys.Random } fails { VaultError } {
+/// have given up. `fresh` sends keys for a new session at once.
+fn Client.ask_again(mut c: Client, n: Node, fresh: bool) -> bool needs { Vault, std.sys.Random } fails { VaultError } {
     let id = n.text("id") ?? ""
     let count = (c.retries.get(id) ?? 0) + 1
     if count > MAX_RETRIES { return false }
@@ -158,7 +213,7 @@ fn Client.ask_again(mut c: Client, n: Node) -> bool needs { Vault, std.sys.Rando
         Node { tag: "registration", content: .Bytes(big_endian(c.device.registration, 4)) },
     ]
     // Once may be an accident. After that the session itself is broken, and these keys make a new one.
-    if count > 1 { if c.fresh_keys()? is .Some(keys) { parts.push(keys) } }
+    if count > 1 || fresh { if c.fresh_keys()? is .Some(keys) { parts.push(keys) } }
     c.out.push(Node { tag: "receipt", attrs, content: .Nodes(parts) })
     true
 }
@@ -167,7 +222,7 @@ priv fn held_key(name: str) -> str { "held/$name" }
 /// So many messages with an unknown key are remembered for each device.
 priv const MAX_HELD: u64 = 50
 /// And so many devices. Only a server that makes them up has more.
-priv const MAX_HOLDERS: u64 = 200
+const MAX_HOLDERS: u64 = 200
 
 /// Remembers a message that came with a new identity key, so that it can be asked for after a yes.
 priv fn Client.hold(mut c: Client, from: Jid, n: Node) needs { Vault } fails { VaultError } {
@@ -217,7 +272,7 @@ priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u
     if kind == "msg" {
         plain = record.open(sealed.bytes())?
         if c.is_unproven(s.from)? || (if s.alias is .Some(a) { c.is_unproven(a)? } else { false }) {
-            if c.knows_account(s.from, s.alias)? { fail Unproved {} }
+            if s.chat.server == GROUP_SERVER || c.knows_account(s.from, s.alias)? { fail Unproved {} }
             unproven = true
         }
     } else if kind == "pkmsg" {
@@ -233,7 +288,8 @@ priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u
             .Err(.NotSigned) => fail Impostor {},
             // From somebody new this is no worse than any first key, which we have to believe anyway. Who is
             // known has to show the proof, and is asked for it. The device gets nothing from us before that.
-            .Err(.NoProof) => if s.mine { fail Impostor {} } else if c.knows_account(s.from, s.alias)? { fail Unproved {} } else { unproven = true },
+            // In a group others would believe to know who it is, so there everybody has to show it.
+            .Err(.NoProof) => if s.mine { fail Impostor {} } else if s.chat.server == GROUP_SERVER || c.knows_account(s.from, s.alias)? { fail Unproved {} } else { unproven = true },
         }
         owner = .Some(first.identity)
         used = first.prekey
@@ -250,10 +306,7 @@ priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u
     } else {
         fail wb_signal.SignalError.Version
     }
-    // One to sixteen bytes of padding, each holding their number.
-    let pad = (if plain.len() > 0 { plain[plain.len() - 1] } else { 0 }).to_u64()
-    if pad == 0 || pad > 16 || pad > plain.len() { fail wb_signal.SignalError.Malformed }
-    plain.truncate(plain.len() - pad)
+    unpad(mut plain)?
     // Only a message that is good to the last byte changes anything.
     if used is .Some(id) { c.put(prekey_key(id), .None) }
     if owner is .Some(key) { c.put(owner_key(key), .Some(std.bytes.of_str(name).clone())) }
@@ -268,4 +321,11 @@ priv fn Client.decrypt(mut c: Client, s: Source, n: Node, sealed: Node) -> Vec<u
         c.put(unproven_key(s.from), .Some([1]))
     }
     plain
+}
+
+/// Takes the padding away: one to sixteen bytes, each holding their number.
+fn unpad(mut plain: Vec<u8>) fails { wb_signal.SignalError } {
+    let pad = (if plain.len() > 0 { plain[plain.len() - 1] } else { 0 }).to_u64()
+    if pad == 0 || pad > 16 || pad > plain.len() { fail wb_signal.SignalError.Malformed }
+    plain.truncate(plain.len() - pad)
 }

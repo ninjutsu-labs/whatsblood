@@ -228,5 +228,6 @@ pub fn preview(body: Body) -> str {
         .Document { file, .. } => "📄 ${safe_name(file.name)}"
         .Deleted => "This message was deleted"
         .Unsupported => "Open this on your phone"
+        .Notice { text } => one_line(text)
     }
 }

@@ -150,10 +150,16 @@ def main() -> int:
     for text, names in sorted(groups.items(), key=lambda g: g[1][0]):
         out += ["", line, *re.findall(r".{1,76}(?:, |$)", ", ".join(names)), line, "", text]
     result = "\n".join(s.rstrip() for s in "\n".join(out).split("\n")) + "\n"
-    TARGET.write_text(result, encoding="utf-8")
+    new = TARGET.with_suffix(".tmp")
+    new.write_text(result, encoding="utf-8")
+    new.replace(TARGET)
     print(f"OK: {TARGET.relative_to(ROOT)} holds {len(found)} packages in {len(groups)} texts, {len(result) // 1000} kB, next: tools/release/licenses.py")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError) as e:
+        print(f"NOT OK: {e}, fix: the old file is unchanged; check the network, or teach this tool")
+        sys.exit(1)

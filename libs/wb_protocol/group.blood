@@ -1,0 +1,58 @@
+// Copyright (c) 2021 Tulir Asokan
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// Ported from whatsmeow, message.go (decryptGroupMsg, handleSenderKeyDistributionMessage) at commit 64f7de68a738.
+
+/// Reading in groups. Each device of a member has a key of its own for the group. It gives the key to us in a message of two,
+/// so we know whose it is, and then writes once for all.
+namespace wb_protocol
+
+/// Where the key of a device for a group lies. The device is part of the name: a key is good for nobody else.
+priv fn group_key(group: Jid, device: Jid) -> str { "group/${group.user}/${session_name(device)}" }
+
+priv fn Client.group_record(c: Client, s: Source) -> wb_signal.GroupRecord needs { Vault } fails { VaultError } {
+    let data = c.entry(group_key(s.chat, s.from))?
+    // From the time when only the phone number was known.
+    if data is .None { if s.alias is .Some(a) { data = c.entry(group_key(s.chat, a))? } }
+    match data {
+        .Some(d) => try { wb_signal.GroupRecord.load(d)? } catch { _ => fail VaultError.Damaged },
+        .None => wb_signal.GroupRecord.new(),
+    }
+}
+
+priv fn Client.keep_group(mut c: Client, s: Source, r: wb_signal.GroupRecord) needs { Vault } fails { VaultError } {
+    let key = group_key(s.chat, s.from)
+    c.put(key, .Some(r.save()))
+    if s.alias is .Some(a) {
+        let old = group_key(s.chat, a)
+        if old != key && c.entry(old)? is .Some(_) { c.put(old, .None) }
+    }
+}
+
+/// Opens what a member has written for all. Fails `NoSession` when the device has not given us its key.
+fn Client.open_shared(mut c: Client, s: Source, sealed: Node) -> Vec<u8> needs { Vault } fails { wb_signal.SignalError, VaultError } {
+    let record = c.group_record(s)?
+    let plain = record.open(sealed.bytes())?
+    unpad(mut plain)?
+    c.keep_group(s, record)?
+    plain
+}
+
+/// Takes in the key of the device that has written this. True when it is for the group that the server names:
+/// the sender says it too, inside of the message, so nobody else can have moved it.
+fn Client.learn_group_key(mut c: Client, s: Source, key: schema.SenderKeyDistributionMessage) -> bool needs { Vault } fails { VaultError } {
+    let group = Jid.from_chat(key.groupID ?? "") ?? return false
+    if group.user != s.chat.user || group.server != s.chat.server { return false }
+    let record = c.group_record(s)?
+    // A broken key is no reason to doubt the group: what was written with it cannot be opened, and is asked for again.
+    if (try record.learn(key.axolotlSenderKeyDistributionMessage ?? [])) is .Ok(_) { c.keep_group(s, record)? }
+    true
+}
+
+/// Forgets the keys of all devices of a person, in all groups.
+fn Client.forget_group_keys(mut c: Client, who: Jid) needs { Vault } fails { VaultError } {
+    for key in c.names("group/")? { if key.contains("/${who.user}:") && key.ends_with("@${who.server}") { c.put(key, .None) } }
+}

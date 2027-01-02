@@ -21,9 +21,10 @@ that only reads is worth trying. Then everything that writes.
 | Part | Events | Commands that begin to work |
 |---|---|---|
 | 1, 2 | `Arrived` in groups, `Chats`, `Info`, notices ("Mina added Vlad") | `AskInfo` |
+| 1b | `NewKey` | `Trust` |
 | 3 | `FileChanged`, `Progress` | `Retry`, `Cancel` (download) |
 | 4 | `Chats`, `Gone`, `Starred` | `AskStarred`, `AskMedia` and `SearchIn` (both from the store alone) |
-| 5 | `Ticked`, `Receipts`, `NewKey` | `Read`, `AskReceipts`, `Trust` |
+| 5 | `Ticked`, `Receipts` | `Read`, `AskReceipts` |
 | 6 | `Arrived`, `Changed`, `Deleted` | `Send` in groups, `Edit`, `Delete`, `Forward`, `Vote`, `SendPoll`, `SendContact`, `SendPlace`, `Vanish` |
 | 7 | `Progress`, `FileChanged` | `Send` with files |
 | 8 | `Chats`, `Gone` | `Pin`, `Mute`, `Archive`, `MarkUnread`, `Star`, `ClearChat`, `DeleteChat` |
@@ -37,29 +38,45 @@ Each part: the fake server first, then a failing test, then the code, breaks on 
 
 Files: `libs/wb_signal/group.blood`; `receive.blood`, `vault.blood`; fake server: a group with five people, each with two devices.
 
-- [ ] `GroupRecord`: take in a sender's key (`learn`), open a message (`open`). Up to 2,000 skipped messages, five older keys of each sender.
+- [x] `GroupRecord`: take in a sender's key (`learn`), open a message (`open`). Up to 2,000 skipped messages, five older keys of each sender.
       Fails like `SignalError`, and a message that fails changes nothing.
-- [ ] Vectors from the Go library in both directions, in any order, with losses and repeats; random damage never crashes.
-- [ ] `group/<group>/<device>` in the vault. A key counts only for the device that sent it, and only when that device is proven to be its person's.
-- [ ] A message without a key is asked for again, as today in a chat of two, and shown once it can be read.
-- [ ] The sender inside of the message, the one on the envelope and the one of the key are the same, or it is not shown.
+- [x] Messages made by the Go library open, in any order, with losses and repeats; random damage never crashes. The other direction comes
+      with part 6, when we write in groups.
+- [x] `group/<group>/<device>` in the vault. A key counts only for the device that sent it, and only when that device is proven to be its person's.
+- [x] A message without a key is asked for again, as today in a chat of two, and shown once it can be read.
+- [x] The sender inside of the message, the one on the envelope and the one of the key are the same, or it is not shown.
+- [x] Measured: 5,000 messages of 200 devices in 2.6 seconds, 15 MB.
+
+### 1b. A contact has a new security key
+
+Before anybody tries the client: without it, what comes from a contact with a new phone is missing, in groups too.
+
+- [x] `NewKey` names the person and how many messages wait. It comes when it happens, and after each start as long as nobody has answered.
+- [x] `Trust` accepts the key, and the messages that waited are asked for again. The yes stays on this computer: nobody can see it, and a
+      client that only reads may do it too. Asking again is a technical answer, as for any message that could not be read.
+- [x] Without an answer everything stays as it is. Nothing is ever accepted by itself.
+- [x] The messages stay on a list until they are here. So a connection that breaks right after the yes loses none of them.
 
 ### 2. Who is in a group
 
 Files: `libs/wb_protocol/groups.blood`; fake server: answers to `w:g2`, and the notices of changes.
 
-- [ ] After linking one question for all groups (`participating`), later only for a group that is new or has changed.
-- [ ] Name, description, members with their role, who may write, the time after which messages go. LID and number of each member are learnt.
-- [ ] Notices: made, renamed, joined, added, left, removed, new role, new picture, new settings. Each is a message in the chat, once.
-- [ ] Communities: their groups appear as normal groups.
-- [ ] Measured: 300 groups with 200 members each. The list of chats is there before the answer comes.
+- [x] After linking one question for all groups (`participating`), later only for a group that is new or has changed.
+- [x] Name, description, members with their role, who may write, the time after which messages go. LID and number of each member are kept with
+      the group. They join no chats: only a message that proves genuine does that.
+- [x] Notices: made, renamed, joined, added, left, removed, new role, new picture, new settings. Each is a message in the chat, once.
+- [x] Communities: their groups appear as normal groups.
+- [x] Measured: 300 groups with 200 members each. The list of chats is there before the answer comes. All are saved 0.1 s after the
+      login, with 69 MB at most; the next start needs 12 MB.
+- [x] An answer that is too large cannot break the line for ever: after three logins without one, each group is asked for alone.
 
 ### 3. Get files
 
 Files: `libs/wb_protocol/files.blood` (keys, check, address); `pkg/wb_live/files.blood`; fake server: the file server of the history, with every kind.
 
 - [ ] Picture, video, GIF, sound, voice note, sticker, file: kind, size, name, caption, small picture, length. The small picture shows at once.
-- [ ] Download on demand, pictures and voice notes by themselves. Two at a time, and the history waits for them.
+- [ ] By itself only what a person sees on the screen: pictures and voice notes in the open chat, never the whole history, and nothing from
+      people who are not contacts. Everything else on demand. Two at a time, and the history waits for them.
 - [ ] Hash and signature are checked before the file gets its name. Until then it is `<name>.part`, and it goes on where it stopped.
 - [ ] Gone from the server: the phone is asked to upload it again (a receipt `server-error` to our own phone, which nobody else sees).
 - [ ] The name in the message never decides the path. Our own name on the disk, and the sender's name only when a person saves it.
@@ -78,7 +95,7 @@ Files: `libs/wb_protocol/state.blood` (ported from whatsmeow's `appstate`), `lib
 
 ### 5. Receipts
 
-Part 5 of the plan before, as written there, for groups too: who got it, who has read it. `Trust` and `NewKey` are connected.
+Part 5 of the plan before, as written there, for groups too: who got it, who has read it.
 
 ### 6. Write in groups, and everything that is no file
 
@@ -106,7 +123,7 @@ Part 5 of the plan before, as written there, for groups too: who got it, who has
 
 - **A group's key from the wrong person** would let somebody write in another's name. Part 1 gets a review of its own.
 - **Writing the state wrong** can confuse all devices of the account: the phone may then ask for everything anew or unlink us. So part 8
-  comes late, and is tried first with an account that nobody needs.
+  comes late, and is tried first with an account that nobody needs. Without such an account it is not tried.
 - **Many questions after linking** look like a robot. One question for all groups, pictures of chats only when they are seen.
 - **Voice notes and videos**: this plan moves the bytes. Whether they can be played is the window's part.
 

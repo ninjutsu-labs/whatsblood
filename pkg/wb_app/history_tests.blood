@@ -342,3 +342,19 @@ test "the first search of the demo finds what was handed over just before it" {
         }
     }
 }
+
+test "a page that never comes is not waited for" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = bench()?
+        let l = Line.new()
+        defer Line.release(move l)
+        b.d.a.state.pages_due = 1
+        b.d.owed = 1
+        b.d.exchange(l)
+        assert b.d.a.state.pages_due == 1
+        // The answer comes, and there is no page in it.
+        let _ = l.answers.try_send(Answer { events: [] })
+        b.d.exchange(l)
+        assert b.d.a.state.pages_due == 0
+    }
+}

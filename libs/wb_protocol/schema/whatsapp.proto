@@ -147,6 +147,7 @@ message MessageKey {
 
 message Message {
   optional string conversation = 1;
+  optional SenderKeyDistributionMessage senderKeyDistributionMessage = 2;
   optional ExtendedTextMessage extendedTextMessage = 6;
   optional ProtocolMessage protocolMessage = 12;
   optional DeviceSentMessage deviceSentMessage = 31;
@@ -157,6 +158,11 @@ message Message {
   optional FutureProofMessage viewOnceMessageV2 = 55;
   optional FutureProofMessage editedMessage = 58;
   optional FutureProofMessage viewOnceMessageV2Extension = 59;
+}
+
+message SenderKeyDistributionMessage {
+  optional string groupID = 1;
+  optional bytes axolotlSenderKeyDistributionMessage = 2;
 }
 
 message ExtendedTextMessage {

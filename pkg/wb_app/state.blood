@@ -228,7 +228,7 @@ pub fn guess(m: wb_model.Message) -> f32 {
         .Text { text } => 42.0 + 20.0 * (std.num.min<u64>(text.len(), LONG) / 70).to_f32()
         .Photo { .. } | .Video { .. } => 260.0
         .Audio { .. } | .Document { .. } => 84.0
-        .Deleted | .Unsupported => 42.0
+        .Deleted | .Unsupported | .Notice { .. } => 42.0
     }
 }
 
