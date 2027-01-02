@@ -72,8 +72,10 @@ pub fn whole_path(path: str) -> str needs { std.sys.FsSys } {
 pub enum Folder {
     /// Nobody else may look into it.
     Ours
-    /// It is ours, but this disk knows no rights, like many USB sticks.
+    /// It is ours, but this disk knows no rights, like many USB sticks: others can read it.
     Open
+    /// The same, and others can write there too.
+    Writable
     /// It leads to another place.
     Link
     /// It belongs to somebody else.
@@ -102,8 +104,12 @@ pub fn private_folder(path: str) -> Folder needs { std.sys.Fs, std.os.Libc, WinS
     if std.sys.stat_mode(found) & 0o077 == 0 { return .Ours }
     let _ = try std.os.fchmod(dir.raw_fd(), 0o700)
     // Some disks say yes and change nothing.
-    if (try dir.fstatat_bytes(here.view_of(), 0)) is .Ok(now) && std.sys.stat_mode(now) & 0o077 == 0 { .Ours } else { .Open }
+    let .Ok(now) = (try dir.fstatat_bytes(here.view_of(), 0)) else { return .Missing }
+    folder_with(std.sys.stat_mode(now).to_u32())
 }
+
+/// What others can do in a folder of ours with these rights.
+fn folder_with(mode: u32) -> Folder { if mode & 0o077 == 0 { .Ours } else if mode & 0o022 != 0 { .Writable } else { .Open } }
 
 /// The folder of an account, where the keys lie. It may be a link, when the place behind it belongs to the person and nobody else may write
 /// there. On Windows nothing here can tell whose that place is, so a link is taken as it is.
@@ -123,7 +129,7 @@ pub fn after_account_folder(f: Folder, path: str) -> Next {
     match f {
         .Ours | .Open => .Go { say: "" }
         .Missing => .Stop { why: words.no_account_folder(path) }
-        .Foreign => .Stop { why: words.account_foreign(path) }
+        .Foreign | .Writable => .Stop { why: words.account_foreign(path) }
         .Link => .Stop { why: words.folder_link(path) }
     }
 }
@@ -230,7 +236,7 @@ pub fn after_seat(s: Seat, store: str) -> Next {
 pub fn after_folder(f: Folder, path: str) -> Next {
     match f {
         .Ours => .Go { say: "" }
-        .Open => .Go { say: words.others_can_read(path) }
+        .Open | .Writable => .Go { say: words.others_can_read(path) }
         .Missing => .Go { say: words.no_folder(path) }
         .Link => .Stop { why: words.folder_link(path) }
         .Foreign => .Stop { why: words.folder_foreign(path) }

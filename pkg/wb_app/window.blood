@@ -351,7 +351,8 @@ pub fn Desk.exchange(mut d: Desk, l: Line) {
                 if broken && d.account { d.a.state.file_broken = true }
                 if deleted is .Some(all) { d.a.state.unlinked(d.a.state.linking.phone_knows, all); d.scene.invalidate() }
                 d.sweep(needed)
-                if last { d.owed = d.owed.saturating_sub(1) }
+                // What was asked before everything was deleted gets no answer any more, and the window would wait for it for ever.
+                d.owed = if deleted is .Some(_) { 0 } else if last { d.owed.saturating_sub(1) } else { d.owed }
                 if !events.is_empty() { d.scene.invalidate() }
                 for e in move events { d.a.state.take(move e) }
             }

@@ -442,6 +442,7 @@ def deleted(s, at, close):
     s.until("nothing is left", lambda: not [f for f in s.files("data") if not f.endswith(".lock")])
     time.sleep(0.5)
     s.picture("deleted")
+    s.rest("after deleting")
     s.click(*close)
     s.until("the window is closed", lambda: s.w.poll() == 0)
 

@@ -189,7 +189,7 @@ test "what the start does after a look at the lock and at the folder" {
         assert next_of(.Unknown, "") == .Go { say: "" }
     }
     assert after_folder(.Ours, "/f") == .Go { say: "" }
-    for f in [Folder.Open, .Missing] { assert after_folder(f, "/f") is .Go { say } && say.contains("/f") }
+    for f in [Folder.Open, .Writable, .Missing] { assert after_folder(f, "/f") is .Go { say } && say.contains("/f") }
     for f in [Folder.Link, .Foreign] { assert after_folder(f, "/f") is .Stop { why } && why.contains("/f") && why.contains("--store") }
 }
 
@@ -246,6 +246,10 @@ test "the folder of an account may be a link only to a place of ours that nobody
 }
 
 test "an account does not start without its folder, and says why" {
-    for f in [Folder.Missing, .Foreign] { assert after_account_folder(f, "/f") is .Stop { why } && why.contains("/f") }
+    for f in [Folder.Missing, .Foreign, .Writable] { assert after_account_folder(f, "/f") is .Stop { why } && why.contains("/f") }
     for f in [Folder.Ours, .Open] { assert after_account_folder(f, "/f") == .Go { say: "" } }
+}
+
+test "a disk without rights is told apart by what others can do there" {
+    for (mode, want) in [(0o700u32, Folder.Ours), (0o500, .Ours), (0o755, .Open), (0o750, .Open), (0o701, .Open), (0o775, .Writable), (0o702, .Writable), (0o777, .Writable)] { assert folder_with(mode) == want }
 }

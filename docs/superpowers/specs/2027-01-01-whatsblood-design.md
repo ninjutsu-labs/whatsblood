@@ -313,7 +313,7 @@ Rules:
 - The folder for the files of the chats (`<store>-files`) is itself a link, or belongs to another user: the program does not start and says why in
   a window, with the path. The folders above it may be links, and OneDrive may keep them. To keep the files on another disk, put the whole store there with `--store`.
 - The folder of an account holds the keys, so it is stricter: it may be a link, but the place behind it has to belong to the person and nobody else
-  may write there. If it cannot be made, the program does not start and says why. If its disk knows no rights, the page before the code says that
+  may write there. If it cannot be made, or others can write in it, the program does not start and says why. If its disk knows no rights and others can read it, the page before the code says that
   others can read the chats, and the person decides.
 - WhatsApp rejects our version: show a clear message with a link to the releases page; do not retry in a loop.
 
