@@ -402,3 +402,26 @@ test "each step up is done once, and one that fails leaves the file as it was" {
         assert left is .Ok(rows) && rows.is_empty()
     }
 }
+
+test "what a file shows before it is here is kept, and goes with the message" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        let result = try {
+            let file = wb_model.File { name: "", mime: "audio/ogg", bytes: 9, form: .Voice, small: [1, 2, 3], wave: [0, 100] }
+            let voice = wb_model.Message { body: .Audio { file }, ..msg("1", 10, "") }
+            let plain = wb_model.Message { body: .Photo { file: wb_model.File { name: "", mime: "" }, caption: "" }, ..msg("2", 11, "") }
+            s.save([voice.clone(), plain.clone()])?
+            let (all, _) = s.page("a", "", 50)?
+            assert all.len() == 2 && all[0].body == voice.body && all[1].body == plain.body
+            // It stays when the file comes, and when the tick changes.
+            let _ = s.commit([], [.FileChanged { chat: "a", id: "1", path: "/v.ogg", state: .Ready }])?
+            let (all, _) = s.page("a", "", 50)?
+            assert all[0].body is .Audio { file } && file.path == "/v.ogg" && file.state is .Ready && file.form is .Voice && file.small == [1, 2, 3] && file.wave == [0, 100]
+            assert count(s.db.query_params("SELECT count(*) FROM look", [])?, 0, 0) == 1
+            let _ = s.commit([], [.Deleted { chat: "a", id: "1" }])?
+            assert count(s.db.query_params("SELECT count(*) FROM look", [])?, 0, 0) == 0
+        }
+        s.close()
+        result?
+    }
+}

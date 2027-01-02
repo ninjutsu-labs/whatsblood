@@ -1,0 +1,471 @@
+/// The files of messages: pictures, voice notes, documents.
+///
+/// What a person has clicked comes first, then what is on the screen, two at a time. A file is fetched into
+/// `<hash>.part`, and goes on there after a break. Only when it is proved to be what the sender has sent, it is decrypted
+/// and gets its name. That name is ours: the hash of what is inside, and an ending that we know.
+namespace wb_live
+
+/// In the folder of the keys.
+const FILES: str = "files"
+/// So many are fetched at once.
+priv const AT_ONCE: u64 = 2
+/// So often one is tried while the network fails.
+priv const MAX_TRIES: u64 = 3
+/// Without a click only files up to this size come.
+const MAX_ITSELF: u64 = 16 << 20
+/// WhatsApp allows 2 GB.
+priv const MAX_WHOLE: u64 = (2u64 << 30) + (1 << 20)
+/// So many files the phone is asked for while the program runs, and so long it has for each.
+priv const MAX_PLEAS: u64 = 20
+priv const PLEA: u64 = 60 * SECOND
+/// The server has so long to say where files are.
+priv const HOSTS: u64 = 60 * SECOND
+/// The window hears so often how far a file is.
+priv const SHOW_EVERY: u64 = SECOND / 5
+
+priv const WEEK: i64 = 7 * 24 * 3600 * 1_000_000_000
+
+/// A file that is to come.
+struct Wish {
+    /// Empty for a file that only the client itself needs: see `Live.state_over`.
+    chat: str
+    id: str
+    /// Somebody has clicked.
+    by_hand: bool
+    place: wb_protocol.Place
+    running: bool = false
+    tries: u64 = 0
+    not_before: u64 = 0
+    /// When our phone was asked to upload it again. 0 when it was not.
+    asked_phone: u64 = 0
+    /// It was.
+    had_phone: bool = false
+}
+
+/// All files that are to come. It outlives a connection.
+struct Files {
+    dir: str
+    wishes: Vec<Wish> = []
+    /// What the window has asked for, until there is a moment to look at it.
+    asked: Vec<wb_model.Command> = []
+    priv pleas: u64 = 0
+}
+
+/// What a helper has to do.
+struct Errand {
+    chat: str
+    id: str
+    place: wb_protocol.Place
+    /// Any of them will do.
+    urls: Vec<str>
+    dir: str
+    most: u64
+}
+
+@derive(std.Eq, std.Show)
+enum Got {
+    /// Under this path.
+    Here(str)
+    Gone
+    /// It is not what the message has promised.
+    Wrong
+    TooLarge
+    /// No network, no room on the disk, or the server said this number. It may work later.
+    Failed(u16)
+}
+
+struct Fetched {
+    chat: str
+    id: str
+    how: Got
+}
+
+/// Between the client and its helpers.
+struct Gets {
+    asked: std.sync.Channel<Errand>
+    done: std.sync.Channel<Fetched>
+}
+
+fn Gets.new() -> Gets { Gets { asked: std.sync.Channel.unbounded<Errand>(), done: std.sync.Channel.unbounded<Fetched>() } }
+
+fn Gets.release(move g: Gets) {
+    let Gets { asked, done } = move g
+    asked.release()
+    done.release()
+}
+
+// ---- What is to come
+
+/// What the client needs for itself is nothing for the window.
+priv fn Wire.tell_file(w: Wire, chat: str, id: str, state: wb_model.FileState) {
+    if !chat.is_empty() { w.tell(.FileChanged { chat: chat.clone(), id: id.clone(), path: "", state }) }
+}
+
+/// Takes what is about files. False for everything else.
+fn Files.takes(mut f: Files, c: wb_model.Command, w: Wire) -> bool {
+    match c {
+        .Fetch { chat, id } => {
+            f.asked.push(c.clone())
+            w.tell_file(chat, id, .Loading)
+            true
+        },
+        .Visible { .. } => { f.asked.push(c.clone()); true },
+        _ => false,
+    }
+}
+
+/// Nothing will come any more.
+fn Files.drop(mut f: Files, w: Wire) {
+    for c in std.mem.replace(mut f.asked, []) { if c is .Fetch { chat, id } { w.tell_file(chat, id, .Remote) } }
+    for x in std.mem.replace(mut f.wishes, []) { if x.by_hand || x.running { w.tell_file(x.chat, x.id, .Remote) } }
+}
+
+priv fn Files.find(f: Files, chat: str, id: str) -> Option<u64> { f.wishes.find_index({ x => x.chat == chat && x.id == id }) }
+
+/// When there is something to do without any sign from outside, at the latest.
+fn Files.wakes(f: Files, l: Live) -> u64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let out: u64 = 0xFFFF_FFFF_FFFF_FFFF
+    if !l.ready { return out }
+    for x in f.wishes {
+        if x.asked_phone > 0 { out = std.num.min(out, x.asked_phone + PLEA) }
+        else if !x.running && x.not_before > now { out = std.num.min(out, x.not_before) }
+        else if !x.running && l.hosts.is_empty() { out = std.num.min(out, l.asked_hosts_at + HOSTS) }
+    }
+    out
+}
+
+/// Looks at what was asked for.
+fn Live.sort_wishes(mut l: Live, mut f: Files, w: Wire) needs { Keep, std.sys.Clock } fails { wb_protocol.VaultError } {
+    for c in std.mem.replace(mut f.asked, []) {
+        match c {
+            .Fetch { chat, id } => {
+                if f.find(chat, id) is .Some(i) { f.wishes[i].by_hand = true; continue }
+                if l.place_of(chat, id)? is .Some(place) { f.wishes.push(Wish { chat: chat.clone(), id: id.clone(), by_hand: true, place }) }
+                else { w.failed(c) }
+            },
+            .Visible { chat, ids } => {
+                // What is off the screen again does not have to come.
+                f.wishes.retain({ x => x.by_hand || x.running })
+                for id in ids {
+                    if f.find(chat, id) is .Some(_) { continue }
+                    let place = l.place_of(chat, id)? ?? continue
+                    if comes_by_itself(place, match place.from { .Some(j) => l.contact(j)? is .Some(_), .None => true }) { f.wishes.push(Wish { chat: chat.clone(), id: id.clone(), by_hand: false, place }) }
+                }
+            },
+            _ => (),
+        }
+    }
+}
+
+priv fn Live.place_of(l: Live, chat: str, id: str) -> Option<wb_protocol.Place> needs { Keep } fails { wb_protocol.VaultError } {
+    let at = wb_protocol.Jid.from_chat(chat) ?? return .None
+    provide { KeepVault } { l.client.file_of(at, id)? }
+}
+
+/// Pictures and voice notes, from us or from somebody in the address book. A stranger sends nothing to this disk by itself.
+fn comes_by_itself(p: wb_protocol.Place, friend: bool) -> bool {
+    match p.kind { .Photo | .Sticker | .Voice => p.size <= MAX_ITSELF, _ => false } && friend
+}
+
+// ---- Between two messages
+
+/// Takes in what the helpers have brought, and gives them more to do.
+fn Live.get_files(mut l: Live, mut f: Files, mut line: Line, w: Wire, g: Gets) -> Option<End>
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    while g.done.try_recv() is .Ok(x) {
+        w.note(Fact.got(x.how))
+        if l.brought(mut f, mut line, w, x) is .Some(end) { return .Some(end) }
+    }
+    // Names and pins come before all pictures.
+    for p in l.client.state_files() {
+        let id = std.enc.hex_str(p.plain)
+        if f.find("", id) is .None { f.wishes.push(Wish { chat: "", id, by_hand: true, place: p.clone() }) }
+    }
+    for (chat, id, found) in std.mem.replace(mut l.again, []) {
+        let i = f.find(chat, id) ?? continue
+        if f.wishes[i].asked_phone == 0 { continue }
+        let place = try { l.place_of(chat, id)? } catch { e => return .Some(.Disk(e)) }
+        if found && place is .Some(p) { f.wishes[i].place = p; f.wishes[i].asked_phone = 0 }
+        else if l.settle(mut f, mut line, w, i, "", .Failed) is .Some(end) { return .Some(end) }
+    }
+    if !l.ready || l.leaving > 0 { return .None }
+    if (try l.sort_wishes(mut f, w)) is .Err(why) { return .Some(.Disk(why)) }
+    let now = std.sys.Clock.now()
+    let i: u64 = 0
+    while i < f.wishes.len() {
+        let late = f.wishes[i].asked_phone > 0 && now >= f.wishes[i].asked_phone + PLEA
+        // Nobody says where files are.
+        let lost = !f.wishes[i].running && f.wishes[i].asked_phone == 0 && l.hosts.is_empty() && l.asked_hosts && now >= l.asked_hosts_at + HOSTS
+        if !late && !lost { i += 1; continue }
+        if !f.wishes[i].chat.is_empty() { l.give_up_on(mut f, w, i) }
+        else if l.state_over(mut f, mut line, w, i, .None) is .Some(end) { return .Some(end) }
+    }
+    if f.wishes.is_empty() && l.hosts.is_empty() && l.asked_hosts && now >= l.asked_hosts_at + HOSTS { l.asked_hosts = false }
+    let next = f.next(now)
+    l.getting = next is .Some(_) || f.running() > 0
+    if next is .None || f.running() >= AT_ONCE { return .None }
+    if l.hosts.is_empty() {
+        if l.asked_hosts { return .None }
+        l.asked_hosts = true
+        l.asked_hosts_at = now
+        let none: Vec<wb_model.Event> = []
+        return l.perform(mut line, w, l.client.ask_hosts(), mut none)
+    }
+    while f.running() < AT_ONCE {
+        let i = f.next(now) ?? break
+        f.wishes[i].running = true
+        let x = f.wishes[i].clone()
+        let urls: Vec<str> = []
+        for h in l.hosts { urls.push("${if l.local { "http" } else { "https" }}://$h${x.place.address()}") }
+        w.tell_file(x.chat, x.id, .Loading)
+        let _ = g.asked.try_send(Errand { chat: x.chat.clone(), id: x.id.clone(), place: x.place.clone(), urls, dir: f.dir.clone(), most: if x.chat.is_empty() { wb_protocol.MAX_STATE } else if x.by_hand { MAX_WHOLE } else { MAX_ITSELF + 64 } })
+    }
+    .None
+}
+
+priv fn Files.running(f: Files) -> u64 { let n: u64 = 0; for x in f.wishes { if x.running { n += 1 } }; n }
+
+/// What to fetch next: first what somebody has clicked. The same file is never fetched twice at the same time.
+fn Files.next(f: Files, now: u64) -> Option<u64> {
+    for by_hand in [true, false] {
+        for i in 0..f.wishes.len() {
+            let x = f.wishes[i]
+            if x.by_hand != by_hand || x.running || x.asked_phone > 0 || x.not_before > now { continue }
+            if f.wishes.find_index({ y => y.running && y.place.plain == x.place.plain }) is .Some(_) { continue }
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn Live.brought(mut l: Live, mut f: Files, mut line: Line, w: Wire, x: Fetched) -> Option<End>
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    let i = f.find(x.chat, x.id) ?? return .None
+    f.wishes[i].running = false
+    if x.chat.is_empty() {
+        match x.how {
+            .Here(path) => return l.state_over(mut f, mut line, w, i, .Some(path.clone())),
+            .Failed(_) => if f.wishes[i].tries + 1 >= MAX_TRIES { return l.state_over(mut f, mut line, w, i, .None) },
+            .Gone | .Wrong | .TooLarge => return l.state_over(mut f, mut line, w, i, .None),
+        }
+    }
+    match x.how {
+        .Here(path) => l.settle(mut f, mut line, w, i, path, .Ready),
+        .Wrong => l.settle(mut f, mut line, w, i, "", .Failed),
+        // It waits for a click.
+        .TooLarge => {
+            if f.wishes[i].by_hand { l.give_up_on(mut f, w, i) } else {
+                w.tell_file(x.chat, x.id, .Remote)
+                let _ = f.wishes.remove(i) ?? return .None
+            }
+            .None
+        },
+        .Gone => {
+            let chat = wb_protocol.Jid.from_chat(x.chat) ?? return .None
+            // Only for a person who waits for it: our phone has to wake up for this.
+            if !f.wishes[i].by_hand || f.wishes[i].had_phone || f.pleas >= MAX_PLEAS || !l.ready { return l.settle(mut f, mut line, w, i, "", .Failed) }
+            f.pleas += 1
+            f.wishes[i].had_phone = true
+            f.wishes[i].asked_phone = std.sys.Clock.now()
+            let step = try { provide { KeepVault } { l.client.ask_for_file(chat, x.id)? } } catch { e => return .Some(.Disk(e)) }
+            let none: Vec<wb_model.Event> = []
+            l.perform(mut line, w, step, mut none)
+        },
+        .Failed(_) => {
+            f.wishes[i].tries += 1
+            if f.wishes[i].tries >= MAX_TRIES {
+                l.give_up_on(mut f, w, i)
+                // Perhaps other servers are better.
+                l.hosts = []
+                l.asked_hosts = false
+            } else { f.wishes[i].not_before = std.sys.Clock.now() + f.wishes[i].tries * SECOND }
+            .None
+        },
+    }
+}
+
+/// A part of the state of the chats is here, or cannot be had now. It is for the client alone and does not stay on the disk.
+priv fn Live.state_over(mut l: Live, mut f: Files, mut line: Line, w: Wire, i: u64, path: Option<str>) -> Option<End>
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    let x = f.wishes.remove(i) ?? return .None
+    let inside: Option<Vec<u8>> = .None
+    if path is .Some(there) {
+        if (try std.sys.Fs.read(there)) is .Ok(data) { inside = .Some(data) }
+        std.sys.Fs.remove(there) ?? ()
+    }
+    let step = try { provide { KeepVault } { l.client.state_file(x.place, inside)? } } catch { e => return .Some(.Disk(e)) }
+    let none: Vec<wb_model.Event> = []
+    l.perform(mut line, w, step, mut none)
+}
+
+/// This is how it stays, also after the next start.
+priv fn Live.settle(mut l: Live, mut f: Files, mut line: Line, w: Wire, i: u64, path: str, state: wb_model.FileState) -> Option<End>
+    needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    let x = f.wishes[i].clone()
+    let _ = f.wishes.remove(i) ?? return .None
+    let events: Vec<wb_model.Event> = [.FileChanged { chat: x.chat.clone(), id: x.id.clone(), path: path.clone(), state }]
+    l.perform(mut line, w, wb_protocol.Step { changes: [], events: [], nodes: [] }, mut events)
+}
+
+/// It did not work now. After the next start nobody remembers that.
+priv fn Live.give_up_on(mut l: Live, mut f: Files, w: Wire, i: u64) {
+    w.tell_file(f.wishes[i].chat, f.wishes[i].id, .Failed)
+    let _ = f.wishes.remove(i) ?? return
+}
+
+// ---- The helpers
+
+/// Removes what a break has left: a half decrypted file at once, a half fetched one after a week. Until then it can
+/// go on. Only for the start, when no helper works. `now` is in nanoseconds since 1970.
+fn sweep(dir: str, now: i64) needs { std.sys.Fs } {
+    let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+    for f in all {
+        let path = std.path.join(dir, f.name)
+        if f.name.ends_with(".new") || f.name.ends_with(STATE) { std.sys.Fs.remove(path) ?? () }
+        else if f.name.ends_with(".part") && (try std.sys.Fs.stat(path)) is .Ok(s) && s.modified.ns < now - WEEK { std.sys.Fs.remove(path) ?? () }
+    }
+}
+
+/// A helper's work, until `asked` is closed.
+fn run_errands(g: Gets, w: Wire, local: bool) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
+    provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: local, allow_private_ips: local }) } {
+        loop {
+            let e = g.asked.recv() catch { std.sync.ChannelClosed => return }
+            let how = get_file(e, g, w)
+            let _ = g.done.try_send(Fetched { chat: e.chat.clone(), id: e.id.clone(), how })
+            w.ring()
+        }
+    }
+}
+
+/// The ending of a file that the client needs for itself.
+priv const STATE: str = ".state"
+
+/// Only endings that we know, and none that a system would run.
+fn ending(p: wb_protocol.Place) -> str {
+    if p.kind is .State { return STATE }
+    let kind = if (try p.mime.find(";")) is .Ok(at) { p.mime[0..at] } else { p.mime }
+    match kind.trim() {
+        "image/jpeg" => ".jpg", "image/png" => ".png", "image/webp" => ".webp", "image/gif" => ".gif"
+        "video/mp4" => ".mp4", "video/3gpp" => ".3gp", "video/webm" => ".webm", "video/quicktime" => ".mov"
+        "audio/ogg" => ".ogg", "audio/mpeg" => ".mp3", "audio/mp4" => ".m4a", "audio/aac" => ".aac", "audio/amr" => ".amr", "audio/wav" => ".wav"
+        "application/pdf" => ".pdf", "text/plain" => ".txt"
+        _ => "",
+    }
+}
+
+fn get_file(e: Errand, g: Gets, w: Wire) -> Got needs { http.Client, std.sys.Fs, std.sys.Clock } {
+    let name = std.path.join(e.dir, std.enc.hex_str(e.place.plain))
+    let path = "$name${ending(e.place)}"
+    try {
+        if std.sys.Fs.exists(path)? { return .Here(path) }
+        if (try make_folder(e.dir)) is .Err(_) { return .Failed(0) }
+        let part = "$name.part"
+        let old = if std.sys.Fs.exists(part)? { size_of(part)? } else { 0 }
+        for from in [old, 0] {
+            let how: Got = .Failed(0)
+            for url in e.urls {
+                how = try { fetch_part(url, part, from, e, g, w)? } catch { std.sys.IoError { .. } | http.ClientError.Request { .. } | http.ClientError.Response { .. } | http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => .Failed(0) }
+                if !(how is .Failed(_)) { break }
+            }
+            if !(how is .Here(_)) { if how is .TooLarge { std.sys.Fs.remove(part)? }; return how }
+            if is_good(part, e.place)? {
+                let fine = decrypt_file(part, "$name.new", path, e.place)?
+                std.sys.Fs.remove(part)?
+                return if fine { .Here(path) } else { .Wrong }
+            }
+            std.sys.Fs.remove(part)?
+            // What was here before may have spoiled it.
+            if from == 0 { break }
+        }
+        .Wrong
+    } catch { std.sys.IoError { .. } => .Failed(0) }
+}
+
+priv fn size_of(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    std.sys.Fs.size(fd)?
+}
+
+/// Fetches what is missing behind `from`. `Here` means that the server has nothing more.
+priv fn fetch_part(url: str, part: str, from: u64, e: Errand, g: Gets, w: Wire) -> Got
+    needs { http.Client, std.sys.Fs, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.sys.IoError } {
+    let ask = http.ClientRequest.get(url).with_header("Origin", "https://web.whatsapp.com")?.with_header("Referer", "https://web.whatsapp.com/")?
+    if from > 0 { ask = ask.with_header("Range", "bytes=$from-")? }
+    let (status, headers, body) = http.Client.open(ask.with_timeout(http.ClientTimeout { total_ms: 0 }).with_max_response_bytes(MAX_WHOLE))?.into_parts()
+    defer http.Client.close_body_quiet(move body)
+    if status == 403 || status == 404 || status == 410 { return .Gone }
+    // All of it is here already, or nothing of it is good. The check will say.
+    if status == 416 && from > 0 { return .Here("") }
+    let on = status == 206 && from > 0 && (headers.get("Content-Range") ?? "").starts_with("bytes $from-")
+    if !on && status != 200 { return .Failed(status) }
+    let at = if on { from } else { 0 }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(part), if on { .ReadWrite } else { .Truncate }, 0o600)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    let told = std.sys.Clock.now()
+    loop {
+        let piece = http.Client.read_body(mut body, PIECE)?
+        write_all_at(fd, at, piece.data)?
+        at += piece.data.len()
+        if at > e.most { return .TooLarge }
+        if piece.done { return .Here("") }
+        if g.asked.is_closed() { return .Failed(0) }
+        let now = std.sys.Clock.now()
+        if now - told >= SHOW_EVERY {
+            told = now
+            if !e.chat.is_empty() { w.tell(.Progress { chat: e.chat.clone(), id: e.id.clone(), done: at }) }
+        }
+    }
+}
+
+priv fn write_all_at(fd: std.os.Fd, at: u64, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let done: u64 = 0
+    while done < data.len() { done += std.sys.Fs.write_at(fd, at + done, data[done..data.len()])? }
+}
+
+priv fn is_good(part: str, p: wb_protocol.Place) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(part, .Read)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    let check = p.check()
+    let at: u64 = 0
+    loop {
+        let piece = std.bytes.Bytes.new()
+        let n = std.sys.Fs.read_at(fd, at, PIECE, mut piece)?
+        if n == 0 { break }
+        at += n
+        check.add(piece.view_of())
+    }
+    check.good()
+}
+
+/// Decrypts `part` into `new`, and gives it its name when it is what the message has promised.
+priv fn decrypt_file(part: str, new: str, path: str, p: wb_protocol.Place) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let good = write_plain(part, new, p)?
+    if good { std.sys.Fs.rename(new, path)? } else { std.sys.Fs.remove(new)? }
+    good
+}
+
+priv fn write_plain(part: str, new: str, p: wb_protocol.Place) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let from = std.sys.Fs.open(part, .Read)?
+    defer std.sys.Fs.close(move from) ?? ()
+    let to = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(new), .Truncate, 0o600)?
+    defer std.sys.Fs.close(move to) ?? ()
+    let open = p.opener()
+    let (at, out): (u64, u64) = (0, 0)
+    loop {
+        let piece = std.bytes.Bytes.new()
+        let n = std.sys.Fs.read_at(from, at, PIECE, mut piece)?
+        if n == 0 { break }
+        at += n
+        let plain = open.add(piece.view_of())
+        write_all_at(to, out, plain)?
+        out += plain.len()
+    }
+    let last = open.finish() ?? return false
+    write_all_at(to, out, last)?
+    // The store will say that it is here, also after a power cut.
+    std.sys.Fs.sync(to, .Stable)?
+    true
+}

@@ -3,27 +3,20 @@ package main
 import (
 	"bytes"
 	"compress/zlib"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/hmac"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	mathrand "math/rand/v2"
 	"net/http"
 	"strconv"
+	"time"
 
+	"go.mau.fi/whatsmeow"
 	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
-	"go.mau.fi/whatsmeow/proto/waMmsRetry"
 	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/types"
-	"go.mau.fi/whatsmeow/util/cbcutil"
-	"go.mau.fi/whatsmeow/util/hkdfutil"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -34,6 +27,7 @@ type Trouble string
 const (
 	FileGone   Trouble = "gone"   // the server does not have it any more
 	FileBroken Trouble = "broken" // one bit of it is changed
+	FileWhole  Trouble = "whole"  // it comes from the beginning, also when only the rest is asked for
 	FileForged Trouble = "forged" // only the signature at its end is changed
 	FileShort  Trouble = "short"  // the line breaks in the middle
 	FileStuck  Trouble = "stuck"  // the line stays open, and nothing more comes
@@ -76,32 +70,24 @@ func (s *Server) SendHistory(part *waHistorySync.HistorySync, inside bool) error
 		file.notice.InitialHistBootstrapInlinePayload = packed.Bytes()
 		return s.announce(file)
 	}
-	key := make([]byte, 32)
-	_, _ = rand.Read(key) // it never fails
-	all := hkdfutil.SHA256(key, nil, []byte("WhatsApp History Keys"), 112)
-	if file.data, err = cbcutil.Encrypt(all[16:48], all[:16], packed.Bytes()); err != nil {
+	up, err := seal(packed.Bytes(), whatsmeow.MediaHistory)
+	if err != nil {
 		return err
 	}
-	mac := hmac.New(sha256.New, all[48:80])
-	mac.Write(all[:16])
-	mac.Write(file.data)
-	file.data = append(file.data, mac.Sum(nil)[:10]...)
-	hash, encHash := sha256.Sum256(packed.Bytes()), sha256.Sum256(file.data)
-	file.notice.FileSHA256, file.notice.FileEncSHA256, file.notice.MediaKey = hash[:], encHash[:], key
-	file.notice.FileLength = proto.Uint64(uint64(packed.Len()))
+	file.data = up.data
+	file.notice.FileSHA256, file.notice.FileEncSHA256, file.notice.MediaKey = up.hash, up.encHash, up.key
+	file.notice.FileLength = &up.size
 	return s.announce(file)
 }
 
 // announce uploads the file under a new path and tells the device.
 func (s *Server) announce(file *historyFile) error {
 	s.lock.Lock()
-	if s.files == nil {
-		s.files, s.announced = make(map[string]*historyFile), make(map[string]*historyFile)
+	if s.announced == nil {
+		s.announced = make(map[string]*historyFile)
 	}
 	if file.data != nil {
-		path := fmt.Sprintf("/v/history/%d", len(s.files))
-		s.files[path] = file
-		file.notice.DirectPath = proto.String(path + "?ccb=1")
+		file.notice.DirectPath = proto.String(s.store("md-msg-hist", file.notice.GetFileEncSHA256(), file.data))
 	}
 	s.lock.Unlock()
 	return s.sendWith(s.me, &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
@@ -118,9 +104,12 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 		trouble, s.troubles = s.troubles[0], s.troubles[1:]
 	}
 	s.state.Fetched++
+	if r.Header.Get("Range") != "" {
+		s.state.Resumed++
+	}
 	s.lock.Unlock()
 	query := r.URL.Query()
-	if file == nil || query.Get("mms-type") != "md-msg-hist" || query.Get("hash") != base64.URLEncoding.EncodeToString(file.notice.GetFileEncSHA256()) {
+	if file == nil || query.Get("mms-type") != file.word || query.Get("hash") != base64.URLEncoding.EncodeToString(file.hash) {
 		http.Error(w, "no such file", http.StatusNotFound)
 		return
 	}
@@ -132,6 +121,8 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 	case ServerBusy:
 		http.Error(w, "busy", http.StatusServiceUnavailable)
 		return
+	case FileWhole:
+		r.Header.Del("Range")
 	case FileBroken:
 		data = bytes.Clone(data)
 		data[len(data)/2] ^= 1
@@ -150,8 +141,8 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request) {
 		}
 		panic(http.ErrAbortHandler)
 	}
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	_, _ = w.Write(data)
+	// This one also gives a part of it.
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
 func (s *Server) mediaHosts() waBinary.Node {
@@ -168,26 +159,8 @@ func (s *Server) uploadAgain(id string, node *waBinary.Node) error {
 	if file == nil || node.Attrs["category"] != "peer" {
 		return fmt.Errorf("the client asks for the file of %s again", id)
 	}
-	text, _ := node.GetChildByTag("encrypt", "enc_p").Content.([]byte)
-	iv, _ := node.GetChildByTag("encrypt", "enc_iv").Content.([]byte)
-	block, err := aes.NewCipher(hkdfutil.SHA256(file.notice.GetMediaKey(), nil, []byte("WhatsApp Media Retry Notification"), 32))
-	if err != nil {
+	if err := openRequest(id, file.notice.GetMediaKey(), node); err != nil {
 		return err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return err
-	}
-	if len(iv) != gcm.NonceSize() {
-		return errors.New("the request for a file has no nonce")
-	}
-	plain, err := gcm.Open(nil, iv, text, []byte(id))
-	if err != nil {
-		return fmt.Errorf("the request for a file: %w", err)
-	}
-	var asked waMmsRetry.ServerErrorReceipt
-	if err = proto.Unmarshal(plain, &asked); err != nil || asked.GetStanzaID() != id {
-		return fmt.Errorf("the request for a file names %q, %w", asked.GetStanzaID(), err)
 	}
 	s.busy.Go(func() {
 		if err := s.announce(&historyFile{notice: proto.CloneOf(file.notice), data: file.data}); err != nil {

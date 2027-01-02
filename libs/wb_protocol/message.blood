@@ -20,6 +20,8 @@ pub struct Quoted {
 @derive(std.Eq, std.Show)
 pub enum Said {
     Text { text: str, quote: Option<Quoted> }
+    /// A picture, a voice note or anything else with a file.
+    File(Media)
     /// The message `of` has a new text. It counts only when the same person wrote that message, and
     /// only the app can know this.
     Edit { of: str, text: str }
@@ -36,6 +38,8 @@ enum Meaning {
     Said(Said)
     /// The phone has old messages for us.
     History(schema.HistorySyncNotification)
+    /// The phone has keys for the state of the chats.
+    StateKeys(schema.AppStateSyncKeyShare)
     /// WhatsApp talks to itself: settings, keys. Nobody has to see it.
     Silent
 }
@@ -61,7 +65,7 @@ fn meaning(m: schema.Message, kind: str) -> Meaning { inside(m, kind, 0) }
 priv fn inside(m: schema.Message, kind: str, depth: u64) -> Meaning {
     let strange: Meaning = .Said(.Unsupported { kind: if kind == "" { "unknown" } else { kind.clone() } })
     if depth > MAX_WRAPPERS { return strange }
-    if m.viewOnceMessage is .Some(_) || m.viewOnceMessageV2 is .Some(_) || m.viewOnceMessageV2Extension is .Some(_) {
+    if is_view_once(m) || m.viewOnceMessage is .Some(_) || m.viewOnceMessageV2 is .Some(_) || m.viewOnceMessageV2Extension is .Some(_) {
         return .Said(.Unsupported { kind: "view once" })
     }
     if m.ephemeralMessage is .Some(w) { return unwrapped(w.view(), kind, depth) }
@@ -76,6 +80,7 @@ priv fn inside(m: schema.Message, kind: str, depth: u64) -> Meaning {
     if m.extendedTextMessage is .Some(long) {
         if long.view().text is .Some(text) { return .Said(.Text { text: text.clone(), quote: quoted(long.view().contextInfo) }) }
     }
+    if media_of(m) is .Some(f) { return .Said(.File(f)) }
     // The key for a group, and nothing else: the message itself is beside it.
     if kind == "" && m.senderKeyDistributionMessage is .Some(_) { return .Silent }
     strange
@@ -89,6 +94,7 @@ priv fn unwrapped(w: schema.FutureProofMessage, kind: str, depth: u64) -> Meanin
 /// A protocol message changes another message, or is for the program only.
 priv fn order(p: schema.ProtocolMessage) -> Meaning {
     if p.historySyncNotification is .Some(h) { return .History(h.clone()) }
+    if p.appStateSyncKeyShare is .Some(k) { return .StateKeys(k.clone()) }
     let key = p.key ?? return .Silent
     let of = key.ID ?? return .Silent
     // Said from the sender's side. False means that an admin of a group deletes what others wrote.
@@ -105,11 +111,14 @@ priv fn order(p: schema.ProtocolMessage) -> Meaning {
 
 priv fn plain_text(m: schema.Message) -> Option<str> {
     if m.conversation is .Some(text) { return .Some(text.clone()) }
-    let long = m.extendedTextMessage ?? return .None
-    long.view().text.clone()
+    if m.extendedTextMessage is .Some(long) { return long.view().text.clone() }
+    // What stands below a file can be changed and quoted like a text.
+    if m.documentWithCaptionMessage is .Some(w) { if w.view().message is .Some(inner) { if media_of(inner.view()) is .Some(f) { return .Some(f.caption.clone()) } } }
+    let f = media_of(m) ?? return .None
+    .Some(f.caption.clone())
 }
 
-priv fn quoted(info: Option<std.Box<schema.ContextInfo>>) -> Option<Quoted> {
+fn quoted(info: Option<std.Box<schema.ContextInfo>>) -> Option<Quoted> {
     let box = info ?? return .None
     let c = box.view()
     let id = c.stanzaID ?? return .None

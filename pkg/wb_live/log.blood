@@ -90,6 +90,13 @@ fn Fact.safe(e: SafeFault) -> Fact {
     Fact { text: match e { .Gone => "the key for the keys is gone", .Disk => "the folder of the keys gave an error", .NoCipher => "no cipher", .Busy => "open already" } }
 }
 
+fn Fact.got(how: Got) -> Fact {
+    Fact { text: match how {
+        .Here(_) => "a file is here", .Gone => "a file is not on the server", .Wrong => "a file is not the right one", .TooLarge => "a file is larger than it should be"
+        .Failed(status) => "a file did not come, ${if status == 0 { "no network or no room" } else { "status $status" }}"
+    } }
+}
+
 /// What the protocol has found out. None for what is no news here, or is in the log already.
 fn Fact.event(e: wb_protocol.Event) -> Option<Fact> {
     let text = match e {
@@ -104,6 +111,7 @@ fn Fact.event(e: wb_protocol.Event) -> Option<Fact> {
         .Unproven { .. } => "a device without a proof",
         .NotSigned { .. } => "a device that is not signed",
         .Untrusted { .. } => "a new identity key",
+        .FileAgain { found, .. } => if found { "a file was uploaded again" } else { "a file is gone" },
         .NotSent { why, .. } => "not sent, ${match why {
             .ReadOnly => "only reads",
             .Nobody => "no device",
@@ -116,6 +124,10 @@ fn Fact.event(e: wb_protocol.Event) -> Option<Fact> {
         .WrongName { .. } => "a wrong name",
         .Repeated(_) => "a message came twice",
         .MediaHosts(all) => "${all.len()} hosts for files",
+        .State(all) => "${all.len()} changes of the state",
+        .StateKeyMissing { asked } => "a key for the state is missing, ${if asked { "asked the phone" } else { "not asked again" }}",
+        .StateSumWrong => "a sum of the state is wrong, and the change is genuine",
+        .StateWrong => "a part of the state does not add up",
         .PastChats(all) => "history, ${all.len()} chats",
         .Names(all) => "history, ${all.len()} names",
         .Groups(all) => "${all.len()} groups",

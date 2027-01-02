@@ -405,6 +405,7 @@ fn said_line(s: Said) -> str {
             .Some(q) => "$text (to ${q.id} of ${(q.from ?? server_jid()).user}: ${q.text})",
             .None => text.clone(),
         },
+        .File(f) => "${f.kind} ${f.name} ${f.caption}${if f.place is .None { " nowhere" } else { "" }}${if f.quote is .Some(q) { " to ${q.id}" } else { "" }}",
         .Edit { of, text } => "edit $of $text",
         .Delete { of } => "delete $of",
         .React { to, emoji } => "react $to $emoji",
@@ -604,6 +605,8 @@ test "a disk that fails changes nothing and sends nothing" {
         assert s.changes.len() == 0 && s.events.len() == 0 && s.nodes.len() == 0
         assert outcome(mut a, one)? == "Mina: one | receipt:inactive"
         // A damaged session is an error too, and not "unknown sender".
+        // The step before is on the disk: the client does not look at its own copy of it any more.
+        let _ = a.on(Node { tag: "nothing" })?
         for (key, value) in a.disk.clone().entries() { if key.starts_with("session/") { a.disk.insert(key.clone(), value[0..40].to_vec()) } }
         let two = message("2", mina(), p.writes("two", 1)?)
         assert (try a.on(two)) is .Err(.Damaged)
