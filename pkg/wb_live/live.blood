@@ -208,6 +208,8 @@ enum End {
     Outdated
     /// Linking needs a passkey.
     Passkey
+    /// The time of the codes is over, and no phone has read one.
+    CodesOver
     /// The account is locked for so many seconds, and the window knows it already.
     Locked(u64)
     /// Not linked, and nobody has said yes to linking.
@@ -264,6 +266,8 @@ struct Live {
     counted: bool = false
     /// A QR code was shown.
     coded: bool = false
+    /// When the last one is over.
+    codes_end: u64 = 0
     /// Since when we are connected, and since when we are logged in.
     opened: u64 = 0
     since: u64 = 0
@@ -454,8 +458,8 @@ priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, 
                 let open: Option<str> = .None
                 if l.ready && end is .Broken(_) { if l.client.owed() is .Some(.Confirmation(id)) { open = .Some(id.clone()) } }
                 // After linking the server wants a new connection, and that is no fault: it comes at once. Nor is a window that closes,
-                // or a question for a passkey.
-                if !(end is .Again | .HungUp | .Passkey) {
+                // a question for a passkey, or codes that nobody has read.
+                if !(end is .Again | .HungUp | .Passkey | .CodesOver) {
                     let went = l.went(end)
                     p.count(held, went, l.answered, open, now_seconds())
                     p.wait(l.wait)
@@ -489,6 +493,7 @@ priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, 
                 w.tell(.Halted { why: .NeedsPasskey })
                 return .GaveUp
             },
+            .CodesOver => return .GaveUp,
             .Replaced => {
                 w.tell(.Linked { link: .Replaced })
                 w.halt(.Replaced)
@@ -515,10 +520,8 @@ priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, 
             w.abandon(id, t)
             w.tell(.Trouble { text: "WhatsApp never confirmed one of your messages. It may have arrived all the same." })
         }
-        if coded {
-            w.tell(.Codes { codes: [] })
-            return .GaveUp
-        }
+        // The window hears `Stopped`. No codes would say that the phone has read one.
+        if coded { return .GaveUp }
         // Without a link there is nothing to keep: each start needs a person.
         if linked { w.remember(p, mut counted) }
         if !stopped { if p.stops() is .Some(why) { w.halt(why); stopped = true } }
@@ -807,10 +810,16 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
     }
 }
 
+fn Live.shows_codes(l: Live) -> bool { l.coded && !l.linked }
+
+/// How long so many codes are good together. The same times as in whatsmeow: 20 seconds for each, and a minute for the first of six.
+fn codes_last(count: u64) -> u64 { (count * 20 + if count >= 6 { 40 } else { 0 }) * SECOND }
+
 /// When there is something to do again, also if nobody says anything.
 fn Live.wakes(l: Live, d: Digest, f: Files) -> u64 needs { std.sys.Clock } {
     let at = if l.untidy { std.sys.Clock.now() + TIDY_PAUSE } else { std.num.min(d.wakes(), f.wakes(l)) }
     if l.goes_by_time() { at = std.num.min(at, l.over_at) }
+    if l.shows_codes() { at = std.num.min(at, l.codes_end) }
     if l.watch.waits() { std.num.min(at, l.watch.rest) } else { at }
 }
 
@@ -836,6 +845,7 @@ priv fn Live.chase(mut l: Live, mut line: Line, w: Wire) -> Option<End>
     needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let now = std.sys.Clock.now()
     if !l.ready {
+        if l.shows_codes() && now >= l.codes_end { return .Some(.CodesOver) }
         let waits = l.client.device.jid is .Some(_) && !l.coded
         return if waits && now - l.opened > LATE { .Some(.Broken(.Slow)) } else { .None }
     }
@@ -948,6 +958,8 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
         if e is .Groups(groups) { events.append_cloned(try { timers(groups)? } catch { why => return .Some(.Disk(why)) }) }
         match e {
             .Codes(all) => {
+                // Codes with a new secret take the place of the old ones, and the time goes on.
+                if !l.coded { l.codes_end = now + codes_last(all.len()) }
                 l.coded = true
                 w.tell(.Codes { codes: [wb_model.Code { text: c.clone() } for c in all] })
             },

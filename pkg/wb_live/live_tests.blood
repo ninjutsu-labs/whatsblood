@@ -267,6 +267,10 @@ test "a client that only reads keeps nothing for the day on which it may write" 
     }
 }
 
+test "six codes are good for 160 seconds together, as in whatsmeow" {
+    assert codes_last(6) == 160 * SECOND && codes_last(5) == 100 * SECOND && codes_last(1) == 20 * SECOND
+}
+
 test "a yes that nobody has asked for changes nothing" {
     provide { std.sys.Host } {
         let w = Wire.new()

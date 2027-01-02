@@ -96,6 +96,7 @@ type Server struct {
 	me       *contact // the phone as a sender of messages
 	byNumber bool
 	answers  []waBinary.Node // to the next scans
+	codes    int             // for the next client, 0 for as many as the real server gives
 	listen   net.Listener
 	http     *http.Server
 	ctx      context.Context // ends when the server closes
@@ -328,8 +329,9 @@ func (s *Server) pair(ctx context.Context, conn *noiseConn, data *waWa6.ClientPa
 	device.noise = noise
 
 	me := &pairing{scans: make(chan scan), says: make(chan waBinary.Node)}
-	refs := make([]string, qrRefs)
-	children := make([]waBinary.Node, qrRefs)
+	count := s.codeCount()
+	refs := make([]string, count)
+	children := make([]waBinary.Node, count)
 	for i := range refs {
 		refs[i] = fmt.Sprintf("2@fake-%s-%x", s.newID(), *keys.NewKeyPair().Pub)
 		children[i] = waBinary.Node{Tag: "ref", Content: []byte(refs[i])}
@@ -512,6 +514,23 @@ func (s *Server) AnswerScans(nodes ...waBinary.Node) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 	s.answers = append(s.answers, nodes...)
+}
+
+// GiveCodes says how many codes a client gets from now on. The fewer, the
+// sooner their time is over.
+func (s *Server) GiveCodes(n int) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.codes = n
+}
+
+func (s *Server) codeCount() int {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.codes == 0 {
+		return qrRefs
+	}
+	return s.codes
 }
 
 func (s *Server) otherAnswer() (waBinary.Node, bool) {

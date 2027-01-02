@@ -86,6 +86,7 @@ fn Fact.end(e: End) -> Fact {
             .Replaced => "replaced by another connection",
             .Outdated => "our version is too old",
             .Passkey => "the server asks for a passkey to link, and we have none",
+            .CodesOver => "nobody has read a code in time",
             .Locked(_) => "the account is locked",
             .Unasked => "not linked, and nobody has said yes to it",
             .Unlinked(known) => "unlinked by the person, ${if known { "confirmed" } else { "not confirmed" }}",
