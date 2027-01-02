@@ -18,10 +18,14 @@ priv fn heard_in(s: Step) -> str {
     let out = ""
     for e in s.events {
         match e {
-            .Message { said, beside, .. } => out.push("${said_line(said)}${if beside.edited { "*" } else { "" }}, "),
+            .Message { id, said, beside, .. } => {
+                // Only so the app knows that it is a message, and no order.
+                if said is .Delete { of, .. } { assert beside.deleted == (of == id) }
+                out.push("${said_line(said)}${if beside.edited { "*" } else { "" }}, ")
+            },
             .TakenBack { id } => out.push("$id taken back, "),
             .NoAdmin { id } => out.push("$id by no admin, "),
-            .Past { messages, .. } => for m in messages { out.push("${m.id} ${said_line(m.said)}${if m.edited { "*" } else { "" }} ${m.reactions.len()}, ") },
+            .Past { messages, .. } => for m in messages { assert m.beside.deleted == (m.said is .Delete { .. }); out.push("${m.id} ${said_line(m.said)}${if m.edited { "*" } else { "" }} ${m.reactions.len()}, ") },
             _ => (),
         }
     }
