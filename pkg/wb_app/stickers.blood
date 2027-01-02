@@ -1,0 +1,56 @@
+/// Stickers, and what stands for a picture or a film until the file itself is there.
+namespace wb_app
+
+pub const STICKER: f32 = 160.0
+
+pub fn is_sticker(body: wb_model.Body) -> bool { if body is .Photo { file, .. } { file.form is .Sticker } else { false } }
+
+/// How large a sticker is shown, whatever size it claims to have. `.None` for anything else.
+pub fn sticker_size(body: wb_model.Body) -> Option<ui.Size> {
+    if body is .Photo { file, .. } && file.form is .Sticker { .Some(fit(file.width.to_f32(), file.height.to_f32(), STICKER, STICKER)) } else { .None }
+}
+
+/// A sticker lies on the wallpaper, without a bubble.
+pub fn sticker_tile(a: Scenery, id: str, body: wb_model.Body, t: Theme, mut v: ui.View<Msg>) {
+    let .Some(size) = sticker_size(body) else { return }
+    if a.photo(id) is .Some(p) && !p.image.is_none() {
+        v.image("sticker", size, p.image)
+        v.describe_image(words.STICKER)
+        return
+    }
+    if a.inside(id) is .Some(p) { v.image("sticker", size, p.image); v.describe_image(words.STICKER); return }
+    let st = v.style(ui.Style { bg: .Some(t.quote), radius: 16.0 })
+    let broken = a.photo(id) is .Some(_) || (wb_model.file_of(body) is .Some(f) && f.state is .Failed)
+    v.row("sticker", ui.Box { style: st, w: .Fixed(size.w), h: .Fixed(size.h), align: .Center, justify: .Center }, |mut v| {
+        v.text("state", if broken { words.BROKEN } else { words.LOADING }, ink(mut v, 13.0, t.muted, false))
+    })
+}
+
+/// A film or a GIF: the small picture that came with it, and on it how long it is and the sign to play.
+pub fn film_tile(a: Scenery, m: wb_model.Message, file: wb_model.File, mine: bool, t: Theme, mut v: ui.View<Msg>) {
+    let gif = file.form is .Gif
+    let now: Option<Picture> = if a.state.film is .Some(f) && f.inside && f.id == m.id && !f.broken { a.film } else { .None }
+    let resting = !(now is .Some(_)) || (a.state.film is .Some(f) && !f.going)
+    let .Some(p) = (if now is .Some(x) && !x.image.is_none() { now } else { a.inside(m.id) }) else {
+        let about = if gif { wb_model.size_label(file.bytes) } else { "${wb_model.length_label(file.seconds)} · ${wb_model.size_label(file.bytes)}" }
+        file_tile(.Play, file, about, mine, t, mut v)
+        return
+    }
+    let size = if file.width > 0 && file.height > 0 { fit(file.width.to_f32(), file.height.to_f32(), TILE_W, TILE_H) } else { fit_up(p.w * 8.0, p.h * 8.0, TILE_W, TILE_H) }
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let st = v.style(ui.Style { radius: 8.0, clip_children: true })
+    let st_dark = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.55)), radius: 26.0 })
+    let st_label = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.55)), radius: 9.0, pad: ui.Insets.xy(7.0, 2.0) })
+    v.stack("film", ui.Box { style: st, w: .Fixed(size.w), h: .Fixed(size.h) }, |mut v| {
+        v.image("still", size, p.image)
+        if resting { v.col("play", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+            v.row("round", ui.Box { style: st_dark, w: .Fixed(52.0), h: .Fixed(52.0), align: .Center, justify: .Center }, |mut v| { icon(mut v, "i", .Play, 26.0, white) })
+        }) }
+        v.col("label", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(7.0) }, |mut v| {
+            v.row("l", ui.Box { style: st_label, w: .Hug, h: .Hug }, |mut v| {
+                v.text("t", if file.state is .Loading && !mine { words.LOADING } else if gif { words.GIF } else { "${wb_model.length_label(file.seconds)} · ${wb_model.size_label(file.bytes)}" }, ink(mut v, 12.0, white, false))
+            })
+        })
+    })
+    v.describe_image(if !gif { words.FILM_PLAY } else if resting { words.GIF_PLAY } else { words.GIF_REST })
+}

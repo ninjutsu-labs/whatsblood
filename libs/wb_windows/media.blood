@@ -4,7 +4,7 @@
 namespace wb_windows
 
 /// The names of media kinds differ only in their first four bytes.
-priv fn media(a: u32) -> Vec<u8> { id(a, 0x0000, 0x0010, [0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]) }
+fn media(a: u32) -> Vec<u8> { id(a, 0x0000, 0x0010, [0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]) }
 
 fn named(library: str, name: str) -> u64 needs { Win } {
     let l = Win.library(wide(library).view_of(), 0, 0x800)

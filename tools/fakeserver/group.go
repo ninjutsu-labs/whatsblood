@@ -234,6 +234,9 @@ func (s *Server) aboutGroups(id string, question *waBinary.Node) waBinary.Node {
 		}
 		return result(id, waBinary.Node{Tag: "groups", Content: all})
 	}
+	if g := s.made(question.Attrs["to"]); g != nil {
+		return result(id, g.node(s.me))
+	}
 	if s.group == nil || question.Attrs["to"] != groupJID {
 		return waBinary.Node{Tag: "iq", Attrs: waBinary.Attrs{"id": id, "type": "error", "from": question.Attrs["to"]},
 			Content: []waBinary.Node{{Tag: "error", Attrs: waBinary.Attrs{"code": "404", "text": "item-not-found"}}}}

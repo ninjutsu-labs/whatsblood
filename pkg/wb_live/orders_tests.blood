@@ -1,0 +1,38 @@
+namespace wb_live
+
+test "a phone number is understood as people write it, and only with its country" {
+    for (text, want) in [
+        ("+1 (555) 010-0001", "15550100001"), ("0015550100001", "15550100001"), ("+1.555/010.0001", "15550100001"), (" +1\u{A0}555\u{202F}0100001 ", "15550100001")
+        ("5550100001", ""), ("0555 0100001", ""), ("+0555 0100001", ""), ("", ""), ("+", ""), ("+12345", ""), ("+1234567890123456", ""), ("+1 555 CALL ME", ""), ("1+5550100001", ""), ("++15550100001", "")
+    ] { assert (digits_in(text) ?? "") == want }
+}
+
+test "an order without an answer is given up once, and a late answer says nothing more" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        provide { ShelfKeep(shared) } {
+            let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+            let none: Vec<wb_model.Event> = []
+            let asks: fn(u64) -> wb_model.Command = { serial => .Rename { serial, chat: "7@g.us", name: "x" } }
+            // Before the login nothing can be sent.
+            let (step, told) = l.order(asks(1))?
+            assert step.nodes.is_empty() && told.len() == 1 && told[0] is .Done { serial, why } && serial == 1 && why == .Offline
+            l.ready = true
+            let (step, told) = l.order(.Rename { serial: 2, chat: "20@lid", name: "x" })?
+            assert step.nodes.is_empty() && told.len() == 1 && told[0] is .Done { why, .. } && why == .NotThere
+            let (step, told) = l.order(asks(3))?
+            assert step.nodes.len() == 1 && told.is_empty()
+            let sent = std.sys.Clock.now()
+            l.orders_late(w, 0)
+            assert heard(w) == ""
+            l.orders_late(w, sent)
+            l.orders_late(w, sent)
+            assert heard(w) == "3 done Other, "
+            let answer = wb_protocol.Event.Ordered { serial: 3, chat: .None, why: .None, refused: [] }
+            assert l.save(w, wb_protocol.Step { changes: [], events: [answer], nodes: [] }, mut none) is .None && heard(w) == ""
+        }
+    }
+}

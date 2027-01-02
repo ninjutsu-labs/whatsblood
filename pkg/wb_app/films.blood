@@ -4,7 +4,8 @@ namespace wb_app
 
 @derive(Eq, Show)
 pub enum FilmAsk {
-    Play { serial: u64, path: str, w: u64, h: u64 }
+    /// With `sound` only what is to be heard.
+    Play { serial: u64, path: str, w: u64, h: u64, sound: bool }
     Go { on: bool }
     Jump { to_ms: i64 }
     Stop
@@ -14,6 +15,8 @@ pub enum FilmAsk {
 @derive(Copy, Eq)
 pub enum FilmNews {
     Ready { length_ms: i64, silent: bool }
+    /// Where a sound is now.
+    At { ms: i64 }
     Ended
     /// It cannot be played here. Another program may do better.
     Broken
@@ -26,6 +29,12 @@ pub struct FilmShot { pub serial: u64, pub at_ms: i64, pub w: u32, pub h: u32, p
 pub struct Playing {
     pub id: str
     pub serial: u64
+    /// A GIF, which plays in its message and not in the viewer.
+    pub inside: bool = false
+    /// A voice note or a song, which has no picture.
+    pub sound: bool = false
+    /// How often it came to its end.
+    pub rounds: u64 = 0
     pub going: bool = true
     pub ready: bool = false
     pub ended: bool = false
@@ -40,15 +49,17 @@ pub const SHOTS: u64 = 2
 /// A film is never decoded larger than this.
 priv const FILM_W: u64 = 1280
 priv const FILM_H: u64 = 1280
+/// How often a sound says where it is, in milliseconds.
+priv const TELL: i64 = 200
 /// A picture that is this late is left out, unless none was shown for a while.
 priv const LATE: i64 = 120
 
-pub fn run_films(l: Line) needs { std.sys.Clock, wb_windows.Win } {
+pub fn run_films(l: Line) needs { std.sys.Clock, std.sys.Fs, wb_windows.Win } {
     let next: Option<FilmAsk> = .None
     loop {
         let ask = match std.mem.replace(mut next, .None) { .Some(a) => move a, .None => l.films.recv() catch { std.sync.ChannelClosed => return } }
-        if move ask is .Play { serial, path, w, h } {
-            match try play_film(l, serial, path, w, h) {
+        if move ask is .Play { serial, path, w, h, sound } {
+            match try play_film(l, serial, path, w, h, sound) {
                 .Ok(after) => next = move after
                 .Err(_) => { let _ = l.film_news.try_send((serial, FilmNews.Broken)) }
             }
@@ -60,9 +71,9 @@ pub fn run_films(l: Line) needs { std.sys.Clock, wb_windows.Win } {
 priv fn wall() -> i64 { (std.perf.now_ns() / 1_000_000).to_i64() }
 
 /// Plays one film until somebody stops it or wants another one, which it gives back.
-priv fn play_film(l: Line, serial: u64, path: str, w: u64, h: u64) -> Option<FilmAsk> needs { std.sys.Clock, wb_windows.Win } fails { wb_windows.Trouble } {
+priv fn play_film(l: Line, serial: u64, path: str, w: u64, h: u64, sound: bool) -> Option<FilmAsk> needs { std.sys.Clock, std.sys.Fs, wb_windows.Win } fails { wb_windows.Trouble } {
     if !(std.os.target() is .Windows) { fail wb_windows.Trouble { text: "Windows only" } }
-    let f = wb_windows.open_film(path, std.num.min<u64>(w, FILM_W), std.num.min<u64>(h, FILM_H))?
+    let f = if sound { wb_windows.open_sound(path)? } else { wb_windows.open_film(path, std.num.min<u64>(w, FILM_W), std.num.min<u64>(h, FILM_H))? }
     defer f.close()
     let _ = l.film_news.try_send((serial, FilmNews.Ready { length_ms: f.length_ms, silent: f.silent }))
     let next = f.shot()?
@@ -70,6 +81,7 @@ priv fn play_film(l: Line, serial: u64, path: str, w: u64, h: u64) -> Option<Fil
     let at_once = true
     let shown = wall()
     f.go(shown)
+    let told: i64 = -TELL
     loop {
         let now = wall()
         f.feed(now)?
@@ -84,9 +96,10 @@ priv fn play_film(l: Line, serial: u64, path: str, w: u64, h: u64) -> Option<Fil
             next = f.shot()?
         }
         // Also when nothing came after the start or after a jump to the end.
-        if next is .None && f.going() { let _ = l.film_news.try_send((serial, FilmNews.Ended)); f.rest(wall()) }
+        if sound && f.going() && !f.is_over() && (f.now(now) - told).abs() >= TELL { told = f.now(now); let _ = l.film_news.try_send((serial, FilmNews.At { ms: told })) }
+        if next is .None && f.going() && (!sound || f.is_over()) { let _ = l.film_news.try_send((serial, FilmNews.Ended)); f.rest(wall()) }
         // Until the next picture is due. Asleep when nothing moves.
-        let wait: i64 = if !f.going() { 60_000 } else if next is .Some(s) { std.num.max<i64>(0, std.num.min<i64>(s.at_ms - f.now(wall()), 100)) } else { 100 }
+        let wait: i64 = if !f.going() { 60_000 } else if sound { 50 } else if next is .Some(s) { std.num.max<i64>(0, std.num.min<i64>(s.at_ms - f.now(wall()), 100)) } else { 100 }
         let ask = match l.films.recv_timeout((wait * 1_000_000).to_u64()) {
             .Ok(a) => move a
             .Err(e) => { if e is .Closed { return .None }; continue }
@@ -97,9 +110,10 @@ priv fn play_film(l: Line, serial: u64, path: str, w: u64, h: u64) -> Option<Fil
                 f.jump(to_ms, wall())?
                 next = f.shot()?
                 at_once = true
+                told = -TELL
             }
             .Stop => return .None
-            .Play { serial, path, w, h } => return .Some(.Play { serial, path, w, h })
+            .Play { serial, path, w, h, sound } => return .Some(.Play { serial, path, w, h, sound })
         }
     }
     .None
@@ -107,20 +121,38 @@ priv fn play_film(l: Line, serial: u64, path: str, w: u64, h: u64) -> Option<Fil
 
 fn State.is_film(s: State, id: str) -> bool { s.model.message_at(id) is .Some(i) && s.model.messages[i].body is .Video { .. } }
 
+/// A GIF plays this often, and then it rests. Without an end it would keep the computer busy.
+priv const GIF_ROUNDS: u64 = 3
+
+/// A press on a GIF or a sound in the chat: play, rest, or go on.
+pub fn State.play_inside(mut s: State, id: str, sound: bool) {
+    if s.film is .Some(f) && f.id == id && f.inside {
+        if f.broken { s.update(.OpenOutside { id: id.clone() }) } else { s.turn_film() }
+        return
+    }
+    s.due = ""
+    s.films += 1
+    s.film = .Some(Playing { id: id.clone(), serial: s.films, inside: true, sound })
+    s.asks.push(.StartFilm)
+}
+
+/// Rests a film that goes, and lets one go on that rests. After its end it begins again.
+priv fn State.turn_film(mut s: State) {
+    let .Some(f) = s.film else { return }
+    let now = f.clone()
+    if now.ended { s.asks.push(.Film { ask: .Jump { to_ms: 0 } }); now.at_ms = 0; now.rounds = 0 }
+    now.going = now.ended || !now.going
+    now.ended = false
+    s.asks.push(.Film { ask: .Go { on: now.going } })
+    s.film = .Some(move now)
+}
+
 /// Play, rest, go on, or begin again: what the button, the space bar and a click on the picture do.
 pub fn State.play(mut s: State) {
     let .Photo { id } = s.over else { return }
     let id = id.clone()
     if !s.is_film(id) { return }
-    if s.film is .Some(f) && f.id == id && !f.broken {
-        let now = f.clone()
-        if now.ended { s.asks.push(.Film { ask: .Jump { to_ms: 0 } }); now.at_ms = 0 }
-        now.going = now.ended || !now.going
-        now.ended = false
-        s.asks.push(.Film { ask: .Go { on: now.going } })
-        s.film = .Some(move now)
-        return
-    }
+    if s.film is .Some(f) && f.id == id && !f.broken { s.turn_film(); return }
     let .Some(i) = s.model.message_at(id) else { return }
     if !has_file(s.model.messages[i]) { s.press(id); return }
     s.films += 1
@@ -146,15 +178,41 @@ pub fn State.film_news(mut s: State, serial: u64, news: FilmNews) {
     let now = f.clone()
     match news {
         .Ready { length_ms, silent } => { now.ready = true; now.length_ms = length_ms; now.silent = silent }
-        .Ended => { now.ended = true; now.going = false; now.at_ms = now.length_ms }
-        .Broken => { now.broken = true; now.going = false }
+        .Ended => {
+            now.rounds += 1
+            if now.inside && !now.sound && now.rounds < GIF_ROUNDS {
+                now.at_ms = 0
+                s.asks.push(.Film { ask: .Jump { to_ms: 0 } })
+                s.asks.push(.Film { ask: .Go { on: true } })
+            } else { now.ended = true; now.going = false; now.at_ms = now.length_ms }
+        }
+        .At { ms } => { if now.going { now.at_ms = ms } }
+        .Broken => {
+            now.broken = true
+            now.going = false
+            // The person has just asked to play it, and what cannot be played here, another program may play. What breaks off
+            // later waits for another press.
+            if now.inside && !now.ready {
+                let id = now.id.clone()
+                s.film = .None
+                s.asks.push(.Film { ask: .Stop })
+                s.update(.OpenOutside { id })
+                return
+            }
+        }
     }
     s.film = .Some(move now)
 }
 
+/// Whether the message is on screen now.
+priv fn Desk.sees(d: Desk, id: str) -> bool {
+    let at = d.a.state.rows.shown()
+    d.a.state.model.message_at(id) is .Some(i) && i >= at.first && i < at.end
+}
+
 /// Stops a film that is not on screen any more, hands over what was asked, and takes the newest picture in.
 pub fn Desk.show_film(mut d: Desk, mut sh: ui.Window, l: Line) needs { ui.WindowHost } {
-    let here = d.a.state.film is .Some(f) && d.a.state.over == .Photo { id: f.id.clone() }
+    let here = d.a.state.film is .Some(f) && (if f.sound { d.a.state.model.message_at(f.id) is .Some(_) } else if f.inside { d.sees(f.id) && !(d.a.state.over is .Photo { .. }) } else { d.a.state.over == .Photo { id: f.id.clone() } })
     if !here && d.a.state.film is .Some(_) {
         d.a.state.film = .None
         d.film_asks.push(.Stop)

@@ -243,3 +243,20 @@ test "a question sees what the last step has changed, before it is saved" {
         }
     }
 }
+
+test "what people call themselves is kept, and my own name is not" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let from = Jid.from_chat(PERSON) ?? fail VaultError.Damaged
+        for (mine, name, want) in [(true, "Me", ""), (false, "", ""), (false, "Anna", "Anna"), (false, "Ann", "Ann")] {
+            provide { Disk(a.disk) } {
+                a.c.keep_name(Source { chat: from.clone(), from: from.clone(), mine }, name)?
+                assert (a.c.name_of(from)? ?? "") == want
+            }
+        }
+        // Nothing new is not written again.
+        let _ = a.c.finish()
+        provide { Disk(a.disk) } { a.c.keep_name(Source { chat: from.clone(), from: from.clone(), mine: false }, "Ann")? }
+        assert a.c.finish().changes.is_empty()
+    }
+}

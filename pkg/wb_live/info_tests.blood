@@ -105,9 +105,9 @@ test "what this client cannot do or may not do gets a no at once" {
             (.Rename { serial: 6, chat: "7@g.us", name: "x" }, "6 done Other, "), (.SetAbout { serial: 7, chat: "7@g.us", about: "x" }, "7 done Other, "), (.Leave { serial: 8, chat: "7@g.us" }, "8 done Other, ")
             (.Pin { serial: 9, chat: "7@g.us", on: true }, "9 done Other, "), (.Mute { serial: 10, chat: "7@g.us", until: 1 }, "10 done Other, "), (.Archive { serial: 11, chat: "7@g.us", on: true }, "11 done Other, ")
             (.Mark { serial: 12, chat: "7@g.us", on: true }, "12 done Other, "), (.ClearChat { serial: 13, chat: "7@g.us", stars: true }, "13 done Other, "), (.DropChat { serial: 14, chat: "7@g.us" }, "14 done Other, ")
-            (.React { chat: "7@g.us", id: "A", emoji: "x" }, "trouble, "), (.Edit { chat: "7@g.us", id: "A", text: "x", mentions: [] }, "trouble, "), (.Delete { chat: "7@g.us", id: "A", for_all: true }, "trouble, "), (.Star { chat: "7@g.us", id: "A", on: true }, "trouble, ")
-            (.Forward { chat: "7@g.us", id: "A", to: "7@g.us", new_id: "B" }, "trouble, "), (.Vote { chat: "7@g.us", id: "A", chosen: [] }, "trouble, "), (.SetVanish { chat: "7@g.us", seconds: 1 }, "trouble, "), (.Retry { chat: "7@g.us", id: "A" }, "trouble, "), (.Cancel { chat: "7@g.us", id: "A" }, "trouble, ")
-            (.SendFiles { chat: "7@g.us", files: [], reply: .None }, "trouble, "), (.Typing { chat: "7@g.us", on: true }, ""), (.Here { on: true }, ""), (.MarkRead { chat: "7@g.us" }, "")
+            (.React { chat: "7@g.us", id: "A", emoji: "x" }, "sorry Other, "), (.Edit { chat: "7@g.us", id: "A", text: "x", mentions: [] }, "sorry Other, "), (.Delete { chat: "7@g.us", id: "A", for_all: true }, "sorry Other, "), (.Star { chat: "7@g.us", id: "A", on: true }, "sorry Other, ")
+            (.Forward { chat: "7@g.us", id: "A", to: "7@g.us", new_id: "B" }, "sorry Other, "), (.Vote { chat: "7@g.us", id: "A", chosen: [] }, "sorry Other, "), (.SetVanish { chat: "7@g.us", seconds: 1 }, "sorry Other, "), (.Retry { chat: "7@g.us", id: "A" }, "sorry Other, "), (.Cancel { chat: "7@g.us", id: "A" }, "sorry Other, ")
+            (.SendFiles { chat: "7@g.us", files: [], reply: .None }, "sorry Other, "), (.Typing { chat: "7@g.us", on: true }, ""), (.Here { on: true }, ""), (.MarkRead { chat: "7@g.us" }, "")
         ]
         for read_only in [true, false] {
             let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
@@ -116,7 +116,7 @@ test "what this client cannot do or may not do gets a no at once" {
                 for (c, want) in all {
                     w.keep_for_later(c, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only })
                     // What only the server can do is not kept for later.
-                    assert heard(w) == (if !read_only && serial_of(c) is .Some(_) { want.replace("Other", "Offline") } else { want.clone() })
+                    assert heard(w) == (if read_only { want.replace("Other", "NotAllowed") } else if serial_of(c) is .Some(_) { want.replace("Other", "Offline") } else { want.clone() })
                 }
             }
             assert std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.secrets.len() }) == 0
@@ -169,5 +169,20 @@ test "a change of the key that fails ends the connection, and nothing goes on wi
         defer Wire.release(move w)
         let l = me_here(true)?
         provide { BrokenSmith() } { assert l.change_key(w, Digest { path: "/nowhere" }) is .Err(.KeyUnsure) }
+    }
+}
+
+test "somebody who calls themselves something else is called that from then on" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            let l = me_here(true)?
+            let ben = wb_protocol.GroupMember { jid: who_is("20") }
+            for name in ["Ben", "Benjamin"] {
+                let _ = Keep.commit([wb_protocol.Change { key: "name/20@lid", value: .Some(std.bytes.of_str(name).clone()) }], [], [], [])?
+                assert l.calls(ben.jid, name)? == "~$name" && l.member(ben)? == "~$name"
+            }
+        }
     }
 }

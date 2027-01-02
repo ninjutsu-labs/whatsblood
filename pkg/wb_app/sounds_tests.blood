@@ -1,0 +1,118 @@
+/// Voice notes and songs in the chat.
+namespace wb_app
+
+priv fn note(state: wb_model.FileState, wave: Vec<u8>) -> wb_model.Body { .Audio { file: wb_model.File { name: "howl.ogg", mime: "audio/ogg", form: .Voice, state, path: if state is .Ready { "/howl.ogg" } else { "" }, seconds: 10, bytes: 10_000, wave: wave.clone() } } }
+priv fn from_rex(id: str, body: wb_model.Body) -> wb_model.Event { .Arrived { message: wb_model.Message { id: id.clone(), chat: "owls", from: "rex", name: "Rex", at: START / 1000, body: body.clone() } } }
+priv fn sound_of(b: Bench, id: str) -> ui.Id {
+    let .Some(i) = b.d.a.state.model.message_at(id) else { return ui.key("no such message") }
+    rows_id().index(i).child("line").child("bubble").child("sound")
+}
+fn Bench.hear(mut b: Bench, e: wb_model.Event) needs { std.sys.Fs, ui.WindowHost } {
+    b.d.a.state.take(e.clone())
+    b.d.scene.invalidate()
+    b.settle()
+}
+
+test "the bars of a wave stay in their place, whatever came from outside" {
+    for (count, height) in [(0u64, 0u8), (1, 100), (3, 255), (5000, 0)] {
+        let wave: Vec<u8> = [height for _ in 0..count]
+        let all = bars(wave.view_of())
+        assert all.len() == WAVE_BARS
+        for x in all { assert x >= 0.0 && x <= 1.0 }
+    }
+    assert bars([0, 100])[0] == 0.0 && bars([0, 100])[WAVE_BARS - 1] == 1.0
+}
+
+test "a voice note plays in the chat, tells where it is, jumps and rests" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.plays = true
+        b.hear(from_rex("n", note(.Ready, [50 for _ in 0..64])))
+        b.click(sound_of(b, "n").child("round").child("play"))
+        assert b.d.a.state.film is .Some(f) && f.sound && f.going
+        let serial = b.d.a.state.films
+        assert b.d.film_asks[0] is .Play { sound, path, .. } && sound && path == "/howl.ogg"
+        b.d.a.state.film_news(serial, .Ready { length_ms: 10_000, silent: false })
+        b.d.a.state.film_news(serial, .At { ms: 4000 })
+        assert b.d.a.state.film is .Some(n) && n.at_ms == 4000 && n.ready
+        b.d.scene.invalidate()
+        b.settle()
+        // In the middle of the wave is the middle of the sound.
+        b.click(sound_of(b, "n").child("words").child("way"))
+        assert b.d.film_asks.find_index({ x => x is .Jump { to_ms } && to_ms > 4500 && to_ms < 5500 }) is .Some(_)
+        b.click(sound_of(b, "n").child("round").child("play"))
+        assert b.d.a.state.film is .Some(n) && !n.going
+        // A sound ends once and does not begin again like a GIF.
+        b.d.a.state.film_news(serial, .Ended)
+        assert b.d.a.state.film is .Some(n) && n.ended && !n.going
+    }
+}
+
+/// The chat with one voice note whose file is not here, and somebody pressed on it.
+priv fn pressed_early() -> State {
+    let s = State.new(.Blood, true)
+    s.plays = true
+    s.take(.Chats { chats: [wb_model.Chat { id: "owls", name: "Owls", group: true }, wb_model.Chat { id: "vlad", name: "Vlad" }] })
+    s.update(.OpenChat { id: "owls" })
+    s.take(from_rex("n", note(.Remote, [])))
+    s.update(.Press { id: "n" })
+    s
+}
+
+test "a voice note that is not here yet plays when it is, and not after one went to another chat or it failed" {
+    let here = wb_model.Event.FileChanged { chat: "owls", id: "n", path: "/howl.ogg", state: .Ready }
+    let s = pressed_early()
+    assert s.film is .None && s.out.find_index({ c => c is .Fetch { id, .. } && id == "n" }) is .Some(_)
+    s.take(from_rex("m", .Text { text: "Hello" }))
+    assert s.film is .None
+    s.take(here.clone())
+    assert s.film is .Some(f) && f.id == "n" && f.sound
+    let left = pressed_early()
+    left.update(.OpenChat { id: "vlad" })
+    left.update(.OpenChat { id: "owls" })
+    left.take(here.clone())
+    assert left.film is .None
+    // It failed, or the connection broke off. Later it may come by itself, and nobody pressed then.
+    for state in [wb_model.FileState.Failed, .Remote] {
+        let gone = pressed_early()
+        gone.take(.FileChanged { chat: "owls", id: "n", path: "", state: .Loading })
+        gone.take(.FileChanged { chat: "owls", id: "n", path: "", state })
+        gone.take(here.clone())
+        assert gone.film is .None
+    }
+    // Something else was looked at in between.
+    let other = pressed_early()
+    other.take(from_rex("p", .Photo { file: wb_model.File { name: "a.jpg", mime: "image/jpeg", state: .Ready, path: "/a.jpg", width: 10, height: 10 }, caption: "" }))
+    other.update(.Press { id: "p" })
+    other.update(.Back)
+    other.take(here.clone())
+    assert other.film is .None
+}
+
+test "a sound that cannot be played here opens in another program, and one that breaks off later only when somebody presses again" {
+    for broke_later in [false, true] {
+        let s = State.new(.Blood, true)
+        s.plays = true
+        s.take(.Chats { chats: [wb_model.Chat { id: "owls", name: "Owls", group: true }] })
+        s.update(.OpenChat { id: "owls" })
+        s.take(from_rex("n", note(.Ready, [])))
+        s.update(.Press { id: "n" })
+        let serial = s.films
+        if broke_later { s.film_news(serial, .Ready { length_ms: 10_000, silent: false }) }
+        s.film_news(serial, .Broken)
+        let outside = s.asks.find_index({ x => x is .OpenFile { path, foreign } && path == "/howl.ogg" && foreign }) is .Some(_)
+        assert outside != broke_later
+        if !broke_later { continue }
+        assert s.film is .Some(f) && f.broken && !f.going
+        s.update(.Press { id: "n" })
+        assert s.asks.find_index({ x => x is .OpenFile { .. } }) is .Some(_)
+    }
+}
+
+test "a backend that cannot do something says so in a short note" {
+    let s = State.new(.Blood, true)
+    s.take(.Sorry { why: .Nothing })
+    assert s.notice.is_empty()
+    s.take(.Sorry { why: .Offline })
+    assert s.notice == words.why_not(.Offline)
+}

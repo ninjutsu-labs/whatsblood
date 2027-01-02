@@ -170,6 +170,7 @@ fn heard(w: Wire) -> str {
             .Event(.Deleted { chat, id }) => out.push("$chat $id deleted, "),
             .Event(.ChatState { chat, archived, .. }) => out.push("$chat archived $archived, "),
             .Event(.Trouble { .. }) => out.push("trouble, "),
+            .Event(.Sorry { why }) => out.push("sorry ${shown_why(why)}, "),
             .Event(.Linked { link }) => out.push("$link, "),
             .Event(.Ticked { id, ticks, .. }) => out.push("$id $ticks, "),
             .Event(.Receipts { reach }) => out.push("reach of ${reach.id}, "),

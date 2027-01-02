@@ -67,7 +67,7 @@ fn Live.give_order(mut l: Live, c: wb_model.Command, serial: u64) -> (wb_protoco
     (step, [])
 }
 
-fn told_no(c: wb_model.Command, why: wb_model.Why) -> Vec<wb_model.Event> { match no_to(c, why, "") { .Some(e) => [e], .None => [] } }
+fn told_no(c: wb_model.Command, why: wb_model.Why) -> Vec<wb_model.Event> { match no_to(c, why) { .Some(e) => [e], .None => [] } }
 
 priv fn why_not(h: wb_protocol.Hindrance) -> wb_model.Why {
     match h { .NotThere => .NotThere, .Private => .Private, .Full => .Full, .NotAllowed => .NotAllowed, .Other => .Other }
