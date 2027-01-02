@@ -100,6 +100,7 @@ struct Shelf {
     /// How many steps were saved.
     steps: u64 = 0
     full: bool = false
+    reached: Vec<wb_store.Reached> = []
 }
 
 layer ShelfKeep(shared: std.sync.Shared<std.sync.Mutex<Shelf>>): Keep {
@@ -133,15 +134,18 @@ layer ShelfKeep(shared: std.sync.Shared<std.sync.Mutex<Shelf>>): Keep {
             out
         })
     }
+    fn reached(chat: str, id: str) -> Vec<wb_store.Reached> { std.sync.Shared.with_mutex<Shelf, Vec<wb_store.Reached>>(shared, |mut s: Shelf| { [x.clone() for x in s.reached if x.chat == chat && x.id == id] }) }
+    fn reached_many(chat: str, id: str) -> u64 { std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { [x.id.clone() for x in s.reached if x.chat == chat && x.id == id].len() }) }
     fn gone(_again: bool) -> Option<Vec<wb_store.Gone>> { .None }
     fn shows(_path: str) -> bool { false }
     fn tidied(_done: [wb_store.Gone], _stuck: [wb_store.Gone]) {}
-    fn commit(secrets: [wb_protocol.Change], _same: [SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
+    fn commit(secrets: [wb_protocol.Change], _same: [SamePerson], events: [wb_model.Event], reached: [wb_store.Reached]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let full = std.sync.Shared.with_mutex<Shelf, bool>(shared, |mut s: Shelf| {
             if s.full { return true }
             s.steps += 1
             for c in secrets { match c.value { .Some(v) => { s.secrets.insert(c.key.clone(), v.clone()) }, .None => { let _ = s.secrets.remove(c.key) } } }
             for e in events { s.events.push(e.clone()) }
+            for x in reached { s.reached.push(x.clone()) }
             false
         })
         if full { fail wb_protocol.VaultError.Unreadable }
@@ -384,7 +388,7 @@ test "what happens in a group is a sentence with the names that a person knows" 
         let l = Live { client: wb_protocol.Client.new(move device) }
         provide { ShelfKeep(shared) } {
             // Ada is in the list of chats under the LID, and Ben under the number.
-            let _ = Keep.commit([], [], [.Chats { chats: [wb_model.Chat { id: "20@lid", name: "Ada" }, wb_model.Chat { id: "3@s.whatsapp.net", name: "Ben\u{202E}" }] }])?
+            let _ = Keep.commit([], [], [.Chats { chats: [wb_model.Chat { id: "20@lid", name: "Ada" }, wb_model.Chat { id: "3@s.whatsapp.net", name: "Ben\u{202E}" }] }], [])?
             let (ada, ben, me) = (known_as("20", ""), known_as("30", "3"), known_as("10", "1"))
             let (stranger, hidden) = (known_as("40", "4"), known_as("50", ""))
             let by: Option<wb_protocol.Jid> = .Some(who_is("20"))

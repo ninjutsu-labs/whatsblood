@@ -270,6 +270,7 @@ fn my_message(c: wb_model.Command) -> Option<wb_model.Message> needs { std.sys.C
 /// What the window asks for, as a step of the client and the events that belong to it.
 fn Live.order(mut l: Live, c: wb_model.Command) -> Result<(wb_protocol.Step, Vec<wb_model.Event>), wb_protocol.VaultError> needs { Keep, std.sys.Clock, std.sys.Random } {
     let nothing = wb_protocol.Step { changes: [], events: [], nodes: [] }
+    l.watch.follow(c)
     match c {
         .SendText { chat, id, text, reply, .. } => {
             let mine = my_message(c) ?? return .Ok((nothing, []))
@@ -291,9 +292,9 @@ fn Live.order(mut l: Live, c: wb_model.Command) -> Result<(wb_protocol.Step, Vec
             } catch { e => .Err(e) }
         },
         .AskInfo { chat } => {
-            l.page = chat.clone()
             try { .Ok((nothing, if l.info(chat)? is .Some(info) { [.Info { info }] } else { [] })) } catch { e => .Err(e) }
         },
+        .AskReceipts { chat, id } => try { .Ok((nothing, [.Receipts { reach: l.reach(chat, id)? }])) } catch { e => .Err(e) },
         .AskPeople { serial } => try { .Ok((nothing, [.People { serial, people: l.people_known()? }])) } catch { e => .Err(e) },
         // These are still to come.
         _ => .Ok((nothing, if no_to(c, .Other, NOT_YET) is .Some(no) { [no] } else { [] })),

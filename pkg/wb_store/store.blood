@@ -19,7 +19,7 @@ priv const PER_SECOND: i64 = 1024
 /// How a file goes from one version to the next: step 1 makes version 1, and so on. A step that was ever
 /// released is never changed; something new gets a new step at the end. The number is the file's
 /// `user_version`. Files from before there were numbers have 0 and already hold what step 1 makes.
-priv const STEPS: [str; 8] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6, STEP_7, STEP_8]
+priv const STEPS: [str; 9] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6, STEP_7, STEP_8, STEP_9]
 
 /// What the page about a chat collects: 1 media, 2 files, 3 links, each under the number of its chat, and 4 stars of all
 /// chats under the number 0. So nothing has to be looked through for it.
@@ -94,6 +94,11 @@ priv const STEP_8: str = "
     CREATE TABLE fill (x BLOB NOT NULL);
     CREATE TABLE clearing (chat TEXT NOT NULL, stars INTEGER NOT NULL, edge INTEGER NOT NULL, PRIMARY KEY (chat, stars)) WITHOUT ROWID;
     CREATE INDEX msg_path ON msg (path) WHERE path > ''
+"
+
+/// Who has my message, and who has read it: when, or 0.
+priv const STEP_9: str = "
+    CREATE TABLE reach (msg INTEGER NOT NULL, who TEXT NOT NULL, got INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (msg, who)) WITHOUT ROWID
 "
 
 /// Brings a file up to the newest version, each step wholly or not at all. `settings` is set every time.
@@ -318,8 +323,7 @@ priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64, old: Optio
     let row: i64 = 0
     if old is .Some(at) {
         row = at
-        if m.body is .Deleted { wipe(mut db, [at])? }
-        erase(mut db, [at])?
+        if m.body is .Deleted { wipe(mut db, [at])?; erase(mut db, [at])? } else { take_out(mut db, at)? }
     } else { row = free_row(mut db, m.at)? }
     let values: Vec<bsqlite.OwnedVal> = [
         .Int(row), t(m.chat), t(m.id), t(m.from), t(m.name), .Int(m.at), n(kind_of(m.body)), t(text), n(tick_code(m.ticks)), n(if m.edited { 1 } else { 0 })
@@ -356,14 +360,20 @@ priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64, old: Optio
 /// Takes messages out of all tables. One by one: for a list of rows bsqlite reads the whole table.
 fn erase(mut db: bsqlite.Database, all: [i64]) needs { std.sys.Fs } fails { bsqlite.Error } {
     for row in all {
-        let _ = db.exec_params("DELETE FROM words WHERE rowid = ?", [.Int(row)])?
-        let _ = db.exec_params("DELETE FROM reaction WHERE msg = ?", [.Int(row)])?
-        let _ = db.exec_params("DELETE FROM look WHERE msg = ?", [.Int(row)])?
-        let _ = db.exec_params("DELETE FROM vote WHERE msg = ?", [.Int(row)])?
-        let _ = db.exec_params("DELETE FROM shelf WHERE msg = ?", [.Int(row)])?
-        let _ = db.exec_params("DELETE FROM named WHERE msg = ?", [.Int(row)])?
-        let _ = db.exec_params("DELETE FROM msg WHERE n = ?", [.Int(row)])?
+        take_out(mut db, row)?
+        let _ = db.exec_params("DELETE FROM reach WHERE msg = ?", [.Int(row)])?
     }
+}
+
+/// All that `put` writes anew. Who has read a message stays.
+priv fn take_out(mut db: bsqlite.Database, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("DELETE FROM words WHERE rowid = ?", [.Int(row)])?
+    let _ = db.exec_params("DELETE FROM reaction WHERE msg = ?", [.Int(row)])?
+    let _ = db.exec_params("DELETE FROM look WHERE msg = ?", [.Int(row)])?
+    let _ = db.exec_params("DELETE FROM vote WHERE msg = ?", [.Int(row)])?
+    let _ = db.exec_params("DELETE FROM shelf WHERE msg = ?", [.Int(row)])?
+    let _ = db.exec_params("DELETE FROM named WHERE msg = ?", [.Int(row)])?
+    let _ = db.exec_params("DELETE FROM msg WHERE n = ?", [.Int(row)])?
 }
 
 /// The first free row number for a message of time `at`.

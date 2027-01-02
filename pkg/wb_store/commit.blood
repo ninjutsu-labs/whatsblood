@@ -28,8 +28,11 @@ pub fn Store.secret_keys(mut s: Store, prefix: str) -> Vec<str> needs { std.sys.
 ///
 /// Returns what the window has to hear: the same events, but a message that was there already is not
 /// `Arrived` once more. It is `Changed`, or left out when it brought nothing new.
-pub fn Store.commit(mut s: Store, secrets: [Secret], events: [wb_model.Event]) -> Vec<wb_model.Event> needs { std.sys.Fs } fails { bsqlite.Error } {
-    if secrets.is_empty() && events.is_empty() { return [] }
+pub fn Store.commit(mut s: Store, secrets: [Secret], events: [wb_model.Event]) -> Vec<wb_model.Event> needs { std.sys.Fs } fails { bsqlite.Error } { s.commit_all(secrets, events, [])? }
+
+/// The same, and who has my messages by now.
+pub fn Store.commit_all(mut s: Store, secrets: [Secret], events: [wb_model.Event], reached: [Reached]) -> Vec<wb_model.Event> needs { std.sys.Fs } fails { bsqlite.Error } {
+    if secrets.is_empty() && events.is_empty() && reached.is_empty() { return [] }
     let was = s.marked
     let heard: Vec<wb_model.Event> = []
     s.db.transaction({ mut db =>
@@ -50,6 +53,8 @@ pub fn Store.commit(mut s: Store, secrets: [Secret], events: [wb_model.Event]) -
                 if !rows.is_empty() { heard.push(.Unread { chat: chat.clone(), count: count(rows, 0, 0) }) }
             }
         }
+        // A message of this step is here now.
+        for x in reached { note_reached(mut db, x)? }
     })?
     s.marked = true
     heard

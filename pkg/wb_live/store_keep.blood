@@ -37,13 +37,21 @@ pub layer StoreKeep(shared: std.sync.Shared<std.sync.Mutex<wb_store.Store>>): Ke
         let got = std.sync.Shared.with_mutex<wb_store.Store, Result<(), bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.tidied(done, stuck)? } })
         try { got? } catch { e => fail fault(e) }
     }
-    fn commit(secrets: [wb_protocol.Change], same: [SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
+    fn reached(chat: str, id: str) -> Vec<wb_store.Reached> fails { wb_protocol.VaultError } {
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<wb_store.Reached>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.reached(chat, id)? } })
+        try { got? } catch { e => fail fault(e) }
+    }
+    fn reached_many(chat: str, id: str) -> u64 fails { wb_protocol.VaultError } {
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<u64, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.reached_many(chat, id)? } })
+        try { got? } catch { e => fail fault(e) }
+    }
+    fn commit(secrets: [wb_protocol.Change], same: [SamePerson], events: [wb_model.Event], reached: [wb_store.Reached]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let all: Vec<wb_store.Secret> = []
         for c in secrets { all.push(wb_store.Secret { key: c.key.clone(), value: c.value.clone() }) }
         let told: Vec<wb_model.Event> = []
         for p in same { told.push(.Joined { chat: p.lid.clone(), was: p.number.clone() }) }
         for e in events { told.push(e.clone()) }
-        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<wb_model.Event>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.commit(all, told)? } })
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<wb_model.Event>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.commit_all(all, told, reached)? } })
         try { got? } catch { e => fail fault(e) }
     }
 }

@@ -1,0 +1,46 @@
+/// How far my messages came: who has them, and who has read them.
+namespace wb_store
+
+/// Somebody has a message of mine, or has read it. In seconds since 1970.
+@derive(Eq, Show)
+pub struct Reached {
+    pub chat: str
+    pub id: str
+    pub who: str
+    pub at: i64 = 0
+    pub read: bool = false
+}
+
+/// The first time counts: a second device says it again. A message that is not here, or not mine, has no receipts.
+fn note_reached(mut db: bsqlite.Database, x: Reached) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params("SELECT n FROM msg WHERE chat = ? AND id = ? AND sender = ?", [t(x.chat), t(x.id), t(wb_model.ME)])?
+    if rows.is_empty() { return }
+    let row = int(rows, 0, 0)
+    let _ = db.exec_params("INSERT OR IGNORE INTO reach(msg, who) VALUES (?, ?)", [.Int(row), t(x.who)])?
+    // 0 means never, so a time that nobody knows is 1.
+    let at = std.num.max(x.at, 1)
+    let _ = db.exec_params("UPDATE reach SET ${if x.read { "seen" } else { "got" }} = ? WHERE msg = ? AND who = ? AND ${if x.read { "seen" } else { "got" }} = 0", [.Int(at), .Int(row), t(x.who)])?
+}
+
+/// How many people have this message of mine.
+pub fn Store.reached_many(mut s: Store, chat: str, id: str) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let row = s.row_of(chat, id)? ?? return 0
+    count(s.db.query_params("SELECT count(*) FROM reach WHERE msg = ?", [.Int(row)])?, 0, 0)
+}
+
+/// Who has this message of mine, and who has read it; each of them once, those who have read it only as readers. The earliest first.
+pub fn Store.reached(mut s: Store, chat: str, id: str) -> Vec<Reached> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let out: Vec<Reached> = []
+    let row = s.row_of(chat, id)? ?? return []
+    let rows = s.db.query_params("SELECT who, got, seen FROM reach WHERE msg = ? ORDER BY CASE WHEN seen > 0 THEN seen ELSE got END", [.Int(row)])?
+    for r in 0..rows.len() {
+        let (who, seen) = (person(mut s.db, word(rows, r, 0))?, int(rows, r, 2))
+        let at = if seen > 0 { seen } else { int(rows, r, 1) }
+        let x = Reached { chat: chat.clone(), id: id.clone(), who, at: if at == 1 { 0 } else { at }, read: seen > 0 }
+        // The same person under the number and under the LID.
+        if out.find_index({ o => o.who == x.who }) is .Some(i) {
+            if x.read && !out[i].read { out[i] = x }
+        } else { out.push(x) }
+    }
+    out
+}

@@ -73,3 +73,62 @@ fn about_chat(e: wb_protocol.Event, chat: str) -> bool {
         _ => false,
     }
 }
+
+fn Watch.follow(mut x: Watch, c: wb_model.Command) {
+    if c is .AskInfo { chat } { x.page = chat.clone() }
+    if c is .AskReceipts { chat, id } { x.chat = chat.clone(); x.id = id.clone() }
+}
+
+/// Tells once more what the window has asked for, when this step has changed it.
+fn Live.tell_watcher(mut l: Live, w: Wire, step: wb_protocol.Step, reached: [wb_store.Reached]) needs { Keep } fails { wb_protocol.VaultError } {
+    let x = l.watch.clone()
+    if !x.page.is_empty() && step.events.find_index({ e => about_chat(e, x.page) }) is .Some(_) {
+        if l.info(x.page)? is .Some(info) { w.tell(.Info { info }) }
+    }
+    if !x.id.is_empty() && reached.find_index({ r => r.id == x.id && r.chat == x.chat }) is .Some(_) { w.tell(.Receipts { reach: l.reach(x.chat, x.id)? }) }
+}
+
+/// Everybody who should have a message in this chat, without me.
+priv fn Live.others_in(l: Live, chat: wb_protocol.Jid) -> Vec<wb_protocol.GroupMember> needs { Keep } fails { wb_protocol.VaultError } {
+    if chat.server != wb_protocol.GROUP_SERVER { return [wb_protocol.GroupMember { jid: chat.clone() }] }
+    let g = provide { KeepVault } { l.client.group(chat)? } ?? return []
+    [m.clone() for m in g.members if !l.client.is_me(m.jid)]
+}
+
+priv fn is_member(who: str, m: wb_protocol.GroupMember) -> bool { m.jid.chat() == who || (match m.number { .Some(j) => j.chat() == who, .None => false }) }
+
+/// The ticks of a message of mine in a group, when everybody has it, or has read it. `fresh` is what this step brings.
+/// Who came into the group later never gets it, so then there are no more ticks: rather too few than a false one.
+fn Live.ticks_of(mut l: Live, chat: wb_protocol.Jid, id: str, fresh: [wb_store.Reached]) -> Option<wb_model.Ticks> needs { Keep } fails { wb_protocol.VaultError } {
+    let others = l.others_in(chat)?
+    let place = chat.chat()
+    let now = [x.clone() for x in fresh if x.id == id && x.chat == place]
+    // In a big group this is the answer nearly always, and it costs little.
+    if others.is_empty() || Keep.reached_many(place, id)? + now.len() < others.len() { return .None }
+    let all = Keep.reached(place, id)?
+    all.append_move(now)
+    let ticks: wb_model.Ticks = .Read
+    for m in others {
+        let (has, seen) = (false, false)
+        for x in all { if is_member(x.who, m) { has = true; seen = seen || x.read } }
+        if !has { return .None }
+        if !seen { ticks = .Delivered }
+    }
+    .Some(ticks)
+}
+
+/// How far a message of mine came.
+fn Live.reach(mut l: Live, chat: str, id: str) -> wb_model.Reach needs { Keep } fails { wb_protocol.VaultError } {
+    let out = wb_model.Reach { chat: chat.clone(), id: id.clone() }
+    let j = wb_protocol.Jid.from_chat(chat) ?? return out
+    if Keep.author(chat, id)? != .Some(wb_model.ME.clone()) { return out }
+    let others = l.others_in(j)?
+    for x in Keep.reached(chat, id)? {
+        let i = others.find_index({ m => is_member(x.who, m) })
+        let who = match i { .Some(k) => others.remove(k) ?? continue, .None => wb_protocol.GroupMember { jid: wb_protocol.Jid.from_chat(x.who) ?? continue } }
+        let one = wb_model.Receipt { person: x.who.clone(), name: l.member(who)?, at: x.at }
+        if x.read { out.read.push(one) } else { out.got.push(one) }
+    }
+    for m in others { out.unknown.push(l.member(m)?) }
+    out
+}
