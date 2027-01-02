@@ -46,7 +46,9 @@ With your real WhatsApp: nothing, ha ha. But the demo mode already does a lot.
 | End-to-end encryption | – | 🚧 |
 | Notifications, start with the computer | ✅ | 🚧 |
 | Windows and macOS | 🔜 | 🔜 |
-| Voice notes, stickers, status | later | later |
+| Look at stickers and GIFs, hear voice notes (inside the app on Windows) | ✅ | 🚧 |
+| Record voice notes, send stickers | 🔜 | 🔜 |
+| Status | later | later |
 | Calls | not planned yet | not planned yet |
 
 ✅ works · 🚧 being built · 🔜 planned for version 1
