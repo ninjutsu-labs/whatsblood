@@ -232,7 +232,7 @@ pub fn Desk.exchange(mut d: Desk, l: Line) {
         }
     }
     // Every question has its answer now. A page that did not come does not come any more, so nothing waits for it.
-    if d.owed == 0 && d.a.state.out.is_empty() { d.a.state.pages_due = 0 }
+    if d.owed == 0 && d.a.state.out.is_empty() && d.a.state.pages_due > 0 { d.a.state.pages_due = 0; d.a.state.seek() }
 }
 
 /// Writes a file of the demo to disk, as the real client will do with a download.
