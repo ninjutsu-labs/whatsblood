@@ -85,3 +85,23 @@ test "the star at the left shows starred messages of all chats, and one without 
         assert b.d.a.state.over is .None && b.d.a.state.model.current == "dentist"
     }
 }
+
+test "photos on this computer stand on the page as small pictures, and leave the graphics card with it" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = owls_open()?
+        let here = wb_model.File { name: "castle.jpg", mime: "image/jpeg", path: "/castle.jpg", state: .Ready, bytes: 5 }
+        let photo = wb_model.Message { id: "here", chat: "owls", from: "igor", name: "Igor", at: 5, body: .Photo { file: here.clone(), caption: "" } }
+        let far = wb_model.Message { id: "far", body: .Photo { file: wb_model.File { path: "", state: .Remote, ..here }, caption: "" }, ..photo.clone() }
+        b.d.a.state.take(.ShelfPage { chat: "owls", shelf: .Media, messages: [photo, far], more: false })
+        assert b.d.a.state.page_photos() == ["here", "far"]
+        b.d.glances = []
+        b.d.viewer_photos(mut b.sh)
+        // Only the one that is here is read, and nothing is asked from the server.
+        assert b.d.glances.len() == 1 && b.d.glances[0] is .Photo { id, .. } && id == "here" && b.d.a.state.out.is_empty()
+        b.d.saw(.Photo { id: "here", place: .Strip, w: 1, h: 1, pixels: [1, 2, 3, 255] }, mut b.sh)
+        assert b.d.a.strip.contains("here")
+        b.d.a.state.update(.Back)
+        b.d.viewer_photos(mut b.sh)
+        assert b.d.a.strip.is_empty()
+    }
+}

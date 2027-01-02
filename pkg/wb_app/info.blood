@@ -32,6 +32,9 @@ pub enum PageMsg {
 /// What WhatsApp offers, in seconds.
 pub const LIVES: [u32; 4] = [0, 86_400, 604_800, 7_776_000]
 priv const PAGE_W: f32 = 480.0
+priv const TILE: f32 = 68.0
+priv const IN_ROW: u64 = 6
+priv const TILES_MOST: u64 = 240
 /// So many people of a group are drawn.
 priv const PEOPLE_MOST: u64 = 300
 
@@ -108,6 +111,14 @@ priv fn State.page_takes(mut s: State, messages: Vec<wb_model.Message>, more: bo
     for m in messages { s.page.messages.push(m.clone()) }
 }
 
+/// The photos on the page that is open now, the newest ones. More than these are never on the graphics card at once.
+pub fn State.page_photos(s: State) -> Vec<str> {
+    if !(s.over is .Info) || s.page.tab != .Media { return [] }
+    let out: Vec<str> = []
+    for m in s.page.messages { if out.len() == TILES_MOST { break }; if m.body is .Photo { .. } { out.push(m.id.clone()) } }
+    out
+}
+
 /// The first address in a text.
 pub fn first_link(text: str) -> str {
     for word in wb_model.one_line(text).split(" ") { if word.contains("https://") || word.contains("http://") { return word.clone() } }
@@ -157,6 +168,30 @@ priv fn entries(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         v.on_click(.Page { it: .Go { at: i } })
         v.describe_label("${title}, ${about}")
     }
+    if s.page.more { word_button(mut v, "more", words.SHOW_MORE, false, t, .Page { it: .More }) }
+}
+
+/// Photos and videos as small pictures. One that is not on this computer shows its sign. Nothing is loaded for this page.
+priv fn media_tiles(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    if s.page.messages.is_empty() { entries(a, t, mut v); return }
+    let n = s.page.messages.len()
+    v.col("tiles", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
+        for r in 0..(n + IN_ROW - 1) / IN_ROW {
+            v.row_ix(r, ui.Box { w: .Hug, h: .Hug, gap: 8.0 }, |mut v| {
+                for i in r * IN_ROW..std.num.min<u64>((r + 1) * IN_ROW, n) {
+                    let m = s.page.messages[i]
+                    let (title, about) = s.entry(m)
+                    let st = v.style(ui.Style { bg: .Some(t.hover), radius: 8.0, clip_children: true, hover_opacity: .Some(0.8) })
+                    v.row_ix(i - r * IN_ROW, ui.Box { style: st, w: .Fixed(TILE), h: .Fixed(TILE), align: .Center, justify: .Center }, |mut v| {
+                        if a.small(m.id) is .Some(p) && !p.image.is_none() { v.image("i", ui.Size.new(TILE, TILE), p.image) } else { icon(mut v, "i", kind_icon(m.body), 24.0, t.accent_text) }
+                    })
+                    v.on_click(.Page { it: .Go { at: i } })
+                    v.describe_label("${title}, ${about}")
+                }
+            })
+        }
+    })
     if s.page.more { word_button(mut v, "more", words.SHOW_MORE, false, t, .Page { it: .More }) }
 }
 
@@ -210,7 +245,7 @@ priv fn info_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                 choice(mut v, "t${k}", label, s.page.tab == tab, true, t, .Page { it: .Turn { tab } })
             }
         })
-        v.scroll("list", ui.Box { w: .Fill, h: .Fixed(high) }, |mut v| { if s.page.tab == .People { people(a, t, mut v) } else { entries(a, t, mut v) } })
+        v.scroll("list", ui.Box { w: .Fill, h: .Fixed(high) }, |mut v| { if s.page.tab == .People { people(a, t, mut v) } else if s.page.tab == .Media { media_tiles(a, t, mut v) } else { entries(a, t, mut v) } })
         v.row("foot", ui.Box { w: .Fill, h: .Hug, justify: .End }, |mut v| { word_button(mut v, "keep", words.CLOSE, false, t, .Back) })
     }
 }
