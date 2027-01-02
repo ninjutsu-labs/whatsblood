@@ -85,7 +85,7 @@ priv fn take(mut db: bsqlite.Database, e: wb_model.Event) -> Option<wb_model.Eve
         .Vanishing { chat, seconds } => { let _ = db.exec_params("UPDATE chat SET vanish = ? WHERE id = ?", [n(seconds.to_u64()), t(chat)])? }
         .Chats { chats } => { for c in chats { put_chat(mut db, c)? } }
         .Joined { chat, was } => join(mut db, chat, was)?
-        .Around { .. } | .Later { .. } | .Typing { .. } | .Linked { .. } | .Codes { .. } | .Trouble { .. } | .NewKey { .. } | .Found { .. } | .FoundIn { .. } | .ShelfPage { .. } | .StarredPage { .. } | .Info { .. } | .Receipts { .. } => {}
+        .Around { .. } | .Later { .. } | .Typing { .. } | .Linked { .. } | .Codes { .. } | .Trouble { .. } | .NewKey { .. } | .Found { .. } | .FoundIn { .. } | .ShelfPage { .. } | .StarredPage { .. } | .Info { .. } | .Receipts { .. } | .People { .. } | .Opened { .. } | .Done { .. } | .Refused { .. } => {}
     }
     .Some(e.clone())
 }

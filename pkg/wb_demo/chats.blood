@@ -8,6 +8,10 @@ pub struct Room {
     pub group: bool = false
     /// Only admins write here, and I am none.
     pub closed: bool = false
+    /// The ids of the admins, mine too. When it is empty the first one of `people` is the admin.
+    pub admins: Vec<str> = []
+    /// I left it.
+    pub left: bool = false
     /// `id:Name` of everybody who can write here.
     pub people: Vec<str>
     /// Minutes before now of the last message.
@@ -41,7 +45,7 @@ priv fn long_story() -> str {
 pub fn rooms() -> Vec<Room> {
     [
         Room {
-            id: "owls", name: "Night Owls 🦇", group: true, people: ["vlad:Vlad", "mina:Mina", "igor:Igor", "carm:Carmilla"]
+            id: "owls", name: "Night Owls 🦇", group: true, people: ["vlad:Vlad", "mina:Mina", "igor:Igor", "carm:Carmilla"], admins: ["vlad", "me"]
             ago: 1, unread: 3, older: 400
             about: "Meetings at midnight. Snacks are shared, necks are not. 🧄 is forbidden."
             lines: [

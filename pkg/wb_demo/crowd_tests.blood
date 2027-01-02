@@ -1,0 +1,49 @@
+/// New chats and groups in the demo.
+namespace wb_demo
+
+priv fn told(mut d: Demo, c: wb_model.Command) -> Vec<wb_model.Event> {
+    let out: Vec<wb_model.Event> = []
+    d.command(c, 1_800_000_000_000, mut out)
+    d.tick(1_800_000_001_000, mut out)
+    out
+}
+priv fn quiet_one() -> Demo { let first: Vec<wb_model.Event> = []; Demo.quiet(1_800_000_000_000, mut first) }
+priv fn room_in(d: Demo, chat: str) -> wb_model.Info { if d.at(chat) is .Some(i) { info_of(d.chatters[i].room) } else { wb_model.Info { chat: "" } } }
+
+test "everybody in the address book has a number of their own, and a number leads to their chat" {
+    let d = quiet_one()
+    let all = d.people()
+    let seen = Set.new<str>()
+    for p in all { assert seen.insert(p.phone.clone()) && p.phone.starts_with("+00 000 ") }
+    let n = d.chatters.len()
+    let out = told(mut d, .NewChat { serial: 4, phone: phone_of("lucy").replace(" ", "") })
+    assert d.chatters.len() == n + 1 && out[0] is .Chats { .. } && out[out.len() - 1] == .Opened { serial: 4, chat: "lucy", why: .Nothing }
+    // The second time it is there already.
+    let _ = told(mut d, .NewChat { serial: 5, phone: phone_of("lucy") })
+    assert d.chatters.len() == n + 1
+    assert told(mut d, .NewChat { serial: 6, phone: "12" }) == [.Opened { serial: 6, chat: "", why: .NotThere }]
+}
+
+test "a new group has those who came, and says who did not" {
+    let d = quiet_one()
+    let out = told(mut d, .NewGroup { serial: 1, name: "Choir", people: ["mina", "orlok", "mina"] })
+    let .Opened { chat, .. } = out[out.len() - 2] else { assert false; return }
+    assert out[out.len() - 1] == .Refused { serial: 1, people: [wb_model.Refusal { person: "orlok", why: .Private }] }
+    let info = room_in(d, chat)
+    assert [m.id.clone() for m in info.members] == ["mina", "me"] && info.may_manage && info.members[1].admin
+    let _ = told(mut d, .RemoveMember { serial: 2, chat: chat.clone(), person: "mina" })
+    // Nobody is left to answer.
+    let _ = told(mut d, .SendText { chat: chat.clone(), id: "x", text: "Hello?", reply: .None })
+    assert room_in(d, chat).members.len() == 1
+}
+
+test "what a role does not allow is refused, and after leaving nothing is allowed" {
+    let d = quiet_one()
+    assert told(mut d, .RemoveMember { serial: 1, chat: "werewolves", person: "luna" }) == [.Done { serial: 1, why: .NotAllowed }]
+    assert told(mut d, .Rename { serial: 2, chat: "moon", name: "x" }) == [.Done { serial: 2, why: .NotAllowed }]
+    let _ = told(mut d, .SetAdmin { serial: 3, chat: "owls", person: "mina", on: true })
+    assert room_in(d, "owls").members[1].admin
+    let _ = told(mut d, .Leave { serial: 4, chat: "owls" })
+    let info = room_in(d, "owls")
+    assert !info.may_write && !info.may_change && !info.may_add && !info.may_manage && info.members.find_index({ m => m.me }) is .None
+}

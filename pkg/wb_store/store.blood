@@ -488,6 +488,7 @@ pub fn Store.answer(mut s: Store, c: wb_model.Command) -> Option<wb_model.Event>
             let (messages, more) = s.starred(before_chat, before, SHELF_PAGE)?
             .Some(.StarredPage { serial, messages, more })
         }
+        .AskPeople { .. } | .NewChat { .. } | .NewGroup { .. } | .AddMembers { .. } | .RemoveMember { .. } | .SetAdmin { .. } | .Rename { .. } | .SetAbout { .. } | .Leave { .. } => .None
         .AskInfo { .. } | .AskReceipts { .. } | .SendText { .. } | .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Edit { .. } | .Delete { .. } | .Star { .. } | .Forward { .. } | .Typing { .. } | .Fetch { .. } | .Trust { .. } | .SendPoll { .. } | .Vote { .. } | .SetVanish { .. } => .None
     }
 }
