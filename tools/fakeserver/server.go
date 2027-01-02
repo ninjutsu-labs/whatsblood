@@ -820,6 +820,18 @@ func (s *Server) Restart() error {
 	return s.online.WriteNode(ctx, waBinary.Node{Tag: "stream:error", Attrs: waBinary.Attrs{"code": "515"}})
 }
 
+// Replace tells the client that another one uses its link now.
+func (s *Server) Replace() error {
+	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
+	defer cancel()
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.online == nil {
+		return errors.New("no client is there")
+	}
+	return s.online.WriteNode(ctx, waBinary.Node{Tag: "stream:error", Content: []waBinary.Node{{Tag: "conflict", Attrs: waBinary.Attrs{"type": "replaced"}}}})
+}
+
 // UsePreKeys plays many strangers who each take a one-time key, until only
 // left remain, and tells the client.
 func (s *Server) UsePreKeys(left int) error {

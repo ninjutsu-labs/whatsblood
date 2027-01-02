@@ -313,7 +313,7 @@ fn Wire.run(w: Wire, t: Target, clicked: bool, dir: str) -> Over
 
 fn Wire.tell_over(w: Wire, over: Over) {
     if over is .Unlinked { phone_knows } { let _ = w.news.try_send(.Unlinked { phone_knows }) }
-    if !(over is .HungUp) { w.tell_stopped() }
+    if over is .GaveUp { w.stop_or_go_on() } else if !(over is .HungUp) { w.tell_stopped() }
 }
 
 priv fn Wire.work_sealed(w: Wire, t: Target, clicked: bool, dir: str) -> Over
