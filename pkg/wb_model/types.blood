@@ -58,6 +58,25 @@ pub enum Body {
     /// What has happened in a group, as a finished sentence: "Ada added Ben". Never unread, without reactions, answers or ticks.
     Notice { text: str }
     Poll { poll: Poll }
+    Contacts { contacts: Vec<Contact> }
+    Place { place: Place }
+}
+
+/// Somebody's card. The numbers are as they were written, for people to read.
+@derive(Eq, Show)
+pub struct Contact {
+    pub name: str
+    pub phones: Vec<str> = []
+}
+
+/// A point on the earth, in millionths of a degree. A live one moves until it ends.
+@derive(Eq, Show)
+pub struct Place {
+    pub name: str = ""
+    pub address: str = ""
+    pub lat: i64
+    pub lon: i64
+    pub live: bool = false
 }
 
 /// A question with answers to choose from.

@@ -28,6 +28,19 @@ test "a poll comes back with its question, answers and votes, also from people w
     }
 }
 
+test "a long question and a long answer stay whole" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let long = ""
+        for k in 0..200 { long.push("ü${k}") }
+        let poll = wb_model.Poll { question: long.clone(), options: [long.clone(), "${long}!"] }
+        s.save([wb_model.Message { body: .Poll { poll: poll.clone() }, ..plain("p", 5, 0) }])?
+        let (back, _) = s.page("a", "", 10)?
+        assert poll_in(back[0]) == poll
+    }
+}
+
 test "messages go when their time is over, without a trace, and the chat shows the one before" {
     provide { std.sys.MemFs } {
         let s = Store.memory()?
@@ -51,5 +64,18 @@ test "how long messages live in a chat is kept" {
         s.save([plain("one", 10, 0)])?
         let _ = s.commit([], [.Vanishing { chat: "a", seconds: 86_400 }])?
         assert s.chats()?[0].vanish == 86_400
+    }
+}
+
+test "cards and places come back from the file" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let cards = wb_model.Body.Contacts { contacts: [wb_model.Contact { name: "Vlad", phones: ["+40 1"] }] }
+        let place = wb_model.Body.Place { place: wb_model.Place { name: "Castle", lat: 45_515_000, lon: 25_367_000, live: true } }
+        s.save([wb_model.Message { body: cards.clone(), ..plain("one", 10, 0) }, wb_model.Message { body: place.clone(), ..plain("two", 20, 0) }])?
+        let (back, _) = s.page("a", "", 10)?
+        assert back[0].body == cards && back[1].body == place
+        assert s.chats()?[0].last == "📍 Castle"
     }
 }

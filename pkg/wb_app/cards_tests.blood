@@ -1,0 +1,42 @@
+/// Cards and places, by real clicks.
+namespace wb_app
+
+priv fn dentist() -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+    let b = bench()?
+    b.d.a.state.update(.OpenChat { id: "dentist" })
+    b.wait(50)
+    b
+}
+priv fn bubble_of(i: u64) -> ui.Id { rows_id().index(i).child("line").child("bubble") }
+
+test "a click on a number copies it, and a click on the place opens a page made of its numbers only" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = dentist()?
+        let all = b.d.a.state.model.messages
+        let card = all.find_index({ m => m.body is .Contacts { .. } }) ?? 0
+        let place = all.find_index({ m => m.body is .Place { .. } }) ?? 0
+        b.click(bubble_of(card).child("cards").index(0).child("words").index(0))
+        assert b.d.a.state.over is .None
+        b.d.errands = []
+        b.click(bubble_of(place).child("place").child("words").child("map"))
+        assert b.d.errands.len() == 1 && b.d.errands[0] is .Web { address } && address.starts_with("https://www.openstreetmap.org/?mlat=45.515000&mlon=25.367000#")
+    }
+}
+
+test "far too many cards, endless names and a place that does not exist do no harm" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = dentist()?
+        let long = ""
+        for _ in 0..3000 { long.push("🦇x ") }
+        let cards = [wb_model.Contact { name: long.clone(), phones: [long.clone() for _ in 0..50] } for _ in 0..200]
+        let bodies: Vec<wb_model.Body> = [.Contacts { contacts: cards }, .Contacts { contacts: [] }, .Place { place: wb_model.Place { name: long.clone(), address: long.clone(), lat: std.i64.MIN, lon: 0 } }]
+        for k in 0..bodies.len() {
+            b.d.a.state.take(.Arrived { message: wb_model.Message { id: "odd${k}", chat: "dentist", from: "dentist", name: "D", at: b.d.a.state.now_ms / 1000, body: bodies[k].clone() } })
+            b.d.scene.invalidate()
+            b.settle()
+        }
+        let last = b.d.a.state.model.messages.len() - 1
+        assert b.d.scene.rect_of(bubble_of(last).child("place").child("words").child("spot")) is .Some(_)
+        assert b.d.scene.rect_of(bubble_of(last).child("place").child("words").child("map")) is .None
+    }
+}

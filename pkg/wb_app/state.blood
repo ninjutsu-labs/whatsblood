@@ -108,6 +108,9 @@ pub enum Msg {
     OpenLink { address: str }
     /// Yes to `Over.Link`.
     OpenLinkNow
+    CopyWords { text: str }
+    /// On a map, in the browser.
+    ShowPlace { place: wb_model.Place }
     Act { id: str, what: Action }
     /// The same for all the chosen messages.
     ActAll { what: Action }
@@ -252,6 +255,12 @@ pub fn guess(m: wb_model.Message) -> f32 {
         .Text { text } => 42.0 + 20.0 * (std.num.min<u64>(text.len(), LONG) / 70).to_f32()
         .Photo { .. } | .Video { .. } => 260.0
         .Audio { .. } | .Document { .. } => 84.0
+        .Contacts { contacts } => {
+            let h: f32 = 36.0
+            for i in 0..std.num.min<u64>(contacts.len(), CARDS_MOST) { h += 32.0 + 25.0 * std.num.min<u64>(contacts[i].phones.len(), PHONES_MOST).to_f32() }
+            h
+        }
+        .Place { .. } => 130.0
         .Poll { poll } => 130.0 + 44.0 * std.num.min<u64>(poll.options.len(), OPTIONS_MOST).to_f32()
         .Deleted | .Unsupported | .Notice { .. } => 42.0
     }
@@ -672,6 +681,8 @@ pub fn State.update(mut s: State, move msg: Msg) {
         }
         .Trust { person } => s.out.push(.Trust { person })
         .OpenLink { address } => { if is_odd(address) { s.over = .Link { address } } else { s.over = .None; s.asks.push(.OpenPage { address }) } }
+        .CopyWords { text } => s.asks.push(.Copy { text })
+        .ShowPlace { place } => { if place.is_real() { s.asks.push(.OpenPage { address: place.page() }) } }
         .OpenLinkNow => { if s.over is .Link { address } { s.asks.push(.OpenPage { address: address.clone() }); s.over = .None } }
         .Act { id, what } => s.act(id, what)
         .ActAll { what } => s.act_all(what)

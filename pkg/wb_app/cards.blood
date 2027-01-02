@@ -1,0 +1,54 @@
+/// Cards of people, and places. Nothing is loaded: a place is two numbers and a button for the browser.
+namespace wb_app
+
+/// So many cards of a message, and numbers of a card, are drawn.
+pub const CARDS_MOST: u64 = 10
+pub const PHONES_MOST: u64 = 5
+priv const CARD_W: f32 = 280.0
+
+priv fn cards_body(a: Scenery, contacts: Vec<wb_model.Contact>, mine: bool, t: Theme, mut v: ui.View<Msg>) {
+    let quiet = if mine { t.mine_muted } else { t.muted }
+    v.col("cards", ui.Box { w: .Fixed(CARD_W), h: .Hug, gap: 10.0 }, |mut v| {
+        for i in 0..std.num.min<u64>(contacts.len(), CARDS_MOST) {
+            let c = contacts[i]
+            let name = wb_model.one_line(c.name)
+            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 11.0 }, |mut v| {
+                avatar(mut v, name, name, 40.0)
+                v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }, |mut v| {
+                    words_line(a, mut v, "name", name, .Fill, CARD_W - 55.0, 20.0, 15.0, t.text, true)
+                    for k in 0..std.num.min<u64>(c.phones.len(), PHONES_MOST) {
+                        let st = v.style(ui.Style { radius: 6.0, hover_bg: .Some(ui.Color.from_rgb(if mine { 0xffffff } else { 0x808080 }, 0.12)) })
+                        let phone = wb_model.one_line(c.phones[k])
+                        v.row_ix(k, ui.Box { style: st, w: .Fill, h: .Fixed(24.0), gap: 7.0, align: .Center }, |mut v| {
+                            words_line(a, mut v, "phone", phone, .Fill, CARD_W - 85.0, 19.0, 13.5, quiet, false)
+                            icon(mut v, "copy", .Copy, 14.0, quiet)
+                        })
+                        v.on_click(.CopyWords { text: phone.clone() })
+                        v.describe_label(words.copy_number(phone))
+                    }
+                })
+            })
+        }
+        if contacts.len() > CARDS_MOST { v.text("more", words.and_more(contacts.len() - CARDS_MOST), ink(mut v, 13.0, quiet, false)) }
+    })
+}
+
+priv fn place_body(a: Scenery, place: wb_model.Place, mine: bool, t: Theme, mut v: ui.View<Msg>) {
+    let quiet = if mine { t.mine_muted } else { t.muted }
+    let st_round = v.style(ui.Style { bg: .Some(if mine { ui.Color.from_rgb(0x000000, 0.22) } else { t.quote }), radius: 20.0 })
+    v.row("place", ui.Box { w: .Fixed(CARD_W), h: .Hug, gap: 11.0 }, |mut v| {
+        v.row("round", ui.Box { style: st_round, w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center }, |mut v| { icon(mut v, "i", .Place, 21.0, if mine { t.text } else { t.accent_text }) })
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+            let name = if place.name.is_empty() { if place.live { words.LIVE_PLACE.clone() } else { words.PLACE.clone() } } else { wb_model.one_line(place.name) }
+            words_line(a, mut v, "name", name, .Fill, CARD_W - 55.0, 20.0, 15.0, t.text, true)
+            if !place.address.is_empty() { words_line(a, mut v, "address", wb_model.one_line(place.address), .Fill, CARD_W - 55.0, 19.0, 13.5, quiet, false) }
+            let spot = place.spot()
+            v.text("spot", if spot.is_empty() { words.NO_PLACE.clone() } else { spot.clone() }, ink(mut v, 13.0, quiet, false))
+            if place.live && !place.name.is_empty() { v.text("live", words.LIVE_PLACE, ink(mut v, 13.0, quiet, false)) }
+            if !spot.is_empty() {
+                v.row("map", ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center }, |mut v| { v.text("t", words.SHOW_MAP, ink(mut v, 13.5, if mine { t.text } else { t.accent_text }, true)) })
+                v.on_click(.ShowPlace { place: place.clone() })
+            }
+        })
+    })
+}

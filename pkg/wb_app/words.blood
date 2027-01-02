@@ -66,6 +66,11 @@ pub fn delete_question(n: u64) -> str { if n == 1 { "Delete this message?" } els
 pub fn chosen(n: u64) -> str { "${n} selected" }
 pub fn of_most(n: u64, most: u64) -> str { if n == 0 { "" } else { "${n} of ${most}" } }
 pub const NO_WINDOW: str = "No window could be opened. Whatsblood needs a desktop and a graphics driver."
+pub const PLACE: str = "Place"
+pub const LIVE_PLACE: str = "Live location"
+pub const NO_PLACE: str = "There is no such place"
+pub const SHOW_MAP: str = "Show on openstreetmap.org"
+pub fn copy_number(number: str) -> str { "Copy ${number}" }
 pub const ADD: str = "Add files or a poll"
 pub const NEW_POLL: str = "New poll"
 pub const QUESTION: str = "Ask a question"

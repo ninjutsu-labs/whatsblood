@@ -151,7 +151,7 @@ priv fn t(s: str) -> bsqlite.OwnedVal { bsqlite.OwnedVal.text(s) }
 priv fn n(v: u64) -> bsqlite.OwnedVal { .Int(v.to_i64()) }
 
 priv fn kind_of(body: wb_model.Body) -> u64 {
-    match body { .Text { .. } => 0, .Photo { .. } => 1, .Video { .. } => 2, .Audio { .. } => 3, .Document { .. } => 4, .Deleted => 5, .Unsupported => 6, .Notice { .. } => 7, .Poll { .. } => 8 }
+    match body { .Text { .. } => 0, .Photo { .. } => 1, .Video { .. } => 2, .Audio { .. } => 3, .Document { .. } => 4, .Deleted => 5, .Unsupported => 6, .Notice { .. } => 7, .Poll { .. } => 8, .Contacts { .. } => 9, .Place { .. } => 10 }
 }
 
 /// What the search looks through: the text, or the words below a file and the file's name.
@@ -160,10 +160,12 @@ priv fn text_of(body: wb_model.Body) -> str {
         .Text { text } | .Notice { text } => text.clone()
         .Photo { caption, .. } | .Video { caption, .. } | .Document { caption, .. } => caption.clone()
         .Audio { .. } | .Deleted | .Unsupported => ""
+        .Contacts { contacts } => wb_model.cards_text(contacts)
+        .Place { place } => place.text()
         // The question, and each answer on a line of its own.
         .Poll { poll } => {
-            let out = wb_model.one_line(poll.question)
-            for o in poll.options { out.push("\n"); out.push(wb_model.one_line(o)) }
+            let out = wb_model.flat(poll.question)
+            for o in poll.options { out.push("\n"); out.push(wb_model.flat(o)) }
             out
         }
     }
@@ -326,6 +328,8 @@ priv fn body_from(rows: bsqlite.RowSet, r: u64) -> wb_model.Body {
             let lines = text.split("\n")
             .Poll { poll: wb_model.Poll { question: lines[0].clone(), options: [lines[k].clone() for k in 1..lines.len()], most: small(rows, r, 25) } }
         }
+        9 => .Contacts { contacts: wb_model.read_cards(text) }
+        10 => if wb_model.Place.read(text) is .Some(place) { .Place { place: place.clone() } } else { .Unsupported }
         _ => .Unsupported
     }
 }

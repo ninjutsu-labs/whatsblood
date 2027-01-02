@@ -88,7 +88,7 @@ pub fn file_of(body: Body) -> Option<view File> from { body } {
         .Video { file, .. } => .Some(file)
         .Audio { file } => .Some(file)
         .Document { file, .. } => .Some(file)
-        .Text { .. } | .Deleted | .Unsupported | .Notice { .. } | .Poll { .. } => .None
+        .Text { .. } | .Deleted | .Unsupported | .Notice { .. } | .Poll { .. } | .Contacts { .. } | .Place { .. } => .None
     }
 }
 
@@ -326,6 +326,9 @@ pub fn Message.may_take_back(m: Message, now: i64) -> bool { m.is_out() && !(m.b
 /// Whether there is something in it that can go to another chat.
 pub fn Message.may_forward(m: Message) -> bool { !(m.body is .Deleted || m.body is .Unsupported || m.body is .Notice { .. } || m.body is .Poll { .. }) && !(m.from == ME && !m.is_out()) }
 
+/// A live place that has not ended.
+priv fn Message.moves(m: Message) -> bool { if m.body is .Place { place } { place.live } else { false } }
+
 /// The same message came once more. What happened to it since then stays. It can only bring more: later
 /// ticks, the content of one that could not be read, an edit, or that it was deleted.
 pub fn Message.again(mut m: Message, other: Message) -> bool {
@@ -340,6 +343,8 @@ pub fn Message.again(mut m: Message, other: Message) -> bool {
         m.body = other.body.clone()
         m.quote = other.quote.clone()
         changed = true
+    } else if other.body is .Place { .. } && m.moves() {
+        if m.body != other.body { m.body = other.body.clone(); changed = true }
     } else if other.body is .Poll { poll } {
         for v in poll.votes { if m.vote(v) { changed = true } }
     } else if other.edited && !m.edited && words_of(other.body) is .Some(text) {
@@ -354,7 +359,7 @@ pub fn words_of(body: Body) -> Option<str> {
     match body {
         .Text { text } => .Some(text.clone())
         .Photo { caption, .. } | .Video { caption, .. } | .Document { caption, .. } => .Some(caption.clone())
-        .Audio { .. } | .Unsupported | .Deleted | .Notice { .. } | .Poll { .. } => .None
+        .Audio { .. } | .Unsupported | .Deleted | .Notice { .. } | .Poll { .. } | .Contacts { .. } | .Place { .. } => .None
     }
 }
 
@@ -369,6 +374,8 @@ priv fn with_text(move body: Body, text: str) -> Body {
         .Deleted => .Deleted
         .Notice { text: said } => .Notice { text: said }
         .Poll { poll } => .Poll { poll }
+        .Contacts { contacts } => .Contacts { contacts }
+        .Place { place } => .Place { place }
     }
 }
 
@@ -425,6 +432,8 @@ priv fn with_done(move body: Body, done: u64) -> Body {
         .Unsupported => .Unsupported
         .Notice { text } => .Notice { text }
         .Poll { poll } => .Poll { poll }
+        .Contacts { contacts } => .Contacts { contacts }
+        .Place { place } => .Place { place }
     }
 }
 
@@ -440,6 +449,8 @@ pub fn with_file(move body: Body, path: str, state: FileState) -> Body {
         .Unsupported => .Unsupported
         .Notice { text } => .Notice { text }
         .Poll { poll } => .Poll { poll }
+        .Contacts { contacts } => .Contacts { contacts }
+        .Place { place } => .Place { place }
     }
 }
 

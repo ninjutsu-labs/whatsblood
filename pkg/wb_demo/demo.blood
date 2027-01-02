@@ -56,6 +56,14 @@ priv fn demo_file(name: str, kind: wb_model.Kind) -> wb_model.File {
 priv fn body_of(line: str) -> wb_model.Body {
     if line == "[gone]" { return .Deleted }
     if line == "[poll]" { return .Unsupported }
+    for head in ["[card ", "[place "] {
+        if !line.starts_with(head) { continue }
+        let inside = line[head.len()..line.len() - 1].clone()
+        let parts: Vec<str> = []
+        for p in inside.split("|") { parts.push(p.trim().clone()) }
+        if head == "[card " { return .Contacts { contacts: [wb_model.Contact { name: parts[0].clone(), phones: [parts[k].clone() for k in 1..parts.len()] }] } }
+        if wb_model.Place.read("${parts[0]}\n${parts[1]}\n${parts[2]} ${parts[3]} 0") is .Some(place) { return .Place { place: place.clone() } }
+    }
     if line.starts_with("[ask ") {
         let inside = line[5..line.len() - 1].clone()
         let parts: Vec<str> = []

@@ -317,6 +317,8 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
         if m.quote is .Some(q) { g.need("${q.name} ${q.text}", 13.0, mut out) }
         for r in m.reactions { g.need(r.emoji, 13.0, mut out) }
         match m.body {
+            .Contacts { contacts } => for c in contacts { g.need(c.name, 15.0, mut out); for p in c.phones { g.need(p, 13.5, mut out) } }
+            .Place { place } => { g.need(place.name, 15.0, mut out); g.need(place.address, 13.5, mut out) }
             .Poll { poll } => {
                 g.need(poll.question, 15.5, mut out)
                 for o in poll.options { g.need(o, 15.0, mut out) }

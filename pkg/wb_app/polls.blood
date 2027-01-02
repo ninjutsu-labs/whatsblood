@@ -44,7 +44,7 @@ pub fn cut_signs(text: str, most: u64) -> str {
 /// The answers that are written, each once.
 pub fn NewPoll.answers(p: NewPoll) -> Vec<str> {
     let out: Vec<str> = []
-    for o in p.options { let bare = wb_model.one_line(o).trim(); if !bare.is_empty() && !out.contains(bare) { out.push(bare.clone()) } }
+    for o in p.options { let bare = wb_model.flat(o).trim(); if !bare.is_empty() && !out.contains(bare) { out.push(bare.clone()) } }
     out
 }
 
@@ -61,7 +61,7 @@ pub fn State.poll_update(mut s: State, m: PollMsg) {
         .Many => s.new_poll.many = !s.new_poll.many
         .Send => {
             if s.model.current.is_empty() || !s.new_poll.ready() { return }
-            let poll = wb_model.Poll { question: wb_model.one_line(s.new_poll.question).trim(), options: s.new_poll.answers(), most: if s.new_poll.many { 0 } else { 1 } }
+            let poll = wb_model.Poll { question: wb_model.flat(s.new_poll.question).trim(), options: s.new_poll.answers(), most: if s.new_poll.many { 0 } else { 1 } }
             let id = s.new_id()
             s.out.push(.SendPoll { chat: s.model.current.clone(), id, poll })
             s.new_poll = NewPoll {}
@@ -109,7 +109,7 @@ priv fn poll_body(a: Scenery, m: wb_model.Message, poll: wb_model.Poll, mine: bo
 
 /// Words of a stranger, over several lines, with emoji in colour.
 priv fn poll_words(a: Scenery, mut v: ui.View<Msg>, key: str, text: str, w: f32, size: f32, color: ui.Color) {
-    let said = wb_model.one_line(text)
+    let said = wb_model.flat(text)
     if has_rtl(said) { said = reorder(said, layout_here(), w - 2.0) { line => v.measure_text(line, font(size, ui.FACE_REGULAR)) } }
     if !words_box(a, mut v, key, said, w - 4.0, size, color) {
         v.col(key, ui.Box { w: .Hug, h: .Hug, max_w: w }, |mut v| { v.text("t", said, ink(mut v, size, color, false)) })

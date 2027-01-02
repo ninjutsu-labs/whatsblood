@@ -1,0 +1,57 @@
+/// Places and cards as text: for people, and for one field of the database.
+namespace wb_model
+
+priv const MILLION: i64 = 1_000_000
+
+/// Whether there is such a place on the earth.
+pub fn Place.is_real(p: Place) -> bool { p.lat >= -90 * MILLION && p.lat <= 90 * MILLION && p.lon >= -180 * MILLION && p.lon <= 180 * MILLION }
+
+/// 47123456 as "47.123456".
+priv fn degrees(v: i64) -> str {
+    let size = if v < 0 { -v } else { v }
+    let rest = "${size % MILLION}"
+    while rest.len() < 6 { rest = "0${rest}" }
+    "${if v < 0 { "-" } else { "" }}${size / MILLION}.${rest}"
+}
+
+/// "47.123456, -16.000000", or nothing when there is no such place.
+pub fn Place.spot(p: Place) -> str { if p.is_real() { "${degrees(p.lat)}, ${degrees(p.lon)}" } else { "" } }
+
+/// The page that shows it on a map. Made of two numbers only, nothing that somebody wrote is in it.
+pub fn Place.page(p: Place) -> str {
+    if !p.is_real() { return "" }
+    "https://www.openstreetmap.org/?mlat=${degrees(p.lat)}&mlon=${degrees(p.lon)}#map=16/${degrees(p.lat)}/${degrees(p.lon)}"
+}
+
+/// For the file: name, address and the numbers, each on a line.
+pub fn Place.text(p: Place) -> str { "${flat(p.name)}\n${flat(p.address)}\n${p.lat} ${p.lon} ${if p.live { "1" } else { "0" }}" }
+
+pub fn Place.read(text: str) -> Option<Place> {
+    let lines = text.split("\n")
+    if lines.len() != 3 { return .None }
+    let parts = lines[2].split(" ")
+    if parts.len() != 3 { return .None }
+    let lat: Option<i64> = try std.text.parse_i64(parts[0])
+    let lon: Option<i64> = try std.text.parse_i64(parts[1])
+    .Some(Place { name: lines[0].clone(), address: lines[1].clone(), lat: lat?, lon: lon?, live: parts[2] == "1" })
+}
+
+/// For the file: a line for each card, the numbers after the name.
+pub fn cards_text(contacts: Vec<Contact>) -> str {
+    let out = ""
+    for c in contacts {
+        if !out.is_empty() { out.push("\n") }
+        out.push(flat(c.name).replace("\t", " "))
+        for p in c.phones { out.push("\t"); out.push(flat(p).replace("\t", " ")) }
+    }
+    out
+}
+
+pub fn read_cards(text: str) -> Vec<Contact> {
+    let out: Vec<Contact> = []
+    for line in text.split("\n") {
+        let parts = line.split("\t")
+        out.push(Contact { name: parts[0].clone(), phones: [parts[k].clone() for k in 1..parts.len()] })
+    }
+    out
+}

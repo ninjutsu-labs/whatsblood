@@ -13,6 +13,7 @@ pub struct Room {
     pub unread: u64 = 0
     /// Oldest first. `>` in front is mine, `Name: ` in front picks the writer of a group.
     /// `[photo x.jpg] words`, `[video ..]`, `[audio ..]`, `[doc ..]` are files, `[poll]` is unsupported, `[gone]` deleted.
+    /// `[card Name | number]` is a card, `[place Name | address | lat | lon]` a place in millionths of a degree.
     /// `[ask What? | this | that]` is a poll in which everybody has voted.
     pub lines: Vec<str>
     pub answers: Vec<str>
@@ -93,7 +94,7 @@ pub fn rooms() -> Vec<Room> {
         }
         Room {
             id: "dentist", name: "Dentist", people: ["dentist:Dr. Molar"], ago: 1700
-            lines: ["Your check-up is done.", ">And?", "Your fangs look great", "[photo broken.jpg] Here is the X-ray"]
+            lines: ["Your check-up is done.", ">And?", "Your fangs look great", "[card Dr. Canine, for the other tooth | +00 000 1666]", "[place Dentist by night | Crypt Lane 13 | 45515000 | 25367000]", "[photo broken.jpg] Here is the X-ray"]
             answers: ["Please stop opening bottles with them.", "Floss. Every night. Yes, for centuries."]
         }
         Room {
