@@ -53,6 +53,6 @@ test "a chat is read from the oldest message on, piece by piece, also when one g
         assert [m.id.clone() for m in second] == ["m4", "m5", "m6"] && later == 0
         let (none, end) = s.export("nobody", 0, 3)?
         assert none.is_empty() && end == 0
-        assert s.answer(.AskExport { serial: 5, chat: "a", after: 0 })? is .Some(.ExportPage { serial, messages, next: last }) && serial == 5 && messages.len() == 5 && last == 0
+        assert s.answer(.AskExport { serial: 5, chat: "a", after: 0 })? is .Some(.ExportPage { serial, messages, whole: true, next: last }) && serial == 5 && messages.len() == 5 && last == 0
     }
 }

@@ -27,6 +27,11 @@ pub enum Errand {
     Drop { path: str }
     /// Gives the system back what the store has let go of.
     Trim
+    /// Lets the person choose where a chat is written to.
+    ExportTo { serial: u64, name: str, files: bool, stamp: i64 }
+    ExportPart { serial: u64, place: ExportPlace, lines: Vec<ExportLine> }
+    /// It gets its name, or goes again.
+    ExportEnd { serial: u64, place: ExportPlace, keep: bool }
 }
 
 pub enum Brought {
@@ -35,6 +40,10 @@ pub enum Brought {
     /// The clipboard had no files, so its text is meant.
     Text
     Saved
+    /// No place: the person did not choose one.
+    ExportTo { serial: u64, place: Option<ExportPlace> }
+    ExportWrote { serial: u64, ok: bool, missing: u64 }
+    ExportEnded { serial: u64, ok: bool }
     Sticker { it: Sticker }
     /// Whether it starts with the computer now.
     AtLogin { on: bool }
@@ -69,12 +78,17 @@ pub fn copy_to(path: str, place: str, foreign: bool) -> Brought needs { std.sys.
     .Saved
 }
 
+priv fn export_chosen(serial: u64, files: bool, stamp: i64, at: Option<str>) -> Brought needs { std.sys.Fs } {
+    .ExportTo { serial, place: if at is .Some(path) { export_place(path, files, stamp) } else { .None } }
+}
+
 priv fn sorry(t: wb_windows.Trouble) -> Brought { .Sorry { text: t.text.clone() } }
 
 /// The same through Windows' own functions.
 priv fn on_windows(e: Errand) -> Brought needs { std.sys.Fs, wb_windows.Win } {
     match e {
-        .Weigh { .. } | .Sweep { .. } | .Drop { .. } | .Trim => .Nothing
+        .Weigh { .. } | .Sweep { .. } | .Drop { .. } | .Trim | .ExportPart { .. } | .ExportEnd { .. } => .Nothing
+        .ExportTo { serial, name, files, stamp } => export_chosen(serial, files, stamp, match (try wb_windows.pick_place(wb_windows.window_called(words.APP), words.EXPORT, name)) { .Ok(at) => at, .Err(_) => .None })
         .Calm => .Calm { on: wb_windows.wants_calm() }
         .MakeSticker { into, stamp } => match (try wb_windows.pick_files(wb_windows.window_called(words.APP), words.PICK_PICTURE)) { .Ok(paths) => if paths.is_empty() { .Nothing } else { make_sticker(paths[0], into, stamp) }, .Err(t) => sorry(t) }
         .Pick => match (try wb_windows.pick_files(wb_windows.window_called(words.APP), words.PICK)) { .Ok(paths) => .Files { paths }, .Err(t) => sorry(t) }
@@ -114,6 +128,11 @@ priv fn on_windows(e: Errand) -> Brought needs { std.sys.Fs, wb_windows.Win } {
 priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { WinStart, std.sys.Clock, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, wb_windows.Win } fails { wb_desktop.Trouble } {
     // These are the same everywhere.
     if e is .Trim { give_back(); return .Nothing }
+    if e is .ExportPart { serial, place, lines } {
+        let missing = export_piece(place, lines)
+        return .ExportWrote { serial, ok: missing is .Some(_), missing: missing ?? 0 }
+    }
+    if e is .ExportEnd { serial, place, keep } { let ok = export_end(place, keep); return if keep { .ExportEnded { serial, ok } } else { .Nothing } }
     if e is .Weigh { store, files } { return .Weighed { room: weigh(store, files), swept: false, whole: true } }
     if e is .Sweep { store, files, keep, now_ms } {
         let whole = sweep_files(files, keep.view_of(), now_ms)
@@ -130,7 +149,12 @@ priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { WinStart
     }
     if std.os.target() is .Windows { return on_windows(e) }
     match e {
-        .Weigh { .. } | .Sweep { .. } | .Drop { .. } | .Trim => .Nothing
+        .Weigh { .. } | .Sweep { .. } | .Drop { .. } | .Trim | .ExportPart { .. } | .ExportEnd { .. } => .Nothing
+        .ExportTo { serial, name, files, stamp } => {
+            let .Ok(b) = (try wb_desktop.Bus.of(s)) else { return .ExportTo { serial, place: .None } }
+            defer b.close()
+            export_chosen(serial, files, stamp, match (try b.pick_place(words.EXPORT, name)) { .Ok(at) => at, .Err(_) => .None })
+        }
         .Calm => {
             // A desktop without this setting is no trouble for a person.
             let .Ok(b) = (try wb_desktop.Bus.of(s)) else { return .Nothing }

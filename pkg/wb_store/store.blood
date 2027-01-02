@@ -617,7 +617,7 @@ pub fn Store.answer(mut s: Store, c: wb_model.Command) -> Option<wb_model.Event>
         }
         .AskExport { serial, chat, after } => {
             let (messages, next) = s.export(chat, after, EXPORT_PAGE)?
-            .Some(.ExportPage { serial, messages, next })
+            .Some(.ExportPage { serial, messages, next, whole: true })
         }
         .Block { .. } | .NewList { .. } | .RenameList { .. } | .DropList { .. } | .PutInList { .. } => .None
         .AskPeople { .. } | .NewChat { .. } | .NewGroup { .. } | .AddMembers { .. } | .RemoveMember { .. } | .SetAdmin { .. } | .Rename { .. } | .SetAbout { .. } | .Leave { .. } => .None

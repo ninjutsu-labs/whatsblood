@@ -443,8 +443,8 @@ pub enum Event {
     Blocked { people: Vec<str> }
     /// All lists, each time all of them, and the favourites when there are any.
     Lists { lists: Vec<List> }
-    /// `next` is for the next `AskExport`, and 0 when this was the end.
-    ExportPage { serial: u64, messages: Vec<Message>, next: i64 }
+    /// `next` is for the next `AskExport`, and 0 when this was the end. Without `whole` the file could not be read.
+    ExportPage { serial: u64, messages: Vec<Message>, next: i64, whole: bool }
     /// When this message goes, in seconds. 0 when somebody kept it.
     Until { chat: str, id: str, until: i64 }
     /// From now on new messages in this chat live so many seconds, 0 for ever.

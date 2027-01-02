@@ -57,6 +57,7 @@ pub enum Over {
 @derive(Eq, Show)
 pub enum Ask {
     PickFiles
+    Export { it: Errand }
     PasteFiles
     /// Look at a file that was chosen: whether it can be sent, and how large it is.
     Look { id: u64, path: str }
@@ -124,6 +125,8 @@ pub enum Msg {
     Filter { to: Filter, list: str }
     Lists { it: ListMsg }
     Unblock { person: str }
+    ExportStop
+    ExportShow
     /// Up and down in a menu with so many lines.
     StepMenu { by: i64, count: u64 }
     Newest
@@ -235,6 +238,9 @@ pub struct State {
     pub model: wb_model.Model
     pub look: Look = .Blood
     pub demo: bool = false
+    /// The chat that is being written into a file, one at a time.
+    pub export: Option<Export> = .None
+    pub exports: u64 = 0
     pub linking: Linking = Linking {}
     /// The client only reads, so nothing here offers to write.
     pub reads: bool = false
@@ -535,6 +541,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     s.crowd_hears(e)
     s.chat_goes(e)
     if e is .Done { serial, why } { s.chat_done(serial, why) }
+    if e is .ExportPage { serial, messages, next, whole } { s.export_page(serial, messages, next, whole) }
     if e is .Sorry { why } && why != .Nothing { s.say(words.why_not(why)) }
     if e is .Seen { chat, online, at } && s.prefs.online { s.seen = .Some((s.chat_now(chat), online, at)) }
     if e is .Info { info } && s.chat_now(info.chat) == s.model.current {
@@ -549,6 +556,8 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     if e is .Deleted { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
     if e is .Joined { chat, was } && chat != was && !chat.is_empty() && !was.is_empty() {
         joined = true
+        s.export_loses(was)
+        s.export_loses(chat)
         s.named_join(chat, was)
         if s.poll_chat == was { s.poll_chat = chat.clone() }
         if s.polls.remove(was) is .Some(p) && !s.polls.contains(chat) { let _ = s.polls.insert(chat.clone(), p.clone()) }
@@ -887,6 +896,8 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .ChatMenu { id, head } => { s.menu_at_head = head; s.chat_do(id, .Ask { step: .Menu }) }
         .ChatDo { id, what } => s.chat_do(id, what)
         .Unblock { person } => s.unblock(person)
+        .ExportStop => s.export_stop("")
+        .ExportShow => if s.export is .Some(e) && e.step is .Done { s.asks.push(.ShowFile { path: e.place.at.clone(), foreign: false }); s.export = .None }
         .Step { by } => {
             let at = match s.open_row() { .Some(i) => i.to_i64() + by, .None => 0 }
             if at < 0 { return }

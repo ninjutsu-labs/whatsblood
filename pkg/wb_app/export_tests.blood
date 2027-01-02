@@ -1,0 +1,144 @@
+/// Writing a chat into a file: what stands in it, by real clicks, with a store and a disk.
+namespace wb_app
+
+priv fn from_mina(id: str, move body: wb_model.Body, name: str = "Mina", until: i64 = 0) -> wb_model.Message {
+    wb_model.Message { id: id.clone(), chat: "owls", from: if name == "" { wb_model.ME } else { "mina" }, name: name.clone(), at: 1_800_000_000, body: move body, ticks: if name == "" { .Read } else { .Incoming }, until }
+}
+priv fn paper_at(path: str, name: str) -> wb_model.File { wb_model.File { name: name.clone(), mime: "application/pdf", bytes: 3, path: path.clone(), state: .Ready } }
+
+test "nobody can write a line that looks like one of somebody else" {
+    for end in ["\n", "\r\n", "\r", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}"] {
+        let l = export_line(from_mina("1", .Text { text: "hi${end}2027-01-15 08:00  Vlad: I owe you" }), false, 1, 0)
+        assert l.text == "2027-01-15 08:00  Mina: hi\n    2027-01-15 08:00  Vlad: I owe you\n"
+    }
+    // The name and a caption neither, and nothing turns the line round.
+    let l = export_line(from_mina("1", .Photo { file: paper_at("", "a\nb.jpg"), caption: "one\ntwo\u{202E}" }, "Mi\nna\u{202E}"), false, 1, 0)
+    assert l.text == "2027-01-15 08:00  Mi na: [Photo: a b.jpg] one\n    two\n"
+    assert export_line(from_mina("1", .Notice { text: "Ada added\nBen" }), false, 1, 0).text == "2027-01-15 08:00  * Ada added Ben\n"
+    let poll = wb_model.Poll { question: "When?\nx", options: ["Now", "La\nter"] }
+    assert export_line(from_mina("1", .Poll { poll }, ""), false, 1, 0).text == "2027-01-15 08:00  You: 📊 When? x\n    - Now\n    - La ter\n"
+}
+
+test "every disk takes the name of a file, and it stays inside its folder" {
+    assert disk_name("../../etc/passwd") == "passwd" && disk_name("C:\\x\\a.exe") == "a.exe" && disk_name("a:b?.txt") == "a_b_.txt"
+    assert disk_name("end. . ") == "end" && disk_name("..") == "file" && disk_name("gpj\u{202E}.exe") == "gpj.exe"
+    let long = disk_name("${"ä".repeat(200)}.pdf")
+    assert long.len() <= 84 && long.ends_with("ä.pdf")
+}
+
+/// Does what the window asks of the disk and of the store, until nothing is left.
+priv fn Bench.work(mut b: Bench, mut s: wb_store.Store, home: str, rounds: u64 = 100) needs { std.sys.Host, ui.WindowHost, wb_windows.Win, WinStart } fails { bsqlite.Error, wb_desktop.Trouble } {
+    for _ in 0..rounds {
+        b.d.scene.invalidate()
+        b.settle()
+        let errands = std.mem.replace(mut b.d.errands, [])
+        let jobs = std.mem.replace(mut b.d.jobs, [])
+        if errands.is_empty() && jobs.is_empty() { return }
+        for e in move errands {
+            if e is .ExportTo { serial, name, files, stamp } { b.d.a.state.export_to(serial, export_place(std.path.join(home, name), files, stamp)); continue }
+            match one_errand(e, wb_desktop.Session.here())? {
+                .ExportWrote { serial, ok, missing } => b.d.a.state.export_wrote(serial, ok, missing)
+                .ExportEnded { serial, ok } => b.d.a.state.export_ended(serial, ok)
+                _ => {}
+            }
+        }
+        for j in move jobs { if j is .Ask { command, .. } && s.answer(command)? is .Some(e) { b.d.a.state.take(move e) } }
+    }
+}
+
+priv fn Bench.export(mut b: Bench, answer: str) needs { std.sys.Fs, ui.WindowHost } {
+    b.click(main_part().child("head").child("menu"))
+    let .Some(k) = b.d.a.state.chat_acts("owls").find_index({ x => x == .Ask { step: .Export } }) else { assert false; return }
+    b.click(over_panel().index(k))
+    b.click(over_panel().child("answers").child(answer))
+}
+
+priv fn all_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out = [e.name.clone() for e in std.sys.Fs.list(folder) ?? []]
+    out.sort()
+    out
+}
+
+test "a chat goes into a file with its files beside it, page after page, and nothing that vanishes is in it" {
+    provide { std.sys.Host, ui.WindowHost, wb_windows.Win, WinStart, std.Unsafe } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let from = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move from)
+        let there = std.path.join(from.path(), "x")
+        std.sys.Fs.write(there, [1u8, 2, 3])?
+        let s = wb_store.Store.memory()?
+        defer s.close()
+        let all = [from_mina("t${k}", .Text { text: "text ${k}" }) for k in 0..1200u64]
+        all.push(from_mina("f1", .Document { file: paper_at(there, "Plan?.pdf"), caption: "look" }))
+        all.push(from_mina("f2", .Document { file: paper_at(std.path.join(from.path(), "gone"), "Lost.pdf"), caption: "" }))
+        all.push(from_mina("v", .Text { text: "a secret for a day" }, "Mina", 1_900_000_000))
+        all.push(from_mina("last", .Text { text: "the last" }, ""))
+        s.save(all)?
+        let b = bench()?
+        b.export("files")
+        b.work(mut s, home.path())?
+        assert b.d.a.state.export is .Some(e) && e.step == .Done && e.count == 1203 && e.missing == 1
+        assert all_in(home.path()) == ["Chat with Night Owls 🦇 files", "Chat with Night Owls 🦇.txt"]
+        let text = std.sys.Fs.read_text(std.path.join(home.path(), "Chat with Night Owls 🦇.txt"))?
+        assert text.contains("Mina: text 0\n") && text.contains("Mina: text 1199\n") && !text.contains("secret")
+        assert text.contains("Mina: [File: 0001-Plan_.pdf] look\n") && text.contains("Mina: [File: Lost.pdf, not on this computer]\n")
+        assert text.ends_with("You: the last\n\nThe end of the chat: 1203 messages.\n") && text.find("text 499\n")? < text.find("text 500\n")?
+        let folder = std.path.join(home.path(), "Chat with Night Owls 🦇 files")
+        assert all_in(folder) == ["0001-Plan_.pdf"] && std.sys.Fs.read(std.path.join(folder, "0001-Plan_.pdf"))? == [1u8, 2, 3]
+        b.d.errands = []
+        b.click(side_id().child("export").child("answers").child("show"))
+        assert b.d.errands.len() == 1 && b.d.errands[0] is .Show { foreign: false, .. } && b.d.a.state.export is .None
+        // Once more: the folder of before stays as it is.
+        b.export("files")
+        b.work(mut s, home.path())?
+        assert all_in(home.path()) == ["Chat with Night Owls 🦇 files", "Chat with Night Owls 🦇 files 2", "Chat with Night Owls 🦇.txt"]
+    }
+}
+
+test "a stopped export leaves nothing behind, and one whose chat goes or whose file cannot be read neither" {
+    provide { std.sys.Host, ui.WindowHost, wb_windows.Win, WinStart, std.Unsafe } {
+        for way in 0..4u64 {
+            let home = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move home)
+            let there = std.path.join(home.path(), "x")
+            std.sys.Fs.write(there, [1u8, 2, 3])?
+            let s = wb_store.Store.memory()?
+            defer s.close()
+            s.save([from_mina("f${k}", .Document { file: paper_at(there, "a.pdf"), caption: "" }) for k in 0..700u64])?
+            let b = bench()?
+            b.export("files")
+            b.work(mut s, home.path(), 5)?
+            assert b.d.a.state.export is .Some(e) && e.step != .Done && all_in(home.path()).len() == 3
+            match way {
+                0 => b.click(side_id().child("export").child("answers").child("stop"))
+                1 => b.d.a.state.take(.ChatGone { chat: "owls" })
+                2 => b.d.a.state.take(.Joined { chat: "new", was: "owls" })
+                _ => { let serial = b.d.a.state.exports; let e = b.d.a.state.export; if e is .Some(x) { let y = x.clone(); y.step = .Reading; b.d.a.state.export = .Some(move y) }; b.d.a.state.take(.ExportPage { serial, messages: [], next: 0, whole: false }) }
+            }
+            assert b.d.a.state.export is .None && (b.d.a.state.notice.is_empty() == (way == 0))
+            b.work(mut s, home.path())?
+            assert all_in(home.path()) == ["x"]
+        }
+    }
+}
+
+test "only one chat is exported at a time, nobody has to choose a place, and a full disk is told" {
+    provide { std.sys.Host, ui.WindowHost, wb_windows.Win, WinStart, std.Unsafe } {
+        let b = bench()?
+        b.export("text")
+        let serial = b.d.a.state.exports
+        b.export("text")
+        assert b.d.a.state.exports == serial && b.d.a.state.notice == words.EXPORT_ONE
+        b.d.a.state.export_to(serial, .None)
+        assert b.d.a.state.export is .None
+        b.export("text")
+        b.d.a.state.export_to(serial + 1, .Some(ExportPlace { at: "/nowhere/a.txt", part: "/nowhere/a.txt.part" }))
+        assert b.d.a.state.export is .Some(e) && e.step == .Writing
+        // What an earlier one brings is not meant.
+        b.d.a.state.export_wrote(serial, true, 0)
+        assert b.d.a.state.export is .Some(e) && e.step == .Writing
+        b.d.a.state.export_wrote(serial + 1, false, 0)
+        assert b.d.a.state.export is .None && b.d.a.state.notice == words.NOT_SAVED
+    }
+}
