@@ -40,7 +40,7 @@ test "without a yes the client looks for no server, and the chats are there all 
         provide { NoNet(looked) } { scope {
             let t = fork { keep_account(path, l, 0, "", 0, nowhere(), keys) }
             let first = answer(l)
-            assert first.len() == 1 && first[0] is .Chats { chats } && chats.len() == 1
+            assert first.len() == 3 && first[0] is .Chats { chats } && chats.len() == 1
             let news = until_stopped(l.wire)
             assert asks_to_link(news) && looked.len() == 0
             // The store answers while the client is there.

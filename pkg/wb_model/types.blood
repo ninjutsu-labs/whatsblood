@@ -269,6 +269,35 @@ pub struct Chat {
 /// Whether nothing rings in this chat now. In seconds.
 pub fn Chat.is_muted(c: Chat, now: i64) -> bool { c.muted > now }
 
+/// Chats that somebody has put together under a name. The favourites are one too, with the id `FAVOURITES` and no name.
+@derive(Eq, Show)
+pub struct List {
+    pub id: str
+    pub name: str = ""
+    /// In the order in which they came in. Some may not be here as a chat.
+    pub chats: Vec<str> = []
+}
+
+pub const FAVOURITES: str = "favourites"
+/// So many lists of one's own, and so many signs in a name.
+pub const LISTS_MOST: u64 = 20
+pub const LIST_NAME_MOST: u64 = 50
+
+/// What the client is able to do with a whole chat. All no, until it says yes. What a role allows in a group is in `Info`.
+@derive(Copy, Eq, Show)
+pub struct Can {
+    pub pin: bool = false
+    pub mute: bool = false
+    pub archive: bool = false
+    pub mark: bool = false
+    pub clear: bool = false
+    pub drop: bool = false
+    pub block: bool = false
+    pub lists: bool = false
+}
+
+pub const CAN_ALL: Can = Can { pin: true, mute: true, archive: true, mark: true, clear: true, drop: true, block: true, lists: true }
+
 /// More chats than this cannot be pinned, as on the phone.
 pub const PINS_MOST: u64 = 3
 
@@ -406,6 +435,14 @@ pub enum Event {
     Sorry { why: Why }
     /// These people are not in the group. Comes before `Done`, and after `Opened`.
     Refused { serial: u64, people: Vec<Refusal> }
+    /// What the client is able to do. Comes after each start.
+    Able { can: Can }
+    /// Everybody who is blocked, each time all of them.
+    Blocked { people: Vec<str> }
+    /// All lists, each time all of them, and the favourites when there are any.
+    Lists { lists: Vec<List> }
+    /// `next` is for the next `AskExport`, and 0 when this was the end.
+    ExportPage { serial: u64, messages: Vec<Message>, next: i64 }
     /// When this message goes, in seconds. 0 when somebody kept it.
     Until { chat: str, id: str, until: i64 }
     /// From now on new messages in this chat live so many seconds, 0 for ever.
@@ -487,6 +524,18 @@ pub enum Command {
     ClearChat { serial: u64, chat: str, stars: bool }
     /// Takes the whole chat away in the same way. In a group only after I left. The answer is `Cleared`, `ChatGone` and then `Done`.
     DropChat { serial: u64, chat: str }
+    /// This person cannot write to me or call me any more, or can again. The answer is `Blocked` and then `Done`.
+    Block { serial: u64, person: str, on: bool }
+    /// The answer to this and the next ones is `Lists` and then `Done`.
+    NewList { serial: u64, name: str, chats: Vec<str> }
+    /// Not for the favourites, and neither is `DropList`.
+    RenameList { serial: u64, list: str, name: str }
+    /// The chats in it stay.
+    DropList { serial: u64, list: str }
+    PutInList { serial: u64, list: str, chat: str, on: bool }
+    /// A piece of a chat to write it into a file, the oldest first. `after` is 0 for the beginning, and then what the answer said.
+    /// The answer is `ExportPage`.
+    AskExport { serial: u64, chat: str, after: i64 }
     Typing { chat: str, on: bool }
     /// Whether `MarkRead` tells the others too, or only my own phone. It tells them until this says no. Comes again after each start.
     Receipts { on: bool }

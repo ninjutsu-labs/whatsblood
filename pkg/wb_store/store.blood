@@ -22,7 +22,7 @@ priv const PER_SECOND: i64 = 1024
 /// How a file goes from one version to the next: step 1 makes version 1, and so on. A step that was ever
 /// released is never changed; something new gets a new step at the end. The number is the file's
 /// `user_version`. Files from before there were numbers have 0 and already hold what step 1 makes.
-priv const STEPS: [str; 12] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6, STEP_7, STEP_8, STEP_9, STEP_10, STEP_11, STEP_12]
+priv const STEPS: [str; 13] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6, STEP_7, STEP_8, STEP_9, STEP_10, STEP_11, STEP_12, STEP_13]
 
 /// What the page about a chat collects: 1 media, 2 files, 3 links, each under the number of its chat, and 4 stars of all
 /// chats under the number 0. So nothing has to be looked through for it.
@@ -124,6 +124,13 @@ priv const STEP_12: str = "
     INSERT INTO gone_by SELECT chat, id, '', path, stuck FROM gone;
     DROP TABLE gone;
     ALTER TABLE gone_by RENAME TO gone
+"
+
+/// Lists of chats, the favourites among them, and who is blocked. Each in the order in which it came in.
+priv const STEP_13: str = "
+    CREATE TABLE list (at INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL);
+    CREATE TABLE listed (at INTEGER PRIMARY KEY, list TEXT NOT NULL, chat TEXT NOT NULL, UNIQUE (list, chat));
+    CREATE TABLE blocked (at INTEGER PRIMARY KEY, who TEXT NOT NULL UNIQUE)
 "
 
 /// Brings a file up to the newest version, each step wholly or not at all. `settings` is set every time.
@@ -608,6 +615,11 @@ pub fn Store.answer(mut s: Store, c: wb_model.Command) -> Option<wb_model.Event>
             let (messages, more) = s.starred(before_chat, before, SHELF_PAGE)?
             .Some(.StarredPage { serial, messages, more })
         }
+        .AskExport { serial, chat, after } => {
+            let (messages, next) = s.export(chat, after, EXPORT_PAGE)?
+            .Some(.ExportPage { serial, messages, next })
+        }
+        .Block { .. } | .NewList { .. } | .RenameList { .. } | .DropList { .. } | .PutInList { .. } => .None
         .AskPeople { .. } | .NewChat { .. } | .NewGroup { .. } | .AddMembers { .. } | .RemoveMember { .. } | .SetAdmin { .. } | .Rename { .. } | .SetAbout { .. } | .Leave { .. } => .None
         .Pin { .. } | .Mute { .. } | .Archive { .. } | .Mark { .. } | .ClearChat { .. } | .DropChat { .. } => .None
         .Here { .. } | .AskInfo { .. } | .AskReceipts { .. } | .SendText { .. } | .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Edit { .. } | .Delete { .. } | .Star { .. } | .Forward { .. } | .Typing { .. } | .Receipts { .. } | .Visible { .. } | .Fetch { .. } | .Trust { .. } | .SendPoll { .. } | .Vote { .. } | .SetVanish { .. } => .None

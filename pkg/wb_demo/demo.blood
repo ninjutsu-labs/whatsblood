@@ -29,6 +29,8 @@ pub struct Demo {
     /// I let others see that I am here, so they let me see it too.
     priv here: bool = false
     priv looked_at: str = ""
+    lists: Vec<wb_model.List> = []
+    blocked: Vec<str> = []
 }
 
 fn person(people: [str], ix: u64) -> (str, str) {
@@ -200,7 +202,10 @@ pub fn Demo.quiet(now_ms: i64, mut out: Vec<wb_model.Event>) -> Demo {
         chatters.push(move c)
     }
     out.push(.Chats { chats })
-    Demo { chatters }
+    let d = Demo { chatters, lists: first_lists() }
+    out.push(.Able { can: wb_model.CAN_ALL })
+    out.push(.Lists { lists: d.lists.clone() })
+    d
 }
 
 /// This person gets a new telephone during the demo, so the window asks about the new security key.
@@ -512,7 +517,8 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
         .AskPeople { .. } | .NewChat { .. } | .NewGroup { .. } | .AddMembers { .. } | .RemoveMember { .. } | .SetAdmin { .. } | .Rename { .. } | .SetAbout { .. } | .Leave { .. } => d.crowd(c, now_ms, mut out)
         .Pin { .. } | .Mute { .. } | .Archive { .. } | .Mark { .. } | .ClearChat { .. } | .DropChat { .. } => d.chat_state(c, now_ms, mut out)
         // The host answers these: it has the disk and the search index.
-        .Fetch { .. } | .Search { .. } | .SearchIn { .. } | .AskShelf { .. } | .AskStarred { .. } => {}
+        .Block { .. } | .NewList { .. } | .RenameList { .. } | .DropList { .. } | .PutInList { .. } => d.order_lists(c, mut out)
+        .Fetch { .. } | .Search { .. } | .SearchIn { .. } | .AskExport { .. } | .AskShelf { .. } | .AskStarred { .. } => {}
         .Typing { .. } | .Receipts { .. } | .Visible { .. } => {}
         // What waited comes after the yes.
         .Trust { person } => {
