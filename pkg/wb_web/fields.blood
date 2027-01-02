@@ -1,0 +1,64 @@
+/// The field that has the focus. The page lays a real text field of HTML under it, so that the keyboard of a phone comes, a
+/// paste and every way of writing work, and a screen reader knows what it is.
+namespace wb_web
+
+priv fn State.bound(s: State) -> Option<ui.engine.FieldBinding> {
+    let at = s.d.scene.focused()
+    if at.is_none() { return .None }
+    for f in s.d.scene.slab.v.fields { if f.id == at && !f.read_only { return .Some(f) } }
+    .None
+}
+
+priv fn State.words(s: State, f: ui.engine.FieldBinding) -> str {
+    if f.kind is .MultiLine { return s.d.a.doc.text().to_owned() }
+    let decl = s.d.scene.slab.v.decl
+    let from = decl.text_at[f.node.to_u64()].to_u64()
+    std.text.from_utf8_lossy(decl.bytes.view_of()[from..from + f.value_len.to_u64()])
+}
+
+/// Kind (0 no field, 1 one line, 2 several), the ends of the selection in bytes, the length in bytes, then the place: x, y, w, h.
+@export("field_of_demo")
+pub fn field_of_demo(handle: u64, mut out: [f32]) -> bool {
+    std.hot.try_with_box<State, bool>(handle, { s => {
+        let .Some(f) = s.bound() else { return false }
+        let sel = if f.kind is .MultiLine && s.d.a.doc.session(s.d.a.pane) is .Some(p) { p.selection } else { f.selection }
+        let r = s.d.scene.rect_of(f.id) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        out[0] = if f.kind is .MultiLine { 2.0 } else { 1.0 }
+        out[1] = sel.anchor.to_f32()
+        out[2] = sel.caret.to_f32()
+        out[3] = s.words(f).len().to_f32()
+        out[4] = r.x
+        out[5] = r.y
+        out[6] = r.w
+        out[7] = r.h
+        true
+    } }) ?? false
+}
+
+@export("text_of_demo")
+pub fn text_of_demo(handle: u64, mut out: [u8]) -> bool {
+    std.hot.try_with_box<State, bool>(handle, { s => {
+        let .Some(f) = s.bound() else { return false }
+        let text = s.words(f)
+        if text.len() != out.len() { return false }
+        for i in 0..out.len() { out[i] = text.byte(i) }
+        true
+    } }) ?? false
+}
+
+/// Puts text in the place of these bytes, or only selects them when `keep` is set.
+@export("write_demo")
+pub fn write_demo(handle: u64, anchor: u32, caret: u32, text: [u8], keep: bool, now_ns: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(f) = s.bound() else { return false }
+    let basis = if f.kind is .MultiLine { s.d.a.doc.rev() } else { f.text_rev }
+    let change = ui.FieldChange {
+        operation: if keep { .Select } else if text.len() == 0 { .Cut } else { .Paste }
+        selection: ui.doc.Selection { anchor: anchor.to_u64(), caret: caret.to_u64() }
+        text: std.text.from_utf8_lossy(text)
+        time_ns: now_ns
+        basis: .Some(basis)
+    }
+    s.d.scene.edit_field_with(mut s.d.a, f.id, change, wb_app.draw, wb_app.on)
+}

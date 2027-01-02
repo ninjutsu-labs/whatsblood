@@ -1,194 +1,81 @@
-/// What the page calls. One surface holds the demo and its window.
+/// What the page calls. The page is the window host of the library, as the system is for the app: it draws, measures
+/// letters and hands over the events.
 namespace wb_web
 
-priv const START: i64 = 1_798_800_000_000
-
+/// One demo in one page.
 struct State {
-    a: wb_app.Scenery
-    demo: wb_demo.Demo
-    surface: Surface<wb_app.Msg>
-    widths: Widths = Widths {}
+    d: wb_app.Desk
+    sh: ui.Window
+    files: u64
+    events: buf<ui.engine.HostEvent>
 }
 
-@export("open_surface")
-pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
-    let now = START
+@export("open_demo")
+pub fn open_demo(width: f32, height: f32, now_ms: f64, calm: bool) -> u64 needs { ui.WindowHost } {
+    let now = now_ms.to_i64()
     let first: Vec<wb_model.Event> = []
-    let demo = wb_demo.Demo.quiet(now, mut first)
+    let demo = wb_demo.Demo.start(now, mut first)
     let state = wb_app.State.new(.Blood, true)
     state.now_ms = now
+    state.still = calm
     for e in move first { state.take(move e) }
-    let .Some(a) = wb_app.scenery(move state) else { return 0u64 }
-    // PROOF: does a picture reach the page?
-    a.logo = ui.ImageId { raw: 7u32 }
-    std.hot.box_new<State>(State { a: move a, demo: move demo, surface: Surface.open_with_capacity<wb_app.Msg>(1024, width, height, reduced) })
+    let .Some(a) = wb_app.scenery(move state) else { return 0 }
+    a.glyphs.width = width
+    let sh = ui.Window.open(width, height, "Whatsblood", .Dark, ui.SurfaceMode.Standard {})
+    a.logo = wb_app.logo(mut sh)
+    let d = wb_app.demo_desk(move a, move demo, width, height, FOLDER)
+    let events = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    std.hot.box_new<State>(State { d: move d, sh: move sh, files: std.hot.box_new<Kept>(Kept {}), events: move events })
 }
 
-/// Gives the demo what the window asked for, and takes its answers in.
-fn State.talk(mut s: State) -> bool {
-    let changed = false
-    let events: Vec<wb_model.Event> = []
-    s.demo.tick(s.a.state.now_ms, mut events)
-    for _ in 0..50 {
-        for c in std.mem.replace(mut s.a.state.out, []) { s.demo.command(c, s.a.state.now_ms, mut events) }
-        if events.is_empty() { break }
-        let batch = std.mem.replace(mut events, [])
-        for e in move batch { s.a.state.take(move e) }
-        s.surface.win.invalidate()
-        changed = true
+/// Takes in what happened and draws when something changed, like the loop of the app, without threads, a database or a
+/// system. Answers how many milliseconds the page can sleep.
+@export("turn_demo")
+pub fn turn_demo(handle: u64, now_ms: f64) -> u32 needs { ui.WindowHost } {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.d.a.state.now_ms = now_ms.to_i64()
+    s.hear()
+    provide { std.sys.MemFs } { s.with_files() }
+    std.num.min<u64>(s.d.rest(), 60_000).to_u32()
+}
+
+fn State.hear(mut s: State) needs { ui.WindowHost } {
+    let into = std.buf.slice_mut<ui.engine.HostEvent>(mut s.events, 0, 32)
+    let text = ui.OutlineText {}
+    let _ = s.sh.poll_inputs_with(0, mut into, mut s.d.scene, mut s.d.a, text, wb_app.draw, wb_app.on)
+}
+
+fn State.with_files(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
+    put_back(s.files)
+    provide { KeptFiles(s.files) } { s.turn() }
+}
+
+fn State.turn(mut s: State) needs { std.sys.Fs, ui.WindowHost } {
+    s.d.serve()
+    // What only a computer can do: files, folders, the clipboard with pictures.
+    s.d.errands.clear()
+    s.d.signs.clear()
+    if !s.d.copy.is_empty() {
+        let _ = s.sh.clipboard_write(std.mem.replace(mut s.d.copy, ""))
+        s.d.scene.invalidate()
     }
-    changed
+    s.d.talk()
+    s.answer_all()
+    s.d.photos(mut s.sh)
+    for g in std.mem.replace(mut s.d.glances, []) { s.d.saw(wb_app.glance(g), mut s.sh) }
+    s.d.talk()
+    s.answer_all()
+    let kind = s.d.step(mut s.sh)
+    if !(kind is .Idle) { let _ = s.sh.present(mut s.d.scene, kind, s.d.is_moving()) }
 }
 
-// PROOF: a copy of what `Desk.step` does, because its parts are private.
-fn settle_list(scene: ui.Scene<wb_app.Msg>, id: ui.Id, mut list: ui.VList) -> bool {
-    let .Some(r) = scene.rect_of(id) else { return false }
-    let changed = false
-    let view = ui.engine.units(r.h)
-    if list.view != view { list.view = view; changed = true }
-    if scene.slab.v.decl.find(id) is .Some(node) {
-        if list.measured(scene.slab.v.decl, scene.slab.laid, node) { changed = true }
-    }
-    changed
-}
-
-fn State.settle(mut s: State) -> bool {
-    let parts = ui.key("window").child("parts")
-    let again = settle_list(s.surface.win, parts.child("main").child("talk").child("rows"), mut s.a.state.rows)
-    if again && s.a.state.stick { s.a.state.to_end() }
-    if settle_list(s.surface.win, parts.child("side").child("chat area").child("chats"), mut s.a.state.chats) { again = true }
-    again
-}
-
-@export("set_widths")
-pub fn set_widths(handle: u64, data: [f32]) -> bool {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
-    defer { std.hot.box_put<State>(handle, move s) }
-    s.widths = Widths { of: data.to_vec() }
-    s.surface.win.invalidate()
-    true
-}
-
-@export("close_surface")
-pub fn close_surface(handle: u64) -> bool { std.hot.try_box_drop<State>(handle) }
-
-@export("step_surface")
-pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    s.a.state.now_ms = START + (now_ns / 1_000_000).to_i64()
-    let _ = s.talk()
-    let h = s.surface.step_with(mut s.a, now_ns, kind, mods, a, b, s.widths, wb_app.draw, wb_app.on)
-    // The lists learn their heights from the picture, and the demo may have answered, so it takes one or two more rounds.
-    for _ in 0..6 {
-        let said = s.talk()
-        if s.settle() { s.surface.win.invalidate() } else if !said { break }
-        h = s.surface.step_with(mut s.a, now_ns, 0u32, 0u32, 0, 0, s.widths, wb_app.draw, wb_app.on)
-    }
-    // The page sleeps until the demo has something to say.
-    if s.demo.next_due() is .Some(at) && h.wakeup is .Idle { h.wakeup = .At { deadline_ns: ((at - START) * 1_000_000).to_u64() } }
-    write_header(h, mut header)
-}
-
-@export("edit_surface")
-pub fn edit_surface(handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> bool {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
-    defer { std.hot.box_put<State>(handle, move s) }
-    s.surface.edit_with(mut s.a, id, time_ns, basis, command, anchor, caret, data, wb_app.draw, wb_app.on)
-}
-
-@export("read_surface_text")
-pub fn read_surface_text(handle: u64, mut out: [u8]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_text(mut out[0u64..len])
-}
-
-@export("read_surface_quads")
-pub fn read_surface_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_quads(mut out[0u64..len])
-}
-
-@export("read_surface_tris")
-pub fn read_surface_tris(handle: u64, mut out: [ui.engine.TriInst]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_tris(mut out[0u64..len])
-}
-
-@export("read_surface_icons")
-pub fn read_surface_icons(handle: u64, mut out: [ui.engine.IconRun]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_icons(mut out[0u64..len])
-}
-
-@export("read_surface_runs")
-pub fn read_surface_runs(handle: u64, mut out: [ui.engine.TextRun]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_runs(mut out[0u64..len])
-}
-
-@export("read_surface_glyphs")
-pub fn read_surface_glyphs(handle: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_glyphs(mut out[0u64..len])
-}
-
-@export("read_surface_strokes")
-pub fn read_surface_strokes(handle: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_strokes(mut out[0u64..len])
-}
-
-@export("read_surface_images")
-pub fn read_surface_images(handle: u64, mut out: [ui.engine.ImageInst]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_images(mut out[0u64..len])
-}
-
-@export("read_surface_clips")
-pub fn read_surface_clips(handle: u64, mut out: [ui.engine.ClipRect]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_clips(mut out[0u64..len])
-}
-
-@export("read_surface_controls")
-pub fn read_surface_controls(handle: u64, mut out: [ui.engine.A11yNode]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_controls(mut out[0u64..len])
-}
-
-@export("read_surface_names")
-pub fn read_surface_names(handle: u64, mut out: [u8]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_names(mut out[0u64..len])
-}
-
-@export("read_surface_surfaces")
-pub fn read_surface_surfaces(handle: u64, mut out: [SurfaceWire]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_surfaces(mut out[0u64..len])
+/// Whether Escape has nothing to close or to undo any more. Then it leads out of the demo.
+@export("rests_demo")
+pub fn rests_demo(handle: u64) -> bool {
+    std.hot.try_with_box<State, bool>(handle, { s => {
+        let a = s.d.a.state
+        a.over is .None && !a.page_open && a.picked is .None && a.calling is .None && a.editing is .None && a.chosen.is_empty()
+            && a.tray.files.is_empty() && a.reply is .None && a.finding is .None && a.query.is_empty()
+    } }) ?? true
 }

@@ -1,0 +1,59 @@
+/// Answers what the database answers in the app. The chats of the demo are few, so looking through all of them is enough.
+namespace wb_web
+
+const MANY: u64 = 50
+
+/// What a message says to somebody who searches: its words, and the name of its file.
+fn says(m: wb_model.Message) -> str {
+    let words = wb_model.words_of(m.body) ?? ""
+    if wb_model.file_of(m.body) is .Some(f) { "${words} ${f.name}".trim() } else { words }
+}
+
+/// Every word that was typed has to be in it, in any place and written large or small.
+fn is_hit(m: wb_model.Message, typed: str) -> bool {
+    let text = says(m).lower()
+    let any = false
+    for part in typed.lower().split(" ") {
+        if part.is_empty() { continue }
+        if !text.contains(part) { return false }
+        any = true
+    }
+    any
+}
+
+/// The newest first.
+priv fn newest(move all: Vec<wb_model.Message>) -> Vec<wb_model.Message> {
+    all.sort_by({ a, b => b.at.cmp(a.at) })
+    all
+}
+
+fn answer(c: wb_model.Command, all: Vec<wb_model.Message>) -> Option<wb_model.Event> {
+    match c {
+        .Search { serial, text } => {
+            let hits: Vec<wb_model.Hit> = []
+            for m in newest([m.clone() for m in all if is_hit(m, text)]) {
+                if hits.len() < MANY { hits.push(wb_model.Hit { chat: m.chat.clone(), chat_name: "", id: m.id.clone(), name: m.name.clone(), text: says(m), at: m.at }) }
+            }
+            .Some(.Found { serial, hits })
+        }
+        .SearchIn { serial, chat, text } => .Some(.FoundIn { serial, ids: [m.id.clone() for m in newest([m.clone() for m in all if m.chat == chat && is_hit(m, text)])], done: true })
+        .AskShelf { serial, chat, shelf, before } => {
+            let messages: Vec<wb_model.Message> = if before.is_empty() { newest([m.clone() for m in all if m.chat == chat && m.shelf() == .Some(shelf)]) } else { [] }
+            .Some(.ShelfPage { serial, chat: chat.clone(), shelf, messages, more: false })
+        }
+        .AskStarred { serial, before, .. } => {
+            let messages: Vec<wb_model.Message> = if before.is_empty() { newest([m.clone() for m in all if m.starred]) } else { [] }
+            .Some(.StarredPage { serial, messages, more: false })
+        }
+        _ => .None
+    }
+}
+
+fn State.answer_all(mut s: State) {
+    let jobs = std.mem.replace(mut s.d.jobs, [])
+    if jobs.is_empty() { return }
+    let all = s.d.demo.messages()
+    for job in jobs {
+        if job is .Ask { command, .. } && answer(command, all) is .Some(e) { s.d.a.state.take(e.clone()); s.d.scene.invalidate() }
+    }
+}

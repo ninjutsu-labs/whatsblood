@@ -1,0 +1,23 @@
+/// The files of the demo, in memory: a page has no disk.
+namespace wb_web
+
+/// Where the demo puts its files.
+pub const FOLDER: str = "/demo"
+
+pub struct Kept { pub all: Map<str, Vec<u8>> = Map.new<str, Vec<u8>>() }
+
+/// Remembers what is written, because the empty disk below lasts only for one call of the page.
+layer KeptFiles(box: u64): std.sys.Fs needs { std.sys.Fs } {
+    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
+        let _ = std.hot.try_with_box_mut<Kept, bool>(box, { mut k => { let _ = k.all.insert(path.clone(), bytes.clone()); true } })
+        std.sys.Fs.write(path, bytes)?
+    }
+    ..
+}
+
+/// Lays the files of earlier calls on the empty disk again.
+fn put_back(box: u64) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all(FOLDER)
+    let all = std.hot.try_with_box<Kept, Vec<(str, Vec<u8>)>>(box, { k => [(p.clone(), b.clone()) for (p, b) in k.all.entries()] }) ?? []
+    for (path, bytes) in all { let _ = try std.sys.Fs.write(path, bytes) }
+}

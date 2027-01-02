@@ -1,0 +1,20 @@
+namespace wb_web
+
+/// What one call of the page wrote, the next one reads, though its disk is a new one.
+test "a photo is there in the next call" {
+    let files = std.hot.box_new<Kept>(Kept {})
+    provide { std.sys.MemFs } {
+        put_back(files)
+        keep(files)
+    }
+    provide { std.sys.MemFs } {
+        put_back(files)
+        let got = (try std.sys.Fs.read_regular_bounded("/demo/a.jpg", 100))
+        assert(got is .Ok(_))
+        assert(got is .Ok(b) && b.len() == 3)
+    }
+}
+
+fn keep(files: u64) needs { std.sys.Fs } {
+    provide { KeptFiles(files) } { std.sys.Fs.write("/demo/a.jpg", [1, 2, 3]) catch { std.sys.IoError { .. } => assert(false) } }
+}
