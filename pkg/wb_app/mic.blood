@@ -10,17 +10,19 @@ pub enum MicNews {
     Gone { why: str }
 }
 
-/// The ending of what we record.
-pub const RECORD_END: str = ".wav"
-priv const WAV_HEAD: u64 = 44
+/// The ending of what we record: one voice in Opus, as WhatsApp sends it.
+pub const RECORD_END: str = ".ogg"
 
 /// A file that grows while somebody speaks.
 pub struct Tape {
     pub path: str
-    /// Bytes of sound that are in the file.
-    pub sound: u64 = 0
+    /// Bytes that are in the file.
+    pub size: u64 = 0
+    /// Bytes of sound that were taken in.
+    priv sound: u64 = 0
     /// What does not fill a tenth of a second yet.
     priv rest: Vec<u8> = []
+    priv writer: wb_opus.Writer
     priv broken: bool = false
 }
 
@@ -31,22 +33,9 @@ priv fn put(path: str, mode: std.sys.OpenHow, at: u64, bytes: [u8]) -> bool need
     done is .Ok(_)
 }
 
-priv fn low_first(mut out: Vec<u8>, x: u64, len: u64) { for i in 0..len { out.push(((x >> (i * 8).to_u32()) & 0xff).to_u8()) } }
-
-/// The head of a WAV file with so many bytes of sound.
-pub fn wav_head(sound: u64) -> Vec<u8> {
-    let out = std.bytes.of_str("RIFF")
-    low_first(mut out, sound + WAV_HEAD - 8, 4)
-    out.append_move(std.bytes.of_str("WAVEfmt "))
-    for (x, len) in [(16u64, 4u64), (1, 2), (1, 2), (wb_windows.MIC_RATE, 4), (wb_windows.MIC_RATE * 2, 4), (2, 2), (16, 2)] { low_first(mut out, x, len) }
-    out.append_move(std.bytes.of_str("data"))
-    low_first(mut out, sound, 4)
-    out
-}
-
-/// A new file that only this person can read.
-pub fn new_tape(path: str) -> Option<Tape> needs { std.sys.Fs } {
-    if put(path, .CreateNew, 0, wav_head(0).view_of()) { .Some(Tape { path: path.clone() }) } else { .None }
+/// A new file that only this person can read. `serial` is any number.
+pub fn new_tape(path: str, serial: u64) -> Option<Tape> needs { std.sys.Fs } {
+    if put(path, .CreateNew, 0, []) { .Some(Tape { path: path.clone(), writer: wb_opus.Writer.new((serial & 0xffff_ffff).to_u32()) }) } else { .None }
 }
 
 /// Milliseconds that were heard.
@@ -58,22 +47,32 @@ pub fn Tape.add(mut t: Tape, move bytes: Vec<u8>) -> Vec<u8> needs { std.sys.Fs 
     let full = t.rest.len() / LEVEL_BYTES * LEVEL_BYTES
     if full == 0 { return [] }
     let out = [loudness(t.rest[k * LEVEL_BYTES..(k + 1) * LEVEL_BYTES]) for k in 0..full / LEVEL_BYTES]
-    t.save(full)
+    t.take(full)
     out
 }
 
-priv fn Tape.save(mut t: Tape, len: u64) needs { std.sys.Fs } {
-    if !put(t.path, .ReadWrite, WAV_HEAD + t.sound, t.rest[0..len]) { t.broken = true }
+priv fn Tape.take(mut t: Tape, len: u64) needs { std.sys.Fs } {
+    let sound: Vec<i16> = [sound_at(t.rest.view_of(), i).to_i16() for i in 0..len / 2]
+    let more = t.writer.add(sound.view_of())
     t.sound += len
     t.rest = t.rest[len..].to_vec()
+    t.save(more.view_of())
+}
+
+priv fn Tape.save(mut t: Tape, bytes: [u8]) needs { std.sys.Fs } {
+    if bytes.len == 0 { return }
+    if !put(t.path, .ReadWrite, t.size, bytes) { t.broken = true }
+    t.size += bytes.len
 }
 
 /// The file is whole. `.None` when the disk did not take it all; then nothing is left of it.
 pub fn Tape.finish(mut t: Tape) -> Option<u64> needs { std.sys.Fs } {
-    let len = t.rest.len()
-    if len > 0 { t.save(len) }
-    if t.broken || !put(t.path, .ReadWrite, 0, wav_head(t.sound).view_of()) { t.forget(); return .None }
-    .Some(WAV_HEAD + t.sound)
+    let len = t.rest.len() / 2 * 2
+    if len > 0 { t.take(len) }
+    let end = t.writer.end()
+    t.save(end.view_of())
+    if t.broken { t.forget(); return .None }
+    .Some(t.size)
 }
 
 pub fn Tape.forget(t: Tape) needs { std.sys.Fs } { drop_file(t.path) }
@@ -95,7 +94,7 @@ priv fn listen(l: Line, serial: u64, path: str) needs { std.sys.Fs, wb_windows.W
     if !(std.os.target() is .Windows) { l.tell(serial, .Gone { why: words.RECORD_WINDOWS }); return }
     let mic = match (try wb_windows.open_mic()) { .Ok(m) => move m, .Err(t) => { l.tell(serial, .Gone { why: t.text.clone() }); return } }
     defer { let _ = mic.close() }
-    let .Some(t) = new_tape(path) else { l.tell(serial, .Gone { why: words.RECORD_LOST }); return }
+    let .Some(t) = new_tape(path, serial) else { l.tell(serial, .Gone { why: words.RECORD_LOST }); return }
     let tape = move t
     let lost = false
     loop {

@@ -41,14 +41,19 @@ pub enum MicAsk {
     Drop
 }
 
+/// One of the 16-bit numbers that sound is made of.
+pub fn sound_at(sound: [u8], i: u64) -> i32 {
+    let raw = sound[i * 2].to_i32() | (sound[i * 2 + 1].to_i32() << 8)
+    if raw > 32_767 { raw - 65_536 } else { raw }
+}
+
 /// How loud this piece of sound is, from 0 to 100.
 pub fn loudness(sound: [u8]) -> u8 {
     let n = sound.len / 2
     if n == 0 { return 0 }
     let sum: f64 = 0.0
     for i in 0..n {
-        let raw = sound[i * 2].to_i32() | (sound[i * 2 + 1].to_i32() << 8)
-        let x = (if raw > 32_767 { raw - 65_536 } else { raw }).to_f64() / 32_768.0
+        let x = sound_at(sound, i).to_f64() / 32_768.0
         sum += x * x
     }
     let mean = std.f64.sqrt(sum / n.to_f64()).to_f32()
@@ -87,7 +92,8 @@ pub fn State.voice_update(mut s: State, m: VoiceMsg) {
     let chat = s.model.current.clone()
     match m {
         .Start => {
-            if !s.may_record() || s.recorded() is .Some(_) { return }
+            // The one before it is finished in a moment. Until then its file would belong to nobody.
+            if !s.may_record() || s.recorded() is .Some(_) || !s.making.is_empty() { return }
             s.over = .None
             s.stop_sound()
             s.mic += 1

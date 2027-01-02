@@ -49,17 +49,17 @@ test "press, speak, listen to it, and send it" {
         let b = recorder()?
         b.click(tape_id("stop"))
         assert b.d.mic_asks.len() == 1 && b.d.mic_asks[0].1 == .Finish && b.d.a.state.recorder() == ""
-        b.d.a.state.recording_made("/files/recorded-1.wav", 67_244, 700)
+        b.d.a.state.recording_made("/files/recorded-1.ogg", 67_244, 700)
         b.d.scene.invalidate()
         b.settle()
         b.click(tape_id("middle").child("play"))
         assert b.d.a.state.film is .Some(f) && f.id == RECORDING && f.sound
-        assert b.d.film_asks.len() == 1 && b.d.film_asks[0] is .Play { path, sound, .. } && path == "/files/recorded-1.wav" && sound
+        assert b.d.film_asks.len() == 1 && b.d.film_asks[0] is .Play { path, sound, .. } && path == "/files/recorded-1.ogg" && sound
         b.d.a.state.out = []
         b.click(tape_id("send"))
         assert b.d.a.state.recorded() is .None && b.d.a.state.film is .None
         let m = b.last()
-        assert m.body is .Audio { file } && file.form is .Voice && file.wave.len() == 64 && file.seconds == 1 && file.path == "/files/recorded-1.wav"
+        assert m.body is .Audio { file } && file.form is .Voice && file.wave.len() == 64 && file.seconds == 1 && file.path == "/files/recorded-1.ogg"
     }
 }
 
@@ -68,7 +68,7 @@ test "send while speaking ends it first, and a press by mistake leaves nothing" 
         let b = recorder()?
         b.click(tape_id("send"))
         assert b.d.a.state.recorded() is .Some(r) && r.send && !r.going && b.d.mic_asks[0].1 == .Finish
-        b.d.a.state.recording_made("/files/recorded-1.wav", 67_244, 700)
+        b.d.a.state.recording_made("/files/recorded-1.ogg", 67_244, 700)
         assert b.d.a.state.recorded() is .None && b.d.a.state.out.len() == 1
         // Too short.
         let s = State.new(.Blood, false)
@@ -88,11 +88,11 @@ test "thrown away is gone, the file too, also one that is still being made" {
         assert b.d.a.state.recorded() is .None && b.d.mic_asks[0].1 == .Drop
         let b = recorder()?
         b.click(tape_id("stop"))
-        b.d.a.state.recording_made("/files/recorded-2.wav", 67_244, 700)
+        b.d.a.state.recording_made("/files/recorded-2.ogg", 67_244, 700)
         b.d.scene.invalidate()
         b.settle()
         b.click(tape_id("throw"))
-        assert b.d.a.state.recorded() is .None && b.d.errands == [Errand.Drop { path: "/files/recorded-2.wav" }]
+        assert b.d.a.state.recorded() is .None && b.d.errands == [Errand.Drop { path: "/files/recorded-2.ogg" }]
         let b = recorder()?
         let before = b.d.a.state.mic
         b.click(tape_id("stop"))
@@ -106,7 +106,7 @@ test "the keys do the same: space stops, enter sends, delete throws away, escape
         let b = recorder()?
         b.put(.Key { key: .Char { ch: 32 } })
         assert b.d.a.state.recorder() == "" && b.d.a.state.recorded() is .Some(_)
-        b.d.a.state.recording_made("/files/recorded-1.wav", 67_244, 700)
+        b.d.a.state.recording_made("/files/recorded-1.ogg", 67_244, 700)
         b.d.scene.invalidate()
         b.settle()
         b.put(.Key { key: .Enter })
@@ -141,10 +141,10 @@ test "the microphone is closed as soon as one does not see it any more, and what
         b.d.a.state.update(.OpenChat { id: b.d.a.state.model.chats[3].id.clone() })
         b.d.show_mic(l)
         assert b.d.a.state.recorder() == "" && b.d.a.state.recorded() is .None && b.d.a.state.asks.contains(.Mic { ask: .Finish })
-        let _ = l.mic_news.try_send((b.d.a.state.mic, MicNews.Made { path: "/nowhere/a.wav", bytes: 9, ms: 700 }))
+        let _ = l.mic_news.try_send((b.d.a.state.mic, MicNews.Made { path: "/nowhere/a.ogg", bytes: 9, ms: 700 }))
         b.d.show_mic(l)
         b.d.a.state.update(.OpenChat { id: chat })
-        assert b.d.a.state.recorded() is .Some(r) && r.path == "/nowhere/a.wav" && !r.going
+        assert b.d.a.state.recorded() is .Some(r) && r.path == "/nowhere/a.ogg" && !r.going
         // A page over the chat closes it as well.
         let b = recorder()?
         b.d.a.state.update(.Prefs { it: .Open })
@@ -192,19 +192,77 @@ test "the file holds all that was heard, only for this person, and nothing is le
     provide { std.sys.Host } {
         let home = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move home)
-        let path = std.path.join(home.path(), "recorded-1.wav")
-        let .Some(t) = new_tape(path) else { assert false; return }
+        let path = std.path.join(home.path(), "recorded-1.ogg")
+        let .Some(t) = new_tape(path, 7) else { assert false; return }
         let tape = move t
         assert tape.add(tone(2500, 3000)).is_empty() && tape.ms() == 62
         assert tape.add(tone(2500, 7000)).len() == 2
-        assert tape.finish() == .Some(44 + 20_000)
+        assert tape.add(tone(2500, 48_000 * 3)).len() == 30
+        let .Some(size) = tape.finish() else { assert false; return }
         let bytes = std.sys.Fs.read(path)?
-        assert bytes.len() == 20_044 && bytes[0..4] == std.bytes.of_str("RIFF").view_of() && bytes[40] == 32
-        assert bytes[44..20_044] == { let all = tone(2500, 3000); all.append_move(tone(2500, 7000)); all }.view_of()
+        assert bytes.len() == size
+        // The reader we have for voice messages of others takes it.
+        let .Some(v) = wb_windows.read_voice(bytes.view_of()) else { assert false; return }
+        assert v.ways == 1 && v.length_ms == 154_000 / 48 && v.skip == wb_opus.SKIP
         // Nobody overwrites an older one.
-        assert new_tape(path) is .None
+        assert new_tape(path, 7) is .None
         tape.forget()
         assert !std.sys.Fs.exists(path)?
-        assert new_tape(std.path.join(home.path(), "no/such/folder.wav")) is .None
+        assert new_tape(std.path.join(home.path(), "no/such/folder.ogg"), 7) is .None
+    }
+}
+
+test "the next recording waits until the file of the one before is there" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = recorder()?
+        b.click(tape_id("stop"))
+        let serial = b.d.a.state.mic
+        b.d.a.state.model.current = "nosfe"
+        assert b.d.a.state.may_record()
+        b.d.a.state.voice_update(.Start)
+        assert b.d.a.state.recorded() is .None && b.d.a.state.mic == serial
+        b.d.a.state.recording_made("/files/recorded-1.ogg", 9000, 700)
+        b.d.a.state.voice_update(.Start)
+        assert b.d.a.state.recorded() is .Some(r) && r.going
+    }
+}
+
+test "what was recorded and never sent is gone after the next start, and what a message shows stays" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let folder = home.path()
+        let now = 1_800_000_000_000i64
+        let (old, sent, fresh, other) = ("recorded-${now - 9_000_000}-1.ogg", "recorded-${now - 9_000_000}-2.ogg", "recorded-${now - 60_000}-1.ogg", "recorded-by hand.ogg")
+        for name in [old.clone(), sent.clone(), fresh.clone(), other.clone()] { std.sys.Fs.write(std.path.join(folder, name), [1u8])? }
+        let s = wb_store.Store.memory()?
+        defer s.close()
+        s.save([wb_model.Message { id: "m", chat: "vlad", from: "", name: "", at: 1, ticks: .Sent, body: .Audio { file: wb_model.File { name: "voice message.ogg", mime: "audio/ogg", bytes: 1, path: std.path.join(folder, sent) } } }])?
+        clear_recordings(mut s, folder, now)
+        for (name, there) in [(old, false), (sent, true), (fresh, true), (other, true)] { assert std.sys.Fs.exists(std.path.join(folder, name))? == there }
+    }
+}
+
+test "Windows hears what we wrote" {
+    provide { std.sys.Host, std.Unsafe, wb_windows.Win } {
+        if !(std.os.target() is .Windows) { return }
+        let w = wb_opus.Writer.new(1)
+        let sound: Vec<i16> = [(std.f32.sin(i.to_f32() * 0.06) * 9000.0).to_i16() for i in 0..48_000u64]
+        let file = w.add(sound.view_of())
+        file.append_move(w.end())
+        let .Some(v) = wb_windows.read_voice(file.view_of()) else { assert false; return }
+        // Some editions of Windows have nothing that plays sound.
+        let opened = try wb_windows.open_opus(move v)
+        let .Ok(o) = move opened else { return }
+        defer o.close()
+        let (got, off): (Vec<u8>, f64) = ([], 0.0)
+        while o.read()? is .Some((_, piece)) { got.append_move(piece.clone()) }
+        assert got.len() == 96_000
+        for i in 4800..43_200u64 {
+            let d = (sound_at(got.view_of(), i) - sound[i].to_i32()).to_f64()
+            off += d * d
+        }
+        // The difference is below a tenth of the tone.
+        assert std.f64.sqrt(off / 38_400.0) < 640.0
     }
 }

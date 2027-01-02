@@ -118,7 +118,8 @@ priv const STEP: u64 = 50
 priv const AGAIN_NS: u64 = 1_000_000_000
 
 /// What the thread does until the window hangs up. An empty `path` is a store that is gone at the end.
-pub fn keep_history(path: str, l: Line, now: i64) needs { std.sys.Fs } {
+/// `files` is the folder of the files, and `now` is in seconds.
+pub fn keep_history(path: str, l: Line, now: i64, files: str = "") needs { std.sys.Fs } {
     let opened = try { if path.is_empty() { wb_store.Store.memory()? } else { wb_store.Store.open(path)? } }
     let trouble: bsqlite.Error = match move opened {
         .Ok(s) => {
@@ -133,6 +134,7 @@ pub fn keep_history(path: str, l: Line, now: i64) needs { std.sys.Fs } {
                 }
                 if !((try s.needs_check(now)) is .Ok(x) && !x) { let _ = l.doubts.try_send(now) }
             }
+            clear_recordings(mut s, files, now * 1000)
             k.work(mut s, l)
             s.close()
             return

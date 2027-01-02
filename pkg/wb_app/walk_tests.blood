@@ -65,7 +65,7 @@ priv fn screen(name: str) -> Bench needs { std.sys.Fs, ui.WindowHost } fails { N
             b.d.a.state.can_record = true
             b.d.a.state.update(.Voice { it: .Start })
             b.d.a.state.heard(900, [10, 50, 90])
-            if name == "recorded" { b.d.a.state.end_recording(); b.d.a.state.recording_made("/files/voice.wav", 9000, 900) }
+            if name == "recorded" { b.d.a.state.end_recording(); b.d.a.state.recording_made("/files/voice.ogg", 9000, 900) }
         }
         "prefs phone" => { b.d.a.state.update(.Prefs { it: .Open }); b.d.a.state.update(.Prefs { it: .Turn { tab: .Phone } }); b.d.a.state.storage.room = .Some(Room { files: 1000, count: 2 }) }
         "prefs" => { b.d.a.state.update(.Prefs { it: .Open }) }

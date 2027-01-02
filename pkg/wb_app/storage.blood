@@ -46,6 +46,23 @@ priv fn whole_files(folder: str) -> Vec<(str, u64)> needs { std.sys.Fs } {
     out
 }
 
+/// A recording that was never sent is over when the window closes, and nobody could find its file again. So it goes at the next start.
+/// One that a message shows stays. What is newer than an hour may belong to a second window.
+pub fn clear_recordings(mut s: wb_store.Store, folder: str, now_ms: i64) needs { std.sys.Fs } {
+    if folder.is_empty() { return }
+    let .Ok(all) = (try std.sys.Fs.list(folder)) else { return }
+    for f in all {
+        if !f.name.starts_with(RECORDED) { continue }
+        let parts = f.name.split("-")
+        if parts.len() < 2 { continue }
+        let stamp: Option<i64> = try std.text.parse_i64(parts[1])
+        let .Some(at) = stamp else { continue }
+        if at > now_ms - 3_600_000 { continue }
+        let path = std.path.join(folder, f.name)
+        if (try s.shows(path)) is .Ok(x) && !x { drop_file(path) }
+    }
+}
+
 priv fn name_alone(path: str) -> str { (std.path.file_name(path) ?? path.clone()).lower() }
 
 /// Removes the files that came here, but none of `keep`. The name alone decides, because a path can be written in many ways. So rather

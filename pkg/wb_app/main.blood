@@ -46,7 +46,8 @@ pub fn main() -> u8 {
         scope {
             let now = std.time.wall_ns() / 1_000_000_000
             if !option(args, "--store").is_empty() { make_private(option(args, "--store")) }
-            let history = fork { keep_history(option(args, "--store"), line, now) }
+            let files = files_folder()
+            let history = fork { keep_history(option(args, "--store"), line, now, files) }
             let health = fork { keep_health(option(args, "--store"), line) }
             let errands = fork { run_errands(line, session) }
             let looks = fork { run_glances(line) }
@@ -104,6 +105,9 @@ priv fn on_windows_signs(cache: str, l: Line, ear: wb_windows.Ear) needs { std.s
     }
 }
 
+/// Where the files of the chats lie.
+priv fn files_folder() -> str needs { std.sys.Env } { std.path.join(folders(std.os.target() is .Windows).cache, "demo") }
+
 priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb_windows.Ear>) -> u8 needs { std.sys.Net,  std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, WinStart, ui.WindowHost, wb_windows.Win } {
     let stored = !option(args, "--store").is_empty()
     let Folders { settings, cache, before } = folders(std.os.target() is .Windows)
@@ -148,7 +152,7 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
     if !stored { state.update(.OpenChat { id: chat.clone() }) }
     let .Some(a) = scenery(move state) else { return 1 }
 
-    let files = std.path.join(cache, "demo")
+    let files = files_folder()
     std.sys.Fs.make_dir_all(files) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the cache folder; files will not open.") }
 
     let mode = if shot.is_empty() { ui.SurfaceMode.Standard {} } else { ui.SurfaceMode.Headless { scale: .Retina2x } }
@@ -297,7 +301,7 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
         "record" | "recorded" => {
             d.a.state.update(.Voice { it: .Start })
             d.a.state.heard(7_400, [(20 + (k * 37 + k * k * 11) % 75).to_u8() for k in 0..74u64])
-            if over == "recorded" { d.a.state.end_recording(); d.a.state.recording_made("voice.wav", 700_000, 7_400) }
+            if over == "recorded" { d.a.state.end_recording(); d.a.state.recording_made("voice.ogg", 700_000, 7_400) }
             d.a.state.asks = []
         }
         "call" => d.a.state.asks.push(.Insert { text: "Who wakes @" })

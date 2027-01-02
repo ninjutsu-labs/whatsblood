@@ -61,7 +61,8 @@ pub fn Mic.take(mut m: Mic) -> Option<Vec<u8>> needs { Win } {
         if len > 0 { let _ = Win.read(mut bytes[..], place + 48, len) }
         out.append_move(move bytes)
         m.drop_piece()
-        if !m.give() { return .None }
+        // What was heard until now counts. The next call finds no more pieces.
+        if !m.give() { break }
     }
     .Some(out)
 }
