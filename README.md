@@ -46,7 +46,9 @@ With your real WhatsApp: nothing, ha ha. But the demo mode already does a lot.
 | End-to-end encryption | – | 🚧 |
 | Notifications, start with the computer | ✅ | 🚧 |
 | Windows and macOS | 🔜 | 🔜 |
-| Voice notes, stickers, status | later | later |
+| Look at stickers and GIFs, hear voice notes (inside the app on Windows) | ✅ | 🚧 |
+| Record voice notes, send stickers | 🔜 | 🔜 |
+| Status | later | later |
 | Calls | not planned yet | not planned yet |
 
 ✅ works · 🚧 being built · 🔜 planned for version 1
@@ -77,8 +79,8 @@ language, and a chat client is a fun way to find out what it can do.
 ## The plan
 
 Version 1 links to your phone by QR code and does the everyday things fast: direct and group chats, text, emoji, replies,
-reactions, search, and sending all kinds of media: photos, videos, audio and documents. Recording voice notes, stickers
-and status come later. Calls are out for now.
+reactions, search, and sending all kinds of media: photos, videos, audio, documents, stickers and voice notes. Status comes
+later. Calls are out for now.
 
 - **All Blood:** see [below](#how-much-of-it-is-blood) for what is and what is not.
 - **Native:** it talks to WhatsApp directly, as a linked device. It does not wrap WhatsApp Web.

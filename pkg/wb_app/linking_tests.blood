@@ -10,6 +10,7 @@ test "the first code is good for a minute, the later ones for 20 seconds" {
 test "a code on screen changes with the time, is too old in the end, and goes away when the phone has read it" {
     let s = State.new(.Blood, false)
     s.now_ms = 1_000_000
+    s.linking.agreed = true
     s.take(.Codes { codes: [wb_model.Code { text: "one" }, wb_model.Code { text: "two" }] })
     assert s.linking.page == .Code && s.code_now() is .Some(c) && c.text == "one" && s.link_due() == .Some(1_060_000)
     s.now_ms += 60_000
@@ -17,7 +18,7 @@ test "a code on screen changes with the time, is too old in the end, and goes aw
     s.now_ms += 20_000
     assert s.link_turn() && s.linking.page == .Old && s.code_now() is .None && s.model.codes.is_empty()
     s.update(.Link { it: .Again })
-    assert s.asks.contains(.LinkAgain)
+    assert s.asks.contains(.LinkAgain) && s.linking.page == .Waiting
     s.take(.Codes { codes: [wb_model.Code { text: "three" }] })
     assert s.linking.page == .Code
     // With a real account only the phone closes it.
@@ -30,6 +31,7 @@ test "a code on screen changes with the time, is too old in the end, and goes aw
 test "a clock that was set back does not keep a code for hours" {
     let s = State.new(.Blood, false)
     s.now_ms = 9_000_000
+    s.linking.agreed = true
     s.take(.Codes { codes: [wb_model.Code { text: "one" }] })
     s.now_ms = 1_000_000
     let _ = s.link_turn()
@@ -72,6 +74,14 @@ test "in the demo every button of linking works with a real click" {
     provide { std.sys.Host, ui.WindowHost } {
         let b = bench()?
         b.d.a.state.update(.Link { it: .Try })
+        b.d.scene.invalidate()
+        b.settle()
+        b.click(link_key("before").child("foot").child("close"))
+        assert b.d.a.state.linking.page == .None
+        b.d.a.state.update(.Link { it: .Try })
+        b.d.scene.invalidate()
+        b.settle()
+        b.click(link_key("before").child("foot").child("agree"))
         b.d.show_code(mut b.sh)
         b.d.scene.invalidate()
         b.settle()
@@ -83,6 +93,7 @@ test "in the demo every button of linking works with a real click" {
         b.d.a.state.now_ms += 4000
         assert b.d.a.state.link_turn() && b.d.a.state.linking.coming == .Nothing && b.d.a.state.link_due() is .None
         b.d.a.state.update(.Link { it: .Try })
+        b.d.a.state.update(.Link { it: .Agree })
         b.d.scene.invalidate()
         b.settle()
         b.click(link_key("code").child("foot").child("close"))
@@ -93,4 +104,23 @@ test "in the demo every button of linking works with a real click" {
         b.click(link_key("gone").child("foot").child("close"))
         assert b.d.a.state.linking.page == .None
     }
+}
+
+test "no code is asked for or shown before the person has read what can happen and says yes" {
+    let s = State.new(.Blood, false)
+    s.unlinked(true)
+    s.update(.Link { it: .Again })
+    assert s.linking.page == .Before && s.asks.is_empty()
+    // Also when codes come without being asked for.
+    s.take(.Codes { codes: [wb_model.Code { text: "early" }] })
+    assert s.linking.page == .Before && s.code_now() is .None && s.model.codes.is_empty()
+    s.update(.Link { it: .Agree })
+    assert s.linking.page == .Waiting && s.asks == [.LinkAgain]
+    s.take(.Codes { codes: [wb_model.Code { text: "one" }] })
+    assert s.linking.page == .Code
+    // After the link, the next one begins with the same page.
+    s.take(.Codes { codes: [] })
+    s.unlinked(true)
+    s.update(.Link { it: .Again })
+    assert s.linking.page == .Before
 }

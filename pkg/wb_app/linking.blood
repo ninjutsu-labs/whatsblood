@@ -5,6 +5,10 @@ namespace wb_app
 @derive(Copy, Eq, Show)
 pub enum LinkPage {
     None
+    /// What one has to know first. Nothing begins before the click that says so.
+    Before
+    /// The client was asked for codes.
+    Waiting
     /// The code to point the phone at.
     Code
     /// All codes are too old by now.
@@ -27,6 +31,8 @@ pub enum Coming {
 pub enum LinkMsg {
     /// Only in the demo: shows how it looks, with a made-up code.
     Try
+    /// Understood. Now the linking begins.
+    Agree
     /// Only in the demo: as if a phone had read the code.
     Pretend
     Close
@@ -39,6 +45,8 @@ pub enum LinkMsg {
 
 pub struct Linking {
     pub page: LinkPage = .None
+    /// The person has read what can happen, and wants it.
+    pub agreed: bool = false
     /// When the codes came.
     pub since: i64 = 0
     pub coming: Coming = .Nothing
@@ -70,8 +78,16 @@ pub fn State.code_now(s: State) -> Option<wb_model.Code> {
 /// Hears what the client says about the link, after the model has.
 fn State.link_hears(mut s: State, codes: bool) {
     if !codes { return }
+    if !s.linking.agreed && !s.model.codes.is_empty() {
+        // Nobody asked for them. They are not shown, and there will be others.
+        s.model.codes = []
+        s.linking.page = .Before
+        return
+    }
     s.linking.since = s.now_ms
     s.linking.page = if s.model.codes.is_empty() { .None } else { .Code }
+    // Linked. Whoever links again reads it again.
+    if s.model.codes.is_empty() { s.linking.agreed = false }
 }
 
 /// What the time brings: another code, or none any more.
@@ -100,15 +116,20 @@ pub fn State.link_closes(s: State) -> bool { s.demo }
 
 pub fn State.link_update(mut s: State, m: LinkMsg) {
     match m {
-        .Try => { if s.demo { s.over = .None; s.made_up_codes() } }
+        .Try => { if s.demo { s.over = .None; s.linking.page = .Before } }
+        .Agree => {
+            if !(s.linking.page is .Before) { return }
+            s.linking.agreed = true
+            s.more_codes()
+        }
         .Pretend => {
             if !s.demo || !(s.linking.page is .Code) { return }
             s.take(.Codes { codes: [] })
             s.linking.plays_since = std.num.max<i64>(s.now_ms, 1)
             s.linking.coming = .Past { percent: 0 }
         }
-        .Close => { if s.link_closes() { s.linking.page = .None; s.model.codes = []; s.asks.push(.FocusText) } }
-        .Again => { if s.demo { s.made_up_codes() } else { s.asks.push(.LinkAgain) } }
+        .Close => { if s.link_closes() { s.linking.page = .None; s.linking.agreed = false; s.model.codes = []; s.asks.push(.FocusText) } }
+        .Again => if s.linking.agreed { s.more_codes() } else { s.linking.page = .Before }
         .AskUnlink => if s.demo || s.can_unlink { s.over = .Unlink }
         .Unlink => {
             if !(s.over is .Unlink) { return }
@@ -121,6 +142,12 @@ pub fn State.link_update(mut s: State, m: LinkMsg) {
 
 /// The client has gone, and everything of it here.
 pub fn State.unlinked(mut s: State, phone_knows: bool) { s.linking = Linking { page: .Gone { phone_knows } } }
+
+priv fn State.more_codes(mut s: State) {
+    if s.demo { s.made_up_codes(); return }
+    s.linking.page = .Waiting
+    s.asks.push(.LinkAgain)
+}
 
 priv fn State.made_up_codes(mut s: State) {
     // Long enough to look like a real one. It says what it is to whoever reads it.
@@ -185,7 +212,23 @@ pub fn link_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                         })
                     })
                 }
-                .Code | .Old => {
+                .Before => {
+                    v.col("before", ui.Box { w: .Fixed(470.0), h: .Hug, gap: 16.0 }, |mut v| {
+                        v.text("title", words.BEFORE_TITLE, ink(mut v, 19.0, t.text, true))
+                        for k in 0..words.BEFORE.len {
+                            let (what, more) = words.BEFORE[k]
+                            v.col_ix(k, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
+                                v.text_box("what", what, .Fill, .Hug, ink(mut v, 15.5, t.accent_text, true))
+                                v.text_box("more", more, .Fill, .Hug, ink(mut v, 14.5, t.text, false))
+                            })
+                        }
+                        v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+                            if s.demo { word_button(mut v, "close", words.NOT_NOW, false, t, .Link { it: .Close }) }
+                            word_button(mut v, "agree", words.BEFORE_YES, true, t, .Link { it: .Agree })
+                        })
+                    })
+                }
+                .Code | .Old | .Waiting => {
                     v.col("steps", ui.Box { w: .Fixed(330.0), h: .Hug, gap: 15.0 }, |mut v| {
                         v.text("title", words.LINK_TITLE, ink(mut v, 19.0, t.text, true))
                         for k in 0..words.LINK_STEPS.len {
@@ -205,6 +248,8 @@ pub fn link_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                                 v.text("t", words.CODE_OLD, ink(mut v, 15.0, t.text, false))
                                 word_button(mut v, "again", words.CODE_NEW, true, t, .Link { it: .Again })
                             })
+                        } else if s.linking.page is .Waiting {
+                            v.col("old", ui.Box { style: fill(mut v, t.hover, 12.0, ui.Insets.all(20.0)), w: .Fixed(292.0), h: .Fixed(292.0), align: .Center, justify: .Center }, |mut v| { v.text("t", words.CODE_COMES, ink(mut v, 15.0, t.text, false)) })
                         } else if a.code is .Some(p) {
                             v.image("picture", ui.Size.new(p.w, p.h), p.image)
                             v.describe_label(words.CODE_LABEL)
