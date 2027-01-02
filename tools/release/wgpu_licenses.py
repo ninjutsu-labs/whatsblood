@@ -20,8 +20,7 @@ import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 TARGET = ROOT / "assets/licenses/wgpu-native-parts.txt"
-SETUP = (ROOT / "tools/linux-ui-setup.sh").read_text(encoding="utf-8")
-WGPU = re.search(r'wgpu_version="([^"]+)"', SETUP).group(1)
+SETUP = ROOT / "tools/linux-ui-setup.sh"
 # It stands in the library: strings libwgpu_native.so | grep rustc/
 RUST = "01f6ddf7588f42ae2d7eb0a2f21d44e8e96674cf"
 RAW = "https://raw.githubusercontent.com"
@@ -106,6 +105,7 @@ def chosen(name: str, manifest: dict, files: dict[str, str]) -> list[str]:
 
 def main() -> int:
     global MIT_TEXT, APACHE_TEXT
+    WGPU = re.search(r'wgpu_version="([^"]+)"', SETUP.read_text(encoding="utf-8")).group(1)
     wgpu_mit = get(f"{RAW}/gfx-rs/wgpu-native/{WGPU}/LICENSE.MIT").decode().replace("\r", "")
     APACHE_TEXT = get(f"{RAW}/gfx-rs/wgpu-native/{WGPU}/LICENSE.APACHE").decode().replace("\r", "").strip()
     MIT_TEXT = wgpu_mit[wgpu_mit.index(MIT):].strip()
@@ -160,6 +160,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, KeyError) as e:
+    except (OSError, ValueError, KeyError, AttributeError) as e:
         print(f"NOT OK: {e}, fix: the old file is unchanged; check the network, or teach this tool")
         sys.exit(1)

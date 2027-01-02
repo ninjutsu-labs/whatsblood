@@ -201,7 +201,9 @@ priv fn Film.sound_changed(mut f: Film) needs { Win } {
     f.speaker = 0
     f.silent = true
     f.open_speaker()
-    if !f.silent && f.beat.going { let _ = Win.speaker_go(f.speaker) }
+    // Nobody reads the sound any more, so Windows must not go on collecting it.
+    if f.silent { let _ = Win.select(slot(f.reader, 4), f.reader, SOUND, 0); f.sound_ended = true; return }
+    if f.beat.going { let _ = Win.speaker_go(f.speaker) }
 }
 
 priv fn Film.open_speaker(mut f: Film) needs { Win } {

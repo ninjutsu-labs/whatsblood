@@ -348,13 +348,15 @@ test "a page that never comes is not waited for" {
         let b = bench()?
         let l = Line.new()
         defer Line.release(move l)
+        // The message to go to is there already, while an older page is still on its way.
+        b.d.a.state.goal = b.d.a.state.model.messages[0].id.clone()
         b.d.a.state.pages_due = 1
         b.d.owed = 1
         b.d.exchange(l)
-        assert b.d.a.state.pages_due == 1
+        assert b.d.a.state.pages_due == 1 && !b.d.a.state.goal.is_empty() && b.d.a.state.stick
         // The answer comes, and there is no page in it.
         let _ = l.answers.try_send(Answer { events: [] })
         b.d.exchange(l)
-        assert b.d.a.state.pages_due == 0
+        assert b.d.a.state.pages_due == 0 && b.d.a.state.goal.is_empty() && !b.d.a.state.stick
     }
 }
