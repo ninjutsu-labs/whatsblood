@@ -32,15 +32,14 @@ build() {
   local version top
   version="$(build/whatsblood --version | cut -d " " -f 2)"
   top="$RUNNER_TEMP/whatsblood-$version"
-  mkdir -p "$top/licenses-blood" "$out"
+  # The licences are in the program. They have to be those of the Blood it was built with.
+  cmp "$toolchain/LICENSE" assets/licenses/blood.txt
+  cmp "$toolchain/THIRD-PARTY-NOTICES.md" assets/licenses/blood-parts.md
+  cmp "$toolchain/UNICODE-LICENSE.txt" assets/licenses/unicode.txt
+  mkdir -p "$top" "$out/pictures"
   cp build/whatsblood "$HOME/.local/wb-ui/lib/libwgpu_native.so" "$top/"
   # shellcheck disable=SC2016
   patchelf --set-rpath '$ORIGIN' "$top/whatsblood"
-  cp LICENSE "$top/LICENSE"
-  cp libs/wb_desktop/LICENSE "$top/LICENSE-wb_desktop"
-  cp tools/release/LICENSE-wgpu-native.txt "$top/LICENSE-wgpu-native"
-  sed "s/@VERSION@/$version/" tools/release/README-linux.txt > "$top/README.txt"
-  cp "$toolchain/"{LICENSE,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} "$top/licenses-blood/"
   # An archive, because files of a run lose the right to be started.
   tar -C "$RUNNER_TEMP" -czf "$out/whatsblood-linux-x64.tar.gz" "whatsblood-$version"
 }
@@ -51,9 +50,11 @@ try() {
   tar -C "$RUNNER_TEMP/try" -xzf "$out/whatsblood-linux-x64.tar.gz"
   mv "$HOME/.local/wb-ui" "$HOME/.local/wb-ui-away"
   cd "$RUNNER_TEMP"/try/whatsblood-*
+  test "$(find . -type f | sort | tr '\n' ' ')" = "./libwgpu_native.so ./whatsblood "
   ./whatsblood --version
-  timeout 60 xvfb-run -a ./whatsblood --demo --quiet --shot "$out/whatsblood-linux.png"
-  test "$(stat -c %s "$out/whatsblood-linux.png")" -gt 100000
+  ./whatsblood --licenses | grep -q "GNU AFFERO GENERAL PUBLIC LICENSE"
+  timeout 60 xvfb-run -a ./whatsblood --demo --quiet --shot "$out/pictures/whatsblood-linux.png"
+  test "$(stat -c %s "$out/pictures/whatsblood-linux.png")" -gt 100000
 }
 
 case "${1:-}" in

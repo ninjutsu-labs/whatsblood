@@ -21,6 +21,8 @@ pub struct Demo {
     /// Sorted by time, the next one last, where it is cheap to take.
     priv due: Vec<Due> = []
     priv made: u64 = 0
+    /// Paths of files that are not there any more. Sending them fails.
+    pub missing: Set<str> = Set.new<str>()
 }
 
 priv fn person(people: [str], ix: u64) -> (str, str) {
@@ -29,32 +31,24 @@ priv fn person(people: [str], ix: u64) -> (str, str) {
     (p[0..at].clone(), p[at + 1..p.len()].clone())
 }
 
-priv fn media_kind(name: str) -> str {
-    let low = std.text.ascii_lower_str(name)
-    for e in [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"] { if low.ends_with(e) { return "photo" } }
-    for e in [".mp4", ".avi", ".mov", ".mkv", ".webm"] { if low.ends_with(e) { return "video" } }
-    for e in [".mp3", ".ogg", ".opus", ".wav", ".m4a", ".flac"] { if low.ends_with(e) { return "audio" } }
-    "doc"
-}
-
-priv fn media_body(kind: str, move file: wb_model.File, move caption: str) -> wb_model.Body {
+priv fn media_body(kind: wb_model.Kind, move file: wb_model.File, move caption: str) -> wb_model.Body {
     match kind {
-        "photo" => .Photo { file, caption }
-        "video" => .Video { file, caption }
-        "audio" => .Audio { file }
-        _ => .Document { file, caption }
+        .Photo => .Photo { file, caption }
+        .Video => .Video { file, caption }
+        .Audio => .Audio { file }
+        .Document => .Document { file, caption }
     }
 }
 
 priv fn mime_of(name: str) -> str { std.mime.from_path(name) ?? "application/octet-stream" }
 
-priv fn demo_file(name: str, kind: str) -> wb_model.File {
-    let pic = kind == "photo" || kind == "video"
+priv fn demo_file(name: str, kind: wb_model.Kind) -> wb_model.File {
+    let pic = kind is .Photo || kind is .Video
     wb_model.File {
         name: name.clone(), mime: mime_of(name)
-        bytes: match kind { "photo" => 84_000, "video" => 3_200_000, "audio" => 353_000, _ => 48_200 }
+        bytes: match kind { .Photo => 84_000, .Video => 3_200_000, .Audio => 353_000, .Document => 48_200 }
         width: if pic { PHOTO_W } else { 0 }, height: if pic { PHOTO_H } else { 0 }
-        seconds: match kind { "video" => 4, "audio" => 8, _ => 0 }
+        seconds: match kind { .Video => 4, .Audio => 8, _ => 0 }
     }
 }
 
@@ -62,8 +56,8 @@ priv fn demo_file(name: str, kind: str) -> wb_model.File {
 priv fn body_of(line: str) -> wb_model.Body {
     if line == "[gone]" { return .Deleted }
     if line == "[poll]" { return .Unsupported }
-    for kind in ["photo", "video", "audio", "doc"] {
-        let head = "[${kind} "
+    for (word, kind) in [("photo", wb_model.Kind.Photo), ("video", .Video), ("audio", .Audio), ("doc", .Document)] {
+        let head = "[${word} "
         if line.starts_with(head) {
             let end = line.find("]") catch { NotFound {} => continue }
             let name = line[head.len()..end].clone()
@@ -226,11 +220,11 @@ priv fn Demo.remember(mut d: Demo, e: wb_model.Event) {
                 }
             }
         }
-        .FileChanged { chat, id, path, state } => {
-            if d.find(chat, id) is .Some((c, m)) {
-                let old = std.mem.replace(mut d.chatters[c].messages[m].body, .Deleted)
-                d.chatters[c].messages[m].body = wb_model.with_file(move old, path, state)
-            }
+        .FileChanged { chat, id, .. } | .Progress { chat, id, .. } => {
+            if d.find(chat, id) is .Some((c, m)) { let _ = d.chatters[c].messages[m].change(e) }
+        }
+        .Gone { chat, id } => {
+            if d.find(chat, id) is .Some((c, m)) { let _ = d.chatters[c].messages.remove(m) catch { NotFound {} => return } }
         }
         _ => {}
     }
@@ -243,7 +237,8 @@ pub fn Demo.messages(d: Demo) -> Vec<wb_model.Message> {
     out
 }
 
-priv fn Demo.find(d: Demo, chat: str, id: str) -> Option<(u64, u64)> {
+/// The place of a chat, and of a message in it.
+pub fn Demo.find(d: Demo, chat: str, id: str) -> Option<(u64, u64)> {
     let c = d.at(chat)?
     let m = d.chatters[c].messages.find_index({ m => m.id == id })?
     .Some((c, m))
@@ -261,27 +256,48 @@ priv fn Demo.page(d: Demo, c: u64, end: u64, mut out: Vec<wb_model.Event>) {
 }
 
 /// Everybody reads what I sent, and then somebody answers.
-priv fn Demo.react_to_me(mut d: Demo, chat: str, id: str, now_ms: i64) {
+priv fn Demo.react_to_me(mut d: Demo, chat: str, id: str, now_ms: i64, answer: bool) {
     d.later(now_ms + 350, .Ticked { chat: chat.clone(), id: id.clone(), ticks: .Sent })
     d.later(now_ms + 900, .Ticked { chat: chat.clone(), id: id.clone(), ticks: .Delivered })
     d.later(now_ms + 1900, .Ticked { chat: chat.clone(), id: id.clone(), ticks: .Read })
-    d.say(chat, now_ms + 2600, 2400)
+    if answer { d.say(chat, now_ms + 2600, 2400) }
 }
 
-priv fn Demo.send_files(mut d: Demo, chat: str, paths: [str], caption: str, now_ms: i64, mut out: Vec<wb_model.Event>) {
-    for i in 0..paths.len() {
-        let kind = media_kind(paths[i])
-        let name = wb_model.safe_name(paths[i])
-        let file = wb_model.File { name, mime: mime_of(paths[i]), path: paths[i].clone(), state: .Ready }
-        d.made += 1
-        let id = "sent-${d.made}"
-        let words = if i + 1 == paths.len() { caption.clone() } else { "" }
+priv fn Demo.send_files(mut d: Demo, chat: str, files: [wb_model.Outgoing], reply: Option<wb_model.Quote>, now_ms: i64, mut out: Vec<wb_model.Event>) {
+    for i in 0..files.len() {
+        let f = files[i]
+        let file = wb_model.File {
+            name: f.name.clone(), mime: mime_of(f.name), path: f.path.clone(), bytes: f.bytes, width: f.width, height: f.height, state: .Loading
+        }
         d.emit(.Arrived { message: wb_model.Message {
-            id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: now_ms / 1000
-            body: media_body(kind, file, words), ticks: .Waiting
+            id: f.id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: now_ms / 1000
+            body: media_body(f.kind, file, f.caption.clone()), ticks: .Waiting, quote: if i == 0 { reply.clone() } else { .None }
         } }, mut out)
-        d.react_to_me(chat, id, now_ms + i.to_i64() * 100)
+        // Three go at once, and the fourth shows what it looks like when one fails.
+        d.upload(chat, f.id, now_ms + (i / 3).to_i64() * 900, i == 3, i + 1 == files.len())
     }
+}
+
+/// Plays how a file goes up. One that `breaks` stops in the middle.
+priv fn Demo.upload(mut d: Demo, chat: str, id: str, at: i64, breaks: bool, answer: bool) {
+    let .Some((c, m)) = d.find(chat, id) else { return }
+    let .Some(f) = wb_model.file_of(d.chatters[c].messages[m].body) else { return }
+    let (path, bytes) = (f.path.clone(), f.bytes)
+    let breaks = breaks || d.missing.contains(path)
+    let steps = std.num.clamp<u64>(bytes / 400_000, 6, 60)
+    let last = if breaks { steps / 2 } else { steps }
+    for k in 1..last { d.later(at + k.to_i64() * 120, .Progress { chat: chat.clone(), id: id.clone(), done: bytes / steps * k }) }
+    let end = at + last.to_i64() * 120
+    d.later(end, .FileChanged { chat: chat.clone(), id: id.clone(), path, state: if breaks { .Failed } else { .Ready } })
+    if !breaks { d.react_to_me(chat, id, end, answer) }
+}
+
+/// Where my message is whose file is still on its way, or failed.
+priv fn Demo.unsent(d: Demo, chat: str, id: str, failed: bool) -> Option<(u64, u64)> {
+    let (c, m) = d.find(chat, id)?
+    if d.chatters[c].messages[m].from != wb_model.ME { return .None }
+    let f = wb_model.file_of(d.chatters[c].messages[m].body)?
+    if f.state is .Failed || (f.state is .Loading && !failed) { .Some((c, m)) } else { .None }
 }
 
 /// Answers a command, at once or later through `tick`.
@@ -312,10 +328,21 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
                 id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: now_ms / 1000
                 body: .Text { text: text.clone() }, quote: reply.clone(), ticks: .Waiting
             } }, mut out)
-            d.react_to_me(chat, id, now_ms)
+            d.react_to_me(chat, id, now_ms, true)
         }
-        .SendFiles { chat, paths, caption } => {
-            if d.at(chat) is .Some { d.send_files(chat, paths, caption, now_ms, mut out) }
+        .SendFiles { chat, files, reply } => {
+            if d.at(chat) is .Some(_) { d.send_files(chat, files, reply, now_ms, mut out) }
+        }
+        .Cancel { chat, id } => {
+            if d.unsent(chat, id, false) is .None { return }
+            d.due.retain({ x => !(wb_model.about(x.event) == .Some((chat.clone(), id.clone()))) })
+            d.emit(.Gone { chat: chat.clone(), id: id.clone() }, mut out)
+        }
+        .Retry { chat, id } => {
+            let .Some((c, m)) = d.unsent(chat, id, true) else { return }
+            let path = if wb_model.file_of(d.chatters[c].messages[m].body) is .Some(f) { f.path.clone() } else { "" }
+            d.emit(.FileChanged { chat: chat.clone(), id: id.clone(), path, state: .Loading }, mut out)
+            d.upload(chat, id, now_ms, false, true)
         }
         .React { chat, id, emoji } => {
             if d.find(chat, id) is .None { return }

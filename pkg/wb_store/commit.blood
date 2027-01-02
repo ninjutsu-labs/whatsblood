@@ -69,12 +69,34 @@ priv fn take(mut db: bsqlite.Database, e: wb_model.Event) -> Option<wb_model.Eve
                 if m.change(e) { rewrite(mut db, m, row)? }
             }
         }
+        .Gone { chat, id } => if find(mut db, chat, id)? is .Some(row) { forget(mut db, chat, id, row)? }
+        // Only for the eye, and comes many times a second.
+        .Progress { .. } => {}
         .Unread { chat, count } => { let _ = db.exec_params("UPDATE chat SET unread = ? WHERE id = ?", [n(count), t(chat)])? }
         .Chats { chats } => { for c in chats { put_chat(mut db, c)? } }
         .Joined { chat, was } => join(mut db, chat, was)?
         .Around { .. } | .Later { .. } | .Typing { .. } | .Linked { .. } | .Codes { .. } | .Trouble { .. } | .Found { .. } => {}
     }
     .Some(e.clone())
+}
+
+/// Takes a message out without a trace.
+priv fn forget(mut db: bsqlite.Database, chat: str, id: str, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    unquote(mut db, chat, id)?
+    erase(mut db, row)?
+    let last = db.query_params("SELECT n FROM msg WHERE chat = ? ORDER BY n DESC LIMIT 1", [t(chat)])?
+    if last.is_empty() { let _ = db.exec_params("UPDATE chat SET last = '', last_ticks = 0 WHERE id = ?", [t(chat)])?; return }
+    if int(last, 0, 0) > row { return }
+    let m = message_at(mut db, int(last, 0, 0))?
+    let many = db.query_params("SELECT many FROM chat WHERE id = ?", [t(chat)])?
+    let _ = db.exec_params("UPDATE chat SET last = ?, last_at = ?, last_ticks = ? WHERE id = ?", [t(wb_model.chat_line(m, int(many, 0, 0) != 0)), .Int(m.at), n(tick_code(m.ticks)), t(chat)])?
+}
+
+/// Answers do not go on showing the words of message `id`. The index has to be named: bsqlite does not
+/// choose it, and reads the whole chat instead.
+priv fn unquote(mut db: bsqlite.Database, chat: str, id: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let answers = db.query_params("SELECT n FROM msg INDEXED BY msg_quote WHERE chat = ? AND q_id = ? AND q_id IS NOT NULL", [t(chat), t(id)])?
+    for r in 0..answers.len() { let _ = db.exec_params("UPDATE msg SET q_text = ? WHERE n = ?", [t(wb_model.preview(.Deleted)), .Int(int(answers, r, 0))])? }
 }
 
 /// The last line stays when the file knows a newer one.
@@ -98,14 +120,7 @@ priv fn message_at(mut db: bsqlite.Database, row: i64) -> wb_model.Message needs
 priv fn rewrite(mut db: bsqlite.Database, m: wb_model.Message, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
     let chat = db.query_params("SELECT rowid, last_at, many FROM chat WHERE id = ?", [t(m.chat)])?
     put(mut db, m, int(chat, 0, 0), .Some(row))?
-    if m.body is .Deleted {
-        // Answers do not go on showing its words. The index has to be named: bsqlite does not choose it,
-        // and reads the whole chat instead.
-        let answers = db.query_params("SELECT n FROM msg INDEXED BY msg_quote WHERE chat = ? AND q_id = ? AND q_id IS NOT NULL", [t(m.chat), t(m.id)])?
-        for r in 0..answers.len() {
-            let _ = db.exec_params("UPDATE msg SET q_text = ? WHERE n = ?", [t(wb_model.preview(.Deleted)), .Int(int(answers, r, 0))])?
-        }
-    }
+    if m.body is .Deleted { unquote(mut db, m.chat, m.id)? }
     // The time first: looking for newer messages takes long in the middle of a big chat.
     if m.at < int(chat, 0, 1) || !db.query_params("SELECT 1 FROM msg WHERE chat = ? AND n > ? LIMIT 1", [t(m.chat), .Int(row)])?.is_empty() { return }
     let _ = db.exec_params("UPDATE chat SET last = ?, last_ticks = ? WHERE id = ?",

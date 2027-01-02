@@ -12,6 +12,10 @@ pub enum Over {
     Keys
     /// The full photo of this message.
     Photo { id: str }
+    /// Really throw all the chosen files away?
+    Discard
+    /// The page about the app, with the licences.
+    About
 }
 
 /// What only the host can do.
@@ -19,9 +23,17 @@ pub enum Over {
 pub enum Ask {
     PickFiles
     PasteFiles
+    /// Look at a file that was chosen: whether it can be sent, and how large it is.
+    Look { id: u64, path: str }
     /// Open a file with the program the system uses for it.
-    OpenFile { path: str }
+    /// Asks where, and puts a copy there.
+    SaveFile { path: str, name: str, foreign: bool }
+    ShowFile { path: str, foreign: bool }
+    OpenFile { path: str, foreign: bool }
     SaveLook { look: Look }
+    /// Our own page, in the browser.
+    OpenWebsite
+    Copy { text: str }
     FocusSearch
     /// The next letters go into the message field.
     FocusText
@@ -56,12 +68,35 @@ pub enum Msg {
     React { id: str, emoji: str }
     Expand { id: str }
     Press { id: str }
+    /// Stops sending a file, or gives up one that failed.
+    Cancel { id: str }
+    /// Stops everything of this group that is still on its way.
+    CancelGroup { id: str }
+    Retry { id: str }
+    SaveFile { id: str }
+    /// Shows the file of a message in its folder.
+    ShowFile { id: str }
+    /// The photo before (-1) or after (1) the one that is open.
+    StepPhoto { by: i64 }
     Attach
     Paste
     /// Files the person chose. They wait above the text until Send.
     Chosen { paths: Vec<str> }
     DropFile { index: u64 }
+    /// Shows one of the files that wait, with its words.
+    Choose { index: u64 }
+    /// The file before (-1) or after (1).
+    StepFile { by: i64 }
+    MoveFile { by: i64 }
+    /// A photo goes as a file, in full quality, or as a photo again.
+    AsFile
+    Discard
     SetLook { look: Look }
+    /// Page 0 is about the app, 1 the first licence.
+    ReadPage { page: u64 }
+    ScrollText { by: i64 }
+    CopyText
+    Website
 }
 
 pub struct State {
@@ -83,8 +118,15 @@ pub struct State {
     pub drafts: Map<str, str> = Map.new<str, str>()
     pub reply: Option<wb_model.Quote> = .None
     pub over: Over = .None
-    /// Files to be sent with the next Send.
-    pub files: Vec<str> = []
+    /// Files to be sent with the next Send, and those that wait in other chats.
+    pub tray: Tray = Tray {}
+    pub trays: Map<str, Tray> = Map.new<str, Tray>()
+    /// Chats that were joined into others while the window was open: the old id, and the new one.
+    priv joined: Map<str, str> = Map.new<str, str>()
+    pub reader: Reader = Reader {}
+    /// Files of another program hang over the window.
+    pub hanging: bool = false
+    priv parcels: u64 = 0
     /// Something that did not work, shown until `notice_until`.
     pub notice: str = ""
     pub notice_until: i64 = 0
@@ -104,8 +146,6 @@ pub const CHAT_ROW: f32 = 68.0
 /// Longer messages are cut until the person asks for the rest.
 pub const LONG: u64 = 1200
 priv const ROOM: u64 = 4096
-/// At most this many files at once, as WhatsApp does.
-priv const FILES: u64 = 30
 /// More messages than this are not kept; those far away are loaded again when somebody goes there.
 priv const KEEP: u64 = 800
 priv const CUT: u64 = 300
@@ -139,11 +179,11 @@ priv fn State.rebuild_rows(mut s: State) {
     // The newest messages matter most; a page is far smaller than the room for them.
     let n = s.model.messages.len()
     let from = if n > ROOM / 2 { n - ROOM / 2 } else { 0 }
-    for i in from..n { let _ = s.rows.push(guess(s.model.messages[i]), false) }
+    for i in from..n { let _ = s.rows.push(s.guess_row(i), false) }
     let i = from
     while i > 0 {
         i -= 1
-        if !s.rows.prepend(guess(s.model.messages[i]), false) { break }
+        if !s.rows.prepend(s.guess_row(i), false) { break }
     }
 }
 
@@ -192,18 +232,35 @@ priv fn State.trim(mut s: State, newest: bool) {
     s.rows.anchor = if newest { anchor } else { ui.Anchor { row: anchor.row.saturating_sub(CUT), within: anchor.within } }
 }
 
+/// The id of a chat now, also when it was joined with another one.
+priv fn State.chat_now(s: State, id: str) -> str {
+    let now = s.joined.get(id) catch { NotFound {} => return id.clone() }
+    now.clone()
+}
+
 /// Takes an event of the backend in and keeps the place in the conversation.
 pub fn State.take(mut s: State, move e: wb_model.Event) {
     let mine = match e { .Arrived { message } => message.from == wb_model.ME, _ => false }
     let joined = false
     if e is .Joined { chat, was } && chat != was && !chat.is_empty() && !was.is_empty() {
         joined = true
-        let left = s.draft_of(was)
-        let _ = s.drafts.insert(was.clone(), "")
-        if !left.is_empty() && s.model.current == chat && s.draft.is_empty() {
-            s.draft = left.clone()
-            s.asks.push(.SetText { text: left })
-        } else if !left.is_empty() && s.draft_of(chat).is_empty() { let _ = s.drafts.insert(chat.clone(), left) }
+        // The open chat keeps its place on the screen under either name.
+        let here = s.model.current == chat || s.model.current == was
+        let to = if here { s.model.current.clone() } else { chat.clone() }
+        let from = if to == was { chat.clone() } else { was.clone() }
+        // Beside files, the words of a chat are those of the chosen file, and go with it.
+        let files = !s.tray_of(from).files.is_empty() && (here || !s.tray_of(to).files.is_empty())
+        s.gather(from, to)
+        let left = if files { "" } else { s.draft_of(from) }
+        let _ = s.drafts.insert(from.clone(), "")
+        if here { s.add_words(left) } else { let _ = s.drafts.insert(chat.clone(), below(s.draft_of(chat), left)) }
+        for old in s.joined.keys() { if s.chat_now(old) == was { let _ = s.joined.insert(old.clone(), chat.clone()) } }
+        let _ = s.joined.insert(was.clone(), chat.clone())
+        let _ = s.joined.remove(chat)
+    }
+    if e is .Found { serial, hits } && !s.joined.is_empty() {
+        // The search may have begun before the two became one.
+        e = .Found { serial, hits: [wb_model.Hit { chat: s.chat_now(h.chat), ..h.clone() } for h in hits] }
     }
     match s.model.apply(move e) {
         .Nothing | .Chats | .Results => {}
@@ -217,7 +274,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
             let fits = true
             while i > 0 && fits {
                 i -= 1
-                fits = s.rows.prepend(guess(s.model.messages[i]), false)
+                fits = s.rows.prepend(s.guess_row(i), false)
             }
             if !fits { s.rebuild_rows() }
             s.trim(true)
@@ -225,7 +282,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
         .Extended { count } => {
             s.stick = false
             let n = s.model.messages.len()
-            for i in n - count..n { if !s.rows.push(guess(s.model.messages[i]), false) { s.rebuild_rows(); break } }
+            for i in n - count..n { if !s.rows.push(s.guess_row(i), false) { s.rebuild_rows(); break } }
             s.trim(false)
         }
         .Appended => {
@@ -237,6 +294,12 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
         .Inserted { index } => {
             s.insert_row(index)
             s.seen()
+        }
+        .Removed { index } => {
+            let anchor = s.rows.anchor
+            s.rebuild_rows()
+            s.rows.anchor = ui.Anchor { row: if index < anchor.row { anchor.row - 1 } else { anchor.row }, within: anchor.within }
+            if s.stick { s.to_end() }
         }
         .Row { index } => {
             // A changed row is measured again when it is drawn.
@@ -270,7 +333,14 @@ priv fn State.draft_of(s: State, id: str) -> str {
 priv fn State.open(mut s: State, id: str) {
     if id == s.model.current || s.model.chat_at(id) is .None { return }
     s.stop_typing()
-    if !s.model.current.is_empty() { let _ = s.drafts.insert(s.model.current.clone(), s.draft.clone()) }
+    if !s.model.current.is_empty() {
+        s.keep_words()
+        s.tray.go = false
+        let _ = s.trays.insert(s.model.current.clone(), std.mem.replace(mut s.tray, Tray {}))
+        let _ = s.drafts.insert(s.model.current.clone(), s.draft.clone())
+    }
+    s.tray = s.tray_of(id)
+    let _ = s.trays.remove(id)
     s.draft = s.draft_of(id)
     s.asks.push(.SetText { text: s.draft.clone() })
     s.model.open(id)
@@ -278,7 +348,6 @@ priv fn State.open(mut s: State, id: str) {
     s.stick = true
     s.goal = ""
     s.reply = .None
-    s.files = []
     s.over = .None
     s.expanded = Set.new<str>()
     s.out.push(.Open { chat: id.clone() })
@@ -307,7 +376,7 @@ pub fn State.fill(mut s: State) {
 }
 
 /// Shows the end of the chat, and loads it when the chat was opened in the middle.
-priv fn State.newest(mut s: State) {
+pub fn State.newest(mut s: State) {
     if s.model.newer {
         let chat = s.model.current.clone()
         s.model.open(chat)
@@ -318,17 +387,19 @@ priv fn State.newest(mut s: State) {
 }
 
 priv fn State.send(mut s: State) {
+    // Enter is no answer to "throw all away?".
+    if s.over is .Discard { s.over = .None; return }
+    if s.over is .About { return }
     let text = s.draft.trim().clone()
-    if (text.is_empty() && s.files.is_empty()) || s.model.current.is_empty() { return }
+    if s.model.current.is_empty() { return }
+    if !s.tray.files.is_empty() { s.stop_typing(); s.send_files(); return }
+    if text.is_empty() { return }
     s.stop_typing()
     s.sent += 1
-    if !s.files.is_empty() {
-        s.out.push(.SendFiles { chat: s.model.current.clone(), paths: std.mem.replace(mut s.files, []), caption: move text })
-        s.reply = .None
-    } else { s.out.push(.SendText {
+    s.out.push(.SendText {
         chat: s.model.current.clone(), id: "out-${s.now_ms}-${s.sent}", text: move text
         reply: std.mem.replace(mut s.reply, .None)
-    }) }
+    })
     s.draft = ""
     s.asks.push(.SetText { text: "" })
     s.over = .None
@@ -345,13 +416,34 @@ priv fn State.press(mut s: State, id: str) {
     let .Some(i) = s.model.message_at(id) else { return }
     let .Some(f) = wb_model.file_of(s.model.messages[i].body) else { return }
     let (state, path) = (f.state, f.path.clone())
+    // My own file is here, whatever became of sending it.
+    let state = if s.model.messages[i].unsent() { wb_model.FileState.Ready } else { state }
     match state {
         .Remote | .Failed => s.out.push(.Fetch { chat: s.model.current.clone(), id: id.clone() })
         .Loading => {}
         .Ready => {
             if s.model.messages[i].body is .Photo { .. } { s.over = .Photo { id: id.clone() } }
-            else { s.asks.push(.OpenFile { path }) }
+            else { s.asks.push(.OpenFile { path, foreign: s.model.messages[i].from != wb_model.ME }) }
         }
+    }
+}
+
+priv fn State.file_ask(mut s: State, id: str, save: bool) {
+    let .Some(i) = s.model.message_at(id) else { return }
+    let m = s.model.messages[i]
+    if !has_file(m) { return }
+    let .Some(f) = wb_model.file_of(m.body) else { return }
+    let ask = if save { Ask.SaveFile { path: f.path.clone(), name: wb_model.safe_name(f.name), foreign: m.from != wb_model.ME } } else { Ask.ShowFile { path: f.path.clone(), foreign: m.from != wb_model.ME } }
+    s.asks.push(move ask)
+}
+
+/// The next photo of the open chat in that direction, among the loaded messages.
+pub fn State.next_photo(s: State, id: str, by: i64) -> Option<str> {
+    let i = s.model.message_at(id)?
+    loop {
+        if (by < 0 && i == 0) || (by > 0 && i + 1 >= s.model.messages.len()) { return .None }
+        if by < 0 { i -= 1 } else { i += 1 }
+        if s.model.messages[i].body is .Photo { .. } { return .Some(s.model.messages[i].id.clone()) }
     }
 }
 
@@ -419,8 +511,9 @@ pub fn State.update(mut s: State, move msg: Msg) {
         }
         .Show { over } => s.over = if s.over == over { .None } else { move over }
         .Back => {
-            if !(s.over is .None) { s.over = .None }
-            else if !s.files.is_empty() { s.files = [] }
+            if !(s.over is .None) { s.over = .None; s.reader = Reader {} }
+            else if s.tray.files.len() > 1 { s.over = .Discard }
+            else if !s.tray.files.is_empty() { s.throw_away() }
             else if s.reply is .Some(_) { s.reply = .None }
             else if !s.query.is_empty() { s.query = ""; s.model.hits = [] }
             s.asks.push(.FocusText)
@@ -435,14 +528,38 @@ pub fn State.update(mut s: State, move msg: Msg) {
         }
         .Expand { id } => { let _ = s.expanded.insert(move id) }
         .Press { id } => s.press(id)
+        .SaveFile { id } => s.file_ask(id, true)
+        .ShowFile { id } => s.file_ask(id, false)
+        .StepPhoto { by } => { if s.over is .Photo { id } && s.next_photo(id, by) is .Some(next) { s.over = .Photo { id: next } } }
+        .Cancel { id } => s.out.push(.Cancel { chat: s.model.current.clone(), id })
+        .CancelGroup { id } => {
+            let .Some(i) = s.model.message_at(id) else { return }
+            let (first, count) = s.group(i)
+            for k in first..first + count { if s.model.messages[k].unsent() { s.out.push(.Cancel { chat: s.model.current.clone(), id: s.model.messages[k].id.clone() }) } }
+        }
+        .Retry { id } => s.out.push(.Retry { chat: s.model.current.clone(), id })
         .Attach => { if !s.model.current.is_empty() { s.asks.push(.PickFiles) } }
         .Paste => { if !s.model.current.is_empty() { s.asks.push(.PasteFiles) } }
-        .Chosen { paths } => {
-            if s.model.current.is_empty() { return }
-            for p in move paths { if !s.files.contains(p) && s.files.len() < FILES { s.files.push(move p) } }
-            s.asks.push(.FocusText)
+        .Chosen { paths } => s.add_files(move paths)
+        .DropFile { index } => s.drop_file(index)
+        .Choose { index } => s.choose_file(index)
+        .StepFile { by } => {
+            let to = s.tray.at.to_i64() + by
+            if to >= 0 { s.choose_file(to.to_u64()) }
         }
-        .DropFile { index } => { let _ = s.files.remove(index) catch { NotFound {} => return } }
+        .MoveFile { by } => s.move_file(by)
+        .AsFile => {
+            if s.tray.at >= s.tray.files.len() || !s.tray.files[s.tray.at].has_choice() { return }
+            s.tray.files[s.tray.at].plain = !s.tray.files[s.tray.at].plain
+        }
+        .Discard => s.throw_away()
+        .ReadPage { page } => s.read_page(page)
+        .ScrollText { by } => s.scroll_text(by)
+        .CopyText => {
+            if s.reader.page == 0 { return }
+            s.asks.push(.Copy { text: LICENSES[s.reader.page - 1].text.clone() })
+        }
+        .Website => s.asks.push(.OpenWebsite)
         .SetLook { look } => { s.look = look; s.asks.push(.SaveLook { look }) }
     }
 }

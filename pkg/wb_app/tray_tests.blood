@@ -1,0 +1,211 @@
+namespace wb_app
+
+priv fn good(kind: wb_model.Kind) -> Facts { Facts { check: .Good, kind, bytes: 10 } }
+
+/// Files that were chosen and can all be sent.
+priv fn with_files(move paths: Vec<str>) -> State {
+    let s = opened()
+    s.update(.Chosen { paths })
+    for f in s.tray.files.clone() { s.looked(f.id, good(f.kind)) }
+    s.out = []
+    s
+}
+
+priv fn sent(s: State) -> Vec<wb_model.Outgoing> {
+    for c in s.out { if c is .SendFiles { files, .. } { return files.clone() } }
+    []
+}
+
+priv fn type_(mut s: State, text: str) { s.draft = text.clone(); s.update(.Typed) }
+
+test "every file keeps its own words, and they go out in the chosen order" {
+    let s = opened()
+    type_(mut s, " first ")
+    s.update(.Chosen { paths: ["/a.jpg", "/b c.pdf", "/d.ogg", "/a.jpg"] })
+    assert s.tray.files.len() == 3 && s.draft == " first "
+    for f in s.tray.files.clone() { s.looked(f.id, good(f.kind)) }
+    s.update(.Choose { index: 1 })
+    assert s.draft == "" && s.asks.contains(Ask.SetText { text: "" })
+    type_(mut s, "second")
+    s.update(.StepFile { by: 1 })
+    s.update(.StepFile { by: 1 })
+    assert s.tray.at == 2
+    s.update(.MoveFile { by: -1 })
+    s.update(.MoveFile { by: -1 })
+    s.update(.MoveFile { by: -1 })
+    assert s.tray.at == 0
+    s.update(.Send)
+    let out = sent(s)
+    assert out.len() == 3 && out[0].path == "/d.ogg" && out[0].kind is .Audio && out[0].caption.is_empty()
+    assert out[1].caption == "first" && out[1].kind is .Photo && out[2].caption == "second" && out[2].name == "b c.pdf"
+    assert out[0].id != out[1].id && out[1].id != out[2].id
+    assert s.tray.files.is_empty() && s.draft.is_empty()
+}
+
+test "a photo can go as a file, and sound with words has to" {
+    let s = with_files(["/a.jpg", "/b.ogg", "/c.pdf"])
+    s.update(.AsFile)
+    s.update(.Choose { index: 1 })
+    s.update(.AsFile)
+    type_(mut s, "listen")
+    s.update(.Send)
+    let out = sent(s)
+    assert out[0].kind is .Document && out[1].kind is .Document && out[1].caption == "listen" && out[2].kind is .Document
+    let t = with_files(["/a.jpg"])
+    t.update(.AsFile)
+    t.update(.AsFile)
+    t.update(.Send)
+    assert sent(t)[0].kind is .Photo
+}
+
+test "what cannot be sent stays, and the others go" {
+    let s = with_files(["/a.jpg", "/folder", "/c.pdf"])
+    s.looked(s.tray.files[1].id, Facts { check: .Bad { why: words.IS_FOLDER } })
+    s.update(.Send)
+    assert sent(s).len() == 2 && s.tray.files.len() == 1 && s.tray.files[0].path == "/folder" && !s.notice.is_empty()
+    s.out = []
+    s.update(.Send)
+    assert s.out.is_empty() && s.tray.files.len() == 1
+}
+
+test "Send before the files were looked at waits for that, but not for a chat that was left" {
+    let s = opened()
+    s.out = []
+    s.update(.Chosen { paths: ["/a.jpg", "/b.jpg"] })
+    s.update(.Send)
+    assert sent(s).is_empty()
+    s.looked(s.tray.files[0].id, good(.Photo))
+    assert sent(s).is_empty()
+    s.looked(s.tray.files[1].id, good(.Photo))
+    assert sent(s).len() == 2 && s.tray.files.is_empty()
+    s.out = []
+    s.update(.Chosen { paths: ["/c.jpg"] })
+    let id = s.tray.files[0].id
+    s.update(.Send)
+    s.update(.OpenChat { id: "b" })
+    s.looked(id, good(.Photo))
+    assert sent(s).is_empty() && s.tray.files.is_empty()
+    s.update(.OpenChat { id: "a" })
+    assert s.tray.files.len() == 1 && s.tray.files[0].check is .Good && sent(s).is_empty()
+}
+
+test "the files and their words wait in their chat" {
+    let s = with_files(["/a.jpg", "/b.jpg"])
+    s.update(.Choose { index: 1 })
+    type_(mut s, "for a")
+    s.update(.OpenChat { id: "b" })
+    assert s.tray.files.is_empty() && s.draft.is_empty()
+    s.update(.OpenChat { id: "a" })
+    assert s.tray.files.len() == 2 && s.tray.at == 1 && s.draft == "for a"
+    s.update(.Choose { index: 0 })
+    assert s.draft.is_empty()
+}
+
+test "taking files out keeps the right one chosen" {
+    let s = with_files(["/a", "/b", "/c"])
+    s.update(.Choose { index: 1 })
+    type_(mut s, "b")
+    s.update(.DropFile { index: 0 })
+    assert s.tray.at == 0 && s.draft == "b"
+    s.update(.Choose { index: 1 })
+    s.update(.DropFile { index: 1 })
+    assert s.tray.at == 0 && s.draft == "b"
+    s.update(.DropFile { index: 7 })
+    s.update(.DropFile { index: 0 })
+    // What was written is not lost with the last file.
+    assert s.tray.files.is_empty() && s.draft == "b"
+}
+
+test "Esc asks before it throws away more than one file, and Enter is no yes" {
+    let s = with_files(["/a", "/b"])
+    s.update(.Back)
+    assert s.over is .Discard && s.tray.files.len() == 2
+    s.update(.Send)
+    assert s.over is .None && s.tray.files.len() == 2 && sent(s).is_empty()
+    s.update(.Back)
+    s.update(.Back)
+    assert s.over is .None && s.tray.files.len() == 2
+    s.update(.Back)
+    s.update(.Discard)
+    assert s.tray.files.is_empty() && s.over is .None
+    let t = with_files(["/a"])
+    t.update(.Back)
+    assert t.tray.files.is_empty()
+}
+
+test "no more than thirty files, and without a chat none" {
+    let s = opened()
+    s.update(.Chosen { paths: ["/${i}.pdf" for i in 0..42] })
+    assert s.tray.files.len() == 30 && s.notice.contains("12 were left out")
+    let t = State.new(.Blood, true)
+    t.update(.Chosen { paths: ["/a"] })
+    assert t.tray.files.is_empty()
+}
+
+test "a reply goes with the first file" {
+    let s = with_files(["/a.jpg", "/b.jpg"])
+    s.update(.Reply { id: s.model.messages[0].id.clone() })
+    s.update(.Send)
+    let ok = false
+    for c in s.out { if c is .SendFiles { reply, .. } { ok = reply is .Some(_) } }
+    assert ok && s.reply is .None
+}
+
+/// Every waiting file with its words, as they would go out.
+priv fn waiting(mut s: State) -> str {
+    s.keep_words()
+    let out = ""
+    for f in s.tray.files { out.push("${f.name}=${f.caption} ") }
+    out.trim().clone()
+}
+
+test "files that wait in two chats that become one all stay, with their words" {
+    for open_old in [true, false] {
+        let s = with_files(["/a.jpg", "/b.jpg"])
+        type_(mut s, "for a")
+        s.update(.OpenChat { id: "b" })
+        s.update(.Chosen { paths: ["/c.jpg"] })
+        type_(mut s, "for c")
+        if open_old { s.take(.Joined { chat: "a", was: "b" }) } else { s.take(.Joined { chat: "b", was: "a" }) }
+        assert waiting(mut s) == "c.jpg=for c a.jpg=for a b.jpg=" && s.trays.is_empty()
+    }
+}
+
+test "Send counts only for the files that were there when it was pressed" {
+    let s = with_files(["/a.jpg"])
+    s.update(.OpenChat { id: "b" })
+    s.update(.Chosen { paths: ["/c.jpg"] })
+    s.update(.Send)
+    assert s.tray.go
+    s.take(.Joined { chat: "b", was: "a" })
+    for f in s.tray.files.clone() { s.looked(f.id, good(f.kind)) }
+    assert sent(s).is_empty() && s.tray.files.len() == 2
+    s.update(.Send)
+    assert sent(s).len() == 2
+}
+
+test "files and words find each other when two chats become one" {
+    // Files in the other chat, words in the open one.
+    let s = with_files(["/a.jpg", "/b.jpg"])
+    type_(mut s, "for a")
+    s.update(.OpenChat { id: "b" })
+    type_(mut s, "hello")
+    s.take(.Joined { chat: "b", was: "a" })
+    assert waiting(mut s) == "a.jpg=hello\nfor a b.jpg="
+    // Neither of them is open.
+    let t = with_files(["/a.jpg"])
+    type_(mut t, "for a")
+    t.update(.OpenChat { id: "b" })
+    t.take(.Joined { chat: "new", was: "a" })
+    t.update(.OpenChat { id: "new" })
+    assert waiting(mut t) == "a.jpg=for a" && t.draft == "for a"
+}
+
+test "when nothing can be sent, the words stay with their file" {
+    let s = with_files(["/one", "/two", "/three"])
+    for f in s.tray.files.clone() { s.looked(f.id, Facts { check: .Bad { why: words.IS_FOLDER } }) }
+    s.update(.Choose { index: 2 })
+    type_(mut s, "for three")
+    s.update(.Send)
+    assert s.tray.at == 2 && waiting(mut s) == "one= two= three=for three"
+}

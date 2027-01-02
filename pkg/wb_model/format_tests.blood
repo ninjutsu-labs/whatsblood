@@ -93,3 +93,9 @@ test "an emoji is a picture, and a sign in a text is not" {
     for t in ["a", "ä", "→", "✓", "☎", "❤", "€", "ש", "你", "1", "…", "–"] { assert !is_emoji(t) && !has_emoji("words ${t} and more") }
     assert !has_emoji("") && has_emoji("🦇") && has_emoji("1️⃣")
 }
+
+test "the name of a file says as what it is sent" {
+    for (name, kind) in [("a.JPG", Kind.Photo), ("b.x.png", .Photo), ("c.Mp4", .Video), ("d.ogg", .Audio), ("e.pdf", .Document), ("jpg", .Document), ("", .Document), ("f.jpg.exe", .Document)] {
+        assert kind_of(name) == kind
+    }
+}

@@ -192,6 +192,15 @@ pub fn one_line(text: str) -> str {
     out
 }
 
+/// As what a file with this name is sent when nobody says otherwise.
+pub fn kind_of(name: str) -> Kind {
+    let low = std.text.ascii_lower_str(name)
+    for e in [".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"] { if low.ends_with(e) { return .Photo } }
+    for e in [".mp4", ".avi", ".mov", ".mkv", ".webm"] { if low.ends_with(e) { return .Video } }
+    for e in [".mp3", ".ogg", ".opus", ".wav", ".m4a", ".flac"] { if low.ends_with(e) { return .Audio } }
+    .Document
+}
+
 /// The last part of a file name from outside, on one line and without direction tricks.
 pub fn safe_name(name: str) -> str {
     let start: u64 = 0

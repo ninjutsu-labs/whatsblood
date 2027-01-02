@@ -6,9 +6,20 @@ priv const PORTAL: str = "org.freedesktop.portal.Desktop"
 /// The desktop's own dialog for choosing files. Waits until the person has chosen; an empty answer
 /// means that they changed their mind.
 pub fn Bus.pick_files(mut b: Bus, title: str) -> Vec<str> needs { std.sys.Net } fails { Trouble } {
+    b.choose("OpenFile", title, options([option("multiple", .Bool { x: true })]))?
+}
+
+/// Asks where to save a file. `.None` when the person changed their mind. The dialog asks before it takes
+/// the place of another file.
+pub fn Bus.pick_place(mut b: Bus, title: str, name: str) -> Option<str> needs { std.sys.Net } fails { Trouble } {
+    let paths = b.choose("SaveFile", title, options([option("current_name", .Text { x: name.clone() })]))?
+    if paths.is_empty() { .None } else { .Some(paths[0].clone()) }
+}
+
+priv fn Bus.choose(mut b: Bus, how: str, title: str, move more: Value) -> Vec<str> needs { std.sys.Net } fails { Trouble } {
     b.listen("org.freedesktop.portal.Request", "Response")?
-    let answer = b.call(PORTAL, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.FileChooser", "OpenFile", [
-        .Text { x: "" }, .Text { x: title.clone() }, options([option("multiple", .Bool { x: true })])
+    let answer = b.call(PORTAL, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.FileChooser", how, [
+        .Text { x: "" }, .Text { x: title.clone() }, move more
     ])?
     let path = if !answer.is_empty() && answer[0] is .Path { x } { x.clone() } else { "" }
     // Any program of this person can send such a signal, so only the portal's own counts.
@@ -86,17 +97,41 @@ priv fn head_of(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.s
     head
 }
 
+/// The name and the first bytes say that the system would show this file and not run it. False for a file
+/// that cannot be read. For a desktop that looks at the name only, ask this before opening.
+pub fn may_open(path: str) -> bool needs { std.sys.Fs } {
+    let head = head_of(path) catch { std.sys.IoError { .. } => return false }
+    // After a zero some systems do not see the rest of a name, so another kind would be opened.
+    !path.contains("\0") && is_harmless(path) && !begins_like_program(head.view_of())
+}
+
 /// Opens a file with the program the person chose for its kind. Somebody sent it, so only a harmless
 /// kind is opened; for everything else its folder opens instead. `path` has to be absolute.
 pub fn open_file(path: str) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
     if !path.starts_with("/") { fail bad("This file cannot be opened.") }
-    let head = head_of(path) catch { std.sys.IoError { .. } => fail bad("This file cannot be read.") }
-    let target = if is_harmless(path) && !begins_like_program(head.view_of()) { path.clone() } else { std.path.parent(path) ?? "/" }
+    let _ = head_of(path) catch { std.sys.IoError { .. } => fail bad("This file cannot be read.") }
+    let target = if may_open(path) { path.clone() } else { std.path.parent(path) ?? "/" }
+    start(target)?
+}
+
+/// Opens the folder of a file.
+pub fn show_file(path: str) needs { std.sys.Process } fails { Trouble } {
+    if !path.starts_with("/") { fail bad("This file cannot be shown.") }
+    start(std.path.parent(path) ?? "/")?
+}
+
+/// Shows a page in the browser the person chose. Only `https`, because other addresses can start programs.
+pub fn open_web(address: str) needs { std.sys.Process } fails { Trouble } {
+    if !address.starts_with("https://") { fail bad("This address is not opened.") }
+    start(address)?
+}
+
+priv fn start(target: str) needs { std.sys.Process } fails { Trouble } {
     let cmd = std.sys.command("xdg-open")
     std.sys.arg(mut cmd, target)
     // On its own: the program may stay open longer than ours.
     let alone = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, detached: true, reset_sigpipe: true }
-    let child = std.sys.spawn_io(cmd, alone) catch { std.sys.IoError { .. } => fail bad("No program was found to open this file.") }
+    let child = std.sys.spawn_io(cmd, alone) catch { std.sys.IoError { .. } => fail bad("No program was found to open this.") }
     match std.sys.IoChild.detach(move child) {
         .Ok(_) => {}
         .Err(e) => { let std.sys.IoDetachError { child: c, .. } = move e; let _ = try std.sys.IoChild.close(move c) }

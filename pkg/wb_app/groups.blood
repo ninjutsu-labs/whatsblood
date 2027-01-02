@@ -1,0 +1,149 @@
+/// Photos that one person sends in a row are drawn as one bubble. One that failed stands alone, so nobody
+/// misses it. Each stays a message of its own, so each
+/// can be opened, answered with an emoji and cancelled. The first message's row draws the bubble, and the
+/// rows of the others are there without any height.
+namespace wb_app
+
+pub const TILES: u64 = 4
+priv const TILE_GAP: f32 = 4.0
+/// Longer breaks than this, in seconds, begin a new group.
+priv const BREAK: i64 = 300
+
+priv fn plain_photo(m: wb_model.Message) -> bool {
+    match m.body { .Photo { file, caption } => caption.is_empty() && m.quote is .None && !(file.state is .Failed), _ => false }
+}
+
+/// Whether the message at `i` belongs to the same group as the one before it.
+fn State.joins(s: State, i: u64) -> bool {
+    if i == 0 || i >= s.model.messages.len() { return false }
+    let a = s.model.messages[i - 1]
+    let b = s.model.messages[i]
+    plain_photo(a) && plain_photo(b) && a.from == b.from && b.at - a.at <= BREAK && a.at - b.at <= BREAK
+        && wb_model.day_of(a.at, s.zone) == wb_model.day_of(b.at, s.zone)
+}
+
+/// Where the group of message `i` begins and how many it has; 1 when it stands alone.
+pub fn State.group(s: State, i: u64) -> (u64, u64) {
+    let first = i
+    while s.joins(first) { first -= 1 }
+    let end = i + 1
+    while s.joins(end) { end += 1 }
+    (first, end - first)
+}
+
+/// The messages from `from` to before `end` that have a picture or stand alone: which message, its place in the group
+/// and how many the group has. Each group is counted once, because one can have hundreds of photos.
+pub fn State.shown_photos(s: State, from: u64, end: u64) -> Vec<(u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64)> = []
+    let i = from
+    while i < end {
+        let (first, photos) = s.group(i)
+        let k = i - first
+        while k < photos && k < TILES && first + k < end { out.push((first + k, k, photos)); k += 1 }
+        i = first + photos
+    }
+    out
+}
+
+/// How high a row will probably be.
+pub fn State.guess_row(s: State, i: u64) -> f32 { if s.joins(i) { 0.0 } else { guess(s.model.messages[i]) } }
+
+/// Places and sizes of the tiles, for `count` photos.
+pub fn tiles(count: u64) -> Vec<Vec<ui.Size>> {
+    let half = (TILE_W - TILE_GAP) / 2.0
+    let two: Vec<ui.Size> = [ui.Size.new(half, half), ui.Size.new(half, half)]
+    if count == 2 { return [two] }
+    if count == 3 { return [[ui.Size.new(TILE_W, half)], two] }
+    [two.clone(), two]
+}
+
+/// The row and the column of photo `k` of a group.
+pub fn tile_at(count: u64, k: u64) -> Option<(u64, u64)> {
+    let left = k
+    let rows = tiles(count)
+    for r in 0..rows.len() {
+        if left < rows[r].len() { return .Some((r, left)) }
+        left -= rows[r].len()
+    }
+    .None
+}
+
+pub fn tile_size(count: u64, k: u64) -> Option<ui.Size> {
+    let (r, c) = tile_at(count, k)?
+    .Some(tiles(count)[r][c])
+}
+
+/// Whether the picture that is there is the right one for this place. `.None` means the photo stands alone.
+/// A broken photo is broken in every size.
+pub fn fits_tile(have: Option<Picture>, size: Option<ui.Size>) -> bool {
+    let .Some(p) = have else { return false }
+    if p.w == 0.0 { return true }
+    match size { .Some(s) => p.cut && p.w == s.w && p.h == s.h, .None => !p.cut }
+}
+
+priv fn photo_group(a: Scenery, first: u64, count: u64, t: Theme, mut v: ui.View<Msg>) {
+    let rows = tiles(count)
+    v.col("group", ui.Box { w: .Fixed(TILE_W), h: .Hug, gap: TILE_GAP }, |mut v| {
+        let k: u64 = 0
+        for r in 0..rows.len() {
+            v.row_ix(r, ui.Box { w: .Fill, h: .Hug, gap: TILE_GAP }, |mut v| {
+                for c in 0..rows[r].len() {
+                    tile(a, a.state.model.messages[first + k], rows[r][c], if k + 1 == TILES { count - TILES } else { 0 }, c, t, mut v)
+                    k += 1
+                }
+            })
+        }
+        group_way(a, first, count, t, mut v)
+    })
+}
+
+/// How many of a group are through, while some are not, and how to stop the rest.
+priv fn group_way(a: Scenery, first: u64, count: u64, t: Theme, mut v: ui.View<Msg>) {
+    let sent: u64 = 0
+    for i in first..first + count { if !a.state.model.messages[i].unsent() { sent += 1 } }
+    if sent == count { return }
+    let st = ink(mut v, 12.5, t.mine_muted, false)
+    v.row("all", ui.Box { w: .Fill, h: .Fixed(32.0), gap: 4.0, align: .Center }, |mut v| {
+        v.text_box("t", words.sent_of(sent, count), .Fill, .Fixed(18.0), st)
+        word_button(mut v, "stop", words.CANCEL, false, t, .CancelGroup { id: a.state.model.messages[first].id.clone() })
+    })
+}
+
+/// One photo of a group. `more` are those that have no tile of their own.
+priv fn tile(a: Scenery, m: wb_model.Message, size: ui.Size, more: u64, at: u64, t: Theme, mut v: ui.View<Msg>) {
+    let mine = m.from == wb_model.ME
+    let ground = v.style(ui.Style { bg: .Some(if mine { ui.Color.from_rgb(0x000000, 0.22) } else { t.quote }), radius: 8.0, clip_children: true })
+    let veil = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.55)) })
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    v.stack("t${at}", ui.Box { style: ground, w: .Fixed(size.w), h: .Fixed(size.h) }, |mut v| {
+        if a.photo(m.id) is .Some(p) && !p.image.is_none() {
+            v.image("photo", size, p.image)
+        } else {
+            let st = ink(mut v, 12.5, if mine { t.mine_muted } else { t.muted }, false)
+            let failed = a.photo(m.id) is .Some(_) || (!mine && wb_model.file_of(m.body) is .Some(f) && f.state is .Failed)
+            v.col("state", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| { v.text("t", if failed { words.BROKEN } else { words.LOADING }, st) })
+        }
+        if more > 0 {
+            let st = ink(mut v, 26.0, white, true)
+            v.col("more", ui.Box { style: veil, w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| { v.text("n", "+${more}", st) })
+        }
+        if !m.reactions.is_empty() {
+            let st = v.style(ui.Style { bg: .Some(t.theirs), radius: 10.0, pad: ui.Insets.xy(6.0, 2.0) })
+            v.col("liked", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(6.0) }, |mut v| {
+                v.row("r", ui.Box { style: st, w: .Hug, h: .Fixed(20.0), gap: 3.0, align: .Center }, |mut v| {
+                    let counted = wb_model.tally(m.reactions)
+                    for i in 0..std.num.min<u64>(counted.len(), 3) { emoji(a, mut v, "e${i}", counted[i].emoji, 12.0, t.text) }
+                })
+            })
+        }
+        if more == 0 && m.unsent() && wb_model.file_of(m.body) is .Some(f) {
+            v.col("way", ui.Box { style: veil, w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0 }, |mut v| {
+                icon_button(mut v, "stop", words.CANCEL, .Close, 34.0, t, white, .Cancel { id: m.id.clone() })
+                bar(f.done, f.bytes, size.w - 40.0, white, mut v)
+            })
+        }
+    })
+    v.on_click(.Press { id: m.id.clone() })
+    v.on_right_click(.Show { over: .React { id: m.id.clone() } })
+    v.describe_label(words.PHOTO)
+}

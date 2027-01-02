@@ -30,3 +30,12 @@ test "the bus address is read" {
     assert socket_path("tcp:host=x;unix:guid=1,path=/tmp/a%20b") == .Some("/tmp/a b")
     assert socket_path("unix:abstract=/tmp/x") is .None && socket_path("") is .None
 }
+
+test "only a file that shows itself may be opened" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/a.pdf", std.bytes.of_str("%PDF-1.7"))?
+        std.sys.Fs.write("/b.pdf", std.bytes.of_str("MZ and more"))?
+        std.sys.Fs.write("/c.exe", std.bytes.of_str("hello"))?
+        assert may_open("/a.pdf") && !may_open("/b.pdf") && !may_open("/c.exe") && !may_open("/none.pdf") && !may_open("/a.exe\0.pdf")
+    }
+}

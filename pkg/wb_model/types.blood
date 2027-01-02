@@ -8,7 +8,9 @@ pub enum Ticks { Incoming, Waiting, Sent, Delivered, Read, Failed }
 @derive(Copy, Eq, Show)
 pub enum FileState { Remote, Loading, Ready, Failed }
 
-/// A photo, video, audio file or document. `path` is empty until the file is on this computer.
+/// A photo, video, audio file or document. `path` is empty until the file is on this computer. While
+/// `state` is `Loading` it is on its way, mine to the server and that of others from it. When my own
+/// file is `Failed`, its message waits until somebody tries again or cancels.
 @derive(Eq, Show)
 pub struct File {
     pub name: str
@@ -19,6 +21,27 @@ pub struct File {
     pub height: u32 = 0
     pub seconds: u32 = 0
     pub state: FileState = .Remote
+    /// How much of `bytes` is through, while it is `Loading`. Never saved.
+    pub done: u64 = 0
+}
+
+/// As what a file is sent.
+@derive(Copy, Eq, Show)
+pub enum Kind { Photo, Video, Audio, Document }
+
+/// A file on its way out. `id` is made by the window, like that of a text, so the message can show at once.
+@derive(Eq, Show)
+pub struct Outgoing {
+    pub id: str
+    pub path: str
+    pub name: str
+    pub kind: Kind = .Document
+    pub bytes: u64 = 0
+    /// Only known for a photo.
+    pub width: u32 = 0
+    pub height: u32 = 0
+    /// Always empty for `Audio`, which cannot carry words.
+    pub caption: str = ""
 }
 
 @derive(Eq, Show)
@@ -141,8 +164,12 @@ pub enum Event {
     /// The answer to `Command.Search` with the same `serial`.
     Found { serial: u64, hits: Vec<Hit> }
     FileChanged { chat: str, id: str, path: str, state: FileState }
+    /// So many bytes of the file are through. Comes often, and is only for the eye.
+    Progress { chat: str, id: str, done: u64 }
     Edited { chat: str, id: str, text: str }
     Deleted { chat: str, id: str }
+    /// The message goes without a trace: it was cancelled, or its time was over.
+    Gone { chat: str, id: str }
 }
 
 /// What the window asks a backend for.
@@ -155,7 +182,13 @@ pub enum Command {
     OpenAt { chat: str, id: str }
     /// `id` is made by the window, so the message can show at once as `Waiting`.
     SendText { chat: str, id: str, text: str, reply: Option<Quote> }
-    SendFiles { chat: str, paths: Vec<str>, caption: str }
+    /// Each file becomes a message of its own, in this order. One that fails does not stop the others.
+    /// `reply` belongs to the first.
+    SendFiles { chat: str, files: Vec<Outgoing>, reply: Option<Quote> }
+    /// Stops sending a file. Works until its upload is over. The answer is `Gone`.
+    Cancel { chat: str, id: str }
+    /// Sends a file of mine that failed once more, from the beginning.
+    Retry { chat: str, id: str }
     React { chat: str, id: str, emoji: str }
     MarkRead { chat: str }
     Typing { chat: str, on: bool }

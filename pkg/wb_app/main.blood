@@ -1,5 +1,6 @@
 /// Starts Whatsblood. So far it shows made-up chats, and needs no account and no network.
 ///   --version         print the version, and end
+///   --licenses        print the licences of everything in the program, and end
 ///   --demo            made-up chats that write back; the same as nothing, as long as there is only this
 ///   --store FILE      chats from this database instead, see wb_store.bench
 ///   --grow            with --store: save new messages all the time
@@ -7,7 +8,7 @@
 ///   --quiet           the same chats, but nobody writes
 ///   --look NAME       blood, dark or light
 ///   --chat ID         open this chat
-///   --over NAME       emoji, keys, photo or trouble on top
+///   --over NAME       emoji, keys, photo, files, sending, throw, hanging, names, about, license or trouble on top
 ///   --shot FILE.png   draw once without a window, write the picture, and end
 namespace wb_app
 
@@ -21,11 +22,16 @@ priv fn option(args: Vec<str>, name: str) -> str {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, WinStart, std.Unsafe, wb_emoji.Win, ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { std.sys.Host, WinStart, std.Unsafe, wb_windows.Win, ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {
         let args = std.os.args()
         if args.contains("--version") {
             let _ = join_console()
             let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${words.APP} ${VERSION}\n").view_of())
+            return 0
+        }
+        if args.contains("--licenses") {
+            let _ = join_console()
+            let _ = try std.sys.Stdio.write_out(std.bytes.of_str(all_licenses()).view_of())
             return 0
         }
         let line = Line.new()
@@ -37,6 +43,7 @@ pub fn main() -> u8 {
             let history = fork { keep_history(option(args, "--store"), line, now) }
             let health = fork { keep_health(option(args, "--store"), line) }
             let errands = fork { run_errands(line, session) }
+            let looks = fork { run_glances(line) }
             let busy = fork { if args.contains("--grow") { keep_busy(line, now) } }
             let code = run(args, line)
             line.hang_up()
@@ -44,13 +51,14 @@ pub fn main() -> u8 {
             std.tasks.Task.cancel(move errands)
             let _ = std.tasks.Task.join(move history)
             let _ = std.tasks.Task.join(move health)
+            let _ = std.tasks.Task.join(move looks)
             let _ = std.tasks.Task.join(move busy)
             code
         }
     }
 }
 
-priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, WinStart, ui.WindowHost, wb_emoji.Win } {
+priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, WinStart, ui.WindowHost, wb_windows.Win } {
     let stored = !option(args, "--store").is_empty()
     let Folders { settings, cache } = folders(std.os.target() is .Windows)
     let look_file = std.path.join(settings, "look")
@@ -93,6 +101,7 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     d.a.glyphs.on = std.os.target() is .Windows
     let start: Option<i64> = try std.num.parse_i64(option(args, "--pace"))
     if start is .Some(at) { d.pace(mut sh, line, at); return 0 }
+    if shot.is_empty() { d.target = wb_windows.Target.new(wb_windows.window_called(words.APP)) }
     if shot.is_empty() { d.live(mut sh, line); 0 } else { d.picture(mut sh, line, option(args, "--over"), shot) }
 }
 
@@ -115,8 +124,11 @@ priv fn Desk.first_chat(mut d: Desk, chat: str, line: Line) {
 /// How long the window may sleep: until the demo's next event, or the next minute for the clock.
 priv fn Desk.rest(d: Desk) -> u64 {
     if d.scene.wants_frame_now() { return 8 }
+    // A wish that came up while others were carried out.
+    if !d.a.state.asks.is_empty() || !d.errands.is_empty() || !d.glances.is_empty() || !d.a.state.out.is_empty() { return 1 }
     // An answer of the database is a matter of milliseconds.
     if d.owed > 0 { return 2 }
+    if d.looking > 0 { return 8 }
     if d.away > 0 { return 60 }
     let now = d.a.state.now_ms
     let wake = now - now % 60_000 + 60_000
@@ -125,7 +137,7 @@ priv fn Desk.rest(d: Desk) -> u64 {
     if wake <= now { 1 } else { (wake - now).to_u64() }
 }
 
-priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_emoji.Win } {
+priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
     let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let text = ui.OutlineText {}
     let look = d.a.state.look
@@ -146,12 +158,45 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line) needs { std.sys.Fs
 }
 
 /// Draws one picture into a file, for the readme and for looking at changes without a screen.
-priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost, wb_emoji.Win } {
+priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost, wb_windows.Win } {
     for _ in 0..3 { let _ = d.turn(mut sh, line) }
     match over {
         "emoji" => d.a.state.update(.Show { over: .Emoji })
         "trouble" => d.a.state.take(.Trouble { text: words.damaged("corrupt page, cell, or record") })
         "keys" => d.a.state.update(.Show { over: .Keys })
+        "about" => d.a.state.update(.ReadPage { page: 0 })
+        "license" => d.a.state.update(.ReadPage { page: 1 })
+        "hanging" => d.a.state.hanging = true
+        // The end of the chat list, with names that are written from the right.
+        "names" => d.a.state.update(.ScrollChats { dy: 9999.0 })
+        "files" | "throw" => {
+            let paths: Vec<str> = []
+            for name in wb_demo.FILES {
+                let path = std.path.join(d.files, name)
+                if (try wb_demo.build_file(name)) is .Ok(bytes) { let _ = try std.sys.Fs.write(path, bytes) }
+                paths.push(path)
+            }
+            d.a.state.update(.Chosen { paths })
+            d.a.state.asks.push(.SetText { text: "The castle, before the rain" })
+            let _ = d.turn(mut sh, line)
+            while d.looking > 0 { std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 }); let _ = d.turn(mut sh, line) }
+            if over == "throw" { d.a.state.update(.Back) }
+        }
+        // Photos on their way, as one group: some are through, one failed.
+        "sending" => {
+            let names = ["castle.jpg", "cat.jpg", "sunset.jpg", "castle.jpg", "cat.jpg", "sunset.jpg"]
+            let files: Vec<wb_model.Outgoing> = []
+            for i in 0..names.len() {
+                let path = std.path.join(d.files, names[i])
+                if (try wb_demo.build_file(names[i])) is .Ok(bytes) { let _ = try std.sys.Fs.write(path, bytes) }
+                files.push(wb_model.Outgoing { id: "shown-${i}", path, name: names[i].clone(), kind: .Photo, bytes: 3_000_000, width: 960, height: 640 })
+            }
+            d.a.state.out.push(.SendFiles { chat: d.a.state.model.current.clone(), files, reply: .None })
+            d.a.state.update(.Newest)
+            d.talk()
+            d.a.state.now_ms += 1500
+            d.talk()
+        }
         "photo" => {
             let id = ""
             for m in d.a.state.model.messages { if m.body is .Photo { .. } { id = m.id.clone() } }

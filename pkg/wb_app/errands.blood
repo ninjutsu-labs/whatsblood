@@ -6,7 +6,12 @@ pub enum Errand {
     Pick
     /// `into` is a folder for a picture that has no file yet, `stamp` makes its name.
     Paste { into: str, stamp: i64 }
-    Open { path: str }
+    /// `foreign`: somebody else sent it.
+    Open { path: str, foreign: bool }
+    Save { path: str, name: str, foreign: bool }
+    Show { path: str, foreign: bool }
+    /// Our own page, in the browser.
+    Website
 }
 
 pub enum Brought {
@@ -14,12 +19,13 @@ pub enum Brought {
     Files { paths: Vec<str> }
     /// The clipboard had no files, so its text is meant.
     Text
+    Saved
     /// Something did not work; for a person.
     Sorry { text: str }
 }
 
 /// Runs errands until the window hangs up. Waiting for a dialog ends when the scope is cancelled.
-pub fn run_errands(l: Line, s: wb_desktop.Session) needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process } {
+pub fn run_errands(l: Line, s: wb_desktop.Session) needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, wb_windows.Win } {
     loop {
         let errand = l.errands.recv() catch { std.sync.ChannelClosed => return }
         let got = try { one_errand(errand, s)? }
@@ -27,22 +33,76 @@ pub fn run_errands(l: Line, s: wb_desktop.Session) needs { std.sys.Fs, std.sys.U
     }
 }
 
-priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process } fails { wb_desktop.Trouble } {
+priv fn save_pasted(into: str, stamp: i64, png: Vec<u8>) -> Brought needs { std.sys.Fs } {
+    let path = std.path.join(into, "pasted-${stamp}.png")
+    std.sys.Fs.write(path, png) catch { std.sys.IoError { .. } => return .Sorry { text: words.NO_ROOM } }
+    .Files { paths: [path] }
+}
+
+/// Puts a copy of a file at `place`, which the person chose. Whatever was there stays until the copy is whole.
+pub fn copy_to(path: str, place: str, foreign: bool) -> Brought needs { std.sys.Fs } {
+    if path == place { return .Saved }
+    let _ = std.sys.Fs.copy_file_with(path, place, std.sys.CopyOptions {}) catch { std.sys.IoError { .. } => return .Sorry { text: words.NOT_SAVED } }
+    // A disk that cannot keep the mark still gets the file, as with every browser.
+    if foreign { let _ = wb_windows.mark_foreign(place) }
+    .Saved
+}
+
+priv fn sorry(t: wb_windows.Trouble) -> Brought { .Sorry { text: t.text.clone() } }
+
+/// The same through Windows' own functions.
+priv fn on_windows(e: Errand) -> Brought needs { std.sys.Fs, wb_windows.Win } {
+    match e {
+        .Pick => match (try wb_windows.pick_files(wb_windows.window_called(words.APP), words.PICK)) { .Ok(paths) => .Files { paths }, .Err(t) => sorry(t) }
+        .Open { path, foreign } => {
+            // What is or could be a program is never started, only shown. The same goes for a file of
+            // somebody else that cannot carry the mark, because Office would trust it.
+            let known = !foreign || wb_windows.mark_foreign(path)
+            let done = if known && wb_desktop.may_open(path) { try wb_windows.open_file(path) } else { try wb_windows.show_file(path) }
+            match done { .Ok(_) => .Nothing, .Err(t) => sorry(t) }
+        }
+        .Save { path, name, foreign } => match (try wb_windows.pick_place(wb_windows.window_called(words.APP), words.SAVE_AS, name)) {
+            .Ok(place) => if place is .Some(at) { copy_to(path, at, foreign) } else { .Nothing }
+            .Err(t) => sorry(t)
+        }
+        .Show { path, foreign } => {
+            // From there it can be started, and Windows asks first only for a file with the mark.
+            if foreign { let _ = wb_windows.mark_foreign(path) }
+            match (try wb_windows.show_file(path)) { .Ok(_) => .Nothing, .Err(t) => sorry(t) }
+        }
+        .Website => match (try wb_windows.open_web(WEBSITE)) { .Ok(_) => .Nothing, .Err(t) => sorry(t) }
+        .Paste { into, stamp } => match wb_windows.copied() {
+            .Nothing => .Text
+            .Files { paths } => .Files { paths }
+            .Png { bytes } => save_pasted(into, stamp, bytes)
+            .Picture { w, h, pixels } => match (try image.png_encode(image.Image { w, h, pixels })) {
+                .Ok(png) => save_pasted(into, stamp, png)
+                .Err(_) => .Sorry { text: words.NO_ROOM }
+            }
+        }
+    }
+}
+
+priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, wb_windows.Win } fails { wb_desktop.Trouble } {
+    if std.os.target() is .Windows { return on_windows(e) }
     match e {
         .Pick => {
             let b = wb_desktop.Bus.of(s)?
             defer b.close()
             .Files { paths: b.pick_files(words.PICK)? }
         }
-        .Open { path } => { wb_desktop.open_file(path)?; .Nothing }
+        .Open { path, .. } => { wb_desktop.open_file(path)?; .Nothing }
+        .Save { path, name, foreign } => {
+            let b = wb_desktop.Bus.of(s)?
+            defer b.close()
+            if b.pick_place(words.SAVE_AS, name)? is .Some(at) { copy_to(path, at, foreign) } else { .Nothing }
+        }
+        .Show { path, .. } => { wb_desktop.show_file(path)?; .Nothing }
+        .Website => { wb_desktop.open_web(WEBSITE)?; .Nothing }
         .Paste { into, stamp } => match wb_desktop.paste(s) {
             .Nothing => .Text
             .Files { paths } => .Files { paths }
-            .Picture { png } => {
-                let path = std.path.join(into, "pasted-${stamp}.png")
-                std.sys.Fs.write(path, png) catch { std.sys.IoError { .. } => return .Sorry { text: words.NO_ROOM } }
-                .Files { paths: [path] }
-            }
+            .Picture { png } => save_pasted(into, stamp, png)
         }
     }
 }

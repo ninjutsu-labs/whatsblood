@@ -39,11 +39,26 @@ The whole line is laid out in the direction of its first letter. A Hebrew line w
 Smallest example: `v.text("t", "שלום cake 23:30", style)`. Seen in a picture.
 Way round: `pkg/wb_app/bidi.blood` puts the letters into the order of the screen before drawing.
 
-**Arabic is not joined when the line begins with another script.**
-The line is shaped with the script of its first letter, so Arabic letters after Hebrew or Latin stand alone.
-Seen in the header of the "Cousins" chat. No way round yet.
+**On Windows every line is laid out from left to right**, so all Hebrew and Arabic is backwards (`shape_utf16` in
+`pkg/ui/win/text_win.c` says so itself). Smallest example: `v.text("t", "שלום", style)`. Seen in a picture from Windows.
+Way round: the same file puts the letters in as they stand on the screen. The text field is not helped by this.
 
-- **Dropping files** on the window does nothing on Linux; the window library refuses them.
+**Arabic is not joined when the line begins with another script.**
+The line is shaped with the script of its first letter, so Arabic letters after Hebrew or Latin stand alone. Seen in the header of
+the "Cousins" chat. Way round: `pkg/wb_app/arabic.blood` chooses the shape of every letter itself.
+
+**A line that is too long is cut at its right end,** which is the beginning of a Hebrew or Arabic one. Way round: `fitting` in
+`bidi.blood` cuts such a line before it is drawn.
+
+**A data stream of a file on Windows** (`x.docx:Zone.Identifier`) needs two things. The path has to begin with `\\?\`, otherwise Blood
+refuses the second `:` on purpose. And it takes `Fs.open` with `.Truncate` and `Fs.write_all`, because `Fs.write` writes another
+file and renames it.
+
+- **Dropping files** on the window does nothing on Linux; the window library refuses them. On Windows we register our own
+  drop target (`libs/wb_windows/drop.blood`).
+- **The Windows program needs `VCRUNTIME140.dll`,** which not every Windows has, and there is no switch for the static one.
+  `tools/ci/windows.ps1` puts the static libraries first under the other names.
+- **No way to take a file into the program.** We write long texts into a Blood file with a script, and a test compares them.
 - **File picker, notifications, pasting files or pictures:** not there on Linux. `libs/wb_desktop` does it over D-Bus and with
   `wl-paste` or `xclip`.
 - **Embedding a file** into the program: not possible, so the logo is a copy in the code, and a test compares the two.

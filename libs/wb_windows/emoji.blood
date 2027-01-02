@@ -1,7 +1,7 @@
 /// Emoji in colour, drawn by Windows itself: Direct2D draws the text with the system's emoji font into
 /// a picture in memory. There is no C in between. The interfaces of Windows are tables of functions, and
 /// the numbers below are the places in those tables, from the headers d2d1.h, dwrite.h and wincodec.h.
-namespace wb_emoji
+namespace wb_windows
 
 /// Draws emoji of one size. It keeps its parts of Windows until the program ends. Use it on one thread.
 @derive(Copy)
@@ -14,71 +14,14 @@ pub struct Painter {
     priv brush: u64
 }
 
-/// The functions of Windows that a painter needs. Provide it where the program starts.
-pub extern service Win {
-    @target(os: "windows")
-    priv fn start(reserved: u64, how: u32) -> i32 = "CoInitializeEx"
-    @target(os: "windows")
-    priv fn create(@ptr class: [u8], outer: u64, place: u32, @ptr face: [u8], mut out: u64) -> i32 = "CoCreateInstance"
-    @target(os: "windows")
-    priv fn d2d(threads: u32, @ptr face: [u8], options: u64, mut out: u64) -> i32 = "D2D1CreateFactory"
-    @target(os: "windows")
-    priv fn dwrite(shared: u32, @ptr face: [u8], mut out: u64) -> i32 = "DWriteCreateFactory"
-    @target(os: "windows")
-    priv fn copy(@ptr mut out: [u8], place: u64, len: u64) -> u64 = "memcpy"
-
-    @target(os: "windows")
-    @indirect priv fn plain(f: u64, me: u64)
-    @target(os: "windows")
-    @indirect priv fn set(f: u64, me: u64, value: u32) -> i32
-    @target(os: "windows")
-    @indirect priv fn bitmap(f: u64, me: u64, w: u32, h: u32, @ptr format: [u8], keep: u32, mut out: u64) -> i32
-    @target(os: "windows")
-    @indirect priv fn target(f: u64, me: u64, bitmap: u64, @ptr how: [u32], mut out: u64) -> i32
-    @target(os: "windows")
-    @indirect priv fn format(f: u64, me: u64, @ptr font: [u16], fonts: u64, weight: u32, style: u32, stretch: u32, size: f32, @ptr language: [u16], mut out: u64) -> i32
-    @target(os: "windows")
-    @indirect priv fn brush(f: u64, me: u64, @ptr color: [f32], how: u64, mut out: u64) -> i32
-    @target(os: "windows")
-    @indirect priv fn clear(f: u64, me: u64, color: u64)
-    @target(os: "windows")
-    @indirect priv fn text(f: u64, me: u64, @ptr text: [u16], len: u32, format: u64, @ptr place: [f32], brush: u64, options: u32, measuring: u32)
-    @target(os: "windows")
-    @indirect priv fn finish(f: u64, me: u64, tag1: u64, tag2: u64) -> i32
-    @target(os: "windows")
-    @indirect priv fn pixels(f: u64, me: u64, part: u64, stride: u32, len: u32, @ptr mut out: [u8]) -> i32
-}
-
-/// The name of an interface as the sixteen bytes that Windows wants.
-priv fn id(a: u32, b: u32, c: u32, d: [u8; 8]) -> Vec<u8> {
-    let out: Vec<u8> = []
-    for k in 0u32..4 { out.push((a >> (k * 8) & 0xff).to_u8()) }
-    for k in 0u32..2 { out.push((b >> (k * 8) & 0xff).to_u8()) }
-    for k in 0u32..2 { out.push((c >> (k * 8) & 0xff).to_u8()) }
-    for x in d { out.push(x) }
-    out
-}
-
-/// The eight bytes in memory at `place`.
-priv fn word(place: u64) -> u64 needs { Win } {
-    let bytes: Vec<u8> = [0 for _ in 0..8]
-    let _ = Win.copy(mut bytes[..], place, 8)
-    let out: u64 = 0
-    for i in 0..8 { out = out | (bytes[i].to_u64() << (i * 8).to_u32()) }
-    out
-}
-
-/// Function number `slot` of an object of Windows.
-priv fn slot(object: u64, slot: u64) -> u64 needs { Win } { word(word(object) + slot * 8) }
-
 /// A painter for pictures of `size` by `size` pixels. `.None` when the system cannot do it, which is
 /// always so outside of Windows.
 pub fn Painter.new(size: u32) -> Option<Painter> needs { Win } {
     if !(std.os.target() is .Windows) || size == 0 || size > 1024 { return .None }
-    make(size)
+    painter(size)
 }
 
-priv fn make(size: u32) -> Option<Painter> needs { Win } {
+priv fn painter(size: u32) -> Option<Painter> needs { Win } {
     // The window may have done this already, which is fine.
     let _ = Win.start(0, 2)
     let images: u64 = 0
@@ -102,8 +45,8 @@ priv fn make(size: u32) -> Option<Painter> needs { Win } {
     let face_w = id(0xb859ee5a, 0xd838, 0x4b5b, [0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48])
     if Win.dwrite(0, face_w.view_of(), mut writing) < 0 || writing == 0 { return .None }
     let format: u64 = 0
-    let font = std.sys.utf8_to_utf16_nul("Segoe UI Emoji")
-    let language = std.sys.utf8_to_utf16_nul("en-us")
+    let font = wide("Segoe UI Emoji")
+    let language = wide("en-us")
     // An emoji of this font is about a third wider than its size says.
     if Win.format(slot(writing, 15), writing, font.view_of(), 0, 400, 0, 5, size.to_f32() * 0.72, language.view_of(), mut format) < 0 || format == 0 { return .None }
     // In the middle both ways, and never on two lines.
@@ -127,9 +70,9 @@ pub fn Painter.draw(p: Painter, emoji: str) -> Option<Vec<u8>> needs { Win } {
 }
 
 priv fn paint(p: Painter, emoji: str, mut pixels: Vec<u8>) -> bool needs { Win } {
-    let text = std.sys.utf8_to_utf16_nul(emoji)
+    let text = wide(emoji)
     let side = p.size.to_f32()
-    Win.plain(slot(p.target, 48), p.target)
+    let _ = Win.plain(slot(p.target, 48), p.target)
     Win.clear(slot(p.target, 47), p.target, 0)
     // 4 is "fonts with colours".
     Win.text(slot(p.target, 27), p.target, text.view_of(), (text.len() - 1).to_u32(), p.format, [0.0f32, 0.0, side, side], p.brush, 4, 0)

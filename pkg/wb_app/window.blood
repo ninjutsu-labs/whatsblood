@@ -5,20 +5,32 @@ pub struct Desk {
     pub a: Scenery
     pub scene: ui.Scene<Msg>
     pub demo: wb_demo.Demo
-    /// Where files of the demo are written when somebody opens them.
+    /// Where the app puts files it fetched, made or got from the clipboard.
     pub files: str
     /// All chats come from the database, none from the demo.
     pub stored: bool = false
     /// Jobs for the thread with the database, and how many answers it still owes.
     pub jobs: Vec<Job> = []
     pub owed: u64 = 0
+    /// The photo that `Scenery.full` shows.
+    priv full_id: str = ""
     /// The demo's messages were handed to the database, which happens at the first search.
     priv indexed: bool = false
     pub errands: Vec<Errand> = []
     /// Errands that are not back yet.
     pub away: u64 = 0
+    /// Text on its way to the clipboard.
+    pub copy: str = ""
+    /// Files to look at, and how many of these looks are not back yet.
+    pub glances: Vec<Glance> = []
+    pub looking: u64 = 0
+    /// The files of the tray whose pictures were asked for.
+    priv asked: Set<u64> = Set.new<u64>()
+    priv asked_big: u64 = 0
+    /// Takes the files that somebody drags onto the window. Only on Windows.
+    pub target: Option<wb_windows.Target> = .None
     /// What paints the emoji, one for each size in pixels.
-    pub painters: Map<u32, wb_emoji.Painter> = Map.new<u32, wb_emoji.Painter>()
+    pub painters: Map<u32, wb_windows.Painter> = Map.new<u32, wb_windows.Painter>()
     priv no_painter: bool = false
     /// The message field gets the focus after the next picture.
     priv to_text: bool = true
@@ -100,7 +112,11 @@ priv fn Desk.keep_focus(mut d: Desk) {
 priv fn Desk.find_spot(mut d: Desk) {
     let now: Option<ui.Rect> = .None
     if d.a.state.over is .React { id } && d.a.state.model.message_at(id) is .Some(i) {
-        now = d.scene.rect_of(rows_id().index(i).child("line").child("bubble"))
+        let (first, photos) = d.a.state.group(i)
+        let bubble = rows_id().index(first).child("line").child("bubble")
+        now = d.scene.rect_of(bubble)
+        // In a group the photo itself, when it has a tile.
+        if photos > 1 && tile_at(photos, i - first) is .Some((r, c)) { now = d.scene.rect_of(bubble.child("group").index(r).child("t${c}")) }
     }
     if now == d.a.spot { return }
     d.a.spot = now
@@ -124,6 +140,22 @@ pub fn Desk.step(mut d: Desk, mut sh: ui.Window) -> ui.engine.FrameKind needs { 
     kind
 }
 
+/// Files can vanish between the look and sending. The demo learns which, and those fail; the others go.
+priv fn Desk.miss_files(mut d: Desk, c: wb_model.Command) needs { std.sys.Fs } {
+    let paths: Vec<str> = []
+    match c {
+        .SendFiles { files, .. } => { for f in files { paths.push(f.path.clone()) } }
+        .Retry { id, .. } => { if d.a.state.model.message_at(id) is .Some(i) && wb_model.file_of(d.a.state.model.messages[i].body) is .Some(f) { paths.push(f.path.clone()) } }
+        _ => return
+    }
+    d.demo.missing = Set.new<str>()
+    for path in paths {
+        if (try std.sys.Fs.exists(path)) is .Ok(there) && there { continue }
+        let _ = d.demo.missing.insert(path.clone())
+        d.a.state.say(words.IS_GONE)
+    }
+}
+
 /// Gives the backend what the window asked for and takes its answers in, until both are quiet.
 pub fn Desk.talk(mut d: Desk) needs { std.sys.Fs } {
     let events: Vec<wb_model.Event> = []
@@ -139,12 +171,16 @@ pub fn Desk.talk(mut d: Desk) needs { std.sys.Fs } {
                 }
                 d.jobs.push(.Ask { command: c.clone(), now: d.a.state.now_ms / 1000 })
             }
-            else { d.demo.command(c, d.a.state.now_ms, mut events) }
+            else { d.miss_files(c); d.demo.command(c, d.a.state.now_ms, mut events) }
         }
         if events.is_empty() { break }
         let batch = std.mem.replace(mut events, [])
         for e in move batch {
             if d.indexed && e is .Arrived { message } { d.jobs.push(.Save { messages: [message.clone()], quiet: false }) }
+            // What was cancelled is not found any more.
+            if d.indexed && e is .Gone { chat, id } {
+                d.jobs.push(.Save { messages: [wb_model.Message { id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "", at: 0, body: .Deleted }], quiet: false })
+            }
             d.a.state.take(move e)
         }
         d.scene.invalidate()
@@ -182,18 +218,15 @@ priv fn Desk.fetch(d: Desk, chat: str, id: str) -> wb_model.Event needs { std.sy
     .FileChanged { chat: chat.clone(), id: id.clone(), path, state: .Ready }
 }
 
-/// Reads a photo and makes it fit `w` by `h` pixels. A broken one gives a picture without an image.
+/// A photo that fits `w` by `h` pixels. A broken one gives a picture without an image.
 priv fn load_photo(mut sh: ui.Window, path: str, w: f32, h: f32) -> Picture needs { std.sys.Fs, ui.WindowHost } {
-    let none = Picture { image: ui.ImageId.none(), w: 0.0, h: 0.0 }
-    let bytes = std.sys.Fs.read_regular_bounded(path, 64 * 1024 * 1024) catch { std.sys.IoError { .. } => return none }
-    let .Ok(photo) = (try image.decode(bytes.view_of(), image.Caps { max_pixels: 60_000_000 })) else { return none }
-    let size = fit(photo.w.to_f32(), photo.h.to_f32(), w, h)
-    let (pw, ph) = (size.w.to_u32(), size.h.to_u32())
-    if pw != photo.w || ph != photo.h {
-        let .Ok(smaller) = (try image.resize(photo, pw, ph)) else { return none }
-        photo = move smaller
-    }
-    Picture { image: sh.upload_image(photo.pixels.view_of(), photo.w.to_u64(), photo.h.to_u64()), w: size.w / 2.0, h: size.h / 2.0 }
+    let .Some(p) = small_photo(path, w, h) else { return Picture { image: ui.ImageId.none(), w: 0.0, h: 0.0 } }
+    Picture { image: sh.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()), w: p.w.to_f32() / 2.0, h: p.h.to_f32() / 2.0 }
+}
+
+priv fn load_cut(mut sh: ui.Window, path: str, size: ui.Size) -> Picture needs { std.sys.Fs, ui.WindowHost } {
+    let .Some(p) = cut_photo(path, (size.w * 2.0).to_u32(), (size.h * 2.0).to_u32()) else { return Picture { image: ui.ImageId.none(), w: 0.0, h: 0.0 } }
+    Picture { image: sh.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()), w: size.w, h: size.h, cut: true }
 }
 
 /// Fetches and decodes the photos on screen, and lets go of those of other chats.
@@ -205,25 +238,33 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
         }
     }
     let at = d.a.state.rows.shown()
-    for i in at.first..std.num.min<u64>(at.end, d.a.state.model.messages.len()) {
+    let end = std.num.min<u64>(at.end, d.a.state.model.messages.len())
+    // The photos of a group belong to the row of the first.
+    if end > 0 { let (first, photos) = d.a.state.group(end - 1); end = first + photos }
+    for (i, k, photos) in d.a.state.shown_photos(at.first, end) {
         let id = d.a.state.model.messages[i].id.clone()
         let (state, path) = match d.a.state.model.messages[i].body {
-            .Photo { file, .. } => (file.state, file.path.clone())
+            .Photo { file, .. } => (if d.a.state.model.messages[i].unsent() { wb_model.FileState.Ready } else { file.state }, file.path.clone())
             _ => continue
         }
         if state is .Remote { d.a.state.update(.Press { id: id.clone() }) }
-        if state is .Ready && d.a.photo(id) is .None {
-            let p = load_photo(mut sh, path, TILE_W * 2.0, TILE_H * 2.0)
+        let size: Option<ui.Size> = if photos > 1 { tile_size(photos, k) } else { Option<ui.Size>.None }
+        if state is .Ready && !fits_tile(d.a.photo(id), size) {
+            if d.a.photo(id) is .Some(old) && !old.image.is_none() { sh.release_image(old.image) }
+            let p = if size is .Some(s) { load_cut(mut sh, path, s) } else { load_photo(mut sh, path, TILE_W * 2.0, TILE_H * 2.0) }
             let _ = d.a.photos.insert(id.clone(), p)
             d.scene.invalidate()
         }
     }
     let want = match d.a.state.over { .Photo { id } => id.clone(), _ => "" }
-    if want.is_empty() {
+    if want != d.full_id {
+        d.full_id = want.clone()
         if d.a.full is .Some(p) { if !p.image.is_none() { sh.release_image(p.image) } }
         d.a.full = .None
-    } else if d.a.full is .None {
-        if d.a.state.model.message_at(want) is .Some(i) && wb_model.file_of(d.a.state.model.messages[i].body) is .Some(f) {
+    }
+    if !want.is_empty() && d.a.full is .None && d.a.state.model.message_at(want) is .Some(i) {
+        if wb_model.file_of(d.a.state.model.messages[i].body) is .Some(g) && g.state is .Remote { d.a.state.out.push(.Fetch { chat: d.a.state.model.current.clone(), id: want.clone() }) }
+        if (has_file(d.a.state.model.messages[i]) || (wb_model.file_of(d.a.state.model.messages[i].body) is .Some(g) && g.state is .Failed)) && wb_model.file_of(d.a.state.model.messages[i].body) is .Some(f) {
             let p = load_photo(mut sh, f.path, 3200.0, 2400.0)
             d.a.full = .Some(Picture { w: p.w * 2.0, h: p.h * 2.0, ..p })
             d.scene.invalidate()
@@ -235,12 +276,18 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
 pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost } {
     let errands = std.mem.replace(mut d.errands, [])
     for e in move errands { if l.errands.try_send(move e) is .Ok(_) { d.away += 1 } }
+    if !d.copy.is_empty() {
+        let text = std.mem.replace(mut d.copy, "")
+        d.a.state.say(if sh.clipboard_write(text) { words.COPIED } else { words.NOT_COPIED })
+        d.scene.invalidate()
+    }
     while l.brought.try_recv() is .Ok(b) {
         d.away = d.away.saturating_sub(1)
         match move b {
             .Nothing => {}
             .Files { paths } => d.a.state.update(.Chosen { paths })
             .Text => if sh.clipboard_read() is .Some(text) { d.write(text, false); d.a.state.update(.Typed) }
+            .Saved => d.a.state.say(words.SAVED)
             .Sorry { text } => d.a.state.say(text)
         }
         d.scene.invalidate()
@@ -251,6 +298,10 @@ pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost 
     }
 }
 
+/// Whether the app itself put this file on the disk. What I sent from my phone may be from a stranger too, so
+/// everything that was downloaded counts as foreign.
+priv fn Desk.came_in(d: Desk, path: str) -> bool { !d.files.is_empty() && std.path.is_under_in(std.path.host_flavor(), path, d.files) }
+
 /// Carries out the wishes only the computer can fulfil.
 pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
     for ask in std.mem.replace(mut d.a.state.asks, []) {
@@ -259,12 +310,17 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .Insert { text } => d.write(text, false)
             .PickFiles => d.errands.push(.Pick)
             .PasteFiles => d.errands.push(.Paste { into: d.files.clone(), stamp: d.a.state.now_ms })
-            .OpenFile { path } => d.errands.push(.Open { path: path.clone() })
+            .Look { id, path } => d.glances.push(.Check { id, path: path.clone() })
+            .SaveFile { path, name, foreign } => d.errands.push(.Save { path: path.clone(), name: name.clone(), foreign: foreign || d.came_in(path) })
+            .ShowFile { path, foreign } => d.errands.push(.Show { path: path.clone(), foreign: foreign || d.came_in(path) })
+            .OpenFile { path, foreign } => d.errands.push(.Open { path: path.clone(), foreign: foreign || d.came_in(path) })
             .SaveLook { look } => {
                 if !d.look_file.is_empty() {
                     std.sys.Fs.write(d.look_file, std.bytes.of_str(look.word())) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_LOOK) }
                 }
             }
+            .OpenWebsite => d.errands.push(.Website)
+            .Copy { text } => d.copy = text.clone()
             .FocusSearch => {}
             .FocusText => d.to_text = true
         }
@@ -272,11 +328,34 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
     }
 }
 
+/// Sends files to be looked at, and takes in what was found.
+pub fn Desk.exchange_looks(mut d: Desk, mut sh: ui.Window, l: Line) needs { ui.WindowHost } {
+    while l.sights.try_recv() is .Ok(s) {
+        d.looking = d.looking.saturating_sub(1)
+        d.saw(move s, mut sh)
+    }
+    // After the answers, because they say which files have a picture, and the window may sleep after this.
+    d.tray_pictures(mut sh)
+    let glances = std.mem.replace(mut d.glances, [])
+    for g in move glances { if l.glances.try_send(move g) is .Ok(_) { d.looking += 1 } }
+}
+
+/// Files that are dragged over the window, or let go on it.
+priv fn Desk.dragged(mut d: Desk) needs { wb_windows.Win } {
+    let .Some(t) = d.target else { return }
+    let now = t.hover()
+    let over = now is .Files { .. }
+    if now is .Dropped { .. } { d.a.state.update(.Chosen { paths: t.take() }); d.scene.invalidate() }
+    if over != d.a.state.hanging { d.a.state.hanging = over; d.scene.invalidate() }
+}
+
 /// Everything between two looks at the keyboard.
-pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_emoji.Win } {
+pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
     d.a.state.now_ms = std.time.wall_ns() / 1_000_000
+    d.dragged()
     d.serve()
     d.errands_(sh, l)
+    d.exchange_looks(mut sh, l)
     d.talk()
     d.exchange(l)
     d.photos(mut sh)

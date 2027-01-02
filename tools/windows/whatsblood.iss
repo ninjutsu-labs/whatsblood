@@ -1,5 +1,5 @@
 ; The installer for Windows, for Inno Setup 6. tools/ci/windows.ps1 builds and tries it:
-;   ISCC /DVersion=0.1.0 /DFiles=C:\...\whatsblood-0.1.0 /DOut=C:\...\out tools\windows\whatsblood.iss
+;   ISCC /DVersion=0.1.0 /DProgram=C:\...\whatsblood.exe /DOut=C:\...\out tools\windows\whatsblood.iss
 ; It installs for the person who starts it, so it needs no administrator.
 
 #ifndef Version
@@ -20,7 +20,6 @@ DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
-LicenseFile={#Files}\LICENSE.txt
 SetupIconFile=..\..\assets\icon.ico
 UninstallDisplayIcon={app}\whatsblood.exe
 UninstallDisplayName=Whatsblood
@@ -38,7 +37,7 @@ UninstalledAll=%1 was removed.%n%nYour chats and settings are still there. To de
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [Files]
-Source: "{#Files}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+Source: "{#Program}"; DestDir: "{app}"; DestName: "whatsblood.exe"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Whatsblood"; Filename: "{app}\whatsblood.exe"
