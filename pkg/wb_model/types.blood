@@ -307,6 +307,8 @@ pub enum Halt {
     /// Somebody has linked another account than the one that the chats here belong to. Nothing of it was saved, and the link was
     /// taken back. Without `phone_knows` the phone still shows this computer, and the person has to remove it there.
     OtherAccount { phone_knows: bool }
+    /// WhatsApp asks for a passkey to link this account, and we cannot give one. Nothing was linked.
+    NeedsPasskey
     /// The clock of this computer seems to be wrong. `server` is the time that WhatsApp says, in seconds since 1970, or 0 when
     /// there was no connection. This one alone goes on trying, and may come while we are connected.
     WrongClock { server: i64 }

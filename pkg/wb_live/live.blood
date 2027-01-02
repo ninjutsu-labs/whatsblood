@@ -206,6 +206,8 @@ enum End {
     LoggedOut
     Replaced
     Outdated
+    /// Linking needs a passkey.
+    Passkey
     /// The account is locked for so many seconds, and the window knows it already.
     Locked(u64)
     /// Not linked, and nobody has said yes to linking.
@@ -451,8 +453,9 @@ priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, 
                 // Also when the server breaks the line because of the message.
                 let open: Option<str> = .None
                 if l.ready && end is .Broken(_) { if l.client.owed() is .Some(.Confirmation(id)) { open = .Some(id.clone()) } }
-                // After linking the server wants a new connection, and that is no fault: it comes at once. Nor is a window that closes.
-                if !(end is .Again) && !(end is .HungUp) {
+                // After linking the server wants a new connection, and that is no fault: it comes at once. Nor is a window that closes,
+                // or a question for a passkey.
+                if !(end is .Again | .HungUp | .Passkey) {
                     let went = l.went(end)
                     p.count(held, went, l.answered, open, now_seconds())
                     p.wait(l.wait)
@@ -479,6 +482,11 @@ priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, 
             .LoggedOut => {
                 w.tell(.Linked { link: .LoggedOut })
                 w.tell(.Halted { why: .LoggedOut })
+                return .GaveUp
+            },
+            .Passkey => {
+                w.tell(.Codes { codes: [] })
+                w.tell(.Halted { why: .NeedsPasskey })
                 return .GaveUp
             },
             .Replaced => {
@@ -973,6 +981,7 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
             .Wait(seconds) => l.wait = seconds,
             .LoggedOut => end = .Some(.LoggedOut),
             .Replaced => end = .Some(.Replaced),
+            .NeedsPasskey => end = .Some(.Passkey),
             .Outdated => end = .Some(.Outdated),
             // The question may be about somebody whom we know under another address now.
             .Person { lid, .. } => {
