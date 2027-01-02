@@ -11,7 +11,7 @@ priv fn lively() -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound }
 }
 
 /// So many frames. Gives back how far the list stood in each.
-priv fn Bench.pass(mut b: Bench, frames: u64) -> Vec<f32> needs { std.sys.Fs, ui.WindowHost } {
+pub fn Bench.pass(mut b: Bench, frames: u64) -> Vec<f32> needs { std.sys.Fs, ui.WindowHost } {
     let out: Vec<f32> = []
     for _ in 0..frames {
         let now = b.d.scene.now_ns + TICK_NS

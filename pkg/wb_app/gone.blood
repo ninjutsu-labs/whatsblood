@@ -22,7 +22,7 @@ fn State.chat_goes(mut s: State, e: wb_model.Event) {
             let _ = s.trays.remove(chat)
             let _ = s.polls.remove(chat)
             if s.poll_chat == chat { s.poll_chat = ""; s.new_poll = NewPoll {} }
-            if s.page_open && s.page.chat == chat { s.page_open = false }
+            if s.page_open && s.page.chat == chat { s.shut_page() }
             let about_it = s.crowd.chat == chat && !(s.crowd.step is .Chat || s.crowd.step is .Group || s.crowd.step is .Name)
             if s.over is .Crowd && about_it { s.over = .None }
             if s.over is .Chat { id, .. } && id == chat { s.over = .None }

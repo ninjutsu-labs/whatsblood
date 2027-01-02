@@ -69,6 +69,8 @@ test "a link of a group says what is behind it, lets one in or asks an admin, an
 test "the demo knows which groups somebody is in with me, and who made a group" {
     let d = quiet_one()
     let (mine, his) = (0u64, 0u64)
+    // With Mina there is no chat, and her page knows her all the same.
+    assert told(mut d, .AskInfo { chat: "mina" }).find_index({ e => e is .Info { info } && info.chat == "mina" && info.common == 1 && !info.phone.is_empty() }) is .Some(_)
     assert told(mut d, .AskCommon { serial: 1, person: "mina" }).find_index({ e => e is .Common { chats, .. } && chats.contains("owls") }) is .Some(_)
     for e in told(mut d, .AskInfo { chat: "owls" }) { if e is .Info { info } { his += 1; assert info.made_by == "Vlad" && info.made_at > 0 && info.members[0].phone.starts_with("+00") } }
     let all = told(mut d, .NewGroup { serial: 2, name: "New", people: ["mina"] })

@@ -510,8 +510,11 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
             out.push(.Unread { chat: chat.clone(), count: 0 })
         }
         .AskInfo { chat } => {
-            let .Some(i) = d.at(chat) else { return }
-            out.push(.Info { info: d.info_at(i) })
+            if d.at(chat) is .Some(i) { out.push(.Info { info: d.info_at(i) }) }
+            // Somebody from a group or the address book, with whom there is no chat yet.
+            else if d.people().find_index({ p => p.id == chat }) is .Some(_) {
+                out.push(.Info { info: wb_model.Info { chat: chat.clone(), phone: phone_of(chat), may_write: true, common: d.common(chat).len() } })
+            }
         }
         .AskCommon { serial, person } => out.push(.Common { serial, chats: d.common(person) })
         .AskReceipts { chat, id } => { d.watched_chat = chat.clone(); d.watched = id.clone(); d.receipts(mut out) }

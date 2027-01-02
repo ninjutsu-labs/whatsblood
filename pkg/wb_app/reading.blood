@@ -12,8 +12,7 @@ pub fn writes(m: Msg) -> bool {
         | .PassTo { .. } | .PassEnter | .PassOn | .Cancel { .. } | .CancelGroup { .. } | .Retry { .. } | .Attach | .Paste | .Send => true
         .Act { what, .. } | .ActChosen { what } | .ActAll { what } => !what.only_reads()
         .ChatDo { what, .. } => what.changes()
-        .Crowd { it } => !(it is .Member { .. } | .Write)
-        .Page { it } => it is .Vanish { .. }
+        .Crowd { it } => !(it is .Member { .. } | .Write | .About)
         .Show { over } => over is .Emoji | .EmojiFor { .. } | .React { .. } | .Add | .Poll | .Forward { .. } | .Delete { .. }
         _ => false
     }

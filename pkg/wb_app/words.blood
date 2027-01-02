@@ -363,7 +363,28 @@ pub fn delete_question(n: u64) -> str { if n == 1 { "Delete this message?" } els
 pub fn chosen(n: u64) -> str { "${n} selected" }
 pub fn of_most(n: u64, most: u64) -> str { if n == 0 { "" } else { "${n} of ${most}" } }
 pub const NO_WINDOW: str = "No window could be opened. Whatsblood needs a desktop and a graphics driver."
-pub const ABOUT_CHAT: str = "Chat info"
+pub const ABOUT_CHAT: str = "Contact info"
+pub const COPY_NUMBER: str = "Copy the number"
+pub const ADD_SHORT: str = "Add"
+pub const SEARCH_SHORT: str = "Search"
+pub const ABOUT_THEM: str = "About"
+pub const NO_ABOUT: str = "No about info"
+pub const DESCRIPTION: str = "Description"
+pub const NO_DESCRIPTION: str = "No description"
+pub const MEDIA_ALL: str = "Media, files and links"
+pub const MEMBER_CHANGES: str = "Member changes"
+pub const COMMON: str = "Groups in common"
+pub const FIND_PEOPLE: str = "Search members"
+pub const NO_STARS: str = "No starred messages"
+pub const HOW_TO_STAR: str = "To find a message again, open its menu and choose Star."
+pub fn in_common(n: u64) -> str { "${COMMON} (${n})" }
+pub fn view_all(n: u64) -> str { "View all (${n} more)" }
+pub fn group_of(n: u64) -> str { "Group · ${people(n)}" }
+/// Who made a group, as far as it is known.
+pub fn created(who: str, date: str) -> str {
+    if who.is_empty() { return if date.is_empty() { "" } else { "Created on $date" } }
+    if date.is_empty() { "Created by $who" } else { "Created by $who on $date" }
+}
 pub const STARRED: str = "Starred messages"
 pub const MEDIA: str = "Media"
 pub const FILES: str = "Files"
@@ -379,7 +400,6 @@ pub fn life(seconds: u32) -> str {
     }
     if seconds == 0 { "Off" } else { "${seconds} seconds" }
 }
-pub fn lives(seconds: u32) -> str { "Disappearing messages: ${life(seconds).lower()}" }
 pub const PLACE: str = "Location"
 pub fn was_here(clock: str) -> str { "Was here at ${clock}, shared live" }
 pub const NO_PLACE: str = "This location does not exist"

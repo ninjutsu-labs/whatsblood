@@ -348,9 +348,13 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
     if s.page_open || s.over is .Stars {
         if s.page.info is .Some(info) {
             g.need(cut_signs(info.about, SIGNS_MOST), 14.0, mut out)
-            if s.page.tab == .People { for p in info.members { g.need(wb_model.one_line(p.name), 14.5, mut out) } }
+            // Only those that are drawn: a group can have thousands.
+            if s.page.view == .Main { for k in 0..few_of(info.members.len(), FEW_MEMBERS) { g.need(wb_model.one_line(info.members[k].name), 14.5, mut out) } }
+            if s.page.view == .People { for k in 0..std.num.min<u64>(s.page.rows.len(), PEOPLE_MOST) { if s.page.rows[k] < info.members.len() { g.need(wb_model.one_line(info.members[s.page.rows[k]].name), 14.5, mut out) } } }
+            g.need(wb_model.one_line(info.made_by), 13.0, mut out)
         }
-        if s.model.chat_at(s.page.chat) is .Some(i) { g.need(wb_model.one_line(s.model.chats[i].name), 18.0, mut out) }
+        if !s.page.chat.is_empty() { g.need(wb_model.one_line(s.page_about().name), 19.0, mut out) }
+        for id in s.page.common { if s.model.chat_at(id) is .Some(i) { g.need(wb_model.one_line(s.model.chats[i].name), 14.5, mut out) } }
         for m in s.page.messages { let (title, about) = s.entry(m); g.need(title, 14.5, mut out); g.need(about, 12.5, mut out) }
     }
     match s.over {

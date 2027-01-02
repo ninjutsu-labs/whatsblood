@@ -19,11 +19,12 @@ priv fn Bench.told(b: Bench) -> str {
     let s = b.d.a.state
     let film = if s.film is .Some(f) { "${f.going} ${f.serial}" } else { "" }
     let find = if s.finding is .Some(f) { f.text.clone() } else { "-" }
-    "${s.over} ${s.page_open} ${s.page.tab} ${s.page_serial} ${s.look} ${s.prefs} ${s.model.current} ${s.filter} ${s.query} ${s.chosen} ${s.draft} ${s.reply.is_none()} ${s.editing.is_none()} ${s.listing.step} ${s.listing.picked} ${s.listing.text} ${s.picked.is_none()} ${s.crowd.step} ${s.crowd.picked} ${s.asked_serial} ${s.new_poll} ${s.passing.to} ${s.passing.query} ${find} ${film} ${s.habit.tone} ${s.reader.page} ${s.out.len()} ${s.asks.len()} ${s.expanded.len()} ${s.rows.offset()} ${s.zoom} ${s.linking.page} ${s.linking.coming} ${s.storage.asked} ${s.prefs_tab}"
+    "${s.over} ${s.page_open} ${s.page.view} ${s.page.find} ${s.page_path.len()} ${s.page_serial} ${s.look} ${s.prefs} ${s.model.current} ${s.filter} ${s.query} ${s.chosen} ${s.draft} ${s.reply.is_none()} ${s.editing.is_none()} ${s.listing.step} ${s.listing.picked} ${s.listing.text} ${s.picked.is_none()} ${s.crowd.step} ${s.crowd.picked} ${s.asked_serial} ${s.new_poll} ${s.passing.to} ${s.passing.query} ${find} ${film} ${s.habit.tone} ${s.reader.page} ${s.out.len()} ${s.asks.len()} ${s.expanded.len()} ${s.rows.offset()} ${s.zoom} ${s.linking.page} ${s.linking.coming} ${s.storage.asked} ${s.prefs_tab}"
 }
 
-pub const SCREENS: [str; 45] = [
+pub const SCREENS: [str; 53] = [
     "chat", "find", "info", "people", "narrow", "stars", "crowd", "group", "rename", "leave", "member", "poll", "add", "menu", "delete", "forward", "readers", "prefs", "about", "photo", "chat menu", "mute", "clear", "drop", "link", "unlink", "unlinked", "prefs notify", "prefs privacy", "prefs phone", "before", "record", "recorded", "stickers",
+    "person", "person below", "group below", "media", "files", "stars of a chat", "changes", "common",
     "filters", "main menu", "lists", "list name", "list chats", "list drop", "lists of", "row menu", "vanish", "block", "blocked"
 ]
 
@@ -43,9 +44,27 @@ pub fn screen(name: str, still: bool = true, reads: bool = false) -> Bench needs
         if m.from == wb_model.ME && m.body is .Text { .. } { mine = m.id.clone() }
         if m.body is .Photo { .. } { photo = m.id.clone() }
     }
+    if name == "person" || name == "person below" || name == "common" || name == "stars of a chat" {
+        b.d.a.state.update(.OpenChat { id: "grandma" })
+        b.settle()
+        b.d.a.state.update(.Page { it: .Open })
+    }
+    if name == "group below" || name == "media" || name == "files" || name == "changes" { b.d.a.state.update(.Page { it: .Open }) }
+    if name.ends_with(" below") {
+        b.d.scene.invalidate()
+        b.settle()
+        // As long as it comes in, nothing on it can be reached.
+        if !still { let _ = b.pass(40) }
+        for _ in 0..10 { b.put(.Wheel { x: 1100.0, y: 400.0, dx: 0.0, dy: 400.0 }) }
+    }
     match name {
+        "media" => b.d.a.state.update(.Page { it: .Turn { view: .Media } })
+        "files" => b.d.a.state.update(.Page { it: .Turn { view: .Files } })
+        "stars of a chat" => b.d.a.state.update(.Page { it: .Turn { view: .Stars } })
+        "changes" => b.d.a.state.update(.Page { it: .Turn { view: .Changes } })
+        "common" => b.d.a.state.update(.Page { it: .Turn { view: .Common } })
         "find" => b.d.a.state.update(.OpenFind)
-        "people" => b.d.a.state.update(.Page { it: .Turn { tab: .People } })
+        "people" => b.d.a.state.update(.Page { it: .Turn { view: .People } })
         "stars" => b.d.a.state.update(.Page { it: .Stars })
         "crowd" => b.d.a.state.update(.Crowd { it: .Start { step: .Chat } })
         "group" => b.d.a.state.update(.Crowd { it: .Start { step: .Group } })
@@ -113,9 +132,12 @@ priv fn walk(reads: bool) -> (str, str, u64) needs { std.sys.Fs, ui.WindowHost }
         for k in 0..stops.len() {
             let b = screen(name, true, reads)?
             let .Some(r) = b.d.scene.rect_of(stops[k]) else { continue }
-            let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
-            // Above the edge of the window nobody can click.
-            if y < 0.0 { continue }
+            // What a list cuts off nobody can click. The lowest one ends above the edge of the window.
+            let low = std.num.min<f32>(r.y + r.h, 788.0)
+            // And what begins above the window goes on below the head of the chat.
+            let high = if r.y < 0.0 { 64.0 } else { r.y }
+            let (x, y) = (r.x + r.w / 2.0, (high + low) / 2.0)
+            if low <= high { continue }
             if b.d.scene.rect_of(b.d.scene.focused()) is .Some(f) && f.w < 1000.0 && x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h { continue }
             let was = (b.told(), b.d.scene.focused())
             b.d.a.state.out = []

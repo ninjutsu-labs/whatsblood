@@ -62,6 +62,8 @@ pub enum CrowdMsg {
     Remove
     /// To the chat with the member.
     Write
+    /// The page about the member.
+    About
 }
 
 priv const CROWD_W: f32 = 400.0
@@ -168,6 +170,14 @@ priv fn State.write_to(mut s: State, phone: str) {
     s.out.push(.NewChat { serial, phone: phone.clone() })
 }
 
+/// To the chat with this number, which may be a new one. The panel says how it goes.
+pub fn State.new_chat_with(mut s: State, phone: str) {
+    s.start_crowd(.Chat)
+    s.crowd.text = phone.clone()
+    s.sift_crowd()
+    s.write_to(phone)
+}
+
 priv fn State.crowd_go(mut s: State) {
     if s.crowd.due > 0 || !s.crowd_ready() || !s.crowd_may(s.crowd.step) { return }
     if s.crowd.step == .Group { s.crowd.step = .Name; s.crowd.text = ""; s.asks.push(.FocusPass); return }
@@ -223,7 +233,12 @@ priv fn State.crowd_take(mut s: State, m: CrowdMsg) {
         .Go => s.crowd_go()
         .Admin { on } => s.manage(on, false)
         .Remove => s.manage(false, true)
-        .Write => { if s.crowd.member is .Some(p) { let id = p.id.clone(); s.over = .None; s.open(id) } }
+        .Write => { if s.crowd.member is .Some(p) {
+            let (id, phone) = (p.id.clone(), p.phone.clone())
+            if s.model.chat_at(id) is .Some(_) { s.over = .None; s.open(id) }
+            else if !s.reads && number_in(phone) is .Some(n) { s.new_chat_with(n) }
+        } }
+        .About => { if s.crowd.member is .Some(p) { let p = p.clone(); s.page_update(.Who { person: p.id, name: p.name, phone: p.phone }) } }
         _ => {}
     }
 }
@@ -366,7 +381,8 @@ pub fn crowd_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             .Name => v.text("n", words.people(c.picked.len() + 1), ink(mut v, 13.0, t.muted, false))
             .Leave => v.text("why", words.LEAVE_MORE, ink(mut v, 14.0, t.muted, false))
             .Member => if c.member is .Some(m) {
-                if s.model.chat_at(m.id) is .Some(_) { crowd_line(mut v, "write", .Send, words.MESSAGE_THEM, t, t.text, .Crowd { it: .Write }) }
+                if s.model.chat_at(m.id) is .Some(_) || (!s.reads && number_in(m.phone) is .Some(_)) { crowd_line(mut v, "write", .Chats, words.MESSAGE_THEM, t, t.text, .Crowd { it: .Write }) }
+                crowd_line(mut v, "about", .Info, words.ABOUT_CHAT, t, t.text, .Crowd { it: .About })
                 if s.crowd_may(.Member) && c.due == 0 {
                     crowd_line(mut v, "admin", .Star, if m.admin { words.ADMIN_OFF } else { words.ADMIN_ON }, t, t.text, .Crowd { it: .Admin { on: !m.admin } })
                     crowd_line(mut v, "remove", .Trash, words.REMOVE_THEM, t, t.accent_text, .Crowd { it: .Remove })

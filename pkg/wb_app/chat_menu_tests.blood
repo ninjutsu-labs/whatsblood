@@ -179,7 +179,7 @@ test "the menu of a person and of a group hold everything in its order" {
     provide { std.sys.Host, ui.WindowHost } {
         let b = bench()?
         let person = [r.label.clone() for r in b.d.a.state.chat_rows("dentist")]
-        assert person == ["Chat info", "Search in this chat", "Select messages", "Mute notifications", "Disappearing messages", "Add to favourites", "Add to list", "Export chat", "Pin chat", "Mark as unread", "Archive chat", "Clear chat", "Block", "Delete chat"]
+        assert person == ["Contact info", "Search in this chat", "Select messages", "Mute notifications", "Disappearing messages", "Add to favourites", "Add to list", "Export chat", "Pin chat", "Mark as unread", "Archive chat", "Clear chat", "Block", "Delete chat"]
         let group = [r.label.clone() for r in b.d.a.state.chat_rows("owls")]
         assert group == ["Add members", "Group info", "Search in this chat", "Select messages", "Mute notifications", "Disappearing messages", "Remove from favourites", "Add to list", "Export chat", "Close chat", "Pin chat", "Mark as unread", "Archive chat", "Clear chat", "Leave group"]
         assert [r.label.clone() for r in b.d.a.state.chat_rows("owls") if r.rule] == ["Pin chat", "Clear chat"]

@@ -1,47 +1,68 @@
-/// The page about a chat, and the list of messages with a star.
+/// The page about a person or a group beside the chat, and the list of messages with a star.
 namespace wb_app
 
 /// What the page shows now. The messages with a star use it too, with an empty `chat`.
 @derive(Eq, Show)
 pub struct Page {
     pub chat: str = ""
+    /// Somebody from a group, with whom there may be no chat yet.
+    pub name: str = ""
+    pub phone: str = ""
     /// `.None` until the answer is there.
     pub info: Option<wb_model.Info> = .None
-    pub tab: Tab = .Media
+    pub view: PageView = .Main
+    /// Of the shelf that this view shows. On the first one these are the newest photos and videos.
     pub messages: Vec<wb_model.Message> = []
     pub more: bool = false
     /// A question is on its way.
     pub due: bool = false
+    /// The groups that this person and I are both in, and the question for them.
+    pub common: Vec<str> = []
+    pub common_serial: u64 = 0
+    /// How many the client said there are.
+    pub common_told: u64 = 0
+    /// What is looked for among the members, and who fits, by their place.
+    pub find: str = ""
+    pub rows: Vec<u64> = []
 }
 
 @derive(Copy, Eq, Show)
-pub enum Tab { Media, Files, Links, People }
+pub enum PageView { Main, Media, Files, Links, Stars, Changes, People, Common }
 
 @derive(Eq, Show)
 pub enum PageMsg {
     /// The page about the open chat, or away with it.
     Open
+    /// About somebody else: a member, or who wrote a message.
+    Who { person: str, name: str, phone: str }
     Stars
-    Turn { tab: Tab }
+    Turn { view: PageView }
+    /// From one of its lists to the page, from there to the page before, and from the first one away.
+    Back
+    Shut
     More
     /// Go to this message of the list.
     Go { at: u64 }
-    Vanish { seconds: u32 }
+    /// To the chat with this person, also when there is none yet.
+    Write
+    Search
+    Find { text: str }
 }
 
 /// What WhatsApp offers, in seconds.
 pub const LIVES: [u32; 4] = [0, 86_400, 604_800, 7_776_000]
-/// Beside the chat, and the most of it over the chat.
-pub const PAGE_W: f32 = 360.0
-priv const PAGE_MOST: f32 = 520.0
-/// So much of the chat has to stay beside the page.
-pub const CHAT_LEAST: f32 = 460.0
-priv const TILE: f32 = 68.0
-priv const TILES_MOST: u64 = 240
-/// So many people of a group are drawn.
-priv const PEOPLE_MOST: u64 = 300
+/// So many of the newest photos stand on the first page.
+pub const NEWEST: u64 = 3
+/// So many members and groups stand on the first page. Of one more than that all are shown.
+pub const FEW_MEMBERS: u64 = 8
+pub const FEW_GROUPS: u64 = 3
+/// So many pages one can go back.
+priv const PATH_MOST: u64 = 20
+pub const TILES_MOST: u64 = 240
 
-priv fn shelf_of(tab: Tab) -> Option<wb_model.Shelf> { match tab { .Media => .Some(.Media), .Files => .Some(.Files), .Links => .Some(.Links), .People => .None } }
+priv fn shelf_of(view: PageView) -> Option<wb_model.Shelf> {
+    match view { .Main | .Media => .Some(.Media), .Files => .Some(.Files), .Links => .Some(.Links), .Stars => .Some(.Stars), .Changes => .Some(.Changes), .People | .Common => .None }
+}
 
 /// Asks for the next piece of the list.
 priv fn State.ask_page(mut s: State) {
@@ -49,53 +70,132 @@ priv fn State.ask_page(mut s: State) {
     s.page_serial += 1
     let serial = s.page_serial
     if s.page.chat.is_empty() { s.page.due = true; s.out.push(.AskStarred { serial, before_chat: chat, before: id }); return }
-    if shelf_of(s.page.tab) is .Some(shelf) { s.page.due = true; s.out.push(.AskShelf { serial, chat: s.page.chat.clone(), shelf, before: id }) }
+    // Without a chat there is nothing to look through.
+    if s.model.chat_at(s.page.chat) is .None { s.page.due = false; return }
+    s.ask_shelf(id)
+}
+
+priv fn State.ask_shelf(mut s: State, before: str) {
+    if shelf_of(s.page.view) is .Some(shelf) { s.page.due = true; s.out.push(.AskShelf { serial: s.page_serial, chat: s.page.chat.clone(), shelf, before: before.clone() }) }
+}
+
+priv fn State.show_page(mut s: State, move page: Page) {
+    s.page = page
+    s.page_open = true
+    s.out.push(.AskInfo { chat: s.page.chat.clone() })
+    s.ask_page()
+}
+
+/// The client tells only of the group that was asked for last. So the open one is asked for again after another page.
+pub fn State.shut_page(mut s: State) {
+    if !s.page_open { return }
+    s.page_open = false
+    s.page_path = []
+    if s.page.chat != s.model.current && s.in_group() { s.out.push(.AskInfo { chat: s.model.current.clone() }) }
+}
+
+priv fn State.turn_page(mut s: State, view: PageView) {
+    if s.page.view == view { return }
+    // The first page and the photos are the same list.
+    let same = shelf_of(s.page.view) == shelf_of(view)
+    s.page.view = view
+    s.page.find = ""
+    s.sift_members()
+    if same { return }
+    s.page.messages = []
+    s.page.more = false
+    s.page.due = false
+    s.ask_page()
+}
+
+pub fn State.page_back(mut s: State) {
+    if s.page.view != .Main { s.turn_page(.Main); return }
+    while !s.page_path.is_empty() {
+        let .Ok((chat, view)) = (try s.page_path.pop()) else { break }
+        // It can have gone meanwhile.
+        if s.model.chat_at(chat) is .None { continue }
+        s.show_page(Page { chat })
+        s.turn_page(view)
+        return
+    }
+    s.shut_page()
 }
 
 pub fn State.page_update(mut s: State, m: PageMsg) {
     match m {
         .Open => {
             if s.model.current.is_empty() { return }
-            if s.page_open { s.page_open = false; return }
-            s.page = Page { chat: s.model.current.clone() }
-            s.page_open = true
-            s.out.push(.AskInfo { chat: s.model.current.clone() })
-            s.ask_page()
+            if s.page_open { s.shut_page(); return }
+            s.page_path = []
+            s.show_page(Page { chat: s.model.current.clone() })
+        }
+        .Who { person, name, phone } => {
+            if person.is_empty() || person == wb_model.ME || (s.page_open && s.page.chat == person) { return }
+            if s.page_open { s.page_path.push((s.page.chat.clone(), s.page.view)); if s.page_path.len() > PATH_MOST { let _ = try s.page_path.remove(0) } } else { s.page_path = [] }
+            s.over = .None
+            // The number is known from the group, not from the message.
+            let number = if !phone.is_empty() { phone.clone() } else if s.room is .Some(r) && r.members.find_index({ x => x.id == person }) is .Some(i) { r.members[i].phone.clone() } else { "" }
+            s.show_page(Page { chat: person.clone(), name: name.clone(), phone: number })
         }
         .Stars => {
+            s.shut_page()
             s.page = Page {}
-            s.page_open = false
             s.over = .Stars
             s.ask_page()
         }
-        .Turn { tab } => {
-            if s.page.tab == tab { return }
-            s.page.tab = tab
-            s.page.messages = []
-            s.page.more = false
-            s.page.due = false
-            s.ask_page()
-        }
+        .Turn { view } => s.turn_page(view)
+        .Back => s.page_back()
+        .Shut => s.shut_page()
         .More => if s.page.more && !s.page.due { s.ask_page() }
         .Go { at } => {
             if at >= s.page.messages.len() { return }
             let (chat, id) = (s.chat_now(s.page.messages[at].chat), s.page.messages[at].id.clone())
             // From the small pictures to the large one. Behind it the chat stands where it belongs.
-            let large = s.page_open && s.page.tab == .Media && (s.page.messages[at].body is .Photo { .. } || (s.plays && s.page.messages[at].body is .Video { .. }))
+            let large = s.page_open && shelf_of(s.page.view) is .Some(.Media) && (s.page.messages[at].body is .Photo { .. } || (s.plays && s.page.messages[at].body is .Video { .. }))
             s.over = .None
-            if !s.wide { s.page_open = false }
+            if !s.wide { s.shut_page() }
             s.open(chat)
             if s.model.current == chat { s.go_and(id, large) }
         }
-        .Vanish { seconds } => {
-            if s.page.chat.is_empty() || !s.page_may_change() || s.not_to(s.page.chat.clone()) { return }
-            s.out.push(.SetVanish { chat: s.page.chat.clone(), seconds })
+        .Write => {
+            let id = s.page.chat.clone()
+            if s.model.chat_at(id) is .Some(_) {
+                s.shut_page()
+                s.open(id)
+                s.asks.push(.FocusText)
+            } else if !s.reads && number_in(s.page_phone()) is .Some(n) { s.new_chat_with(n) }
         }
+        .Search => {
+            let id = s.page.chat.clone()
+            if s.model.chat_at(id) is .None { return }
+            if !s.wide || id != s.model.current { s.shut_page() }
+            s.open(id)
+            s.update(.OpenFind)
+        }
+        .Find { text } => { s.page.find = cut_signs(text, SIGNS_MOST); s.sift_members() }
     }
 }
 
+/// Who fits what is looked for. A group can have thousands of members, so this is not done at each drawing.
+priv fn State.sift_members(mut s: State) {
+    s.page.rows = []
+    let .Some(i) = s.page.info else { return }
+    let wanted = s.page.find.trim().lower()
+    for k in 0..i.members.len() { if wanted.is_empty() || i.members[k].name.lower().contains(wanted) { s.page.rows.push(k) } }
+}
+
+/// The chat of the page, or what is known about somebody without one.
+pub fn State.page_about(s: State) -> wb_model.Chat {
+    if s.model.chat_at(s.page.chat) is .Some(i) { return s.model.chats[i].clone() }
+    wb_model.Chat { id: s.page.chat.clone(), name: if s.page.name.is_empty() { words.SOMEBODY.clone() } else { s.page.name.clone() } }
+}
+
+pub fn State.page_phone(s: State) -> str {
+    if s.page.info is .Some(i) && !i.phone.is_empty() { wb_model.one_line(i.phone) } else { wb_model.one_line(s.page.phone) }
+}
+
 /// Only when the answer is there, so nothing is offered that is refused afterwards.
-priv fn State.page_may_change(s: State) -> bool { if s.page.info is .Some(i) { i.may_change } else { false } }
+pub fn State.page_may_change(s: State) -> bool { if s.page.info is .Some(i) { i.may_change && !s.reads } else { false } }
 
 /// Takes in what belongs to the page. Answers to a question that nobody waits for any more are left out.
 pub fn State.page_hears(mut s: State, e: wb_model.Event) {
@@ -104,25 +204,45 @@ pub fn State.page_hears(mut s: State, e: wb_model.Event) {
             let i = info.clone()
             // Once, and not at each drawing: a group can have thousands.
             i.members = in_order(info.members.clone())
+            // Again when it is another number than before.
+            if s.page_open && i.common != s.page.common_told && !s.page.chat.is_empty() {
+                s.asked_serial += 1
+                s.page.common_serial = s.asked_serial
+                s.out.push(.AskCommon { serial: s.asked_serial, person: s.page.chat.clone() })
+            }
+            s.page.common_told = i.common
             s.page.info = .Some(move i)
+            s.sift_members()
+        }
+        .Common { serial, chats } => if serial == s.page.common_serial {
+            s.page.common_serial = 0
+            // In the order of the list of chats.
+            s.page.common = [c.id.clone() for c in s.model.chats if chats.contains(c.id)]
         }
         .ShelfPage { serial, messages, more, .. } | .StarredPage { serial, messages, more } => if s.page.due && serial == s.page_serial { s.page_takes(messages, more) }
+        .Arrived { message } => {
+            let fits = !s.page.chat.is_empty() && !s.page.due && message.chat == s.page.chat && s.page.view != .Stars && message.shelf() is .Some(now) && shelf_of(s.page.view) == .Some(now)
+            if fits && s.page.messages.find_index({ m => m.id == message.id }) is .None { let _ = try s.page.messages.insert(0, message.clone()) }
+        }
         .Edited { chat, id, .. } => {
             for m in mut s.page.messages { if m.id == id && m.chat == chat { let _ = m.change(e) } }
-            if s.page.tab == .Links && !s.page.chat.is_empty() { s.page.messages.retain({ m => m.shelf() == .Some(.Links) }) }
+            if s.page.view == .Links && !s.page.chat.is_empty() { s.page.messages.retain({ m => m.shelf() == .Some(.Links) }) }
         }
         .Gone { chat, id } | .Deleted { chat, id } => s.page.messages.retain({ m => m.id != id || m.chat != chat })
         .Cleared { chat, until, stars } => s.page.messages.retain({ m => m.chat != chat || m.at > until || (stars && m.starred) })
-        .ChatGone { chat } => s.page.messages.retain({ m => m.chat != chat })
-        .Starred { chat, id, on } => if !on && s.page.chat.is_empty() { s.page.messages.retain({ m => m.id != id || m.chat != chat }) }
+        .ChatGone { chat } => { s.page.messages.retain({ m => m.chat != chat }); s.page.common.retain({ c => c != chat }) }
+        .Starred { chat, id, on } => if !on && (s.page.chat.is_empty() || s.page.view == .Stars) { s.page.messages.retain({ m => m.id != id || m.chat != chat }) }
         .Joined { chat, was } => {
             if chat == was || chat.is_empty() || was.is_empty() { return }
+            for p in mut s.page_path { if p.0 == was { p.0 = chat.clone() } }
             // Two lists become one, so it is asked for again from the newest on.
             if s.page.chat == was || s.page.chat == chat {
                 s.page.chat = chat.clone()
                 s.page.messages = []
                 s.page.more = false
-                s.ask_page()
+                // The list of chats hears of it after this page.
+                s.page_serial += 1
+                s.ask_shelf("")
                 return
             }
             for m in mut s.page.messages { if m.chat == was { m.chat = chat.clone() } }
@@ -139,9 +259,10 @@ priv fn State.page_takes(mut s: State, messages: Vec<wb_model.Message>, more: bo
 
 /// The photos on the page that is open now, the newest ones. More than these are never on the graphics card at once.
 pub fn State.page_photos(s: State) -> Vec<str> {
-    if !s.page_open || s.page.tab != .Media { return [] }
+    if !s.page_open || !(s.page.view == .Media || s.page.view == .Main) { return [] }
+    let most = if s.page.view == .Main { NEWEST } else { TILES_MOST }
     let out: Vec<str> = []
-    for m in s.page.messages { if out.len() == TILES_MOST { break }; if m.body is .Photo { .. } { out.push(m.id.clone()) } }
+    for k in 0..std.num.min<u64>(s.page.messages.len(), most) { let m = s.page.messages[k]; if m.body is .Photo { .. } { out.push(m.id.clone()) } }
     out
 }
 
@@ -154,7 +275,7 @@ pub fn first_link(text: str) -> str {
 /// The two lines of an entry.
 pub fn State.entry(s: State, m: wb_model.Message) -> (str, str) {
     let title = match m.body {
-        .Text { text } => if s.page.chat.is_empty() { wb_model.one_line(text) } else { first_link(text) }
+        .Text { text } => if s.page.view == .Links { first_link(text) } else { wb_model.one_line(text) }
         .Document { file, .. } | .Audio { file } => wb_model.safe_name(file.name)
         // The icon beside it says what it is.
         .Photo { file, caption } | .Video { file, caption } => if caption.is_empty() { wb_model.safe_name(file.name) } else { wb_model.one_line(caption) }
@@ -170,137 +291,4 @@ pub fn in_order(move members: Vec<wb_model.Member>) -> Vec<wb_model.Member> {
     let out = move members
     out.sort_by({ a, b => (!a.me, !a.admin, a.name.lower()).cmp((!b.me, !b.admin, b.name.lower())) })
     out
-}
-
-priv fn kind_icon(body: wb_model.Body) -> Icon {
-    match body { .Photo { .. } => .Photo, .Video { .. } => .Play, .Audio { .. } => .Sound, .Document { .. } => .File, .Poll { .. } => .Poll, .Place { .. } => .Place, .Text { .. } => .Link, _ => .Star }
-}
-
-priv fn entries(a: Scenery, w: f32, t: Theme, mut v: ui.View<Msg>) {
-    let s = a.state
-    let st_none = ink(mut v, 14.0, t.muted, false)
-    if s.page.messages.is_empty() { v.text("none", if s.page.due { words.LOADING } else { words.NOTHING_HERE }, st_none) }
-    for i in 0..s.page.messages.len() {
-        let m = s.page.messages[i]
-        let (title, about) = s.entry(m)
-        let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(t.hover) })
-        v.row_ix(i, ui.Box { style: st, w: .Fill, h: .Fixed(52.0), gap: 12.0, align: .Center }, |mut v| {
-            icon(mut v, "i", if s.page.chat.is_empty() && m.body is .Text { .. } { Icon.Star } else { kind_icon(m.body) }, 20.0, t.accent_text)
-            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
-                words_line(a, mut v, "title", title, .Fill, w - 60.0, 20.0, 14.5, t.text, false)
-                words_line(a, mut v, "about", about, .Fill, w - 60.0, 18.0, 12.5, t.muted, false)
-            })
-        })
-        v.on_click(.Page { it: .Go { at: i } })
-        v.describe_label("${title}, ${about}")
-    }
-    if s.page.more { word_button(mut v, "more", words.SHOW_MORE, false, t, .Page { it: .More }) }
-}
-
-/// Photos and videos as small pictures. One that is not on this computer shows its sign. Nothing is loaded for this page.
-priv fn media_tiles(a: Scenery, w: f32, t: Theme, mut v: ui.View<Msg>) {
-    let s = a.state
-    if s.page.messages.is_empty() { entries(a, w, t, mut v); return }
-    let n = s.page.messages.len()
-    let in_row = ((w + 8.0) / (TILE + 8.0)).to_u64()
-    v.col("tiles", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
-        for r in 0..(n + in_row - 1) / in_row {
-            v.row_ix(r, ui.Box { w: .Hug, h: .Hug, gap: 8.0 }, |mut v| {
-                for i in r * in_row..std.num.min<u64>((r + 1) * in_row, n) {
-                    let m = s.page.messages[i]
-                    let (title, about) = s.entry(m)
-                    let st = v.style(ui.Style { bg: .Some(t.hover), radius: 8.0, clip_children: true, hover_opacity: .Some(0.8) })
-                    v.row_ix(i - r * in_row, ui.Box { style: st, w: .Fixed(TILE), h: .Fixed(TILE), align: .Center, justify: .Center }, |mut v| {
-                        if a.small(m.id) is .Some(p) && !p.image.is_none() { v.image("i", ui.Size.new(TILE, TILE), p.image) } else { icon(mut v, "i", kind_icon(m.body), 24.0, t.accent_text) }
-                    })
-                    v.on_click(.Page { it: .Go { at: i } })
-                    v.describe_label("${title}, ${about}")
-                }
-            })
-        }
-    })
-    if s.page.more { word_button(mut v, "more", words.SHOW_MORE, false, t, .Page { it: .More }) }
-}
-
-priv fn people(a: Scenery, w: f32, t: Theme, mut v: ui.View<Msg>) {
-    let .Some(info) = a.state.page.info else { v.text("none", words.LOADING, ink(mut v, 14.0, t.muted, false)); return }
-    let all = info.members
-    if info.may_add { crowd_line(mut v, "add", .Plus, words.ADD_PEOPLE, t, t.accent_text, .Crowd { it: .Start { step: .Add } }) }
-    for i in 0..std.num.min<u64>(all.len(), PEOPLE_MOST) {
-        let p = all[i]
-        let open = !p.me && (info.may_manage || a.state.model.chat_at(p.id) is .Some(_))
-        let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: if open { Option<ui.Color>.Some(t.hover) } else { .None } })
-        v.row_ix(i, ui.Box { style: st, w: .Fill, h: .Fixed(46.0), gap: 12.0, align: .Center }, |mut v| {
-            avatar(mut v, p.id, p.name, 34.0)
-            words_line(a, mut v, "name", if p.me { words.YOU.clone() } else { wb_model.one_line(p.name) }, .Fill, w - 130.0, 20.0, 14.5, t.text, false)
-            if p.admin { v.text("admin", words.ADMIN, ink(mut v, 12.5, t.accent_text, false)) }
-        })
-        if open { v.on_click(.Crowd { it: .Member { member: p.clone() } }) }
-    }
-    if all.len() > PEOPLE_MOST { v.text("more", words.and_more(all.len() - PEOPLE_MOST), ink(mut v, 13.0, t.muted, false)) }
-    if a.state.crowd_may(.Leave) { crowd_line(mut v, "leave", .Close, words.LEAVE, t, t.accent_text, .Crowd { it: .Start { step: .Leave } }) }
-}
-
-/// A row of words of which one is chosen.
-pub fn choice(mut v: ui.View<Msg>, key: str, label: str, on: bool, open: bool, t: Theme, move msg: Msg) {
-    let st = v.style(ui.Style { bg: if on { Option<ui.Color>.Some(t.hover) } else { .None }, hover_bg: if open { Option<ui.Color>.Some(t.hover) } else { .None }, radius: 15.0, pad: ui.Insets.xy(13.0, 0.0) })
-    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed(30.0), align: .Center }, |mut v| { v.text("t", label, ink(mut v, 13.5, if on { t.accent_text } else if open { t.text } else { t.muted }, on)) })
-    if open { v.on_click(move msg) }
-}
-
-pub fn fits_beside(width: f32) -> bool { width >= RAIL_W + SIDE_W + CHAT_LEAST + PAGE_W }
-
-/// The page about the chat, as high as the window.
-pub fn info_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
-    let s = a.state
-    let .Some(i) = s.model.chat_at(s.page.chat) else { return }
-    let c = s.model.chats[i]
-    let st_quiet = ink(mut v, 13.0, t.muted, false)
-    let free = s.page_may_change()
-    let w = (if s.wide { PAGE_W } else { PAGE_MOST }) - 32.0
-    v.col("page", ui.Box { style: v.style(ui.Style { bg: .Some(t.side), pad: ui.Insets.xy(16.0, 12.0), fade_enter: true, transition: .Curve(QUICK_SPRING.enter) }), w: if s.wide { .Fixed(PAGE_W) } else { .Fill }, h: .Fill, align: .Center }, |mut v| {
-        v.col("in", ui.Box { w: .Fixed(w), h: .Fill, gap: 10.0 }, |mut v| {
-            v.row("title", ui.Box { w: .Fill, h: .Hug, align: .Center }, |mut v| {
-                v.text_box("t", words.ABOUT_CHAT, .Fill, .Fixed(22.0), ink(mut v, 16.0, t.text, true))
-                icon_button(mut v, "close", words.CLOSE, .Close, 36.0, t, t.muted, .Page { it: .Open })
-            })
-            v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 14.0, align: .Center }, |mut v| {
-                avatar(mut v, c.id, c.name, 64.0)
-                v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
-                    words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, w - 80.0, 25.0, 18.0, t.text, true)
-                    if s.page.info is .Some(info) {
-                        if c.group { v.text("n", words.people(info.members.len()), st_quiet) } else if !info.phone.is_empty() { v.text("n", wb_model.one_line(info.phone), st_quiet) }
-                    }
-                })
-            })
-            if s.page.info is .Some(info) && !info.about.is_empty() { poll_words(a, mut v, "about", cut_signs(info.about, SIGNS_MOST), w, 14.0, t.text) }
-            if c.group && free {
-                v.row("change", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
-                    word_button(mut v, "name", words.EDIT_NAME, false, t, .Crowd { it: .Start { step: .Rename } })
-                    word_button(mut v, "about", words.EDIT_ABOUT, false, t, .Crowd { it: .Start { step: .About } })
-                })
-            }
-            v.text("vanish", words.lives(c.vanish), st_quiet)
-            v.row("lives", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
-                for k in 0..LIVES.len { choice(mut v, "l${k}", words.life(LIVES[k]), c.vanish == LIVES[k], free, t, .Page { it: .Vanish { seconds: LIVES[k] } }) }
-            })
-            line(mut v, "rule", t, false)
-            v.row("tabs", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
-                for (k, tab, label) in [(0u64, Tab.Media, words.MEDIA), (1, Tab.Files, words.FILES), (2, Tab.Links, words.LINKS), (3, Tab.People, words.PEOPLE)] {
-                    if tab == .People && !c.group { continue }
-                    choice(mut v, "t${k}", label, s.page.tab == tab, true, t, .Page { it: .Turn { tab } })
-                }
-            })
-            v.scroll("list", ui.Box { w: .Fill, h: .Fill }, |mut v| { if s.page.tab == .People { people(a, w, t, mut v) } else if s.page.tab == .Media { media_tiles(a, w, t, mut v) } else { entries(a, w, t, mut v) } })
-        })
-    })
-}
-
-priv fn stars_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
-    let high = std.num.clamp<f32>(v.vp().h - 220.0, 160.0, 520.0)
-    middle_panel(mut v, t, PAGE_MOST) { mut v =>
-        v.text("title", words.STARRED, ink(mut v, 16.0, t.text, true))
-        v.scroll("list", ui.Box { w: .Fill, h: .Fixed(high) }, |mut v| { entries(a, PAGE_MOST - 32.0, t, mut v) })
-        v.row("foot", ui.Box { w: .Fill, h: .Hug, justify: .End }, |mut v| { word_button(mut v, "keep", words.CLOSE, false, t, .Back) })
-    }
 }

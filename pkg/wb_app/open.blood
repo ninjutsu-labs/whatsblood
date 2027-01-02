@@ -384,7 +384,7 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, move
             d.a.state.act(id, .Readers)
         }
         "info" => d.a.state.update(.Page { it: .Open })
-        "people" => { d.a.state.update(.Page { it: .Open }); d.a.state.update(.Page { it: .Turn { tab: .People } }) }
+        "people" => { d.a.state.update(.Page { it: .Open }); d.a.state.update(.Page { it: .Turn { view: .People } }) }
         "chatmenu" => {
             // One of each, so that the picture shows all the signs.
             d.a.state.take(.ChatState { chat: "owls", pinned: 1, muted: 0, archived: false, marked: false })

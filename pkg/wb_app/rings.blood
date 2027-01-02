@@ -88,7 +88,7 @@ pub fn State.ring_clicked(mut s: State) {
     if chat.is_empty() { return }
     s.over = .None
     // In a narrow window the page would cover the chat.
-    if !s.wide { s.page_open = false }
+    if !s.wide { s.shut_page() }
     s.update(.OpenChat { id: s.chat_now(chat) })
 }
 

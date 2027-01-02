@@ -77,7 +77,7 @@ test "a vote, another try, a change, taking back, a voice note and a chat that w
     // Chosen for forwarding, and a change begun, before the phone blocks them.
     s.act("m", .Edit)
     s.draft = "other words"
-    let all = [Msg.Poll { it: .Choose { id: "p", option: 0 } }, .Retry { id: "f" }, .Send, .Typed, .Page { it: .Vanish { seconds: 86_400 } }, .ChatDo { id: "a", what: .Vanish { seconds: 86_400 } }]
+    let all = [Msg.Poll { it: .Choose { id: "p", option: 0 } }, .Retry { id: "f" }, .Send, .Typed, .ChatDo { id: "a", what: .Vanish { seconds: 86_400 } }]
     s.take(.Blocked { people: ["a"] })
     s.out.clear()
     // It had begun before, so the end of it would be told.

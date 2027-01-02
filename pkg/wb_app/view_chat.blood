@@ -433,7 +433,7 @@ priv const SHORTCUTS: [(str, str); 19] = [("Ctrl+,", "Settings"), ("Ctrl+Plus / 
     ("Ctrl+E", "Emoji"), ("Ctrl+O", "Attach files"), ("Ctrl+V", "Paste text, files or a picture"), ("Enter", "Send"), ("Shift+Enter", "New line")
     ("Up / Down", "Choose a message, in an empty message field"), ("Enter / Ctrl+C / Del", "Its menu, copy it, delete it")
     ("Page up / down", "With files: the one before or after"), ("Shift+Page up / down", "With files: change the order")
-    ("Ctrl+I", "Chat info"), ("Ctrl+End", "Newest message"), ("Esc", "Close or cancel")
+    ("Ctrl+I", "Contact or group info"), ("Ctrl+End", "Newest message"), ("Esc", "Close or cancel")
 ]
 
 priv const QUICK_W: f32 = 348.0

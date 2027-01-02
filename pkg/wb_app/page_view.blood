@@ -1,0 +1,300 @@
+/// How the page about a person or a group looks, and the list of messages with a star.
+namespace wb_app
+
+/// Beside the chat, and the most of it over the chat.
+pub const PAGE_W: f32 = 360.0
+priv const PAGE_MOST: f32 = 520.0
+/// So much of the chat has to stay beside the page.
+pub const CHAT_LEAST: f32 = 460.0
+priv const TILE: f32 = 68.0
+/// So many people of a group are drawn. The others are found by their name.
+priv const PEOPLE_MOST: u64 = 300
+
+priv fn kind_icon(body: wb_model.Body) -> Icon {
+    match body { .Photo { .. } => .Photo, .Video { .. } => .Play, .Audio { .. } => .Sound, .Document { .. } => .File, .Poll { .. } => .Poll, .Place { .. } => .Place, .Text { .. } => .Link, _ => .Star }
+}
+
+priv fn entries(a: Scenery, w: f32, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    if s.page.messages.is_empty() {
+        let stars = s.page.chat.is_empty() || s.page.view == .Stars
+        v.text("none", if s.page.due { words.LOADING } else if stars { words.NO_STARS } else { words.NOTHING_HERE }, ink(mut v, 14.0, if stars { t.text } else { t.muted }, false))
+        if stars && !s.page.due { v.text("how", words.HOW_TO_STAR, ink(mut v, 13.0, t.muted, false)) }
+    }
+    for i in 0..s.page.messages.len() {
+        let m = s.page.messages[i]
+        let (title, about) = s.entry(m)
+        let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(t.hover) })
+        v.row_ix(i, ui.Box { style: st, w: .Fill, h: .Fixed(52.0), gap: 12.0, align: .Center }, |mut v| {
+            icon(mut v, "i", if s.page.view != .Links && m.body is .Text { .. } { Icon.Star } else if m.body is .Notice { .. } { Icon.People } else { kind_icon(m.body) }, 20.0, t.accent_text)
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+                words_line(a, mut v, "title", title, .Fill, w - 60.0, 20.0, 14.5, t.text, false)
+                words_line(a, mut v, "about", about, .Fill, w - 60.0, 18.0, 12.5, t.muted, false)
+            })
+        })
+        v.on_click(.Page { it: .Go { at: i } })
+        v.describe_label("${title}, ${about}")
+    }
+    if s.page.more { word_button(mut v, "more", words.SHOW_MORE, false, t, .Page { it: .More }) }
+}
+
+/// Photos and videos as small pictures. One that is not on this computer shows its sign. Nothing is loaded for this page.
+priv fn media_tiles(a: Scenery, w: f32, most: u64, size: f32, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let n = std.num.min<u64>(s.page.messages.len(), most)
+    if n == 0 { entries(a, w, t, mut v); return }
+    let in_row = ((w + 8.0) / (size + 8.0)).to_u64()
+    v.col("tiles", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
+        for r in 0..(n + in_row - 1) / in_row {
+            v.row_ix(r, ui.Box { w: .Hug, h: .Hug, gap: 8.0 }, |mut v| {
+                for i in r * in_row..std.num.min<u64>((r + 1) * in_row, n) {
+                    let m = s.page.messages[i]
+                    let (title, about) = s.entry(m)
+                    let st = v.style(ui.Style { bg: .Some(t.hover), radius: 8.0, clip_children: true, hover_opacity: .Some(0.8) })
+                    v.row_ix(i - r * in_row, ui.Box { style: st, w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center }, |mut v| {
+                        if a.small(m.id) is .Some(p) && !p.image.is_none() { v.image("i", ui.Size.new(size, size), p.image) } else { icon(mut v, "i", kind_icon(m.body), 24.0, t.accent_text) }
+                    })
+                    v.on_click(.Page { it: .Go { at: i } })
+                    v.describe_label("${title}, ${about}")
+                }
+            })
+        }
+    })
+    if s.page.more && most > n { word_button(mut v, "more", words.SHOW_MORE, false, t, .Page { it: .More }) }
+}
+
+/// A row of words of which one is chosen.
+pub fn choice(mut v: ui.View<Msg>, key: str, label: str, on: bool, open: bool, t: Theme, move msg: Msg) {
+    let st = v.style(ui.Style { bg: if on { Option<ui.Color>.Some(t.hover) } else { .None }, hover_bg: if open { Option<ui.Color>.Some(t.hover) } else { .None }, radius: 15.0, pad: ui.Insets.xy(13.0, 0.0) })
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed(30.0), align: .Center }, |mut v| { v.text("t", label, ink(mut v, 13.5, if on { t.accent_text } else if open { t.text } else { t.muted }, on)) })
+    if open { v.on_click(move msg) }
+}
+
+
+/// A line of the page that leads on. `value` stands at its right, and `msg` is missing where nothing can be changed.
+priv fn page_line(mut v: ui.View<Msg>, key: str, which: Icon, label: str, value: str, color: ui.Color, t: Theme, move msg: Option<Msg>) {
+    let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: if msg is .Some(_) { Option<ui.Color>.Some(t.hover) } else { .None } })
+    v.row(key, ui.Box { style: st, w: .Fill, h: .Fixed(44.0), gap: 12.0, align: .Center }, |mut v| {
+        icon(mut v, "i", which, 20.0, if color == t.text { t.muted } else { color })
+        v.text_box("t", label, .Fill, .Fixed(20.0), ink(mut v, 14.5, color, false))
+        if !value.is_empty() { v.text("n", value, ink(mut v, 13.0, t.muted, false)) }
+        if msg is .Some(_) && color == t.text { icon(mut v, "on", .Right, 15.0, t.muted) }
+    })
+    if msg is .Some(m) { v.on_click(m.clone()) }
+    v.describe_label(if value.is_empty() { label.clone() } else { "${label}, ${value}" })
+}
+
+/// On or off, as a little switch.
+pub fn switch(mut v: ui.View<Msg>, key: str, on: bool, t: Theme) {
+    let st = fill(mut v, if on { t.accent } else { t.line }, 11.0, ui.Insets.all(3.0))
+    v.row(key, ui.Box { style: st, w: .Fixed(38.0), h: .Fixed(22.0), align: .Center, justify: if on { .End } else { .Start } }, |mut v| {
+        v.rect("knob", ui.Box { style: fill(mut v, if on { t.on_accent } else { t.text }, 8.0, ui.Insets.zero()), w: .Fixed(16.0), h: .Fixed(16.0) })
+    })
+}
+
+/// A large button with its word below the sign.
+priv fn page_button(mut v: ui.View<Msg>, key: str, which: Icon, label: str, t: Theme, move msg: Msg) {
+    let st = v.style(ui.Style { radius: 12.0, border_w: 1.0, border: .Some(t.line), hover_bg: .Some(t.hover) })
+    v.col(key, ui.Box { style: st, w: .Fixed(100.0), h: .Fixed(60.0), gap: 5.0, align: .Center, justify: .Center }, |mut v| {
+        icon(mut v, "i", which, 21.0, t.accent_text)
+        v.text("t", label, ink(mut v, 13.0, t.text, false))
+    })
+    v.on_click(move msg)
+    v.describe_label(label)
+}
+
+priv fn page_title(mut v: ui.View<Msg>, key: str, label: str, t: Theme) { v.text(key, label, ink(mut v, 13.0, t.muted, false)) }
+
+priv fn member_row(a: Scenery, k: u64, p: wb_model.Member, w: f32, t: Theme, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: if p.me { Option<ui.Color>.None } else { .Some(t.hover) } })
+    v.row_ix(k, ui.Box { style: st, w: .Fill, h: .Fixed(46.0), gap: 12.0, align: .Center }, |mut v| {
+        avatar(mut v, p.id, p.name, 34.0)
+        words_line(a, mut v, "name", if p.me { words.YOU.clone() } else { wb_model.one_line(p.name) }, .Fill, w - 130.0, 20.0, 14.5, t.text, false)
+        if p.admin { v.text("admin", words.ADMIN, ink(mut v, 12.5, t.accent_text, false)) }
+    })
+    if !p.me { v.on_click(.Crowd { it: .Member { member: p.clone() } }); v.describe_label(wb_model.one_line(p.name)) }
+}
+
+priv fn group_row(a: Scenery, k: u64, id: str, w: f32, t: Theme, mut v: ui.View<Msg>) {
+    let .Some(i) = a.state.model.chat_at(id) else { return }
+    let c = a.state.model.chats[i]
+    let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(t.hover) })
+    v.row_ix(k, ui.Box { style: st, w: .Fill, h: .Fixed(46.0), gap: 12.0, align: .Center }, |mut v| {
+        avatar(mut v, c.id, c.name, 34.0)
+        words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, w - 70.0, 20.0, 14.5, t.text, false)
+    })
+    v.on_click(.OpenChat { id: c.id.clone() })
+    v.describe_label(wb_model.one_line(c.name))
+}
+
+/// Everybody of the group, with a field to look for somebody.
+priv fn all_people(a: Scenery, w: f32, t: Theme, mut v: ui.View<Msg>) {
+    let p = a.state.page
+    let .Some(info) = p.info else { v.text("none", words.LOADING, ink(mut v, 14.0, t.muted, false)); return }
+    if p.rows.is_empty() { v.text("none", words.NO_HITS, ink(mut v, 14.0, t.muted, false)) }
+    for k in 0..std.num.min<u64>(p.rows.len(), PEOPLE_MOST) { if p.rows[k] < info.members.len() { member_row(a, k, info.members[p.rows[k]], w, t, mut v) } }
+    if p.rows.len() > PEOPLE_MOST { v.text("more", words.and_more(p.rows.len() - PEOPLE_MOST), ink(mut v, 13.0, t.muted, false)) }
+}
+
+/// How many of `all` stand on the first page. One that is left alone is shown too, and not behind a line that is as high.
+pub fn few_of(all: u64, most: u64) -> u64 { if all <= most + 1 { all } else { most } }
+
+/// Who it is, and what can be done first.
+priv fn page_head(a: Scenery, c: wb_model.Chat, w: f32, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let free = c.group && s.page_may_change()
+    let st_quiet = ink(mut v, 13.5, t.muted, false)
+    v.col("head", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+        avatar(mut v, c.id, c.name, 110.0)
+        v.row("who", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
+            words_line(a, mut v, "name", wb_model.one_line(c.name), .Hug, w - 50.0, 27.0, 19.0, t.text, true)
+            if free { icon_button(mut v, "edit", words.EDIT_NAME, .Edit, 28.0, t, t.muted, .Crowd { it: .Start { step: .Rename } }) }
+        })
+        if c.group {
+            if s.page.info is .Some(i) && !i.members.is_empty() { v.text("n", words.group_of(i.members.len()), st_quiet) }
+        } else if !s.page_phone().is_empty() {
+            let st = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(8.0, 3.0), hover_bg: .Some(t.hover) })
+            v.row("phone", ui.Box { style: st, w: .Hug, h: .Hug, gap: 7.0, align: .Center }, |mut v| {
+                v.text("n", s.page_phone(), st_quiet)
+                icon(mut v, "i", .Copy, 14.0, t.muted)
+            })
+            v.on_click(.CopyWords { text: s.page_phone() })
+            v.describe_label(words.COPY_NUMBER)
+        }
+        v.row("do", ui.Box { w: .Hug, h: .Hug, gap: 10.0, pad: ui.Insets.xy(0.0, 6.0) }, |mut v| {
+            let there = s.model.chat_at(c.id) is .Some(_)
+            if c.group { if s.crowd_may(.Add) && !s.reads { page_button(mut v, "add", .Plus, words.ADD_SHORT, t, .Crowd { it: .Start { step: .Add } }) } }
+            else if there || (!s.reads && number_in(s.page_phone()) is .Some(_)) { page_button(mut v, "write", .Chats, words.MESSAGE_THEM, t, .Page { it: .Write }) }
+            if there { page_button(mut v, "search", .Search, words.SEARCH_SHORT, t, .Page { it: .Search }) }
+        })
+    })
+}
+
+/// What they wrote about themselves, or what the group is about and where it comes from.
+priv fn page_words(a: Scenery, c: wb_model.Chat, w: f32, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let .Some(i) = s.page.info else { return }
+    let free = c.group && s.page_may_change()
+    v.row("about", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
+            page_title(mut v, "title", if c.group { words.DESCRIPTION } else { words.ABOUT_THEM }, t)
+            if i.about.trim().is_empty() { v.text("none", if c.group { words.NO_DESCRIPTION } else { words.NO_ABOUT }, ink(mut v, 14.5, t.muted, false)) }
+            else { poll_words(a, mut v, "text", cut_signs(i.about, SIGNS_MOST), w - 36.0, 14.5, t.text) }
+        })
+        if free { icon_button(mut v, "edit", words.EDIT_ABOUT, .Edit, 28.0, t, t.muted, .Crowd { it: .Start { step: .About } }) }
+    })
+    let made = words.created(wb_model.one_line(i.made_by), if i.made_at > 0 { wb_model.date(i.made_at, s.zone) } else { "" })
+    if c.group && !made.is_empty() { words_line(a, mut v, "made", made, .Fill, w, 18.0, 13.0, t.muted, false) }
+}
+
+/// The first page, from the picture to what cannot be undone.
+priv fn first_page(a: Scenery, c: wb_model.Chat, w: f32, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let there = s.model.chat_at(c.id) is .Some(_)
+    let acts = s.chat_acts(c.id)
+    page_head(a, c, w, t, mut v)
+    page_words(a, c, w, t, mut v)
+    line(mut v, "l1", t, false)
+    if there {
+        page_line(mut v, "media", .Photo, words.MEDIA_ALL, "", t.text, t, .Some(.Page { it: .Turn { view: .Media } }))
+        if !s.page.messages.is_empty() { media_tiles(a, w, NEWEST, 104.0, t, mut v) }
+        page_line(mut v, "stars", .Star, words.STARRED, "", t.text, t, .Some(.Page { it: .Turn { view: .Stars } }))
+        line(mut v, "l2", t, false)
+        let muted = c.is_muted(s.now_ms / 1000)
+        if acts.find_index({ x => x is .Mute { .. } || x == .Ask { step: .Mute } }) is .Some(k) {
+            let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(t.hover) })
+            v.row("mute", ui.Box { style: st, w: .Fill, h: .Fixed(44.0), gap: 12.0, align: .Center }, |mut v| {
+                icon(mut v, "i", if muted { .Muted } else { .Bell }, 20.0, t.muted)
+                v.text_box("t", words.MUTE, .Fill, .Fixed(20.0), ink(mut v, 14.5, t.text, false))
+                switch(mut v, "switch", muted, t)
+            })
+            v.on_click(.ChatDo { id: c.id.clone(), what: acts[k] })
+            v.describe_label(if muted { words.UNMUTE } else { words.MUTE })
+        }
+        page_line(mut v, "vanish", .Clock, words.VANISH, words.life(c.vanish), t.text, t
+            if acts.contains(.Ask { step: .Vanish }) { .Some(.ChatDo { id: c.id.clone(), what: .Ask { step: .Vanish } }) } else { .None })
+        line(mut v, "l3", t, false)
+    }
+    if c.group {
+        if s.page.info is .Some(i) && !i.members.is_empty() {
+            let n = i.members.len()
+            page_line(mut v, "people", .People, words.people(n), "", t.text, t, .Some(.Page { it: .Turn { view: .People } }))
+            if s.crowd_may(.Add) && !s.reads { crowd_line(mut v, "add", .Plus, words.ADD_PEOPLE, t, t.accent_text, .Crowd { it: .Start { step: .Add } }) }
+            v.col("members", ui.Box { w: .Fill, h: .Hug }, |mut v| { for k in 0..few_of(n, FEW_MEMBERS) { member_row(a, k, i.members[k], w, t, mut v) } })
+            if few_of(n, FEW_MEMBERS) < n { crowd_line(mut v, "all people", .Down, words.view_all(n - few_of(n, FEW_MEMBERS)), t, t.accent_text, .Page { it: .Turn { view: .People } }) }
+        }
+        page_line(mut v, "changes", .Clock, words.MEMBER_CHANGES, "", t.text, t, .Some(.Page { it: .Turn { view: .Changes } }))
+        line(mut v, "l4", t, false)
+    } else if !s.page.common.is_empty() {
+        let n = s.page.common.len()
+        page_title(mut v, "common title", words.in_common(n), t)
+        v.col("common", ui.Box { w: .Fill, h: .Hug }, |mut v| { for k in 0..few_of(n, FEW_GROUPS) { group_row(a, k, s.page.common[k], w, t, mut v) } })
+        if few_of(n, FEW_GROUPS) < n { crowd_line(mut v, "all common", .Down, words.view_all(n - few_of(n, FEW_GROUPS)), t, t.accent_text, .Page { it: .Turn { view: .Common } }) }
+        line(mut v, "l5", t, false)
+    }
+    // The last part of the menu: what takes something away.
+    for k in 0..acts.len() {
+        if part_of(acts[k]) != 2 { continue }
+        let (which, label) = face_of_act(acts[k], c.group)
+        page_line(mut v, "act${k}", which, label, "", t.accent_text, t, .Some(.ChatDo { id: c.id.clone(), what: acts[k] }))
+    }
+}
+
+pub fn page_name(view: PageView, group: bool) -> str {
+    match view {
+        .Main => if group { words.ABOUT_GROUP.clone() } else { words.ABOUT_CHAT.clone() }
+        .Media | .Files | .Links => words.MEDIA_ALL.clone()
+        .Stars => words.STARRED.clone()
+        .Changes => words.MEMBER_CHANGES.clone()
+        .People => words.PEOPLE.clone()
+        .Common => words.COMMON.clone()
+    }
+}
+
+pub fn fits_beside(width: f32) -> bool { width >= RAIL_W + SIDE_W + CHAT_LEAST + PAGE_W }
+
+/// The page about the chat, as high as the window.
+pub fn info_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let c = s.page_about()
+    let view = s.page.view
+    let w = (if s.wide { PAGE_W } else { PAGE_MOST }) - 32.0
+    v.col("page", ui.Box { style: v.style(ui.Style { bg: .Some(t.side), pad: ui.Insets.xy(16.0, 12.0), fade_enter: true, transition: .Curve(QUICK_SPRING.enter) }), w: if s.wide { .Fixed(PAGE_W) } else { .Fill }, h: .Fill, align: .Center }, |mut v| {
+        v.col("in", ui.Box { w: .Fixed(w), h: .Fill, gap: 10.0 }, |mut v| {
+            v.row("title", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
+                if view != .Main || !s.page_path.is_empty() { icon_button(mut v, "back", words.BACK, .Left, 36.0, t, t.text, .Page { it: .Back }) }
+                v.text_box("t", page_name(view, c.group), .Fill, .Fixed(22.0), ink(mut v, 16.0, t.text, true))
+                icon_button(mut v, "close", words.CLOSE, .Close, 36.0, t, t.muted, .Page { it: .Shut })
+            })
+            if view == .Media || view == .Files || view == .Links {
+                v.row("kinds", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
+                    for (k, to, label) in [(0u64, PageView.Media, words.MEDIA), (1, PageView.Files, words.FILES), (2, PageView.Links, words.LINKS)] { choice(mut v, "k${k}", label, view == to, true, t, .Page { it: .Turn { view: to } }) }
+                })
+            }
+            if view == .People {
+                v.field("find", words.FIND_PEOPLE, s.page.find, ui.FieldSpec { h: .Fixed(38.0), style: field_style(mut v, t, s.page.find.is_empty()) }) { move text => .Page { it: .Find { text } } }
+                if s.crowd_may(.Add) && !s.reads { crowd_line(mut v, "add", .Plus, words.ADD_PEOPLE, t, t.accent_text, .Crowd { it: .Start { step: .Add } }) }
+            }
+            // Each list begins at its top.
+            v.scroll(page_list(view), ui.Box { w: .Fill, h: .Fill, gap: if view == .Main { 10.0 } else { 0.0 } }, |mut v| {
+                match view {
+                    .Main => first_page(a, c, w, t, mut v)
+                    .Media => media_tiles(a, w, TILES_MOST, TILE, t, mut v)
+                    .Files | .Links | .Stars | .Changes => entries(a, w, t, mut v)
+                    .People => all_people(a, w, t, mut v)
+                    .Common => for k in 0..s.page.common.len() { group_row(a, k, s.page.common[k], w, t, mut v) }
+                }
+            })
+        })
+    })
+}
+
+pub fn page_list(view: PageView) -> str { match view { .Main => "main", .Media => "media", .Files => "files", .Links => "links", .Stars => "stars", .Changes => "changes", .People => "people", .Common => "common" } }
+priv fn stars_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let high = std.num.clamp<f32>(v.vp().h - 220.0, 160.0, 520.0)
+    middle_panel(mut v, t, PAGE_MOST) { mut v =>
+        v.text("title", words.STARRED, ink(mut v, 16.0, t.text, true))
+        v.scroll("list", ui.Box { w: .Fill, h: .Fixed(high) }, |mut v| { entries(a, PAGE_MOST - 32.0, t, mut v) })
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, justify: .End }, |mut v| { word_button(mut v, "keep", words.CLOSE, false, t, .Back) })
+    }
+}

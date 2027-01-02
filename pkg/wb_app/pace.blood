@@ -79,7 +79,7 @@ pub fn Desk.pace(mut d: Desk, mut sh: ui.Window, line: Line, start: i64) needs {
 
     if d.a.state.model.chat_at("bulk-0") is .Some(_) {
         let _ = d.wish(mut sh, line, .OpenChat { id: "bulk-0" })
-        for (what, msg) in [("media", Msg.Page { it: .Open }), ("files", .Page { it: .Turn { tab: .Files } }), ("links", .Page { it: .Turn { tab: .Links } }), ("stars of all chats", .Page { it: .Stars })] {
+        for (what, msg) in [("media", Msg.Page { it: .Open }), ("files", .Page { it: .Turn { view: .Files } }), ("links", .Page { it: .Turn { view: .Links } }), ("stars of all chats", .Page { it: .Stars })] {
             let took = d.wish(mut sh, line, msg.clone())
             std.sys.Stdio.eprintln("the biggest chat, its page, ${what}: ${d.a.state.page.messages.len()} shown after ${us(took)} ms")
         }
