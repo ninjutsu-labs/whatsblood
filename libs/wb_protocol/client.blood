@@ -108,6 +108,9 @@ enum Waiting {
 
 pub struct Client {
     pub device: Device
+    /// Only reads. It writes nothing that a person could see or that changes the account: see `is_harmless`.
+    /// It is not saved, so set it after each `new` and `open`.
+    pub read_only: bool = false
     /// What this step changes. It is not on the disk yet.
     priv changes: Map<str, Option<Vec<u8>>>
     priv retries: Map<str, u64>
@@ -192,7 +195,28 @@ pub fn Client.finish(mut c: Client) -> Step {
     let changes: Vec<Change> = []
     for (key, value) in c.changes.entries() { changes.push(Change { key: key.clone(), value: value.clone() }) }
     c.changes = Map.new()
-    Step { changes, events: std.mem.replace(mut c.events, []), nodes: std.mem.replace(mut c.out, []) }
+    let nodes = std.mem.replace(mut c.out, [])
+    // Whatever the rest of this library does, now or later: nothing else gets out.
+    if c.read_only { nodes.retain({ n => is_harmless(n) }) }
+    Step { changes, events: std.mem.replace(mut c.events, []), nodes }
+}
+
+/// What a client that only reads may send. A list of what is allowed, so that something new is not.
+fn is_harmless(n: Node) -> bool {
+    let kind = n.text("type") ?? ""
+    if n.tag == "ack" { return true }
+    // That a message has arrived, and nothing about reading it or listening to it.
+    if n.tag == "receipt" { return match kind { "inactive" | "sender" | "peer_msg" | "retry" | "hist_sync" | "server-error" => true, _ => false } }
+    if n.tag != "iq" { return false }
+    // Answers to the server.
+    if kind == "result" || kind == "error" { return true }
+    match n.text("xmlns") ?? "" {
+        // Our own keys, that we are there, where files are, and a sign of life.
+        "encrypt" | "passive" | "w:m" | "w:p" => true,
+        // The person has asked to end the link.
+        "md" => n.child("remove-companion-device") is .Some(_),
+        _ => false,
+    }
 }
 
 /// Sends a question and remembers which answer we wait for.

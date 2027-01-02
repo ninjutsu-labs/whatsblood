@@ -75,6 +75,7 @@ type State struct {
 	Asked     int      `json:"asked"`     // questions for the devices of somebody
 	Parts     []string `json:"parts"`     // ids of the parts of the history that the client has taken note of
 	Fetched   int      `json:"fetched"`   // downloads of files
+	Kinds     []string `json:"kinds"`     // each kind of thing that the client has ever said, once
 	LastError string   `json:"last_error"`
 }
 
@@ -198,7 +199,7 @@ func (s *Server) State() State {
 	out.Sent, out.Delivered, out.Retried = slices.Clone(out.Sent), slices.Clone(out.Delivered), slices.Clone(out.Retried)
 	out.Received, out.Reached = slices.Clone(out.Received), slices.Clone(out.Reached)
 	out.Unread, out.Twice = slices.Clone(out.Unread), slices.Clone(out.Twice)
-	out.Parts = slices.Clone(out.Parts)
+	out.Parts, out.Kinds = slices.Clone(out.Parts), slices.Clone(out.Kinds)
 	return out
 }
 
@@ -511,6 +512,7 @@ func (s *Server) login(ctx context.Context, conn *noiseConn, payload *waWa6.Clie
 func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevice, node *waBinary.Node) error {
 	id, _ := node.Attrs["id"].(string)
 	kind, _ := node.Attrs["type"].(string)
+	s.note(node)
 	switch node.Tag {
 	case "iq":
 		space, _ := node.Attrs["xmlns"].(string)
@@ -571,6 +573,21 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 		s.confirmed(id)
 	}
 	return nil // presence and the like need no answer
+}
+
+// note remembers what kind of thing the client says.
+func (s *Server) note(node *waBinary.Node) {
+	what := node.Tag
+	for _, name := range []string{"type", "xmlns"} {
+		if value, ok := node.Attrs[name].(string); ok {
+			what += " " + value
+		}
+	}
+	s.update(func(st *State) {
+		if !slices.Contains(st.Kinds, what) {
+			st.Kinds = append(st.Kinds, what)
+		}
+	})
 }
 
 // confirmed notes that the client has a message. A client confirms with a

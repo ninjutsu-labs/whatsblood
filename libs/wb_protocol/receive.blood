@@ -133,10 +133,12 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], id: str, name: str, a
     }
 }
 
-/// Tells the sender that the message has arrived. The server takes it as the confirmation too.
+/// Tells the sender that the message has arrived. The server takes it as the confirmation too. "inactive"
+/// says that nobody is looking: WhatsApp's own apps do not show that as two ticks. whatsmeow says it too, as
+/// long as it is not online, and we never are yet.
 priv fn Client.receipt(mut c: Client, n: Node, mine: bool) {
     let attrs = reply_attrs(n)
-    if n.text("category") == .Some(PEER) { attrs.push(attr("type", "peer_msg")) } else if mine { attrs.push(attr("type", "sender")) }
+    if n.text("category") == .Some(PEER) { attrs.push(attr("type", "peer_msg")) } else if mine { attrs.push(attr("type", "sender")) } else { attrs.push(attr("type", "inactive")) }
     c.out.push(Node { tag: "receipt", attrs })
 }
 

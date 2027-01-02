@@ -51,7 +51,7 @@ func keysOf(file string) string {
 	return filepath.Join(filepath.Dir(file), "keys", filepath.Base(file))
 }
 
-func startProbe(t *testing.T, s *Server, file string) *probe {
+func startProbe(t *testing.T, s *Server, file string, more ...string) *probe {
 	t.Helper()
 	if _, err := exec.LookPath("blood"); err != nil {
 		t.Skip("Blood is not installed, so our own client is not tested")
@@ -63,6 +63,7 @@ func startProbe(t *testing.T, s *Server, file string) *probe {
 	root := s.RootKey()
 	p := &probe{t: t, lines: make(chan string, 1000)}
 	p.cmd = exec.Command(path, "--url", s.URL(), "--root", hex.EncodeToString(root[:]), "--file", file, "--keys", keysOf(file))
+	p.cmd.Args = append(p.cmd.Args, more...)
 	p.cmd.Stderr = t.Output()
 	if p.in, err = p.cmd.StdinPipe(); err != nil {
 		t.Fatal(err)
@@ -146,9 +147,9 @@ func (p *probe) next() string {
 	return ""
 }
 
-func linkProbe(t *testing.T, s *Server, file string) *probe {
+func linkProbe(t *testing.T, s *Server, file string, more ...string) *probe {
 	t.Helper()
-	p := startProbe(t, s, file)
+	p := startProbe(t, s, file, more...)
 	code := strings.TrimPrefix(p.wait("codes https"), "codes ")
 	waitFor(t, s, "the QR phase", inPhase("qr"))
 	if err := s.Scan(code); err != nil {
@@ -329,6 +330,61 @@ func TestOurClientUnlinksItselfWithoutAnAnswer(t *testing.T) {
 	p.wait("stopped")
 	p.ends()
 	nothingLeft(t, file)
+}
+
+// A client that only reads gets everything, and nobody can see that it is
+// there. The list below is all that it ever says.
+func TestOurClientOnlyReads(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	p := linkProbe(t, s, file, "--read-only")
+	s.SpoilFiles(FileGone)
+	past := Past{Count: 2000, Chats: 10, Start: 1_700_000_000}
+	if err := s.SendPast(past, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SendText("hello"); err != nil {
+		t.Fatal(err)
+	}
+	if line := p.wait("message"); !strings.HasSuffix(line, "hello") {
+		t.Errorf("got %q", line)
+	}
+	if err := s.Send(edit(s.State().Sent[len(s.State().Sent)-1], "hello again")); err != nil {
+		t.Fatal(err)
+	}
+	text := "from my phone"
+	if err := s.SendFromPhone(&waE2E.Message{Conversation: &text}); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("edited")
+	p.wait("message")
+	p.say("send " + minaLID.String() + " MINE1 I must not say this")
+	if line := p.wait("message"); !strings.Contains(line, "MINE1 Ticks.Failed") {
+		t.Errorf("got %q", line)
+	}
+	p.wait("past 100")
+	if err := s.UsePreKeys(1); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, "new keys", func(st State) bool { return st.PreKeys > 1 })
+	p.kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	p = startProbe(t, s, file, "--read-only")
+	p.wait("link Link.Connected")
+	if err := s.SendText("still there?"); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("message")
+	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
+	got := slices.Sorted(slices.Values(s.State().Kinds))
+	want := []string{"ack encrypt", "iq get encrypt", "iq set encrypt", "iq set passive", "iq set w:m", "receipt hist_sync", "receipt inactive",
+		"receipt peer_msg", "receipt sender", "receipt server-error"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the client has said %q", got)
+	}
+	p.say("quit")
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	checkPast(t, file, past)
 }
 
 func TestOurClientUploadsNewKeys(t *testing.T) {

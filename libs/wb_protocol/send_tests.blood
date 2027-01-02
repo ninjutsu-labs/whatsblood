@@ -511,7 +511,7 @@ test "a device that wrote without a proof gets messages only with one" {
         let proof = w.gadgets[i].proof.clone()
         w.gadgets[i].proof = .None
         let p = own_peer(a, w.gadgets[i].keys)?
-        assert outcome(mut a, message("1", laptop(), p.record.seal(1, padded(text_message("hi")))?))? == "unproven Mina: hi | receipt"
+        assert outcome(mut a, message("1", laptop(), p.record.seal(1, padded(text_message("hi")))?))? == "unproven Mina: hi | receipt:inactive"
         assert a.sends(mut w, mina(), "A", "one")? == "not signed 3 sent A to 100000000000002"
         assert w.took() == "mina: one, me: (100000000000002) one"
         // Asked once in each connection.
@@ -531,7 +531,7 @@ test "the server cannot send a message of ours to another account by a wrong LID
         let w = world(a)?
         // We know both: somebody by the number, and Mina by her LID.
         let other = peer(a, true)?
-        assert outcome(mut a, message("1", mina_number(), other.writes("hi", 1)?))? == "Mina: hi | receipt"
+        assert outcome(mut a, message("1", mina_number(), other.writes("hi", 1)?))? == "Mina: hi | receipt:inactive"
         let _ = a.sends(mut w, mina(), "A", "for Mina")?
         let _ = w.took()
         // The server says that the number is Mina's.
@@ -555,4 +555,41 @@ test "a message to the LID does not overtake one to the number of the same perso
         let _ = w.serve(mut a, s)?
         assert w.took().starts_with("mina: one, ")
     }
+}
+
+test "a client that only reads sends nothing that a person could see" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        // This was written before, and is still waiting for its answer.
+        let waiting = provide { Disk(a.disk) } { a.c.send(mina(), "BEFORE", Outgoing { text: "not yet" })? }
+        a.keep(waiting)
+        a.restart()?
+        a.c.read_only = true
+        let refused = provide { Disk(a.disk) } { a.c.send(mina(), "A", Outgoing { text: "no" })? }
+        assert refused.events == [.NotSent { id: "A", chat: mina(), why: .ReadOnly }] && refused.changes.is_empty() && refused.nodes.is_empty()
+        let _ = a.log_in(50)?
+        // Not even a question for the devices of somebody.
+        assert a.c.desk.inquiry is .None && a.count("outbox/") == 1
+        // Somebody wants one of our messages again. That waits too.
+        let again = a.on(wants_again(laptop(), "BEFORE", 1, []))?
+        assert w.serve(mut a, again)? == ""
+        assert w.took() == ""
+        // The day on which it may write, it goes on.
+        let _ = a.comes_back(mut w)?
+        assert w.took().contains("mina: not yet")
+    }
+}
+
+priv fn typed(tag: str, kind: str) -> Node { Node { tag: tag.clone(), attrs: [attr("type", kind)] } }
+priv fn asked_in(space: str) -> Node { Node { tag: "iq", attrs: [attr("type", "set"), attr("xmlns", space)] } }
+
+test "only what is on the list gets out of a client that only reads" {
+    for kind in ["inactive", "sender", "peer_msg", "retry", "hist_sync", "server-error"] { assert is_harmless(typed("receipt", kind)) }
+    // Without a type it says "delivered" to everybody.
+    for kind in ["", "read", "read-self", "played", "something new"] { assert !is_harmless(typed("receipt", kind)) }
+    assert !is_harmless(Node { tag: "receipt" })
+    for tag in ["message", "presence", "chatstate", "call", "notification", "something new"] { assert !is_harmless(typed(tag, "get")) }
+    for space in ["encrypt", "passive", "w:m", "w:p"] { assert is_harmless(asked_in(space)) }
+    for space in ["usync", "w:profile:picture", "w:sync:app:state", "w:g2", "privacy", "status", "md", "something new", ""] { assert !is_harmless(asked_in(space)) }
 }

@@ -5,10 +5,13 @@ pub struct Target {
     pub url: str
     /// The key that signs the server's certificate.
     pub root: [u8; 32]
+    /// Reads and writes nothing: no messages, no "read", not online. Only what the encryption and the server
+    /// need goes out.
+    pub read_only: bool
 }
 
-/// The real server. No test may use it.
-pub fn Target.whatsapp() -> Target { Target { url: "wss://web.whatsapp.com/ws/chat", root: wb_protocol.WHATSAPP_ROOT_KEY } }
+/// The real server. No test may use it. We only read there, until all of this was tried with a real account.
+pub fn Target.whatsapp() -> Target { Target { url: "wss://web.whatsapp.com/ws/chat", root: wb_protocol.WHATSAPP_ROOT_KEY, read_only: true } }
 
 /// A server of a test, on this computer. Only there it goes without TLS.
 fn Target.is_local(t: Target) -> bool { t.url.starts_with("ws://127.0.0.1:") }

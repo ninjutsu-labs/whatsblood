@@ -149,8 +149,25 @@ test "without its key the client ends, and what was just written is shown as fai
             put(SafeKey.open(DIR, NOW)?, "session/a", "one")?
             std.sys.Fs.remove("$DIR/key-1")?
             w.ask(.SendText { chat: "1@lid", id: "A", text: "hello", reply: .None })
-            run_sealed(w, Target { url: "ws://127.0.0.1:1", root: [0; 32] }, DIR)
+            run_sealed(w, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false }, DIR)
         }
         assert heard(w) == "trouble, Link.LoggedOut, 1@lid A Ticks.Failed, ?, "
+    } }
+}
+
+test "unlinking leaves no key behind, before anything else is deleted" {
+    provide { std.sys.Host, http.DnsLookup, tls.Unaudited, std.tasks.Tasks = std.tasks.PoolTasks } { provide { std.sys.MemFs } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        provide { ShelfKeep(shared) } {
+            put(SafeKey.open(DIR, NOW)?, "session/a", "one")?
+            std.sys.Fs.write("$DIR/part", [1])?
+            w.unlink()
+            run_sealed(w, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false }, DIR)
+            assert Keep.secret_keys("")?.is_empty() && !std.sys.Fs.exists("$DIR/key-1")? && !std.sys.Fs.exists("$DIR/part")?
+        }
+        assert heard(w).ends_with("unlinked false, ?, ")
     } }
 }

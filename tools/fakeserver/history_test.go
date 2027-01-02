@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -169,6 +171,30 @@ func TestOurClientFetchesAgainLater(t *testing.T) {
 			checkPast(t, file, past)
 		})
 	}
+}
+
+// A file from before is checked like a new one. The phone is not asked again,
+// because nothing is wrong with what it has sent.
+func TestOurClientDoesNotBelieveAnOldFile(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	linkProbe(t, s, file).kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	past := Past{Count: 2000, Chats: 10, Start: 1_700_000_000}
+	if err := s.SendPast(past, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(keysOf(file), "part"), bytes.Repeat([]byte("x"), 5000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := startProbe(t, s, file)
+	p.wait("past 100")
+	if st := s.State(); st.Fetched != 1 || len(st.Parts) != 1 {
+		t.Errorf("%d downloads and %d parts", st.Fetched, len(st.Parts))
+	}
+	p.say("quit")
+	waitFor(t, s, "the goodbye", inPhase("closed"))
+	checkPast(t, file, past)
 }
 
 // A client that is killed again and again goes on where it was.

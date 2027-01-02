@@ -44,9 +44,8 @@ pub enum News {
     /// told one by one: read the list of chats again, and the open chat when more can be loaded above.
     /// Comes at most once in a second.
     Past { percent: u32 }
-    /// As `Wire.unlink` has asked: all keys are gone, and `Stopped` follows. The chats are still here: close
-    /// the store and call `delete_all`. Without `phone_knows` the phone still lists this computer, and
-    /// only the person can remove it there.
+    /// The answer to `Wire.unlink`, before `Stopped`. Without `phone_knows` the phone still lists this computer,
+    /// and only the person can remove it there.
     Unlinked { phone_knows: bool }
 }
 
@@ -73,7 +72,9 @@ pub fn Wire.ask(w: Wire, move c: wb_model.Command) {
 }
 
 /// Ends the link with the phone and deletes the keys, also without a network. It cannot be taken back, so ask
-/// the person first. `News.Unlinked` follows within seconds.
+/// the person first. `News.Stopped` follows within seconds. Then close the store and call `delete_all`, whether
+/// `News.Unlinked` has come or not: without it there was trouble, and the phone does not know. When the client has
+/// stopped already, nobody hears this: call `delete_all` at once.
 pub fn Wire.unlink(w: Wire) {
     let _ = w.asks.try_send(.Unlink)
     w.bell.ring()
@@ -253,7 +254,7 @@ fn Wire.work(w: Wire, t: Target, path: str) -> Over
         std.tasks.Task.cancel(move helper)
     }
     // What was written in the last moment is not lost.
-    if over is .GaveUp { w.drop_asks({ c => w.keep_for_later(c) }) }
+    if over is .GaveUp { w.drop_asks({ c => w.keep_for_later(c, t) }) }
     over
 }
 
@@ -266,7 +267,7 @@ priv fn Wire.connect(w: Wire, t: Target, path: str, loads: Loads) -> Over
         w.tell(.Linked { link: .Connecting })
         let end: End = .Broken(.NoRandom)
         let coded = false
-        match start() {
+        match start(t) {
             .Ok(client) => {
                 let l = Live { client, local: t.is_local() }
                 end = provide { Wakeful(w.bell.ring) } { l.talk(w, t, mut d, loads) }
@@ -306,7 +307,7 @@ priv fn Wire.connect(w: Wire, t: Target, path: str, loads: Loads) -> Over
             .Broken(_) => (),
         }
         if p.hopeless() is .Some(id) {
-            w.abandon(id)
+            w.abandon(id, t)
             w.tell(.Trouble { text: "WhatsApp never confirmed one of your messages. It may have arrived all the same." })
         }
         if coded {
@@ -317,20 +318,21 @@ priv fn Wire.connect(w: Wire, t: Target, path: str, loads: Loads) -> Over
             w.tell(.Trouble { text: "WhatsApp has ended the connection ${p.refused} times in a row. Whatsblood does not try again by itself." })
             return .GaveUp
         }
-        if w.rest(p.pause()) is .Some(over) { return over }
+        if w.rest(p.pause(), t) is .Some(over) { return over }
     }
 }
 
 /// The client as it was saved after the last step, or a new one.
-priv fn start() -> Result<wb_protocol.Client, End> needs { Keep, std.sys.Random } {
+priv fn start(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, std.sys.Random } {
     let saved = try { provide { KeepVault } { wb_protocol.Client.open()? } } catch { e => return .Err(.Disk(e)) }
-    if saved is .Some(client) { return .Ok(client) }
-    .Ok(wb_protocol.Client.new(try { wb_protocol.Device.create("Whatsblood")? } catch { _ => return .Err(.Broken(.NoRandom)) }))
+    let c = saved ?? wb_protocol.Client.new(try { wb_protocol.Device.create("Whatsblood")? } catch { _ => return .Err(.Broken(.NoRandom)) })
+    c.read_only = t.read_only
+    .Ok(c)
 }
 
 /// Waits before the next try. What is written meanwhile is saved at once, and goes out after the next
 /// login. Gives something when there is no next try.
-priv fn Wire.rest(w: Wire, seconds: u64) -> Option<Over> needs { Keep, std.sys.Clock, std.sys.Random } {
+priv fn Wire.rest(w: Wire, seconds: u64, t: Target) -> Option<Over> needs { Keep, std.sys.Clock, std.sys.Random } {
     // Not every program in the world shall come back in the same second.
     let chance: u64 = 0
     let bytes: Option<Vec<u8>> = try wb_signal.random_bytes(1)
@@ -341,7 +343,7 @@ priv fn Wire.rest(w: Wire, seconds: u64) -> Option<Over> needs { Keep, std.sys.C
         if now >= until { return if w.asks.is_closed() { .Some(.HungUp) } else { .None } }
         let got = w.asks.recv_timeout(until - now)
         match move got {
-            .Ok(.Do(c)) => w.keep_for_later(c),
+            .Ok(.Do(c)) => w.keep_for_later(c, t),
             // There is no line over which anybody could be told.
             .Ok(.Unlink) => return .Some(.Unlinked { phone_knows: false }),
             .Err(why) => if why is .Closed { return .Some(.HungUp) },
@@ -349,18 +351,20 @@ priv fn Wire.rest(w: Wire, seconds: u64) -> Option<Over> needs { Keep, std.sys.C
     }
 }
 
-priv fn Wire.abandon(w: Wire, id: str) needs { Keep, std.sys.Clock, std.sys.Random } {
-    if start() is .Ok(client) {
+priv fn Wire.abandon(w: Wire, id: str, t: Target) needs { Keep, std.sys.Clock, std.sys.Random } {
+    if start(t) is .Ok(client) {
         let l = Live { client }
         let more: Vec<wb_model.Event> = []
         if l.save(w, l.client.abandon(id), mut more) is .Some(.Disk(e)) { w.tell(.Trouble { text: trouble(e) }) }
     }
 }
 
-/// Saves what was asked for without a connection, or says that it failed.
-fn Wire.keep_for_later(w: Wire, c: wb_model.Command) needs { Keep, std.sys.Clock, std.sys.Random } {
+/// Saves what was asked for without a connection, or says that it failed. It always fails in a client that only
+/// reads: nothing may go out on the day on which it may write.
+fn Wire.keep_for_later(w: Wire, c: wb_model.Command, t: Target) needs { Keep, std.sys.Clock, std.sys.Random } {
+    if t.read_only { w.failed(c); return }
     let why: End = .Broken(.NoRandom)
-    match start() {
+    match start(t) {
         .Ok(client) => {
             let l = Live { client }
             match l.order(c) {
@@ -400,13 +404,13 @@ priv fn Live.talk(mut l: Live, w: Wire, t: Target, mut d: Digest, loads: Loads) 
     needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let line = try { Line.open(t, l.client.device)? } catch { e => return .Broken(e) }
     l.opened = std.sys.Clock.now()
-    let end = l.serve(mut line, w, mut d, loads)
+    let end = l.serve(mut line, w, t, mut d, loads)
     line.close()
     // The server confirms it in one of two ways, and a line that breaks confirms nothing.
     if l.leaving > 0 { .Unlinked(end is .LoggedOut) } else { end }
 }
 
-priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, mut d: Digest, loads: Loads) -> End
+priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Digest, loads: Loads) -> End
     needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     loop {
         // First the bell, then the commands: what comes in between rings again.
@@ -420,7 +424,8 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, mut d: Digest, loads: L
                 if l.leaving == 0 { lost = l.leave(mut line, w) }
                 continue
             }
-            if lost is .Some(_) { w.keep_for_later(c); continue }
+            if t.read_only { w.failed(c); continue }
+            if lost is .Some(_) { w.keep_for_later(c, t); continue }
             match l.order(c) {
                 .Ok((step, events)) => {
                     let shown = events.clone()

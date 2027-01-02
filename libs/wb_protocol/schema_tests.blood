@@ -122,12 +122,12 @@ test "ClientPayload_DevicePairingRegistrationData is the same on both sides" {
 }
 
 test "DeviceProps is the same on both sides" {
-    let full = schema.DeviceProps.decode(unhex("0a02c3a4120f08808080081080808010188080801818b81720012a110880808008108080801018808080182001"), proto.Options { discard_unknown: true })?
-    assert full.encode().eq(unhex("0a02c3a4120f08808080081080808010188080801818b81720012a110880808008108080801018808080182001"))
+    let full = schema.DeviceProps.decode(unhex("0a02c3a4120f08808080081080808010188080801818b81720012a30088080800810808080101880808018200130013801400148015001580160017001780198018080809801a80101b00101"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a02c3a4120f08808080081080808010188080801818b81720012a30088080800810808080101880808018200130013801400148015001580160017001780198018080809801a80101b00101"))
     assert full.platformType == .Some(3000)
     assert full.requireFullSync == .Some(true)
-    let zero = schema.DeviceProps.decode(unhex("0a001206080010001800180020002a080800100018002000"), proto.Options { discard_unknown: true })?
-    assert zero.encode().eq(unhex("0a001206080010001800180020002a080800100018002000"))
+    let zero = schema.DeviceProps.decode(unhex("0a001206080010001800180020002a230800100018002000300038004000480050005800600070007800980100a80100b00100"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a001206080010001800180020002a230800100018002000300038004000480050005800600070007800980100a80100b00100"))
     assert zero.platformType == .Some(0)
     assert zero.requireFullSync == .Some(false)
 }
@@ -146,18 +146,42 @@ test "DeviceProps_AppVersion is the same on both sides" {
 }
 
 test "DeviceProps_HistorySyncConfig is the same on both sides" {
-    let full = schema.DeviceProps_HistorySyncConfig.decode(unhex("0880808008108080801018808080182001"), proto.Options { discard_unknown: true })?
-    assert full.encode().eq(unhex("0880808008108080801018808080182001"))
+    let full = schema.DeviceProps_HistorySyncConfig.decode(unhex("088080800810808080101880808018200130013801400148015001580160017001780198018080809801a80101b00101"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("088080800810808080101880808018200130013801400148015001580160017001780198018080809801a80101b00101"))
     assert full.fullSyncDaysLimit == .Some(16777216)
     assert full.fullSyncSizeMbLimit == .Some(33554432)
     assert full.storageQuotaMb == .Some(50331648)
     assert full.inlineInitialPayloadInE2EeMsg == .Some(true)
-    let zero = schema.DeviceProps_HistorySyncConfig.decode(unhex("0800100018002000"), proto.Options { discard_unknown: true })?
-    assert zero.encode().eq(unhex("0800100018002000"))
+    assert full.supportCallLogHistory == .Some(true)
+    assert full.supportBotUserAgentChatHistory == .Some(true)
+    assert full.supportCagReactionsAndPolls == .Some(true)
+    assert full.supportBizHostedMsg == .Some(true)
+    assert full.supportRecentSyncChunkMessageCountTuning == .Some(true)
+    assert full.supportHostedGroupMsg == .Some(true)
+    assert full.supportFbidBotChatHistory == .Some(true)
+    assert full.supportMessageAssociation == .Some(true)
+    assert full.supportGroupHistory == .Some(true)
+    assert full.thumbnailSyncDaysLimit == .Some(318767104)
+    assert full.supportManusHistory == .Some(true)
+    assert full.supportHatchHistory == .Some(true)
+    let zero = schema.DeviceProps_HistorySyncConfig.decode(unhex("0800100018002000300038004000480050005800600070007800980100a80100b00100"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0800100018002000300038004000480050005800600070007800980100a80100b00100"))
     assert zero.fullSyncDaysLimit == .Some(0)
     assert zero.fullSyncSizeMbLimit == .Some(0)
     assert zero.storageQuotaMb == .Some(0)
     assert zero.inlineInitialPayloadInE2EeMsg == .Some(false)
+    assert zero.supportCallLogHistory == .Some(false)
+    assert zero.supportBotUserAgentChatHistory == .Some(false)
+    assert zero.supportCagReactionsAndPolls == .Some(false)
+    assert zero.supportBizHostedMsg == .Some(false)
+    assert zero.supportRecentSyncChunkMessageCountTuning == .Some(false)
+    assert zero.supportHostedGroupMsg == .Some(false)
+    assert zero.supportFbidBotChatHistory == .Some(false)
+    assert zero.supportMessageAssociation == .Some(false)
+    assert zero.supportGroupHistory == .Some(false)
+    assert zero.thumbnailSyncDaysLimit == .Some(0)
+    assert zero.supportManusHistory == .Some(false)
+    assert zero.supportHatchHistory == .Some(false)
 }
 
 test "ADVDeviceIdentity is the same on both sides" {
@@ -397,4 +421,11 @@ test "Reaction is the same on both sides" {
     let zero = schema.Reaction.decode(unhex("0a080a0010001a00220012002000"), proto.Options { discard_unknown: true })?
     assert zero.encode().eq(unhex("0a080a0010001a00220012002000"))
     assert zero.senderTimestampMS == .Some(0)
+}
+
+test "ServerErrorReceipt is the same on both sides" {
+    let full = schema.ServerErrorReceipt.decode(unhex("0a02c3a4"), proto.Options { discard_unknown: true })?
+    assert full.encode().eq(unhex("0a02c3a4"))
+    let zero = schema.ServerErrorReceipt.decode(unhex("0a00"), proto.Options { discard_unknown: true })?
+    assert zero.encode().eq(unhex("0a00"))
 }

@@ -1,4 +1,4 @@
-/// probe --url ws://… --root HEX --file KEEP --keys DIR
+/// probe --url ws://… --root HEX --file KEEP --keys DIR [--read-only]
 ///
 /// Keeps keys and messages in the file KEEP, or in a real store when its name ends with .db, and the key
 /// for the keys in the folder DIR. It prints each event as one line, and reads commands from the standard
@@ -187,11 +187,11 @@ pub fn main() -> u8 {
         let root = root_key(option(args, "--root")) ?? { std.sys.Stdio.eprintln("--root needs 64 hex digits"); return 2 }
         let path = option(args, "--file")
         let keys = option(args, "--keys")
-        if path.ends_with(".db") { return with_store(path, keys, wb_live.Target { url: option(args, "--url"), root }) }
+        if path.ends_with(".db") { return with_store(path, keys, wb_live.Target { url: option(args, "--url"), root, read_only: args.contains("--read-only") }) }
         let box = load(option(args, "--file")) catch { e => { std.sys.Stdio.eprintln("$e"); return 2 } }
         let shared = std.sync.Shared.new_mutex<Box>(box)
         defer std.sync.Shared.release_mutex<Box>(move shared)
-        let target = wb_live.Target { url: option(args, "--url"), root }
+        let target = wb_live.Target { url: option(args, "--url"), root, read_only: args.contains("--read-only") }
         let w = wb_live.Wire.new()
         defer wb_live.Wire.release(move w)
         scope {
