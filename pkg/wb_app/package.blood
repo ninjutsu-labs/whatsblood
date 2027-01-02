@@ -25,7 +25,7 @@ Package {
     ]
     windows: Windows { icon: "icon.ico", product: "Whatsblood", description: "Whatsblood" }
     ffi: Ffi {
-        symbols: ["chmod", "geteuid", "MessageBoxW", "AttachConsole", "SetEnvironmentVariableW"]
+        symbols: ["chmod", "geteuid", "malloc_trim", "MessageBoxW", "AttachConsole", "SetEnvironmentVariableW"]
         windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }

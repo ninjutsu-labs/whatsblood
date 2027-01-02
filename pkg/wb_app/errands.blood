@@ -25,6 +25,8 @@ pub enum Errand {
     Calm
     /// Removes a file that we made.
     Drop { path: str }
+    /// Gives the system back what the store has let go of.
+    Trim
 }
 
 pub enum Brought {
@@ -44,7 +46,7 @@ pub enum Brought {
 }
 
 /// Runs errands until the window hangs up. Waiting for a dialog ends when the scope is cancelled.
-pub fn run_errands(l: Line, s: wb_desktop.Session) needs { std.sys.Clock, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, wb_windows.Win } {
+pub fn run_errands(l: Line, s: wb_desktop.Session) needs { WinStart, std.sys.Clock, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, wb_windows.Win } {
     loop {
         let errand = l.errands.recv() catch { std.sync.ChannelClosed => return }
         let got = try { one_errand(errand, s)? }
@@ -72,7 +74,7 @@ priv fn sorry(t: wb_windows.Trouble) -> Brought { .Sorry { text: t.text.clone() 
 /// The same through Windows' own functions.
 priv fn on_windows(e: Errand) -> Brought needs { std.sys.Fs, wb_windows.Win } {
     match e {
-        .Weigh { .. } | .Sweep { .. } | .Drop { .. } => .Nothing
+        .Weigh { .. } | .Sweep { .. } | .Drop { .. } | .Trim => .Nothing
         .Calm => .Calm { on: wb_windows.wants_calm() }
         .MakeSticker { into, stamp } => match (try wb_windows.pick_files(wb_windows.window_called(words.APP), words.PICK_PICTURE)) { .Ok(paths) => if paths.is_empty() { .Nothing } else { make_sticker(paths[0], into, stamp) }, .Err(t) => sorry(t) }
         .Pick => match (try wb_windows.pick_files(wb_windows.window_called(words.APP), words.PICK)) { .Ok(paths) => .Files { paths }, .Err(t) => sorry(t) }
@@ -109,8 +111,9 @@ priv fn on_windows(e: Errand) -> Brought needs { std.sys.Fs, wb_windows.Win } {
     }
 }
 
-priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { std.sys.Clock, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, wb_windows.Win } fails { wb_desktop.Trouble } {
+priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { WinStart, std.sys.Clock, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, wb_windows.Win } fails { wb_desktop.Trouble } {
     // These are the same everywhere.
+    if e is .Trim { give_back(); return .Nothing }
     if e is .Weigh { store, files } { return .Weighed { room: weigh(store, files), swept: false, whole: true } }
     if e is .Sweep { store, files, keep, now_ms } {
         let whole = sweep_files(files, keep.view_of(), now_ms)
@@ -127,7 +130,7 @@ priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { std.sys.
     }
     if std.os.target() is .Windows { return on_windows(e) }
     match e {
-        .Weigh { .. } | .Sweep { .. } | .Drop { .. } => .Nothing
+        .Weigh { .. } | .Sweep { .. } | .Drop { .. } | .Trim => .Nothing
         .Calm => {
             // A desktop without this setting is no trouble for a person.
             let .Ok(b) = (try wb_desktop.Bus.of(s)) else { return .Nothing }

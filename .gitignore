@@ -2,3 +2,4 @@
 
 # Reviews stay on the computer that made them: they name open weaknesses and local settings.
 /docs/reviews/
+__pycache__/

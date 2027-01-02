@@ -81,6 +81,8 @@ pub enum Ask {
     Start { agreed: bool }
     /// The client has saved chats without telling them one by one.
     ReadAgain
+    /// The old chats are through, and the store may let go of them.
+    Slim
     /// Shows the log of the client in its folder.
     ShowLog
     /// Takes this computer off the phone and deletes everything. `State.unlinked` follows.
@@ -562,6 +564,8 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     if e is .Halted { why } { s.halts(why) }
     if e is .Chats { .. } { s.listed = true }
     if e is .Linked { .. } | .Halted { .. } { s.pause_until = 0 }
+    // It goes on by itself after all: "Try now" came just as it gave up.
+    if e is .Linked { link } && link is .Connecting && s.is_halted() { s.linking.halt = .None }
     if e is .Linked { link } { s.lost_at = if link is .Connected { 0 } else if s.lost_at != 0 { s.lost_at } else { std.num.max<i64>(s.now_ms, 1) } }
     if e is .Linked { link } && link is .Connected { s.linking.halt = .None; s.linking.stopped = false; if s.linking.coming is .Missed { .. } { s.linking.coming = .Nothing } }
     let codes = e is .Codes { .. }

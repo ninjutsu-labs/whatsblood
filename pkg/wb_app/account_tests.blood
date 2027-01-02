@@ -188,3 +188,27 @@ test "after everything is deleted the window waits for no answer any more" {
         assert b.d.owed == 0 && b.d.a.state.pause_until == 0 && b.d.a.state.linking.page is .Gone { .. }
     }
 }
+
+test "when the old chats are through the store lets go first, and then the system gets it back" {
+    provide { std.sys.Host, ui.WindowHost, WinStart } {
+        let b = bench()?
+        let l = Line.new()
+        defer Line.release(move l)
+        b.d.a.state.demo = false
+        b.d.errands = []
+        b.d.a.state.hear(.Past { percent: 100 })
+        b.settle()
+        b.d.exchange(l)
+        let asked = b.d.owed
+        assert asked >= 2 && !b.d.errands.any({ e => e is .Trim })
+        for _ in 1..asked { l.say([], true) }
+        b.d.exchange(l)
+        // One answer is still missing.
+        assert b.d.owed == 1 && !b.d.errands.any({ e => e is .Trim })
+        l.say([], true)
+        b.d.exchange(l)
+        b.d.exchange(l)
+        assert b.d.errands.filter({ e => e is .Trim }).len() == 1
+        give_back()
+    }
+}
