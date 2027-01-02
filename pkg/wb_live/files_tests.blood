@@ -92,7 +92,7 @@ test "what is off the screen again does not come, and a click stays" {
 test "what a break has left goes, and a file that was fetched lately can go on" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/files")?
-        for name in ["a.jpg", "b.part", "c.part", "d.new"] { std.sys.Fs.write(std.path.join("/files", name), [1])? }
+        for name in ["a.jpg", "b.part", "c.part", "d.new", "e.state"] { std.sys.Fs.write(std.path.join("/files", name), [1])? }
         let day: i64 = 24 * 3600 * 1_000_000_000
         for (name, age) in [("a.jpg", 90i64), ("b.part", 8), ("c.part", 6)] { std.sys.Fs.set_times(std.path.join("/files", name), .Omit, .At(std.time.Timestamp { ns: (100 - age) * day }))? }
         sweep("/files", 100 * day)

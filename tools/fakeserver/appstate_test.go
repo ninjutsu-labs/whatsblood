@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -190,8 +191,57 @@ func TestOurClientReadsTheState(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	var all string
 	x.do(db.QueryRow("SELECT group_concat(id || ' ' || name || ' ' || last || ' ' || pinned || ' ' || (muted > 1000) || ' ' || archived || ' ' || marked, '; ') FROM chat").Scan(&all))
+	x.do(filepath.WalkDir(filepath.Dir(file), func(path string, _ fs.DirEntry, err error) error {
+		if filepath.Ext(path) == ".state" {
+			t.Errorf("the address book lies open in %s", path)
+		}
+		return err
+	}))
 	if want := minaLID.String() + " +" + minaPN.User + " one 0 1 0 1"; all != want {
 		t.Errorf("the chats are %q, want %q", all, want)
+	}
+}
+
+// The state can be here before the history, and after it.
+func TestTheStateAndTheHistoryInAnyOrder(t *testing.T) {
+	past := Past{Count: 100, Chats: 5, Start: 1_700_000_000}
+	for _, first := range []string{"state", "history"} {
+		t.Run(first+" first", func(t *testing.T) {
+			s := startServer(t, NoFault)
+			file := filepath.Join(t.TempDir(), "keep.db")
+			x := stateOf{t, s, linkProbe(t, s, file, "--read-only")}
+			x.do(s.ChangeState(people, time.Now(), false, contactEntry(past.jid(0), past.jid(0), "Zoe from school")))
+			x.do(s.ChangeState(chats, time.Now(), false, archiveEntry(past.jid(0), true), pinEntry(past.jid(1), true)))
+			history := func() {
+				x.do(s.SendPast(past, 1))
+				x.p.wait("past 100")
+			}
+			if first == "history" {
+				history()
+			}
+			x.do(s.ShareStateKeys())
+			x.p.wait("state ")
+			if first == "state" {
+				history()
+			}
+			x.p.quit()
+			db, err := sql.Open("sqlite", "file:"+file+"?mode=ro")
+			x.do(err)
+			defer func() { _ = db.Close() }()
+			for i, want := range []string{"Zoe from school false true", "~Person 1 true false", "~Person 2 false false"} {
+				var name string
+				var pinned, archived bool
+				x.do(db.QueryRow("SELECT name, pinned > 0, archived FROM chat WHERE id = ?", past.jid(i).String()).Scan(&name, &pinned, &archived))
+				if got := fmt.Sprint(name, " ", pinned, " ", archived); got != want {
+					t.Errorf("chat %d is %q, want %q", i, got, want)
+				}
+			}
+			var writer string
+			x.do(db.QueryRow("SELECT name FROM msg WHERE sender = ? LIMIT 1", past.jid(0).String()).Scan(&writer))
+			if first == "state" && writer != "Zoe from school" {
+				t.Errorf("the writer is called %q", writer)
+			}
+		})
 	}
 }
 
