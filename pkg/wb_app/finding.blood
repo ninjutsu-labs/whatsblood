@@ -59,11 +59,15 @@ pub fn State.step_found(mut s: State, by: i64) {
 }
 
 /// Brings a message of the open chat to the screen, and loads the page around it when it is not there.
-pub fn State.go_to(mut s: State, id: str) {
+pub fn State.go_to(mut s: State, id: str) { s.go_and(id, false) }
+
+/// With `large` its photo is opened there too.
+pub fn State.go_and(mut s: State, id: str, large: bool) {
     let chat = s.model.current.clone()
     // What was found may stand below "Read more".
     let _ = s.expanded.insert(id.clone())
     s.goal = id.clone()
+    s.enlarge = if large { id.clone() } else { "" }
     if !s.model.loading && s.model.message_at(id) is .Some(_) { s.seek(); return }
     // While a page is on its way, what is on screen now will be gone. So this one is asked for too.
     s.out.retain({ c => !(c is .Open { .. }) })

@@ -155,3 +155,22 @@ test "Ctrl+I opens the page, but not over something that is being written" {
         assert b.d.a.state.over is .Info
     }
 }
+
+test "a small photo on the page opens large, also one from before the loaded messages" {
+    let s = State.new(.Blood, true)
+    s.take(.Chats { chats: [wb_model.Chat { id: "a", name: "A" }] })
+    s.update(.OpenChat { id: "a" })
+    s.take(.History { chat: "a", messages: [linked(1, "a")], more: true })
+    s.page_update(.Open)
+    let old = wb_model.Message { id: "old", body: .Photo { file: wb_model.File { name: "x.jpg", mime: "image/jpeg", path: "/x.jpg", state: .Ready }, caption: "" }, ..linked(9, "a") }
+    s.take(.ShelfPage { serial: s.page_serial, chat: "a", shelf: .Media, messages: [old.clone()], more: false })
+    s.page_update(.Go { at: 0 })
+    // It is not there yet, so nothing empty is opened.
+    assert s.over is .None && s.out[s.out.len() - 1] == .OpenAt { chat: "a", id: "old" }
+    s.take(.Around { chat: "a", messages: [old.clone(), linked(8, "a")], more: true, newer: true })
+    assert s.over is .Photo { id } && id == "old"
+    s.update(.Back)
+    // Found in another way it only shows its place.
+    s.go_to("old")
+    assert s.over is .None
+}

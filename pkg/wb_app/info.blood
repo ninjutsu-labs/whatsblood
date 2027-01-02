@@ -75,9 +75,11 @@ pub fn State.page_update(mut s: State, m: PageMsg) {
         .Go { at } => {
             if at >= s.page.messages.len() { return }
             let (chat, id) = (s.chat_now(s.page.messages[at].chat), s.page.messages[at].id.clone())
+            // From the small pictures to the large one. Behind it the chat stands where it belongs.
+            let large = s.over is .Info && s.page.tab == .Media && (s.page.messages[at].body is .Photo { .. } || (s.plays && s.page.messages[at].body is .Video { .. }))
             s.over = .None
             s.open(chat)
-            if s.model.current == chat { s.go_to(id) }
+            if s.model.current == chat { s.go_and(id, large) }
         }
         .Vanish { seconds } => {
             if s.page.chat.is_empty() || !s.page_may_change() { return }

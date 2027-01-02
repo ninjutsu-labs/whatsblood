@@ -246,6 +246,8 @@ pub struct State {
     priv typing: bool = false
     /// A message to go to as soon as it is loaded.
     pub goal: str = ""
+    /// The same message, when its photo is to be opened then.
+    pub enlarge: str = ""
     /// How many pages round a message are still on their way for the open chat.
     pub pages_due: u64 = 0
     priv sent: u64 = 0
@@ -340,8 +342,10 @@ pub fn State.seek(mut s: State) {
         // A little above it, so that one sees what it answers.
         let _ = s.rows.scroll_to(s.rows.rows.top(i) - ui.engine.units(120.0))
         s.stick = false
+        if s.enlarge == s.goal && s.over is .None { s.show_photo(s.goal) }
     }
     s.goal = ""
+    s.enlarge = ""
 }
 
 /// Lets go of messages far from the screen, which keeps its place.
@@ -483,6 +487,7 @@ fn State.open(mut s: State, id: str) {
     s.rebuild_chats()
     s.stick = true
     s.goal = ""
+    s.enlarge = ""
     s.pages_due = 0
     s.finding = .None
     s.reply = .None
