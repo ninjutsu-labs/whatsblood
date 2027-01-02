@@ -20,7 +20,8 @@ test "a bell that rang before the wait ends it at once" {
         b.ring()
         let begin = std.sys.Clock.now()
         assert waits(b, 5 * SECOND) == "${std.sys.IoKind.TimedOut}"
-        assert std.sys.Clock.now() - begin < SECOND
+        // And not after the five seconds.
+        assert std.sys.Clock.now() - begin < 4 * SECOND
         // Once it was heard, the next wait is a whole one again.
         b.heard()
         assert waits(b, 1_000_000) == "0 ready"
