@@ -243,16 +243,14 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
     let end = std.num.min<u64>(at.end, d.a.state.model.messages.len())
     // The photos of a group belong to the row of the first.
     if end > 0 { let (first, photos) = d.a.state.group(end - 1); end = first + photos }
-    for i in at.first..end {
-        let (first, photos) = d.a.state.group(i)
-        if i - first >= TILES { continue }
+    for (i, k, photos) in d.a.state.shown_photos(at.first, end) {
         let id = d.a.state.model.messages[i].id.clone()
         let (state, path) = match d.a.state.model.messages[i].body {
             .Photo { file, .. } => (if d.a.state.model.messages[i].unsent() { wb_model.FileState.Ready } else { file.state }, file.path.clone())
             _ => continue
         }
         if state is .Remote { d.a.state.update(.Press { id: id.clone() }) }
-        let size: Option<ui.Size> = if photos > 1 { tile_size(photos, i - first) } else { Option<ui.Size>.None }
+        let size: Option<ui.Size> = if photos > 1 { tile_size(photos, k) } else { Option<ui.Size>.None }
         if state is .Ready && !fits_tile(d.a.photo(id), size) {
             // The old one stays until the new one is there.
             d.decode(id, path, if size is .Some(s) { Place.Tile { w: s.w, h: s.h } } else { Place.Alone })

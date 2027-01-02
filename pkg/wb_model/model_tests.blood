@@ -26,6 +26,16 @@ priv fn opened() -> Model {
     m
 }
 
+test "a message that goes away in the middle of a chat does not change the chat's last line" {
+    let m = two_chats()
+    m.open("owls")
+    let _ = m.apply(.Around { chat: "owls", messages: [text_message("owls", "a", "mina", 90, "one"), text_message("owls", "b", "mina", 100, "two")], more: false, newer: true })
+    assert m.apply(.Gone { chat: "owls", id: "b" }) is .Removed { .. }
+    assert m.chats[0].id == "owls" && m.chats[0].last == "hi" && m.chats[0].last_at == 200
+    assert m.apply(.Gone { chat: "owls", id: "a" }) is .Removed { .. }
+    assert m.chats[0].last == "hi"
+}
+
 test "chats are sorted by their last message, newest first" {
     let m = two_chats()
     assert m.chats[0].id == "owls" && m.chats[1].id == "bank"

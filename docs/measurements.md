@@ -113,7 +113,7 @@ keeps no checksum of the content.
 
 ## Tests
 
-372 tests of all packages, among them a power cut at every single write while saving, and a full disk:
+377 tests of all packages, among them a power cut at every single write while saving, and a full disk:
 
 | `blood test --all-reaching` | |
 |---|---|
