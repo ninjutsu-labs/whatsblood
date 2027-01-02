@@ -75,8 +75,9 @@ pub fn State.open_poll(mut s: State) {
 /// My message is there, so what was written for it goes.
 pub fn State.poll_arrived(mut s: State, m: wb_model.Message) {
     if s.new_poll.sent == m.id { s.new_poll = NewPoll {}; return }
-    let other = s.polls.get(m.chat) catch { NotFound {} => return }
-    if other.sent == m.id { let _ = s.polls.remove(m.chat) }
+    let chat = s.chat_now(m.chat)
+    let other = s.polls.get(chat) catch { NotFound {} => return }
+    if other.sent == m.id { let _ = s.polls.remove(chat) }
 }
 
 pub fn State.poll_update(mut s: State, m: PollMsg) {

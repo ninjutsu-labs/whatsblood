@@ -47,7 +47,8 @@ pub fn glance(g: Glance) -> Sight needs { std.sys.Fs } {
             let found = match place {
                 .Alone => small_photo(path, TILE_W * 2.0, TILE_H * 2.0)
                 .Full { w, h } => small_photo(path, w, h)
-                .Strip => cut_photo(path, 96, 96)
+                // Sharp on the tiles of the page about a chat too, which are larger.
+                .Strip => cut_photo(path, 136, 136)
                 .Tile { w, h } => cut_photo(path, (w * 2.0).to_u32(), (h * 2.0).to_u32())
             }
             match found {
@@ -161,8 +162,12 @@ priv fn Place.kind(p: Place) -> u8 { match p { .Alone | .Tile { .. } => 0, .Full
 /// next round lets go of it.
 priv fn Desk.saw_photo(mut d: Desk, id: str, place: Place, w: u32, h: u32, pixels: [u8], mut sh: ui.Window) needs { ui.WindowHost } {
     let _ = d.decoding.remove((id.clone(), place.kind()))
-    if d.a.state.model.message_at(id) is .None { return }
-    if place.kind() > 0 && !(d.a.state.over is .Photo { .. }) { return }
+    let wanted = match place.kind() {
+        0 => d.a.state.model.message_at(id) is .Some(_)
+        1 => d.a.state.over is .Photo { .. } && d.a.state.model.message_at(id) is .Some(_)
+        _ => (d.a.state.over is .Photo { .. } && d.a.state.model.message_at(id) is .Some(_)) || d.a.state.page_photos().contains(id)
+    }
+    if !wanted { return }
     let p = Picture { image: ui.ImageId.none(), w: 0.0, h: 0.0 }
     if w > 0 {
         let image = sh.upload_image(pixels, w.to_u64(), h.to_u64())

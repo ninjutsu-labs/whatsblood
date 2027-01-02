@@ -98,11 +98,14 @@ pub fn State.photos_near(s: State, id: str, each: u64) -> Vec<str> {
 /// What the viewer needs decoded: the open photo, and when it is there the ones beside it.
 pub fn Desk.viewer_photos(mut d: Desk, mut sh: ui.Window) needs { ui.WindowHost } {
     let want = match d.a.state.over { .Photo { id } => id.clone(), _ => "" }
-    let near = if want.is_empty() { [] } else { d.a.state.photos_near(want, STRIP) }
+    let near = if want.is_empty() { d.a.state.page_photos() } else { d.a.state.photos_near(want, STRIP) }
     let beside = if want.is_empty() { [] } else { d.a.state.photos_near(want, 1) }
     for (id, _) in d.a.fulls.entries() { if !beside.contains(id) { let_go(mut sh, d.a.fulls.remove(id)) } }
     for (id, _) in d.a.strip.entries() { if !near.contains(id) { let_go(mut sh, d.a.strip.remove(id)) } }
-    if want.is_empty() { return }
+    if want.is_empty() {
+        for id in near { if !d.a.strip.contains(id) && d.path_of(id) is .Some(path) { d.decode(id, path, .Strip) } }
+        return
+    }
     let px = sh.pixel_size()
     let room = Place.Full { w: std.num.max<f32>(px.w.to_f32(), 800.0), h: std.num.max<f32>(px.h.to_f32(), 600.0) }
     let .Some(i) = d.a.state.model.message_at(want) else { return }
@@ -123,7 +126,7 @@ priv fn Desk.beside(mut d: Desk, near: Vec<str>, beside: Vec<str>, want: str, ro
 
 /// Where the file of this message lies, if it is here. A file that broke is shown as broken.
 fn Desk.path_of(d: Desk, id: str) -> Option<str> {
-    let m = d.a.state.model.messages[d.a.state.model.message_at(id)?]
+    let m = if d.a.state.model.message_at(id) is .Some(i) { d.a.state.model.messages[i].clone() } else { d.a.state.page.messages[d.a.state.page.messages.find_index({ x => x.id == id })?].clone() }
     let f = wb_model.file_of(m.body)?
     if has_file(m) || f.state is .Failed { .Some(f.path.clone()) } else { .None }
 }

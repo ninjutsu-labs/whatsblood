@@ -299,10 +299,12 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
     let s = a.state
     let chats = s.chats.shown()
     let wanted = s.query.trim().lower()
+    let seen: Vec<u64> = []
+    if wanted.is_empty() { for row in chats.first..chats.end { if s.chat_of_row(row) is .Some(i) { seen.push(i) } } }
     for i in 0..s.model.chats.len() {
         let c = s.model.chats[i]
         if c.id == s.model.current { g.need(c.name, 15.5, mut out) }
-        if wanted.is_empty() { if i < chats.first || i >= chats.end { continue } }
+        if wanted.is_empty() { if !seen.contains(i) { continue } }
         else if !c.name.lower().contains(wanted) { continue }
         g.need(c.name, 15.0, mut out)
         g.need(c.last, 14.0, mut out)
@@ -334,6 +336,14 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
     g.need(proof_of(s.draft, g.on), 15.0, mut out)
     match s.over {
         .Emoji | .EmojiFor { .. } => for e in s.board_needs() { g.need(e, SIGN, mut out) }
+        .Info | .Stars => {
+            if s.page.info is .Some(info) {
+                g.need(cut_signs(info.about, SIGNS_MOST), 14.0, mut out)
+                if s.page.tab == .People { for p in info.members { g.need(wb_model.one_line(p.name), 14.5, mut out) } }
+            }
+            if s.model.chat_at(s.page.chat) is .Some(i) { g.need(wb_model.one_line(s.model.chats[i].name), 18.0, mut out) }
+            for m in s.page.messages { let (title, about) = s.entry(m); g.need(title, 14.5, mut out); g.need(about, 12.5, mut out) }
+        }
         .Votes { id } => if s.known(id) is .Some(m) && m.body is .Poll { poll } {
             g.need(cut_signs(poll.question, SIGNS_MOST), 16.0, mut out)
             for k in 0..std.num.min<u64>(poll.options.len(), OPTIONS_MOST) {

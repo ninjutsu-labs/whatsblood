@@ -220,7 +220,7 @@ pub fn Desk.talk(mut d: Desk) needs { std.sys.Fs } {
         let out = std.mem.replace(mut d.a.state.out, [])
         for c in out {
             if c is .Fetch { chat, id } { events.push(d.fetch(chat, id)) }
-            else if d.stored || c is .Search { .. } || c is .SearchIn { .. } {
+            else if d.stored || c is .Search { .. } || c is .SearchIn { .. } || c is .AskShelf { .. } || c is .AskStarred { .. } {
                 if !d.stored && !d.indexed {
                     d.indexed = true
                     d.jobs.push(.Save { messages: d.demo.messages(), quiet: false })
@@ -233,8 +233,8 @@ pub fn Desk.talk(mut d: Desk) needs { std.sys.Fs } {
         let batch = std.mem.replace(mut events, [])
         for e in move batch {
             if d.indexed && e is .Arrived { message } { d.jobs.push(.Save { messages: [message.clone()], quiet: false }) }
-            // What is gone is not found any more, and what has other words is found by those.
-            if d.indexed && (e is .Gone { .. } || e is .Deleted { .. } || e is .Edited { .. }) { d.jobs.push(.Tell { event: e.clone() }) }
+            // What is gone is not found any more, what has other words is found by those, and a star counts at once.
+            if d.indexed && (e is .Gone { .. } || e is .Starred { .. } || e is .Deleted { .. } || e is .Edited { .. }) { d.jobs.push(.Tell { event: e.clone() }) }
             d.a.state.take(move e)
         }
         d.scene.invalidate()

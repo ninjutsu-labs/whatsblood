@@ -380,12 +380,12 @@ priv fn panel(mut v: ui.View<Msg>, t: Theme, w: f32, low: bool, inside: |mut ui.
     })
 }
 
-priv const SHORTCUTS: [(str, str); 15] = [
+priv const SHORTCUTS: [(str, str); 16] = [
     ("Ctrl+K", "Search"), ("Ctrl+F", "Search in this chat"), ("Ctrl+Up / Down", "Previous or next chat"), ("Ctrl+1 / 2 / 3", "Blood, Dark or Light")
     ("Ctrl+E", "Emoji"), ("Ctrl+O", "Attach files"), ("Ctrl+V", "Paste text, files or a picture"), ("Enter", "Send"), ("Shift+Enter", "New line")
     ("Up / Down", "Choose a message, in an empty message field"), ("Enter / Ctrl+C / Del", "Its menu, copy it, delete it")
     ("Page up / down", "With files: the one before or after"), ("Shift+Page up / down", "With files: change the order")
-    ("Ctrl+End", "Newest message"), ("Esc", "Close or cancel")
+    ("Ctrl+I", "About this chat"), ("Ctrl+End", "Newest message"), ("Esc", "Close or cancel")
 ]
 
 priv const QUICK_W: f32 = 348.0
@@ -424,6 +424,8 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         .Forward { .. } => pass_panel(a, t, mut v)
         .Add => add_panel(t, mut v)
         .Poll => new_poll_panel(a, t, mut v)
+        .Info => info_page(a, t, mut v)
+        .Stars => stars_page(a, t, mut v)
         .Votes { id } => votes_panel(a, id, t, mut v)
         .Link { address } => link_question(address, t, mut v)
         .Keys => {

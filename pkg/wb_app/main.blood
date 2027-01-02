@@ -183,6 +183,8 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
             let n = d.a.state.model.messages.len()
             for i in 0..n { if d.a.state.model.messages[i].body is .Poll { .. } { d.a.state.over = .Votes { id: d.a.state.model.messages[i].id.clone() } } }
         }
+        "info" => d.a.state.update(.Page { it: .Open })
+        "stars" => d.a.state.update(.Page { it: .Stars })
         "add" => d.a.state.update(.Show { over: .Add })
         "ask" => {
             d.a.state.open_poll()
@@ -297,7 +299,7 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
     let calm: u64 = 0
     for _ in 0..2000 {
         kind = kind.join(d.turn(mut sh, line))
-        calm = if d.rest() == 8 || d.looking > 0 || !d.glances.is_empty() { 0 } else { calm + 1 }
+        calm = if d.rest() == 8 || d.owed > 0 || d.looking > 0 || !d.glances.is_empty() { 0 } else { calm + 1 }
         if calm > 3 { break }
         std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
     }

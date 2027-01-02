@@ -1,0 +1,61 @@
+/// The filters above the list of chats, by real clicks.
+namespace wb_app
+
+priv fn in_side() -> ui.Id { ui.key("window").child("parts").child("side") }
+priv fn rows_of(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in 0..s.listed() { if s.chat_of_row(k) is .Some(i) { out.push(s.model.chats[i].id.clone()) } }
+    out
+}
+priv fn few() -> State {
+    let s = State.new(.Blood, true)
+    s.take(.Chats { chats: [
+        wb_model.Chat { id: "g", name: "Group", group: true, last_at: 9 }, wb_model.Chat { id: "a", name: "A", unread: 2, last_at: 8 }
+        wb_model.Chat { id: "b", name: "B", last_at: 7 }, wb_model.Chat { id: "h", name: "Other group", group: true, unread: 1, last_at: 6 }
+    ] })
+    s
+}
+
+test "a click on a filter shows only what fits, and a click on a row opens the chat that stands there" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.click(in_side().child("filters").child("groups"))
+        b.settle()
+        let s = b.d.a.state
+        let groups = [c.id.clone() for c in s.model.chats if c.group]
+        assert groups.len() > 1 && rows_of(s) == groups
+        b.click(in_side().child("chats").index(1))
+        assert b.d.a.state.model.current == groups[1]
+        b.click(in_side().child("filters").child("all"))
+        b.settle()
+        assert b.d.a.state.listed() == b.d.a.state.model.chats.len()
+    }
+}
+
+test "a chat that was opened from the unread ones stays until the filter is chosen again" {
+    let s = few()
+    s.update(.Filter { to: .Unread })
+    assert rows_of(s) == ["a", "h"]
+    s.update(.OpenChat { id: "a" })
+    s.model.focused = true
+    s.seen()
+    s.take(.Unread { chat: "a", count: 0 })
+    assert rows_of(s) == ["a", "h"]
+    // A new one comes to the top, and the next key goes to the next row, not to the next chat of all.
+    s.take(.Unread { chat: "b", count: 1 })
+    assert rows_of(s) == ["a", "b", "h"]
+    s.update(.Step { by: 1 })
+    assert s.model.current == "b"
+    // Both are read now.
+    s.update(.Filter { to: .Unread })
+    assert rows_of(s) == ["h"]
+}
+
+test "an empty filter says so, and keys do nothing there" {
+    let s = few()
+    for id in ["a", "h"] { s.take(.Unread { chat: id.clone(), count: 0 }) }
+    s.update(.Filter { to: .Unread })
+    assert s.listed() == 0 && nothing_passes(.Unread) == "Everything is read"
+    s.update(.Step { by: 1 })
+    assert s.model.current.is_empty()
+}

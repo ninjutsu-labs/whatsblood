@@ -19,6 +19,8 @@ pub struct Room {
     pub answers: Vec<str>
     /// So many older filler messages stand in front.
     pub older: u64 = 0
+    /// What the page about it says.
+    pub about: str = ""
     /// New messages live so many seconds here, 0 for ever.
     pub vanish: u32 = 0
 }
@@ -39,6 +41,7 @@ pub fn rooms() -> Vec<Room> {
         Room {
             id: "owls", name: "Night Owls 🦇", group: true, people: ["vlad:Vlad", "mina:Mina", "igor:Igor", "carm:Carmilla"]
             ago: 1, unread: 3, older: 400
+            about: "Meetings at midnight. Snacks are shared, necks are not. 🧄 is forbidden."
             lines: [
                 "Igor: [photo castle.jpg] New roof is done. Only two bats moved out."
                 "Vlad: Meeting at midnight, as usual?"

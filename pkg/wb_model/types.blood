@@ -78,6 +78,36 @@ pub struct Contact {
     pub phones: Vec<str> = []
 }
 
+/// What the page about a chat collects.
+@derive(Copy, Eq, Show)
+pub enum Shelf { Media, Files, Links }
+
+/// Somebody in a group.
+@derive(Eq, Show)
+pub struct Member {
+    pub id: str
+    pub name: str
+    /// The owner of a group is one too.
+    pub admin: bool = false
+    pub me: bool = false
+}
+
+/// More about a chat than its row in the list says.
+@derive(Eq, Show)
+pub struct Info {
+    pub chat: str
+    /// What a person wrote about themselves, or what a group is about. That of a person may come later, in a second `Info`.
+    pub about: str = ""
+    /// As people read it. Empty for a group, and when it is not known.
+    pub phone: str = ""
+    /// Empty for a chat with one person.
+    pub members: Vec<Member> = []
+    /// Whether I may change the name, what it is about, and how long messages live.
+    pub may_change: bool = false
+    /// In some groups only admins write, and nobody does after leaving.
+    pub may_write: bool = true
+}
+
 /// A point on the earth, in millionths of a degree. A live one was true when it was sent, and may have moved since.
 @derive(Eq, Show)
 pub struct Place {
@@ -258,6 +288,10 @@ pub enum Event {
     Starred { chat: str, id: str, on: bool }
     /// Takes the place of the earlier vote of the same person. With nothing chosen the vote is taken back.
     Voted { chat: str, id: str, vote: Vote }
+    ShelfPage { serial: u64, chat: str, shelf: Shelf, messages: Vec<Message>, more: bool }
+    StarredPage { serial: u64, messages: Vec<Message>, more: bool }
+    /// Comes when it was asked for, and again when something of it changes.
+    Info { info: Info }
     /// When this message goes, in seconds. 0 when somebody kept it.
     Until { chat: str, id: str, until: i64 }
     /// From now on new messages in this chat live so many seconds, 0 for ever.
@@ -269,6 +303,14 @@ pub enum Event {
 /// What the window asks a backend for.
 @derive(Eq, Show)
 pub enum Command {
+    /// What lies on a shelf of this chat, the newest first, older than message `before`, or from the newest when it is empty.
+    /// The answer is `ShelfPage`.
+    /// The answer carries the same `serial`, so that a late one is not taken for another.
+    AskShelf { serial: u64, chat: str, shelf: Shelf, before: str }
+    /// Messages with a star, of all chats, the newest first, older than message `before` of `before_chat`. The answer is `StarredPage`.
+    AskStarred { serial: u64, before_chat: str, before: str }
+    /// What the page about a chat shows. The answer is `Info`.
+    AskInfo { chat: str }
     Open { chat: str }
     LoadOlder { chat: str, before: str }
     LoadNewer { chat: str, after: str }
