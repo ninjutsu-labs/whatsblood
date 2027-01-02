@@ -190,7 +190,7 @@ priv fn Digest.after(mut d: Digest, w: Wire, lost: bool) needs { std.sys.Fs, std
     d.tell(w, over)
 }
 
-priv fn Live.digest_step(mut l: Live, mut d: Digest, w: Wire, loads: Loads) -> Result<Option<wb_protocol.Step>, wb_protocol.VaultError>
+fn Live.digest_step(mut l: Live, mut d: Digest, w: Wire, loads: Loads) -> Result<Option<wb_protocol.Step>, wb_protocol.VaultError>
     needs { Keep, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     try { .Ok(l.digest_piece(mut d, w, loads)?) } catch {
         // The file was there a moment ago. Fetch it again, later.
