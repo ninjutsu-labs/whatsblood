@@ -65,6 +65,10 @@ pub struct Linking {
     pub halt: Option<wb_model.Halt> = .None
     /// When `halt` came.
     pub halt_at: i64 = 0
+    /// What the chats said before somebody began to link anew. It is still so when that comes to nothing.
+    priv before: Option<wb_model.Halt> = .None
+    /// The trouble on the screen came while codes were shown, so it is over once a phone has linked.
+    pub early_trouble: bool = false
     /// The client has ended, and only a click starts it again.
     pub stopped: bool = false
     /// Somebody clicked before the client had ended. It starts as soon as it has.
@@ -105,12 +109,14 @@ fn State.link_hears(mut s: State, codes: bool) {
         if s.model.chats.is_empty() { s.linking.page = .Before }
         return
     }
+    // The time of the codes is over. Only a click brings others.
+    if s.linking.page is .Old { s.model.codes = []; return }
     if s.linking.page is .Code && s.model.codes.is_empty() { s.drip() }
     // While codes are shown WhatsApp may ask for a new secret in them. They take the place of the old ones, and the time goes on.
     if !(s.linking.page is .Code) { s.linking.since = s.now_ms }
     s.linking.page = if s.model.codes.is_empty() { .None } else { .Code }
-    // Linked. Whoever links again reads it again.
-    if s.model.codes.is_empty() { s.linking.agreed = false; s.model.trouble = "" }
+    // Linked, or it has ended without that. Whoever links again reads it again.
+    if s.model.codes.is_empty() { s.linking.agreed = false }
 }
 
 /// What the time brings: another code, or none any more.
@@ -186,6 +192,7 @@ fn State.halts(mut s: State, why: wb_model.Halt) {
 priv fn State.start_client(mut s: State, agreed: bool) {
     if !s.linking.stopped { s.linking.wants = .Some(agreed); return }
     s.linking.stopped = false
+    if s.linking.halt is .Some(why) && why is .LoggedOut | .KeyLost { s.linking.before = .Some(why) }
     s.linking.halt = .None
     s.asks.push(.Start { agreed })
 }
@@ -260,7 +267,7 @@ pub fn State.link_update(mut s: State, m: LinkMsg) {
             s.pause_until = 0
             s.asks.push(.Start { agreed: false })
         }
-        .KeepThis => { if s.linking.halt is .Some(.OtherAccount { .. } | .NeedsPasskey) { s.halts(.LoggedOut) } }
+        .KeepThis => { if s.linking.halt is .Some(.OtherAccount { .. } | .NeedsPasskey) { s.halts(s.linking.before ?? .LoggedOut) } }
         .ShowLog => s.asks.push(.ShowLog)
         .Quit => { if s.linking.page is .Gone { .. } { s.quits = true } }
     }

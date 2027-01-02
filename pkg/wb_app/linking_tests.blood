@@ -439,8 +439,12 @@ test "codes with a new secret take the place of the old ones, and no minute begi
     s.now_ms += 10 * LATER_MS
     let _ = s.link_turn()
     assert s.linking.page is .Old
+    // Nobody has asked for these.
+    s.take(.Codes { codes: [wb_model.Code { text: "late" }] })
+    assert s.linking.page is .Old && s.model.codes.is_empty() && s.code_now() is .None
+    s.update(.Link { it: .Again })
     s.take(.Codes { codes: [wb_model.Code { text: "later" }] })
-    assert s.linking.since == s.now_ms
+    assert s.linking.since == s.now_ms && s.code_now() is .Some(c) && c.text == "later"
 }
 
 priv fn ask_for_passkey(mut b: Bench) needs { std.sys.Fs, ui.WindowHost } {
@@ -477,13 +481,37 @@ test "a passkey stops the linking, and real clicks lead back to the chats or to 
     }
 }
 
-test "what was wrong with one phone is forgotten when another one has linked" {
+test "what was wrong with one phone is forgotten when another one has linked, and not before" {
     let s = State.new(.Blood, false)
     s.linking.agreed = true
     s.take(.Codes { codes: [wb_model.Code { text: "one" }] })
     s.take(.Trouble { text: "This phone cannot link devices." })
     // The codes go on, for another phone.
     assert s.linking.page is .Code && !s.model.trouble.is_empty()
+    // They end like this too when nobody has linked.
     s.take(.Codes { codes: [] })
+    assert !s.model.trouble.is_empty()
+    s.take(.Linked { link: .Connected })
     assert s.model.trouble.is_empty()
+    // What goes wrong later stays when the connection comes back.
+    s.take(.Trouble { text: "The disk is full." })
+    s.take(.Linked { link: .Connecting })
+    s.take(.Linked { link: .Connected })
+    assert s.model.trouble == "The disk is full."
+}
+
+test "whoever does not go on with linking is told the same as before" {
+    for (before, why) in [(wb_model.Halt.KeyLost, wb_model.Halt.NeedsPasskey), (.LoggedOut, .NeedsPasskey), (.KeyLost, .OtherAccount { phone_knows: true })] {
+        let s = with_chats()
+        s.take(.Halted { why: before })
+        s.hear(.Stopped)
+        s.update(.Link { it: .Again })
+        s.update(.Link { it: .Agree })
+        s.take(.Codes { codes: [wb_model.Code { text: "one" }] })
+        s.take(.Codes { codes: [] })
+        s.take(.Halted { why })
+        s.hear(.Stopped)
+        s.update(.Link { it: .KeepThis })
+        assert s.linking.halt == .Some(before) && s.linking.page is .None && !s.linking.agreed
+    }
 }

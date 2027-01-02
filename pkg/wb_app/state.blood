@@ -567,7 +567,9 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     // It goes on by itself after all: "Try now" came just as it gave up.
     if e is .Linked { link } && link is .Connecting && s.is_halted() { s.linking.halt = .None }
     if e is .Linked { link } { s.lost_at = if link is .Connected { 0 } else if s.lost_at != 0 { s.lost_at } else { std.num.max<i64>(s.now_ms, 1) } }
-    if e is .Linked { link } && link is .Connected { s.linking.halt = .None; s.linking.stopped = false; if s.linking.coming is .Missed { .. } { s.linking.coming = .Nothing } }
+    if e is .Trouble { .. } { s.linking.early_trouble = s.linking.page is .Code }
+    if e is .Linked { link } && link is .Connected && s.linking.early_trouble { s.linking.early_trouble = false; s.model.trouble = "" }
+    if e is .Linked { link } && link is .Connected { s.linking.halt = .None; s.linking.before = .None; s.linking.stopped = false; if s.linking.coming is .Missed { .. } { s.linking.coming = .Nothing } }
     let codes = e is .Codes { .. }
     defer s.link_hears(codes)
     match s.model.apply(move e) {
