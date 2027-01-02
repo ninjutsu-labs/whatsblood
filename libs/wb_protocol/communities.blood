@@ -1,0 +1,114 @@
+// Copyright (c) 2021 Tulir Asokan
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// Ported from whatsmeow, group.go (GetSubGroups, parseGroupLinkTargetNode, parseGroupChange) at commit 64f7de68a738.
+
+/// Communities: groups that belong together. For the server a community is a group too, in which nobody writes. One of its
+/// groups has the announcements, and everybody in the community is in that one.
+namespace wb_protocol
+
+@derive(std.Eq, std.Show)
+pub struct Community {
+    pub jid: Jid
+    /// Empty as long as the server has not told it.
+    pub name: str = ""
+    pub about: str = ""
+    /// The group with the announcements.
+    pub news: Option<Jid> = .None
+    /// The other groups that we are in.
+    pub groups: Vec<Jid> = []
+    /// We are an admin of it.
+    pub leads: bool = false
+}
+
+/// A group of a community that we are not in.
+@derive(std.Eq, std.Show)
+pub struct OpenGroup {
+    pub jid: Jid
+    pub name: str
+    /// 0 when the server does not say.
+    pub people: u64 = 0
+}
+
+/// The communities that we are in, or that a group of ours belongs to. By name.
+pub fn Client.communities(c: Client) -> Vec<Community> needs { Vault } fails { VaultError } {
+    let (out, at): (Vec<Community>, Map<str, u64>) = ([], Map.new())
+    let ours: Vec<GroupInfo> = []
+    for g in c.all_crowds()? {
+        let me = c.in_crowd(g) ?? continue
+        if !g.is_community { if g.community is .Some(_) { ours.push(g.clone()) }; continue }
+        let _ = at.insert(g.jid.user.clone(), out.len())
+        out.push(Community { jid: g.jid.clone(), name: g.name.clone(), about: g.about.clone(), leads: me != .Member })
+    }
+    for g in ours {
+        let of = g.community ?? continue
+        let i = at.get(of.user) ?? out.len()
+        if i == out.len() {
+            let _ = at.insert(of.user.clone(), i)
+            let known = c.group(of)? ?? GroupInfo { jid: of.clone() }
+            out.push(Community { jid: of.clone(), name: known.name.clone(), about: known.about.clone() })
+        }
+        if g.is_news { out[i].news = .Some(g.jid.clone()) } else { out[i].groups.push(g.jid.clone()) }
+    }
+    out.sort_by({ a, b => a.name.lower().cmp(b.name.lower()) })
+    out
+}
+
+/// What we are in this group. `.None` when we are not in it.
+fn Client.in_crowd(c: Client, g: GroupInfo) -> Option<Role> {
+    for m in g.members { if c.is_me(m.jid) || (m.number is .Some(n) && c.is_me(n)) { return .Some(m.role) } }
+    .None
+}
+
+/// The group that a notice ties to another one, or an answer lists.
+fn target_in(n: Node) -> Option<(Jid, str)> {
+    let id = match n.address("jid") { .Some(j) => j.clone(), .None => Jid { user: n.text("id") ?? return .None, server: GROUP_SERVER } }
+    // Some answers name it with the server.
+    if Jid.from_chat(id.user) is .Some(whole) { id = whole }
+    if id.user.is_empty() || id.server != GROUP_SERVER { return .None }
+    .Some((id, n.text("subject") ?? ""))
+}
+
+/// What a tie between two groups means for the one that hears of it.
+fn tie_in(n: Node) -> Option<GroupNews> {
+    let on = n.tag == "link"
+    let (group, name) = target_in(n.child("group") ?? return .None) ?? return .None
+    match n.text(if on { "link_type" } else { "unlink_type" }) ?? "" {
+        "parent_group" => .Some(if on { .CameIn { community: group, name } } else { .WentOut { community: group, name } }),
+        "sub_group" | "sibling_group" => .Some(if on { .GroupCame { group, name } } else { .GroupWent { group, name } }),
+        _ => .None,
+    }
+}
+
+/// `teller` has said that another group came or went. That one may be ours too, and need not hear of it itself.
+fn Client.tie_other(mut c: Client, teller: GroupInfo, n: Node, what: GroupNews, by: Option<Jid>) needs { Vault } fails { VaultError } {
+    // A sister tells it, or the community itself.
+    let community = if (n.text("link_type") ?? n.text("unlink_type") ?? "") == "sub_group" { teller.jid.clone() } else { (teller.community ?? return).clone() }
+    let (group, now): (Jid, GroupNews) = match what {
+        .GroupCame { group, .. } => (group.clone(), .CameIn { community, name: teller.name.clone() }),
+        .GroupWent { group, .. } => (group.clone(), .WentOut { community, name: teller.name.clone() }),
+        _ => return,
+    }
+    c.noted(group, now, by)
+    let g = c.group(group)? ?? return
+    g.change(now, by)
+    c.keep_crowd(g)
+    c.events.push(.Groups([g]))
+}
+
+/// The groups in an answer that somebody could join: not the announcements, and none that we are in.
+fn Client.open_groups(c: Client, n: Node) -> Option<Vec<OpenGroup>> needs { Vault } fails { VaultError } {
+    let list = n.child("sub_groups") ?? return .None
+    let out: Vec<OpenGroup> = []
+    let .Nodes(all) = list.content else { return .Some(out) }
+    for g in all {
+        if g.tag != "group" || g.child("default_sub_group") is .Some(_) { continue }
+        let (jid, name) = target_in(g) ?? continue
+        if c.group(jid)? is .Some(known) { if c.in_crowd(known) is .Some(_) { continue } }
+        out.push(OpenGroup { jid, name, people: std.text.parse_u64(g.text("size") ?? "") ?? 0 })
+    }
+    .Some(out)
+}

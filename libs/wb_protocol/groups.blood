@@ -39,6 +39,10 @@ pub struct GroupInfo {
     pub community: Option<Jid> = .None
     /// No group but a community, which only holds others together.
     pub is_community: bool = false
+    /// It has the announcements of its community.
+    pub is_news: bool = false
+    /// An admin has to agree before somebody is in.
+    pub asks: bool = false
 }
 
 /// What has happened in a group.
@@ -61,6 +65,14 @@ pub enum GroupNews {
     Expires(u64)
     /// A new picture, or with false none any more.
     Picture(bool)
+    /// An admin has to agree before somebody is in.
+    AsksFirst(bool)
+    /// This group belongs to a community now, or does not any more.
+    CameIn { community: Jid, name: str }
+    WentOut { community: Jid, name: str }
+    /// Another group of the same community came or went.
+    GroupCame { group: Jid, name: str }
+    GroupWent { group: Jid, name: str }
 }
 
 const GROUP_QUESTION: str = "wb-group-"
@@ -91,6 +103,13 @@ fn Asking.new() -> Asking { Asking { open: Map.new(), asked: Map.new(), late: []
 priv fn Asking.waits_for(a: Asking, group: Jid) -> bool {
     for (_, j) in a.open.entries() { if j.user.is_empty() || j == group { return true } }
     false
+}
+
+/// All groups that we know something about.
+fn Client.all_crowds(c: Client) -> Vec<GroupInfo> needs { Vault } fails { VaultError } {
+    let out: Vec<GroupInfo> = []
+    for key in c.names("crowd/")? { if c.group(Jid { user: key[6..].clone(), server: GROUP_SERVER })? is .Some(g) { out.push(g) } }
+    out
 }
 
 /// What we know about a group.
@@ -163,6 +182,8 @@ fn Client.on_group_answer(mut c: Client, n: Node) needs { Vault } fails { VaultE
         c.keep_crowd(g)
         c.judge(g.jid)?
     }
+    // The community of a group may not be among them, and then nobody knows its name.
+    for g in all { if g.community is .Some(j) { c.wonder(j)? } }
     c.events.push(.Groups(all))
 }
 
@@ -187,6 +208,7 @@ fn Client.on_group_notice(mut c: Client, n: Node) needs { Vault } fails { VaultE
             } else if what_happened(child, by, g.members) is .Some(it) {
                 g.change(it, by)
                 c.noted(chat, it, by)
+                if it is .GroupCame { .. } | .GroupWent { .. } { c.tie_other(g, child, it, by)? }
                 news.push(it)
             }
         }
@@ -243,6 +265,8 @@ priv fn what_happened(n: Node, by: Option<Jid>, known: [GroupMember]) -> Option<
         "ephemeral" => .Some(.Expires(std.text.parse_u64(n.text("expiration") ?? "") ?? return .None)),
         "not_ephemeral" => .Some(.Expires(0)),
         "delete" => .Some(.Ended),
+        "membership_approval_mode" => .Some(.AsksFirst(asks_first(n))),
+        "link" | "unlink" => tie_in(n),
         _ => .None,
     }
 }
@@ -262,7 +286,10 @@ fn GroupInfo.change(mut g: GroupInfo, what: GroupNews, by: Option<Jid>) {
         .OnlyAdminsChange(on) => g.only_admins_change = on,
         .OnlyAdminsAdd(on) => g.members_add = !on,
         .Expires(seconds) => g.expires = seconds,
-        .Made | .Picture(_) => (),
+        .AsksFirst(on) => g.asks = on,
+        .CameIn { community, .. } => g.community = .Some(community.clone()),
+        .WentOut { community, .. } => if g.community == .Some(community.clone()) { g.community = .None; g.is_news = false },
+        .Made | .Picture(_) | .GroupCame { .. } | .GroupWent { .. } => (),
     }
 }
 
@@ -276,6 +303,9 @@ priv fn GroupInfo.add(mut g: GroupInfo, m: GroupMember) {
 priv fn GroupInfo.set_role(mut g: GroupInfo, who: Jid, role: Role) { for m in mut g.members { if m.jid == who || m.number == .Some(who.clone()) { m.role = role } } }
 
 priv fn all_may_add(n: Node) -> bool { (std.bytes.to_str(n.bytes()) ?? "") == "all_member_add" }
+
+/// Like whatsmeow: only a clear "off" means that everybody gets in.
+priv fn asks_first(n: Node) -> bool { (n.child("group_join") ?? Node { tag: "" }).text("state") != .Some("off") }
 
 priv fn about_in(n: Node) -> Option<str> {
     let body = n.child("body") ?? return .None
@@ -316,6 +346,8 @@ fn GroupInfo.read(n: Node) -> Option<GroupInfo> {
                 "ephemeral" => g.expires = std.text.parse_u64(child.text("expiration") ?? "") ?? 0,
                 "linked_parent" => g.community = child.address("jid"),
                 "parent" => g.is_community = true,
+                "default_sub_group" => g.is_news = true,
+                "membership_approval_mode" => g.asks = asks_first(child),
                 _ => (),
             }
         }
@@ -338,5 +370,7 @@ priv fn GroupInfo.node(g: GroupInfo) -> Node {
     if g.expires > 0 { all.push(Node { tag: "ephemeral", attrs: [attr("expiration", "${g.expires}")] }) }
     if g.community is .Some(j) { all.push(Node { tag: "linked_parent", attrs: [address("jid", j)] }) }
     if g.is_community { all.push(Node { tag: "parent" }) }
+    if g.is_news { all.push(Node { tag: "default_sub_group" }) }
+    if g.asks { all.push(Node { tag: "membership_approval_mode", content: .Nodes([Node { tag: "group_join", attrs: [attr("state", "on")] }]) }) }
     Node { tag: "group", attrs: [attr("id", g.jid.user), attr("subject", g.name)], content: .Nodes(all) }
 }

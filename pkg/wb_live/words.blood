@@ -559,15 +559,23 @@ fn Live.sentence(mut l: Live, by: Option<wb_protocol.Jid>, name: str, what: wb_p
         .Removed(all) => "$who removed ${l.people(all)?}",
         .Promoted(all) => "$who made ${l.people(all)?} admin",
         .Demoted(all) => "$who took the admin role from ${l.people(all)?}",
-        .Named(title) => "$who named the group “${neat(title).replace("“", "\"").replace("”", "\"")}”",
+        .Named(title) => "$who named the group ${quoted(title)}",
         .About(text) => if text.is_empty() { "$who removed the description" } else { "$who changed the description" },
         .OnlyAdminsWrite(on) => if on { "Only admins can write now" } else { "Everybody can write now" },
         .OnlyAdminsChange(on) => if on { "Only admins can change the group now" } else { "Everybody can change the group now" },
         .OnlyAdminsAdd(on) => if on { "Only admins can add people now" } else { "Everybody can add people now" },
         .Expires(seconds) => if seconds == 0 { "New messages stay" } else { "New messages disappear after ${span_of(seconds)}" },
         .Picture(on) => if on { "$who changed the picture" } else { "$who removed the picture" },
+        .AsksFirst(on) => if on { "An admin has to agree now before somebody can join" } else { "Everybody can join now, and no admin has to agree" },
+        .CameIn { name, .. } => if name.is_empty() { "$who added this group to a community" } else { "$who added this group to the community ${quoted(name)}" },
+        .WentOut { name, .. } => if name.is_empty() { "$who took this group out of its community" } else { "$who took this group out of the community ${quoted(name)}" },
+        .GroupCame { name, .. } => if name.is_empty() { "$who added a group to the community" } else { "$who added the group ${quoted(name)} to the community" },
+        .GroupWent { name, .. } => if name.is_empty() { "$who took a group out of the community" } else { "$who took the group ${quoted(name)} out of the community" },
     }
 }
+
+/// A name that somebody has chosen, so that it cannot end its quotes and go on as a sentence of ours.
+priv fn quoted(name: str) -> str { "“${neat(name).replace("“", "\"").replace("”", "\"")}”" }
 
 priv fn span_of(seconds: u64) -> str {
     let (n, word) = if seconds >= 86_400 { (seconds / 86_400, "day") } else { (std.num.max(seconds / 3600, 1), "hour") }

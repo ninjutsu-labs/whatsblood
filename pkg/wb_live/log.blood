@@ -153,6 +153,7 @@ fn Fact.event(e: wb_protocol.Event) -> Option<Fact> {
         .Names(all) => "history, ${all.len()} names",
         .Groups(all) => "${all.len()} groups",
         .GroupNews { .. } => "a notice of a group",
+        .OpenGroups { groups, .. } => "${groups.len()} groups that are open",
         .Ordered { why, refused, .. } => "an order is ${match why {
             .None => "through",
             .Some(.NotThere) => "refused, not there",

@@ -23,6 +23,8 @@ pub enum Order {
     Name { group: Jid, name: str }
     Describe { group: Jid, about: str }
     Leave { group: Jid }
+    /// Which groups of this community could we join? The answer is `OpenGroups`, or `Ordered` with a reason.
+    OpenGroups { community: Jid }
 }
 
 /// Why the server does not do it.
@@ -66,14 +68,15 @@ fn hindered(n: Node) -> Option<Hindrance> {
     }
 }
 
-/// Sends an order. `serial` comes back with the answer. A client that only reads gets its no here.
+/// Sends an order. `serial` comes back with the answer. A client that only reads gets its no here,
+/// unless it is a question.
 pub fn Client.order(mut c: Client, serial: u64, what: Order) -> Step needs { Vault, std.sys.Random } fails { VaultError } {
     try { c.put_order(serial, what)? } catch { e => { c.undo(); fail e } }
     c.finish()
 }
 
 priv fn Client.put_order(mut c: Client, serial: u64, what: Order) needs { Vault, std.sys.Random } fails { VaultError } {
-    if c.read_only || c.foreign {
+    if (c.read_only && !(what is .OpenGroups { .. })) || c.foreign {
         c.events.push(.Ordered { serial, chat: .None, why: .Some(.NotAllowed), refused: [] })
         return
     }
@@ -111,6 +114,11 @@ priv fn Client.put_order(mut c: Client, serial: u64, what: Order) needs { Vault,
         .Describe { group, .. } => {
             // A new description has to name the one before, and another admin may have changed it just now.
             c.out.push(Node { tag: "iq", attrs: [attr("id", id), attr("xmlns", "w:g2"), attr("type", "get"), address("to", group)], content: .Nodes([Node { tag: "query", attrs: [attr("request", "interactive")] }]) })
+            let _ = c.orders.open.insert(id, open)
+            return
+        },
+        .OpenGroups { community } => {
+            c.out.push(Node { tag: "iq", attrs: [attr("id", id), attr("xmlns", "w:g2"), attr("type", "get"), address("to", community)], content: .Nodes([Node { tag: "sub_groups" }]) })
             let _ = c.orders.open.insert(id, open)
             return
         },
@@ -204,6 +212,10 @@ fn Client.on_order_answer(mut c: Client, n: Node) needs { Vault, std.sys.Random 
         .Name { group, name } => c.change_crowd(group, .Named(name.clone()))?,
         .Describe { group, about } => if open.described { c.change_crowd(group, .About(about.clone()))? } else {
             if c.describe(n, open.clone(), group, about) { return }
+            why = .Some(.Other)
+        },
+        .OpenGroups { community } => {
+            if c.open_groups(n)? is .Some(groups) { c.events.push(.OpenGroups { serial, community: community.clone(), groups }); return }
             why = .Some(.Other)
         },
         .Leave { group } => if c.group(group)? is .Some(g) {

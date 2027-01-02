@@ -133,6 +133,8 @@ pub enum Event {
     Receipt { chat: Jid, who: Jid, ids: Vec<str>, how: Reached, at: i64 }
     /// The server describes these groups, because we have asked or because one is new.
     Groups(Vec<GroupInfo>)
+    /// The answer to `Order.OpenGroups`.
+    OpenGroups { serial: u64, community: Jid, groups: Vec<OpenGroup> }
     /// Something has happened in a group. `name` is what the one who did it calls themselves.
     GroupNews { id: str, chat: Jid, by: Option<Jid>, name: str, at: i64, what: GroupNews }
     /// What became of an `order`. `chat` is the new chat or group. `why` says that nothing has happened, `refused` who of

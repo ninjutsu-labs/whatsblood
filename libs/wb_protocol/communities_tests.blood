@@ -1,0 +1,161 @@
+namespace wb_protocol
+
+priv const TOWN: str = "500"
+priv const TOWN_NEWS: str = "501"
+priv const TOWN_CHOIR: str = "502"
+
+priv fn town_jid(user: str) -> Jid { jid(user, "g.us", 0) }
+
+priv fn plain(tag: str, attrs: Vec<Attr>) -> Node { Node { tag: tag.clone(), attrs: attrs.clone() } }
+
+/// A group with us in it, and what the server adds to it.
+priv fn in_town(id: str, name: str, role: str, more: Vec<Node>) -> Node {
+    let me: Vec<Attr> = [address("jid", jid("100000000000001", "lid", 0))]
+    if !role.is_empty() { me.push(attr("type", role)) }
+    let all: Vec<Node> = [plain("participant", me), plain("participant", [address("jid", mina())])]
+    all.append_cloned(more)
+    Node { tag: "group", attrs: [attr("id", id), attr("subject", name)], content: .Nodes(all) }
+}
+
+priv fn parent(id: str) -> Node { plain("linked_parent", [address("jid", town_jid(id))]) }
+
+priv fn g2(s: Step) -> Vec<Node> { [n.clone() for n in s.nodes if n.text("xmlns") == .Some("w:g2")] }
+
+priv fn town_answer(question: Node, children: Vec<Node>) -> Node {
+    Node { tag: "iq", attrs: [attr("id", question.text("id") ?? ""), attr("type", "result"), address("from", question.address("to") ?? server_jid())], content: .Nodes(children.clone()) }
+}
+
+priv fn town_notice(id: str, group: str, changes: Vec<Node>) -> Node {
+    Node { tag: "notification", attrs: [attr("id", id), attr("type", "w:gp2"), address("from", town_jid(group)), address("participant", mina()), attr("t", "1800000000"), attr("notify", "Mina")], content: .Nodes(changes.clone()) }
+}
+
+/// `change` is link or unlink, and `kind` what `group` is for the one that hears it.
+priv fn tie(change: str, kind: str, group: str, name: str) -> Node {
+    Node { tag: change.clone(), attrs: [attr("${change}_type", kind)], content: .Nodes([plain("group", [address("jid", town_jid(group)), attr("subject", name)])]) }
+}
+
+/// The town with its announcements and the choir. We lead nothing.
+priv fn app_in_town() -> App needs { std.sys.Random } fails { VaultError, LinkError, wb_signal.SignalError, wb_signal.CryptoError } {
+    let a = linked_app()?
+    let question = g2(a.logs_in(50)?.1)[0].clone()
+    let asks = Node { tag: "membership_approval_mode", content: .Nodes([plain("group_join", [attr("state", "on")])]) }
+    let _ = a.on(town_answer(question, [Node { tag: "groups", content: .Nodes([
+        in_town(TOWN, "Our town", "", [plain("parent", [])]), in_town(TOWN_NEWS, "Our town", "", [parent(TOWN), plain("default_sub_group", []), plain("announcement", [])])
+        in_town(TOWN_CHOIR, "Choir", "admin", [parent(TOWN), asks]), in_town("900", "Alone", "", [])
+    ]) }]))?
+    a
+}
+
+priv fn App.asks(mut a: App, serial: u64, what: Order) -> Step needs { std.sys.Random } fails { VaultError } {
+    let s = provide { Disk(a.disk) } { a.c.order(serial, what)? }
+    a.keep(s)
+    s
+}
+
+priv fn App.towns(a: App) -> str fails { VaultError } {
+    let out = ""
+    for t in provide { Disk(a.disk) } { a.c.communities()? } {
+        let groups: Vec<str> = [g.user.clone() for g in t.groups]
+        out.push("${t.jid.user} ${t.name} news ${match t.news { .Some(j) => j.user.clone(), .None => "-" }} groups ${std.text.join(groups, ",")}${if t.leads { " leads" } else { "" }}; ")
+    }
+    out
+}
+
+test "which groups belong to a community is kept, and which one has the announcements" {
+    provide { std.sys.Host } {
+        let a = app_in_town()?
+        assert a.towns()? == "500 Our town news 501 groups 502; "
+        a.restart()?
+        assert a.towns()? == "500 Our town news 501 groups 502; "
+        let (news, choir) = provide { Disk(a.disk) } { (a.c.group(town_jid(TOWN_NEWS))?, a.c.group(town_jid(TOWN_CHOIR))?) }
+        assert news is .Some(n) && n.is_news && !n.asks && n.only_admins_write
+        assert choir is .Some(g) && !g.is_news && g.asks && g.community == .Some(town_jid(TOWN))
+    }
+}
+
+test "a group comes into a community and goes out of it, whoever of the two is told" {
+    provide { std.sys.Host } {
+        let a = app_in_town()?
+        let s = a.on(town_notice("1", "900", [tie("link", "parent_group", TOWN, "Our town")]))?
+        assert s.events[0] is .GroupNews { what: .CameIn { community, name }, .. } && community == town_jid(TOWN) && name == "Our town"
+        assert a.towns()? == "500 Our town news 501 groups 502,900; "
+        // The town says it, and the notice for the group itself never comes.
+        let t = a.on(town_notice("2", TOWN, [tie("unlink", "sub_group", "900", "Alone")]))?
+        assert t.events.find_index({ e => e is .GroupNews { chat, what: .GroupWent { group, name }, .. } && chat == town_jid(TOWN) && group == town_jid("900") && name == "Alone" }) is .Some(_)
+        assert a.towns()? == "500 Our town news 501 groups 502; "
+        let _ = a.on(town_notice("3", TOWN, [tie("link", "sub_group", "900", "Alone")]))?
+        assert a.towns()? == "500 Our town news 501 groups 502,900; "
+        // A sister says it.
+        let _ = a.on(town_notice("4", TOWN_NEWS, [tie("unlink", "sibling_group", "900", "Alone")]))?
+        assert a.towns()? == "500 Our town news 501 groups 502; "
+        // Another community than ours says nothing about it.
+        let _ = a.on(town_notice("5", TOWN_CHOIR, [tie("unlink", "parent_group", "777", "Other")]))?
+        assert a.towns()? == "500 Our town news 501 groups 502; "
+        // A group that we are not in is news, and not one of ours.
+        let n = a.on(town_notice("6", TOWN, [tie("link", "sub_group", "903", "Chess")]))?
+        assert n.events.find_index({ e => e is .GroupNews { what: .GroupCame { name, .. }, .. } && name == "Chess" }) is .Some(_)
+        assert a.towns()? == "500 Our town news 501 groups 502; "
+        for odd in [tie("link", "cousin", "900", "x"), plain("link", [attr("link_type", "sub_group")]), tie("link", "parent_group", "", "x")] {
+            assert a.on(town_notice("7", "900", [odd.clone()]))?.events.is_empty()
+        }
+        assert a.towns()? == "500 Our town news 501 groups 502; "
+    }
+}
+
+test "a change of a community that comes before an older answer is not lost" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let question = g2(a.logs_in(50)?.1)[0].clone()
+        let _ = a.on(town_notice("1", TOWN, [tie("link", "sub_group", "900", "Alone")]))?
+        let _ = a.on(town_answer(question, [Node { tag: "groups", content: .Nodes([in_town(TOWN, "Our town", "superadmin", [plain("parent", [])]), in_town("900", "Alone", "", [])]) }]))?
+        assert a.towns()? == "500 Our town news - groups 900 leads; "
+    }
+}
+
+test "who has left a community does not see it any more, and one that is known only by a group of it is asked for" {
+    provide { std.sys.Host } {
+        let a = app_in_town()?
+        let me = plain("participant", [address("jid", jid("100000000000001", "lid", 0))])
+        for id in [TOWN, TOWN_NEWS, TOWN_CHOIR] { let _ = a.on(town_notice("go $id", id, [Node { tag: "remove", content: .Nodes([me.clone()]) }]))? }
+        assert a.towns()? == ""
+
+        let b = linked_app()?
+        let question = g2(b.logs_in(50)?.1)[0].clone()
+        let asked = g2(b.on(town_answer(question, [Node { tag: "groups", content: .Nodes([in_town(TOWN_CHOIR, "Choir", "", [parent(TOWN)]), in_town("503", "Chess", "", [parent(TOWN)])]) }]))?)
+        assert asked.len() == 1 && asked[0].address("to") == .Some(town_jid(TOWN)) && asked[0].text("type") == .Some("get")
+        assert b.towns()? == "500  news - groups 502,503; "
+        let _ = b.on(town_answer(asked[0], [in_town(TOWN, "Our town", "", [plain("parent", [])])]))?
+        assert b.towns()? == "500 Our town news - groups 502,503; "
+    }
+}
+
+test "the groups one can join are asked for, also by a client that only reads" {
+    provide { std.sys.Host } {
+        for quiet in [false, true] {
+            let a = app_in_town()?
+            a.c.read_only = quiet
+            let s = a.asks(7, .OpenGroups { community: town_jid(TOWN) })?
+            let asked = g2(s)
+            assert asked.len() == 1 && asked[0].text("type") == .Some("get") && asked[0].address("to") == .Some(town_jid(TOWN)) && asked[0].child("sub_groups") is .Some(_) && s.events.is_empty()
+            let there = a.on(town_answer(asked[0], [Node { tag: "sub_groups", content: .Nodes([
+                Node { tag: "group", attrs: [attr("id", TOWN_NEWS), attr("subject", "Our town")], content: .Nodes([plain("default_sub_group", [])]) }
+                plain("group", [attr("id", TOWN_CHOIR), attr("subject", "Choir")]), plain("group", [attr("id", "601"), attr("subject", "Chess"), attr("size", "14")])
+                plain("group", [address("jid", town_jid("602")), attr("subject", "Football")]), plain("group", []), plain("noise", [attr("id", "603")])
+                Node { tag: "group", attrs: [attr("id", "604"), attr("subject", "Other news")], content: .Nodes([plain("default_sub_group", [])]) }
+            ]) }]))?
+            assert there.events.len() == 1 && there.events[0] is .OpenGroups { serial: 7, community, groups } && community == town_jid(TOWN)
+                && groups == [OpenGroup { jid: town_jid("601"), name: "Chess", people: 14 }, OpenGroup { jid: town_jid("602"), name: "Football" }]
+        }
+    }
+}
+
+test "a no to the question for groups is told as one" {
+    provide { std.sys.Host } {
+        let a = app_in_town()?
+        let asked = g2(a.asks(8, .OpenGroups { community: town_jid(TOWN) })?)[0].clone()
+        let s = a.on(Node { tag: "iq", attrs: [attr("id", asked.text("id") ?? ""), attr("type", "error")], content: .Nodes([plain("error", [attr("code", "403")])]) })?
+        assert s.events.len() == 1 && s.events[0] is .Ordered { serial: 8, why: .Some(.NotAllowed), .. }
+        let again = g2(a.asks(9, .OpenGroups { community: town_jid(TOWN) })?)[0].clone()
+        assert a.on(town_answer(again, []))?.events[0] is .Ordered { serial: 9, why: .Some(.Other), .. }
+    }
+}
