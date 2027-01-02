@@ -33,13 +33,16 @@ tools/measure.sh build/whatsblood build/real.db --cold      # like the first sta
 | Chat list and newest messages on screen after the start | under 1 s | **0.15 s** | **0.17 s** | **0.16 s** |
 | Open a chat, slowest of 40 | under 50 ms | **30 ms** | **39 ms** | **49 ms** |
 | Open the biggest chat | under 50 ms | **13 ms** | **20 ms** | **25 ms** |
-| The very first search, one letter | under 100 ms | **34 ms** | 137 ms, **missed** | **58 ms** |
-| The other searches, slowest of 7 | under 100 ms | **39 ms** | **49 ms** | **49 ms** |
+| The very first search, one letter | under 100 ms | **51 ms** | 137 ms, **missed** | **58 ms** |
+| The other searches, slowest of 7 | under 100 ms | **55 ms** | **49 ms** | **49 ms** |
 | A frame while scrolling, our own work, slowest of 600 | under 16 ms | **6 ms** | **11 ms** | **9 ms** |
 | A frame while scrolling, showing it, 99 of 100 | | 17 ms | 21 ms | 20 ms |
 | A frame while scrolling, showing it, slowest of 600 | | 24 ms | 43 ms | 25 ms |
 | A frame while typing, our own work, slowest of 100 | under 16 ms | **1.6 ms** | **2.3 ms** | **4.0 ms** |
 | Processor time in 10 s of doing nothing | close to 0 | **0 ms** | | |
+
+The two searches were that slow in the one run that also brought the file to a new version. In the run after it they took 36 ms and
+34 ms.
 
 **Missed:**
 
