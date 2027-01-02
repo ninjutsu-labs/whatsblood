@@ -29,7 +29,7 @@ func TestOurClientLooksAfterGroups(t *testing.T) {
 
 	// Somebody we have never written to.
 	x.p.say("newchat +1-555-020-0001")
-	if line := x.p.wait("chats " + one); line != "chats "+one+" +15550200001 false" {
+	if line := x.p.wait("Event.Chats"); !strings.Contains(line, "id: "+one+", name: +15550200001, group: false") {
 		t.Errorf("the new chat: %q", line)
 	}
 	x.p.wait("opened 1 Why.Nothing " + one)
@@ -40,9 +40,10 @@ func TestOurClientLooksAfterGroups(t *testing.T) {
 
 	s.MakePrivate(memberLID(2), "403")
 	x.p.say("newgroup Choir " + one + "," + two + "," + one)
-	line := x.p.wait("chats ")
-	chat := strings.Fields(line)[1]
-	if line != "chats "+chat+" Choir true" {
+	line := x.p.wait("Event.Chats")
+	_, chat, _ := strings.Cut(line, "id: ")
+	chat, _, _ = strings.Cut(chat, ",")
+	if !strings.Contains(line, "id: "+chat+", name: Choir, group: true") {
 		t.Errorf("the new group: %q", line)
 	}
 	x.p.wait("opened 2 Why.Nothing " + chat)

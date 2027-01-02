@@ -75,6 +75,9 @@ priv const MAX_GROUPS_TRIES: u8 = 3
 
 priv fn crowd_key(group: Jid) -> str { "crowd/${group.user}" }
 
+/// So many changes are kept for an answer that is still to come.
+priv const MAX_LATE: u64 = 1000
+
 /// What was asked on this connection.
 struct Asking {
     /// The id of each question, and its group. An empty user means all groups.
@@ -187,7 +190,12 @@ fn Client.on_group_notice(mut c: Client, n: Node) needs { Vault } fails { VaultE
 }
 
 /// An answer that is still on its way may be older than this change.
-fn Client.noted(mut c: Client, chat: Jid, what: GroupNews, by: Option<Jid>) { if c.asking.waits_for(chat) { c.asking.late.push((chat.clone(), what.clone(), by.clone())) } }
+fn Client.noted(mut c: Client, chat: Jid, what: GroupNews, by: Option<Jid>) {
+    if !c.asking.waits_for(chat) { return }
+    c.asking.late.push((chat.clone(), what.clone(), by.clone()))
+    // So much happens, and no answer comes. One that comes now would be too old: the next login asks again.
+    if c.asking.late.len() > MAX_LATE { c.asking.open = Map.new(); c.asking.late = [] }
+}
 
 /// A group has another picture. Those of people are no news.
 fn Client.on_picture_notice(mut c: Client, n: Node) needs { Vault } fails { VaultError } {

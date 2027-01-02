@@ -157,6 +157,20 @@ own save and a pause after it, and after a new start it goes on where it was.
 person. Then the rest is cleared in one go first, so that nothing goes that nobody has cleared. New messages wait for that: 1.0 s with
 20,000 messages, 8.5 s with 100,000.
 
+## Who has read a message in a big group
+
+A group of 1,000 people, with the real client against our own server (a load of 20). Each of them says that they have my message, and
+later that they have read it. The numbers are the work of the processor for all 1,000 of one kind together:
+
+| How they come | page with the readers closed: has it, read it | page open: has it, read it |
+|---|---|---|
+| all at once | 20, 40 ms | 50, 30 ms |
+| one by one | 0.65, 0.74 s | 1.2, 1.2 s |
+
+**How:** counting comes first. Who it was is looked up only when enough people are there for a new tick, and not any more when everybody
+has read it. The open page rests after each update for twenty times as long as the update took. Before that, a receipt that came alone
+cost 10 ms.
+
 ## The check of the file
 
 Opening reads only what is needed (0.4 to 15 ms). Blood's normal opening reads the whole file, 0.5 to 3 s. So the full check runs

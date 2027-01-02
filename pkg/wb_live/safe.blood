@@ -258,7 +258,7 @@ pub layer SealedKeep(ring: std.sync.Shared<std.sync.Mutex<KeyRing>>): Keep needs
     fn shows(path: str) -> bool fails { wb_protocol.VaultError } { Keep.shows(path)? }
     fn tidied(done: [wb_store.Gone], stuck: [wb_store.Gone]) fails { wb_protocol.VaultError } { Keep.tidied(done, stuck)? }
     fn reached(chat: str, id: str) -> Vec<wb_store.Reached> fails { wb_protocol.VaultError } { Keep.reached(chat, id)? }
-    fn reached_many(chat: str, id: str) -> u64 fails { wb_protocol.VaultError } { Keep.reached_many(chat, id)? }
+    fn counted(chat: str, id: str) -> wb_store.ReachCount fails { wb_protocol.VaultError } { Keep.counted(chat, id)? }
     fn commit(secrets: [wb_protocol.Change], same: [SamePerson], events: [wb_model.Event], reached: [wb_store.Reached]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let all: Vec<wb_protocol.Change> = []
         let k = key_of(ring)

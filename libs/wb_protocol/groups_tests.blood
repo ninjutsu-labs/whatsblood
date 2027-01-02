@@ -169,6 +169,23 @@ test "a change that comes while we wait for an answer is not lost, whatever the 
     }
 }
 
+test "changes do not pile up when an answer never comes" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let question = about_groups(a.logs_in(50)?.1)[0].clone()
+        let most: u64 = 0
+        for i in 0..MAX_LATE + 5 {
+            let _ = a.on(group_notice("$i", CREW, mina(), [leaf("subject", [attr("subject", "Name $i")])]))?
+            most = std.num.max(most, a.c.asking.late.len())
+        }
+        assert most == MAX_LATE && a.c.asking.late.is_empty()
+        // The answer would be too old by now. So the next login asks once more.
+        assert a.on(all_groups(question, [crew_node(CREW)]))?.events.is_empty() && a.crew(CREW)? is .None
+        a.restart()?
+        assert about_groups(a.logs_in(50)?.1).len() == 1
+    }
+}
+
 test "who may add people is known, and changes" {
     provide { std.sys.Host } {
         let a = app_with_crew()?

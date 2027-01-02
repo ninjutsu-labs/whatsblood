@@ -230,7 +230,7 @@ priv fn put_vote(mut db: bsqlite.Database, row: i64, v: wb_model.Vote) needs { s
 }
 
 priv fn tick_code(x: wb_model.Ticks) -> u64 { match x { .Incoming => 0, .Waiting => 1, .Sent => 2, .Delivered => 3, .Read => 4, .Failed => 5 } }
-priv fn tick_from(x: i64) -> wb_model.Ticks { match x { 1 => .Waiting, 2 => .Sent, 3 => .Delivered, 4 => .Read, 5 => .Failed, _ => .Incoming } }
+fn tick_from(x: i64) -> wb_model.Ticks { match x { 1 => .Waiting, 2 => .Sent, 3 => .Delivered, 4 => .Read, 5 => .Failed, _ => .Incoming } }
 // A download that was running when the program ended has to start again.
 priv fn state_code(x: wb_model.FileState) -> u64 { match x { .Remote | .Loading => 0, .Ready => 1, .Failed => 2 } }
 priv fn form_code(x: wb_model.Form) -> u64 { match x { .Plain => 0, .Gif => 1, .Voice => 2, .Sticker => 3 } }

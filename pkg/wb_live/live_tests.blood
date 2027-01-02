@@ -135,7 +135,14 @@ layer ShelfKeep(shared: std.sync.Shared<std.sync.Mutex<Shelf>>): Keep {
         })
     }
     fn reached(chat: str, id: str) -> Vec<wb_store.Reached> { std.sync.Shared.with_mutex<Shelf, Vec<wb_store.Reached>>(shared, |mut s: Shelf| { [x.clone() for x in s.reached if x.chat == chat && x.id == id] }) }
-    fn reached_many(chat: str, id: str) -> u64 { std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { [x.id.clone() for x in s.reached if x.chat == chat && x.id == id].len() }) }
+    fn counted(chat: str, id: str) -> wb_store.ReachCount {
+        std.sync.Shared.with_mutex<Shelf, wb_store.ReachCount>(shared, |mut s: Shelf| {
+            let out = wb_store.ReachCount { ticks: .Sent }
+            for x in s.reached { if x.chat == chat && x.id == id { out.all += 1; if x.read { out.read += 1 } } }
+            for e in s.events { if e is .Ticked { chat: c, id: i, ticks } { if c == chat && i == id { out.ticks = ticks } } }
+            out
+        })
+    }
     fn gone(_again: bool) -> Option<Vec<wb_store.Gone>> { .None }
     fn shows(_path: str) -> bool { false }
     fn tidied(_done: [wb_store.Gone], _stuck: [wb_store.Gone]) {}

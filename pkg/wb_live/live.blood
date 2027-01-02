@@ -22,7 +22,7 @@ pub service Keep {
     /// Who has this message of mine, and who has read it. Empty for one that is not here.
     fn reached(chat: str, id: str) -> Vec<wb_store.Reached> fails { wb_protocol.VaultError };
     /// How many people that are, without naming them. Cheap in a big group too.
-    fn reached_many(chat: str, id: str) -> u64 fails { wb_protocol.VaultError };
+    fn counted(chat: str, id: str) -> wb_store.ReachCount fails { wb_protocol.VaultError };
     /// Saves all of it in one transaction, and returns when it is safe on the disk. First the chats of
     /// `same` are joined, then come the events. Gives back what the window has to hear: a message that was
     /// there before is not new again. `reached` says who has my messages by now.
@@ -144,6 +144,18 @@ struct Watch {
     /// The message of mine whose readers it shows.
     chat: str = ""
     id: str = ""
+    /// Each of the two has changed, and the window does not know it yet.
+    new_page: bool = false
+    new_reach: bool = false
+    /// Not before this moment.
+    rest: u64 = 0
+}
+
+/// What one step says about a message of mine in a group: who has it, and whether they have read it.
+struct Crowd {
+    chat: wb_protocol.Jid
+    id: str
+    fresh: Vec<(str, bool)> = []
 }
 
 struct Live {
@@ -531,7 +543,9 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
         if l.get_files(mut f, mut line, w, gets) is .Some(end) { return end }
         if l.digest(mut d, mut line, w, loads) is .Some(end) { return end }
         if l.tidy(mut f, w) is .Some(end) { return end }
+        if (try l.tell_watched(w)) is .Err(why) { return .Disk(why) }
         let wake = if l.untidy { std.sys.Clock.now() + TIDY_PAUSE } else { std.num.min(d.wakes(), f.wakes(l)) }
+        if l.watch.waits() { wake = std.num.min(wake, l.watch.rest) }
         if l.leaving > 0 { wake = l.leaving } else {
             match l.change_key(w, d) {
                 .Ok(next) => wake = std.num.min(wake, next),
@@ -653,7 +667,7 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
     for e in step.events { if e is .Person { lid, number } { same.push(SamePerson { lid: lid.chat(), number: number.chat() }) } }
     // Who has my messages by now, and which of them are in groups.
     let reached: Vec<wb_store.Reached> = []
-    let crowds: Vec<(wb_protocol.Jid, str)> = []
+    let crowds: Map<str, Crowd> = Map.new<str, Crowd>()
     let titles: Map<str, str> = Map.new()
     for e in step.events {
         let all: Vec<(str, str)> = match e {
@@ -735,7 +749,13 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
                     if !(try { wrote(wb_model.ME, place, id, same, events)? } catch { why => return .Some(.Disk(why)) }) { continue }
                     reached.push(wb_store.Reached { chat: place.clone(), id: id.clone(), who: name_now(who, same), at, read: how != .Delivered })
                     // In a group everybody has to have it.
-                    if chat.server == wb_protocol.GROUP_SERVER { crowds.push((chat.clone(), id.clone())) }
+                    if chat.server == wb_protocol.GROUP_SERVER {
+                        // Many people say it of one message in one step.
+                        let key = "$place $id"
+                        let them = crowds.remove(key) ?? Crowd { chat: chat.clone(), id: id.clone() }
+                        them.fresh.push((name_now(who, same), how != .Delivered))
+                        let _ = crowds.insert(key, them)
+                    }
                     else { events.push(.Ticked { chat: place.clone(), id: id.clone(), ticks: if how == .Delivered { .Delivered } else { .Read } }) }
                 }
             },
@@ -751,12 +771,9 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
             },
         }
     }
-    for i in 0..crowds.len() {
-        let (chat, id) = crowds[i].clone()
-        // Many people say it of one message in one step.
-        if crowds.find_index({ x => x.0 == chat && x.1 == id }) != .Some(i) { continue }
-        let ticks = try { l.ticks_of(chat, id, reached)? } catch { why => return .Some(.Disk(why)) }
-        if ticks is .Some(t) { events.push(.Ticked { chat: chat.chat(), id, ticks: t }) }
+    for (_, them) in crowds.entries() {
+        let ticks = try { l.ticks_of(them)? } catch { why => return .Some(.Disk(why)) }
+        if ticks is .Some(t) { events.push(.Ticked { chat: them.chat.chat(), id: them.id.clone(), ticks: t }) }
     }
     if step.changes.len() > 0 || same.len() > 0 || events.len() > 0 || reached.len() > 0 {
         events = try { Keep.commit(step.changes, same, events, reached)? } catch { why => { l.chats = .None; return .Some(.Disk(why)) } }

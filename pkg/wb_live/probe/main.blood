@@ -35,7 +35,7 @@ layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs
     fn unread_after(chat: str, ids: [str]) -> Option<u64> { .None }
     fn chats() -> Vec<wb_model.Chat> { [] }
     fn reached(_chat: str, _id: str) -> Vec<wb_store.Reached> { [] }
-    fn reached_many(_chat: str, _id: str) -> u64 { 0 }
+    fn counted(_chat: str, _id: str) -> wb_store.ReachCount { wb_store.ReachCount {} }
     fn gone(_again: bool) -> Option<Vec<wb_store.Gone>> { .None }
     fn shows(_path: str) -> bool { false }
     fn tidied(_done: [wb_store.Gone], _stuck: [wb_store.Gone]) {}
@@ -137,7 +137,6 @@ priv fn event_line(e: wb_model.Event) -> str {
         .Done { serial, why } => "done $serial $why",
         .Opened { serial, chat, why } => "opened $serial $why $chat",
         .Refused { serial, people } => "refused $serial ${std.text.join(["${p.person} ${p.why}" for p in people], ",")}",
-        .Chats { chats } => "chats ${std.text.join(["${c.id} ${c.name} ${c.group}" for c in chats], ",")}",
         .FileChanged { id, path, state, .. } => "file $id $state $path",
         other => "$other",
     }
