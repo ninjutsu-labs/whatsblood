@@ -33,18 +33,19 @@ priv fn cards_body(a: Scenery, contacts: Vec<wb_model.Contact>, mine: bool, t: T
     })
 }
 
-priv fn place_body(a: Scenery, place: wb_model.Place, mine: bool, t: Theme, mut v: ui.View<Msg>) {
+/// A linked computer hears only how a live place began. So it says when that was, and not that somebody is there now.
+priv fn place_body(a: Scenery, at: i64, place: wb_model.Place, mine: bool, t: Theme, mut v: ui.View<Msg>) {
     let quiet = if mine { t.mine_muted } else { t.muted }
     let st_round = v.style(ui.Style { bg: .Some(if mine { ui.Color.from_rgb(0x000000, 0.22) } else { t.quote }), radius: 20.0 })
     v.row("place", ui.Box { w: .Fixed(CARD_W), h: .Hug, gap: 11.0 }, |mut v| {
         v.row("round", ui.Box { style: st_round, w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center }, |mut v| { icon(mut v, "i", .Place, 21.0, if mine { t.text } else { t.accent_text }) })
         v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
-            let name = if place.name.is_empty() { if place.live { words.LIVE_PLACE.clone() } else { words.PLACE.clone() } } else { wb_model.one_line(place.name) }
+            let name = if place.name.is_empty() { words.PLACE.clone() } else { wb_model.one_line(place.name) }
             words_line(a, mut v, "name", name, .Fill, CARD_W - 55.0, 20.0, 15.0, t.text, true)
             if !place.address.is_empty() { words_line(a, mut v, "address", wb_model.one_line(place.address), .Fill, CARD_W - 55.0, 19.0, 13.5, quiet, false) }
             let spot = place.spot()
             v.text("spot", if spot.is_empty() { words.NO_PLACE.clone() } else { spot.clone() }, ink(mut v, 13.0, quiet, false))
-            if place.live && !place.name.is_empty() { v.text("live", words.LIVE_PLACE, ink(mut v, 13.0, quiet, false)) }
+            if place.live { v.text("live", words.was_here(wb_model.clock(at, a.state.zone)), ink(mut v, 13.0, quiet, false)) }
             if !spot.is_empty() {
                 v.row("map", ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center }, |mut v| { v.text("t", words.SHOW_MAP, ink(mut v, 13.5, if mine { t.text } else { t.accent_text }, true)) })
                 v.on_click(.ShowPlace { place: place.clone() })

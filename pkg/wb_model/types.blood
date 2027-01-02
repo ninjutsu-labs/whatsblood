@@ -69,7 +69,7 @@ pub struct Contact {
     pub phones: Vec<str> = []
 }
 
-/// A point on the earth, in millionths of a degree. A live one moves until it ends.
+/// A point on the earth, in millionths of a degree. A live one was true when it was sent, and may have moved since.
 @derive(Eq, Show)
 pub struct Place {
     pub name: str = ""

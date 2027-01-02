@@ -29,7 +29,7 @@ test "far too many cards, endless names and a place that does not exist do no ha
         let long = ""
         for _ in 0..3000 { long.push("🦇x ") }
         let cards = [wb_model.Contact { name: long.clone(), phones: [long.clone() for _ in 0..50] } for _ in 0..200]
-        let bodies: Vec<wb_model.Body> = [.Contacts { contacts: cards }, .Contacts { contacts: [] }, .Place { place: wb_model.Place { name: long.clone(), address: long.clone(), lat: std.i64.MIN, lon: 0 } }]
+        let bodies: Vec<wb_model.Body> = [.Contacts { contacts: cards }, .Contacts { contacts: [] }, .Place { place: wb_model.Place { name: long.clone(), address: long.clone(), lat: std.i64.MIN, lon: 0, live: true } }]
         for k in 0..bodies.len() {
             b.d.a.state.take(.Arrived { message: wb_model.Message { id: "odd${k}", chat: "dentist", from: "dentist", name: "D", at: b.d.a.state.now_ms / 1000, body: bodies[k].clone() } })
             b.d.scene.invalidate()
@@ -38,5 +38,7 @@ test "far too many cards, endless names and a place that does not exist do no ha
         let last = b.d.a.state.model.messages.len() - 1
         assert b.d.scene.rect_of(bubble_of(last).child("place").child("words").child("spot")) is .Some(_)
         assert b.d.scene.rect_of(bubble_of(last).child("place").child("words").child("map")) is .None
+        // A live place says when it was true.
+        assert b.d.scene.rect_of(bubble_of(last).child("place").child("words").child("live")) is .Some(_)
     }
 }

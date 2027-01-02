@@ -85,7 +85,7 @@ priv fn body(a: Scenery, m: wb_model.Message, mine: bool, t: Theme, mut v: ui.Vi
         .Unsupported => v.text("phone", words.UNSUPPORTED, st_soft)
         .Notice { text } => v.text("notice", text, st_soft)
         .Contacts { contacts } => cards_body(a, contacts, mine, t, mut v)
-        .Place { place } => place_body(a, place, mine, t, mut v)
+        .Place { place } => place_body(a, m.at, place, mine, t, mut v)
         .Poll { poll } => poll_body(a, m, poll, mine, t, mut v)
     }
     if caption.is_empty() { return }
