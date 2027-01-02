@@ -143,7 +143,7 @@ pub fn Demo.crowd(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<wb
             d.later(soon, .Done { serial, why: .Nothing })
         }
         .Leave { serial, chat } => {
-            let .Some(i) = d.at(chat) else { return }
+            let .Some(i) = d.at(chat) else { d.later(soon, .Done { serial, why: .Other }); return }
             d.chatters[i].room.left = true
             d.chatters[i].room.admins.retain({ a => a != wb_model.ME })
             d.tell(i, "You left this group", now_ms, mut out)

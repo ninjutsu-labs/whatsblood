@@ -252,3 +252,27 @@ test "a photo and long words stay inside their bubble, however narrow the chat i
         }
     }
 }
+
+test "no key reaches the chat that the page covers, and the field has them again afterwards" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.scene = ui.Scene.open<Msg>(1024, 900.0, 800.0)
+        b.settle()
+        b.write("kept")
+        b.d.a.state.update(.Page { it: .Open })
+        b.d.scene.invalidate()
+        b.settle()
+        b.put(.Commit { text: "blind" })
+        b.put(.Key { key: .Up })
+        b.put(.Key { key: .Up, mods: ui.Mods { cmd: true } })
+        let letters: Vec<u8> = ['e', 'f', 'o', 'k', 'n']
+        for c in letters { b.put(.Key { key: .Char { ch: c.to_u32() }, mods: ui.Mods { cmd: true } }) }
+        let s = b.d.a.state
+        assert s.draft == "kept" && s.chosen.is_empty() && s.over is .None && s.finding is .None && s.model.current == "owls" && s.page_open
+        b.put(.Key { key: .Escape })
+        b.settle()
+        assert !b.d.a.state.page_open && b.d.scene.focused() == editor_id()
+        b.put(.Commit { text: "!" })
+        assert b.d.a.state.draft == "kept!"
+    }
+}

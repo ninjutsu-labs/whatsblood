@@ -576,9 +576,11 @@ pub fn State.write_open(mut s: State) -> bool {
     }
 }
 
+/// The page lies over the chat, so nothing may reach the chat.
+pub fn State.covered(s: State) -> bool { s.page_open && !s.wide }
+
 priv fn State.send(mut s: State) {
-    // What the page covers is not sent.
-    if s.page_open && !s.wide { return }
+    if s.covered() { return }
     // Enter is no answer to "throw all away?".
     if s.over is .Discard { s.over = .None; return }
     if s.over is .Menu { .. } { s.take_lit(); return }

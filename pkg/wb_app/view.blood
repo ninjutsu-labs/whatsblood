@@ -301,6 +301,11 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
         overlay(a, t, mut v)
         if a.state.hanging { hanging(a, t, mut v) }
     })
+    if a.state.covered() && a.state.over is .None {
+        v.key(.Escape, ui.Mods {}, .Back)
+        v.key(letter('i'), ui.Mods { cmd: true }, .Page { it: .Open })
+        return
+    }
     keys(mut v, a.state.over is .About, !a.state.tray.files.is_empty(), a.state.over is .Photo { .. })
     // Not over something that is being answered or written.
     if a.state.over is .None {

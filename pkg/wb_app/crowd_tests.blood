@@ -102,7 +102,7 @@ test "members are added, made admins and removed, all by clicks on the page" {
         // Who is in already is not offered.
         b.click(list.child("add"))
         b.fill_in("lucy")
-        assert b.d.a.state.crowd_rows().0.is_empty()
+        assert b.d.a.state.crowd.rows.is_empty()
         b.put(.Key { key: .Escape })
         for (key, admin) in [("admin", true), ("admin", false)] {
             let at = member_ids(b).find_index({ id => id == "lucy" }) ?? 0
@@ -201,4 +201,28 @@ test "Enter in a panel without a field does not send what is written behind it" 
             assert b.d.a.state.draft == "hidden" && b.d.a.state.model.messages.len() == count
         }
     }
+}
+
+test "somebody without a number is not asked for" {
+    let s = State.new(.Blood, true)
+    s.crowd_update(.Start { step: .Chat })
+    s.take(.People { serial: 1, people: [wb_model.Person { id: "z", name: "Zoe" }] })
+    s.out = []
+    s.crowd_update(.Take { person: "z" })
+    assert s.out.is_empty() && s.crowd.trouble == words.NO_NUMBER
+}
+
+test "nothing is forwarded into the open group while it is closed" {
+    let s = State.new(.Blood, true)
+    s.take(.Chats { chats: [wb_model.Chat { id: "g", name: "G", group: true }, wb_model.Chat { id: "h", name: "H" }] })
+    s.update(.OpenChat { id: "g" })
+    s.take(.Arrived { message: wb_model.Message { id: "m", chat: "g", from: "x", name: "X", at: 1, body: .Text { text: "t" } } })
+    s.over = .Forward { ids: ["m"] }
+    assert s.pass_rows() == [s.model.chat_at("h") ?? 9]
+    s.passing.to = ["g", "h"]
+    s.out = []
+    s.pass_on()
+    assert s.out.is_empty() && s.passing.to == ["h"] && s.over is .Forward { .. }
+    s.pass_on()
+    assert s.out.len() == 1
 }

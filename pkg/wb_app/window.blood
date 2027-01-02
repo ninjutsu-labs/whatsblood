@@ -145,6 +145,11 @@ priv fn Desk.keep_focus(mut d: Desk) {
         }
         if at == pass_id() && !d.to_text { return }
     }
+    if d.a.state.covered() {
+        let close = ui.key("window").child("page").child("in").child("title").child("close")
+        if (at.is_none() || at == editor_id() || at == search_id() || at == find_id()) && d.scene.rect_of(close) is .Some(_) { d.scene.input_with(mut d.a, .Focus { id: close }, draw, on) }
+        return
+    }
     // While messages are being chosen there is no message field.
     if d.a.state.picked is .Some(_) { return }
     if d.to_find && d.scene.rect_of(find_id()) is .Some(_) {
