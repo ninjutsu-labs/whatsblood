@@ -11,14 +11,14 @@ test "a file that another message shows stays, however our folder was spelled wh
         provide { std.sys.MemFs } {
             std.sys.Fs.make_dir_all("/h/files")?
             std.sys.Fs.write("/h/files/$name", [1])?
-            let shared = std.sync.Shared.new_mutex<wb_store.Store>(move wb_store.Store.memory()?)
-            defer std.sync.Shared.release_mutex_with<wb_store.Store>(move shared) { move s => s.close() }
-            provide { StoreKeep(shared) } {
+            let one = OneStore.new(move wb_store.Store.memory()?)
+            defer OneStore.close(move one)
+            provide { StoreKeep(one) } {
                 let f = Files { dir: "/h/files" }
                 let _ = Keep.commit([], [], [.Arrived { message: picture("A", "$was$name") }, .Arrived { message: picture("B", "$was$name") }], [])?
                 for (id, stays) in [("A", true), ("B", false)] {
                     let _ = Keep.commit([], [], [.Gone { chat: "1@lid", id: id.clone() }], [])?
-                    for g in Keep.gone(true)? ?? [] { assert f.let_go(g, .Some(place.clone()))? }
+                    for g in Keep.gone(true)? ?? [] { assert f.let_go(g, [place.clone()])? }
                     assert std.sys.Fs.exists("/h/files/$name")? == stays
                 }
             }
@@ -30,12 +30,12 @@ test "a file goes also when nobody knows its key any more, and never one of anot
     for (was, goes) in [("/h/files/", true), ("/h/./files/", true), ("/h//files/", true), ("/h/x/../files/", true), ("/old/files/", false), ("", false)] {
         provide { std.sys.MemFs } {
             for dir in ["/h/files", "/h/x", "/old/files"] { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write(std.path.join(dir, "a.jpg"), [1])? }
-            let shared = std.sync.Shared.new_mutex<wb_store.Store>(move wb_store.Store.memory()?)
-            defer std.sync.Shared.release_mutex_with<wb_store.Store>(move shared) { move s => s.close() }
-            provide { StoreKeep(shared) } {
+            let one = OneStore.new(move wb_store.Store.memory()?)
+            defer OneStore.close(move one)
+            provide { StoreKeep(one) } {
                 let f = Files { dir: "/h/files" }
                 let _ = Keep.commit([], [], [.Arrived { message: picture("A", "${was}a.jpg") }, .Gone { chat: "1@lid", id: "A" }], [])?
-                for g in Keep.gone(true)? ?? [] { assert f.let_go(g, .None)? }
+                for g in Keep.gone(true)? ?? [] { assert f.let_go(g, [])? }
             }
             assert std.sys.Fs.exists("/h/files/a.jpg")? == !goes && std.sys.Fs.exists("/old/files/a.jpg")?
         }

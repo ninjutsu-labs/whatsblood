@@ -71,6 +71,7 @@ priv fn refusal(flaw: Flaw) -> Option<ConnError> needs { std.sys.Random } fails 
     try { let _ = handshake(flaw)?; .None } catch {
         ConnError.BadHandshake => .Some(.BadHandshake),
         ConnError.BadCertificate => .Some(.BadCertificate),
+        ConnError.WrongTime => .Some(.WrongTime),
         e => fail e,
     }
 }
@@ -89,9 +90,10 @@ test "both ends agree on keys and can talk" {
 
 test "a server that cannot prove it belongs to the root key is refused" {
     provide { std.sys.Host } {
-        for flaw in [Flaw.OtherRoot, .Expired, .NotYet, .OtherKey, .WrongSerial, .BadSignature] {
+        for flaw in [Flaw.OtherRoot, .OtherKey, .WrongSerial, .BadSignature] {
             assert refusal(flaw)? == .Some(ConnError.BadCertificate)
         }
+        for flaw in [Flaw.Expired, .NotYet] { assert refusal(flaw)? == .Some(ConnError.WrongTime) }
         assert refusal(.CutShort)? == .Some(ConnError.BadHandshake)
     }
 }

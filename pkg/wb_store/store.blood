@@ -19,7 +19,7 @@ priv const PER_SECOND: i64 = 1024
 /// How a file goes from one version to the next: step 1 makes version 1, and so on. A step that was ever
 /// released is never changed; something new gets a new step at the end. The number is the file's
 /// `user_version`. Files from before there were numbers have 0 and already hold what step 1 makes.
-priv const STEPS: [str; 10] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6, STEP_7, STEP_8, STEP_9, STEP_10]
+priv const STEPS: [str; 11] = [STEP_1, STEP_2, STEP_3, STEP_4, STEP_5, STEP_6, STEP_7, STEP_8, STEP_9, STEP_10, STEP_11]
 
 /// What the page about a chat collects: 1 media, 2 files, 3 links, each under the number of its chat, and 4 stars of all
 /// chats under the number 0. So nothing has to be looked through for it.
@@ -108,6 +108,11 @@ priv const STEP_10: str = "
     ALTER TABLE msg ADD COLUMN stored TEXT;
     UPDATE msg SET stored = substr(path, length(rtrim(path, replace(replace(path, '/', ''), '\\', ''))) + 1) WHERE path > '';
     CREATE INDEX msg_stored ON msg (stored) WHERE stored > ''
+"
+
+/// The account that the chats belong to: one row, or none.
+priv const STEP_11: str = "
+    CREATE TABLE owner (one INTEGER PRIMARY KEY CHECK (one = 1), who TEXT NOT NULL)
 "
 
 /// Brings a file up to the newest version, each step wholly or not at all. `settings` is set every time.
@@ -269,7 +274,10 @@ priv fn put_all(mut db: bsqlite.Database, messages: [wb_model.Message]) -> Was n
     for i in 0..messages.len() {
         if find(mut db, messages[i].chat, messages[i].id)? is .Some(row) {
             let m = message_at(mut db, row)?
-            was = if m.again(messages[i]) { .Changed } else { .Known }
+            // It may name its writer by the address from before.
+            let other = messages[i].clone()
+            other.from = person(mut db, other.from)?
+            was = if m.again(other) { .Changed } else { .Known }
             if was is .Changed { rewrite(mut db, m, row)? }
             continue
         }

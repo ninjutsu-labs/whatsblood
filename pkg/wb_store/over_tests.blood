@@ -138,3 +138,20 @@ test "the search finds a place by its name and not by its numbers" {
         for typed in ["45515000", "1"] { assert s.search_month("", typed, std.i64.MAX, 10)?.0.is_empty() }
     }
 }
+
+test "the time of the server counts when it goes on as the time here does, and a jump is noticed once" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let day: i64 = 24 * 3600
+        // The first time there is nothing to compare with. A clock here that is wrong all the time does no harm.
+        assert s.trusts(1_000_000_000, 5)?
+        assert s.trusts(1_000_000_000 + 400 * day, 5 + 400 * day)?
+        // Up to a day is no jump, in either direction.
+        assert s.trusts(1_000_000_000 + 401 * day, 5 + 400 * day)? && s.trusts(1_000_000_000 + 400 * day, 5 + 400 * day)?
+        assert !s.trusts(1_000_000_000 + 401 * day + 1, 5 + 400 * day)?
+        // What it says now is what the next start compares with.
+        assert s.trusts(1_000_000_000 + 401 * day + 1, 5 + 400 * day)?
+        assert !s.trusts(1_000_000_000, 5 + 400 * day)?
+    }
+}

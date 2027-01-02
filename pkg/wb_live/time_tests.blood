@@ -1,0 +1,68 @@
+/// What goes by time, and a clock that is wrong.
+namespace wb_live
+
+priv fn at_login(time: i64, doubted: bool) -> Live needs { std.sys.Clock, std.sys.Random } fails { wb_signal.CryptoError } {
+    Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?), ready: true, time, time_at: std.sys.Clock.now(), doubted }
+}
+
+test "a message goes by the time of the server alone, and never by one that has jumped" {
+    provide { std.sys.Host } {
+        let w = Wire.new()
+        defer Wire.release(move w)
+        // In the year 2001, whatever the clock here says.
+        let then: i64 = 1_000_000_000
+        for (ends, doubted, want) in [(then - 5, false, "E gone, "), (then, false, "E gone, "), (then + 3600, false, ""), (then - 5, true, "")] {
+            let shared = std.sync.Shared.new_mutex<Shelf>(Shelf { ends })
+            defer std.sync.Shared.release_mutex<Shelf>(move shared)
+            let l = at_login(then, doubted)?
+            provide { ShelfKeep(shared) } {
+                assert l.part_with(w) is .None
+                assert heard(w) == want
+                // Nothing is asked again before its time.
+                assert l.part_with(w) is .None
+            }
+            let asked = std.sync.Shared.with_mutex<Shelf, Vec<i64>>(shared, |mut s: Shelf| { s.asked_at.clone() })
+            assert asked.len() == (if doubted { 0 } else { 1 })
+            for a in asked { assert a >= then && a < then + 60 }
+            // The file of a message that is gone goes too.
+            assert l.untidy == (want != "")
+        }
+    }
+}
+
+test "before the login, and with a server that says no time, nothing goes" {
+    provide { std.sys.Host } {
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf { ends: 5 })
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            let silent = at_login(0, false)?
+            let early = at_login(1_000_000_000, false)?
+            early.ready = false
+            assert silent.part_with(w) is .None && early.part_with(w) is .None && heard(w) == ""
+        }
+    }
+}
+
+test "the time of the login is asked for its jump, and the log says it" {
+    provide { std.sys.Host } {
+        for jumps in [false, true] {
+            let w = Wire.new()
+            defer Wire.release(move w)
+            let shared = std.sync.Shared.new_mutex<Shelf>(Shelf { jumps })
+            defer std.sync.Shared.release_mutex<Shelf>(move shared)
+            let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+            provide { ShelfKeep(shared) } {
+                let more: Vec<wb_model.Event> = []
+                assert l.save(w, step([.ServerTime(1_000_000_000), .Ready]), mut more) is .None
+            }
+            assert l.doubted == jumps && l.goes_by_time() == !jumps && l.time == 1_000_000_000
+        }
+    }
+}
+
+test "only a certificate that is good on another day points at the clock" {
+    for fault in [LineFault.Untrusted(.WrongTime), .Socket(.Transport(.Tls { err: .Cert { fault: .Expired, depth: 0 } })), .Socket(.Transport(.Tls { err: .Cert { fault: .NotYetValid, depth: 1 } }))] { assert fault.is_about_time() }
+    for fault in [LineFault.Untrusted(.BadCertificate), .Closed, .Slow, .Socket(.Transport(.Tls { err: .Cert { fault: .UnknownIssuer, depth: 0 } }))] { assert !fault.is_about_time() }
+}

@@ -1,0 +1,164 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// How a vote is sealed follows whatsmeow, msgsecret.go at commit 64f7de68a738.
+
+/// Polls and votes. The question comes as a message with a secret. A vote is sealed with that secret, for this question and for
+/// the one who votes, and names the answers only by their hashes.
+namespace wb_protocol
+
+@derive(std.Eq, std.Show)
+pub struct Question {
+    pub text: str
+    pub options: Vec<str>
+    /// So many answers one person may choose, 0 for as many as they like.
+    pub most: u32 = 0
+    pub quote: Option<Quoted> = .None
+    /// Without it nobody can read the votes.
+    pub secret: Option<VoteSecret> = .None
+}
+
+@derive(std.Eq)
+pub struct VoteSecret { priv key: [u8; 32] }
+
+/// What can be shown is written into logs one day.
+impl std.Show for VoteSecret {
+    fn show(x: Self, mut s: str) { s.push("<secret>") }
+}
+
+/// A vote as the phone has kept it.
+@derive(std.Eq, std.Show)
+pub struct PastVote {
+    /// `.None` when it is ours.
+    pub from: Option<Jid>
+    /// Places in `Question.options`.
+    pub chosen: Vec<u32>
+    /// In milliseconds since 1970, as the one who voted says.
+    pub at: i64
+}
+
+/// WhatsApp allows twelve answers. More than these are left out.
+priv const MAX_OPTIONS: u64 = 100
+/// A vote is some hashes.
+priv const MAX_VOTE: u64 = 16_384
+
+fn question_of(m: schema.Message) -> Option<Said> {
+    let box = poll_in(m) ?? return .None
+    let p = box.view()
+    let options = [(p.options[i].optionName ?? "").clone() for i in 0..std.num.min(p.options.len(), MAX_OPTIONS)]
+    .Some(.Poll(Question { text: (p.name ?? "").clone(), options, most: p.selectableOptionsCount ?? 0, quote: quoted(p.contextInfo), secret: VoteSecret.find(m, 0) }))
+}
+
+/// The same poll has come under several names over the years.
+fn poll_in(m: schema.Message) -> Option<std.Box<schema.PollCreationMessage>> {
+    for p in [m.pollCreationMessage.clone(), m.pollCreationMessageV2.clone(), m.pollCreationMessageV3.clone(), m.pollCreationMessageV5.clone(), m.pollCreationMessageV6.clone()] {
+        if p is .Some(box) { return .Some(box.clone()) }
+    }
+    .None
+}
+
+fn VoteSecret.new(key: Option<Vec<u8>>) -> Option<VoteSecret> { .Some(VoteSecret { key: wb_signal.key32(key ?? return .None) ?? return .None }) }
+
+/// It stands beside the question, or around it.
+fn VoteSecret.find(m: schema.Message, depth: u64) -> Option<VoteSecret> {
+    if m.messageContextInfo is .Some(c) { if VoteSecret.new(c.messageSecret) is .Some(s) { return .Some(s) } }
+    if depth > MAX_WRAPPERS { return .None }
+    for w in [m.ephemeralMessage.clone(), m.pollCreationMessageV4.clone()] {
+        if w is .Some(box) { if box.view().message is .Some(inner) { return VoteSecret.find(inner.view(), depth + 1) } }
+    }
+    .None
+}
+
+
+/// Remembers how the votes of this poll are read. A second one of the same person with the same name changes nothing.
+fn Client.remember_poll(mut c: Client, chat: Jid, id: str, from: Option<Jid>, q: Question) needs { Vault } fails { VaultError } {
+    let secret = q.secret ?? return
+    let key = kept_as("poll", chat, id, from)
+    if c.entry(key)? is .Some(_) { return }
+    c.put(key, .Some((schema.SavedPoll {
+        secret: secret.key.to_vec(), mine: from is .None, from: match from { .Some(j) => j.chat(), .None => "" }
+        options: [wb_signal.sha256(std.bytes.of_str(o)).to_vec() for o in q.options]
+    }).encode()))
+}
+
+/// Both addresses of somebody, as far as they are known. The one that we use first.
+fn Client.both_names(c: Client, who: Jid) -> Vec<Jid> needs { Vault } fails { VaultError } {
+    let now = c.canonical(without_device(who))?
+    let out: Vec<Jid> = [now.clone()]
+    if now.server == LID_SERVER { if c.number_of(now)? is .Some(number) { out.push(number) } }
+    out
+}
+
+priv fn Client.my_names(c: Client) -> Vec<Jid> {
+    let out: Vec<Jid> = []
+    if c.device.lid is .Some(j) { out.push(without_device(j)) }
+    if c.device.jid is .Some(j) { out.push(without_device(j)) }
+    out
+}
+
+/// Opens a vote. `.None` when we do not know the poll, or when nobody with its secret has sealed this for this person. Each of the
+/// two may have used the LID or the number of the other, so all of them are tried. So are the polls of all who have asked with this
+/// id: the secret tells which one it is.
+fn Client.vote(c: Client, chat: Jid, s: Source, u: schema.PollUpdateMessage, at: i64) -> Option<Said> needs { Vault } fails { VaultError } {
+    let id = (u.pollCreationMessageKey ?? return .None).ID ?? return .None
+    let sealed = u.vote ?? return .None
+    for key in c.kept_for("poll", chat, id)? {
+        let poll = try { schema.SavedPoll.decode(c.entry(key)? ?? continue, proto.Options {})? } catch { _ => fail VaultError.Damaged }
+        if c.vote_in(poll, id, s, u, sealed, at)? is .Some(it) { return .Some(it) }
+    }
+    .None
+}
+
+priv fn Client.vote_in(c: Client, poll: schema.SavedPoll, id: str, s: Source, u: schema.PollUpdateMessage, sealed: schema.PollEncValue, at: i64) -> Option<Said> needs { Vault } fails { VaultError } {
+    let secret = wb_signal.key32(poll.secret) ?? fail VaultError.Damaged
+    let authors = if poll.mine { c.my_names() } else { c.both_names(Jid.from_chat(poll.from) ?? fail VaultError.Damaged)? }
+    // Perhaps the voter knows an address of theirs that we do not know. A wrong one opens nothing.
+    if Jid.from_chat((u.pollCreationMessageKey ?? return .None).participant ?? "") is .Some(j) { let named = without_device(person(j)); if !authors.contains(named) { authors.push(named) } }
+    let voters = if s.mine { c.my_names() } else { c.both_names(s.from)? }
+    for a in authors {
+        for v in voters {
+            let plain = opened_vote(secret, id, a.chat(), v.chat(), sealed) ?? continue
+            let .Ok(vote) = try schema.PollVoteMessage.decode(plain, proto.Options {}) else { return .None }
+            let by: Option<Jid> = if poll.mine { .None } else { .Some(c.canonical(Jid.from_chat(poll.from) ?? fail VaultError.Damaged)?) }
+            return .Some(.Vote { of: id.clone(), by, chosen: places(vote.selectedOptions, poll.options), at: u.senderTimestampMS ?? at * 1000 })
+        }
+    }
+    .None
+}
+
+priv fn opened_vote(secret: [u8; 32], id: str, author: str, voter: str, v: schema.PollEncValue) -> Option<Vec<u8>> {
+    let text = v.encPayload ?? return .None
+    let nonce = v.encIV ?? return .None
+    if text.len() > MAX_VOTE { return .None }
+    let key = vote_key(secret, id, author, voter)
+    let out = std.bytes.Bytes.new()
+    try { std.crypto.aes_gcm_open(key, nonce, std.bytes.of_str("$id\0$voter"), text, mut out)? } catch { std.crypto.AeadError.InvalidKeyLength | std.crypto.AeadError.InvalidNonceLength | std.crypto.AeadError.InputTooLong | std.crypto.AeadError.BadTag => return .None }
+    .Some(out.view_of().to_vec())
+}
+
+fn vote_key(secret: [u8; 32], id: str, author: str, voter: str) -> Vec<u8> { wb_signal.hkdf_sha256(secret, [], std.bytes.of_str("$id$author${voter}Poll Vote"), 32) }
+
+/// Which answers these hashes mean. One that is none of them is left out.
+fn places(chosen: [Vec<u8>], options: [Vec<u8>]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..options.len() {
+        // Of two answers with the same words the first one counts: a vote cannot tell them apart.
+        if chosen.find_index({ x => x == options[i] }) is .Some(_) && options.find_index({ x => x == options[i] }) == .Some(i) { out.push(i.to_u32()) }
+    }
+    out
+}
+
+/// What the phone says about the votes of an old poll. It has opened them already.
+fn old_votes(q: Question, all: [schema.PollUpdate]) -> Vec<PastVote> {
+    let options = [wb_signal.sha256(std.bytes.of_str(o)).to_vec() for o in q.options]
+    let out: Vec<PastVote> = []
+    for v in all {
+        let k = v.pollUpdateMessageKey ?? continue
+        let from: Option<Jid> = .None
+        if !(k.fromMe ?? false) { from = .Some(without_device(person(Jid.from_chat(k.participant ?? k.remoteJID ?? "") ?? continue))) }
+        let chosen = match v.vote { .Some(x) => places(x.selectedOptions, options), .None => [] }
+        out.push(PastVote { from, chosen, at: v.senderTimestampMS ?? 0 })
+    }
+    out
+}

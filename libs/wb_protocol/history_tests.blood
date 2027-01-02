@@ -162,6 +162,41 @@ test "a part gives chats, people, names and every kind of message" {
     assert o.names.len() == 1 && o.names[0].1 == "Boris"
 }
 
+priv fn living(id: str, lives: u32, start: u64, chat_lives: u32, keep: i32) -> schema.HistorySyncMsg {
+    let m = said_in(ANNA, id, "", 1000)
+    let info = schema.ContextInfo { expiration: if lives == 0 { .None } else { .Some(lives) }, mentionedJID: ["15550100003@s.whatsapp.net"], isForwarded: .Some(true) }
+    m.message = .Some(schema.Message { extendedTextMessage: .Some(std.Box.new(schema.ExtendedTextMessage { text: .Some("hi"), contextInfo: .Some(std.Box.new(info)) })) })
+    if start != 0 { m.ephemeralStartTimestamp = .Some(start) }
+    if chat_lives != 0 { m.ephemeralDuration = .Some(chat_lives) }
+    if keep != 0 { m.keepInChat = .Some(schema.KeepInChat { keepType: .Some(keep) }) }
+    schema.HistorySyncMsg { message: .Some(m) }
+}
+
+test "an old message goes when its time is over, unless somebody has kept it" {
+    let timer = said_in(ANNA, "T", "", 1000)
+    timer.message = .Some(ordered(schema.ProtocolMessage { r#type: .Some(3), ephemeralExpiration: .Some(60) }))
+    let sync = schema.HistorySync { syncType: .Some(3), conversations: [schema.Conversation {
+        ID: .Some(ANNA), ephemeralExpiration: .Some(604_800)
+        messages: [living("A", 60, 0, 0, 0), living("B", 60, 2000, 0, 0), living("C", 0, 0, 70, 0), living("D", 60, 0, 0, 1), living("E", 60, 0, 0, 2), living("F", 0, 0, 0, 0), schema.HistorySyncMsg { message: .Some(timer.clone()) }]
+    }] }
+    let (p, file) = sealed_part(sync.encode())?
+    let (o, _) = read_all(p, file, mut std.rand.seeded(1))?
+    assert o.chats[0].lives == 604_800
+    let out = ""
+    for m in [living("A", 60, 0, 0, 0), living("B", 60, 2000, 0, 0), living("C", 0, 0, 70, 0), living("D", 60, 0, 0, 1), living("E", 60, 0, 0, 2), living("F", 0, 0, 0, 0)] {
+        if past_message(m.encode(), 0) is .Message(x) { out.push("${x.id} ${x.until} ${x.beside.forwarded} ${x.beside.named.len()}, ") }
+    }
+    assert out == "A 1060 1 1, B 2060 1 1, C 1070 1 1, D 0 1 1, E 1060 1 1, F 0 1 1, "
+    assert past_message((schema.HistorySyncMsg { message: .Some(timer.clone()) }).encode(), 0) is .Nothing
+    // No time stops the reading, and one that is none counts for nothing.
+    let far = living("X", 60, u64.MAX, 0, 0)
+    assert past_message(far.encode(), 0) is .Message(x) && x.until == 1060 && x.at == 1000
+    let m = far.message ?? said_in(ANNA, "X", "", 1)
+    m.messageTimestamp = .Some(u64.MAX)
+    far.message = .Some(m)
+    assert past_message(far.encode(), 0) is .Message(y) && y.until == 0
+}
+
 test "every message comes out once, however the file is cut and ordered" (seed: u64) {
     let dice = std.rand.seeded(seed)
     let plain: Vec<u8> = []

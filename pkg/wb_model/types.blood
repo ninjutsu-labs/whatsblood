@@ -287,6 +287,29 @@ pub enum Link {
     Replaced
 }
 
+/// Why there is no connection, when it is no matter of waiting. The window has the words for it, and knows what helps.
+@derive(Copy, Eq, Show)
+pub enum Halt {
+    /// The phone has ended the link, or the server has.
+    LoggedOut
+    /// WhatsApp has locked the account, for so many seconds. 0 when it does not say.
+    Banned { seconds: u64 }
+    /// Only a newer Whatsblood helps.
+    Outdated
+    /// Another program uses this link now.
+    Replaced
+    /// The server has refused again and again, or for a reason of its own.
+    Refused
+    /// The key for the link is lost. The messages are still here.
+    KeyLost
+    /// Somebody has linked another account than the one that the chats here belong to. Nothing of it was saved, and the link was
+    /// taken back. Without `phone_knows` the phone still shows this computer, and the person has to remove it there.
+    OtherAccount { phone_knows: bool }
+    /// The clock of this computer seems to be wrong. `server` is the time that WhatsApp says, in seconds since 1970, or 0 when
+    /// there was no connection. This one alone goes on trying, and may come while we are connected.
+    WrongClock { server: i64 }
+}
+
 /// One search result. `from` and `to` are the byte range of the first match in `text`.
 @derive(Eq, Show)
 pub struct Hit {
@@ -340,6 +363,8 @@ pub enum Event {
     Linked { link: Link }
     /// Texts to show as a QR code: the first for 60 seconds, each later one for 20. None takes the code away.
     Codes { codes: Vec<Code> }
+    /// There is no connection, and waiting does not help; or the clock is wrong. Good until the next `Linked` with `Connected`.
+    Halted { why: Halt }
     /// Something is wrong that the person has to know. Stays on screen.
     Trouble { text: str }
     /// This person has a new security key, for example with a new phone, and `waiting` messages wait until somebody says

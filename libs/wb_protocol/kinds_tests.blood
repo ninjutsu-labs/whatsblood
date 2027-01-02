@@ -1,0 +1,138 @@
+namespace wb_protocol
+
+priv fn about(m: schema.Message) -> str {
+    let b = beside(m)
+    let what = match meaning(m, "") { .Said(s) => said_line(s), .Silent => "silent", _ => "?" }
+    "$what | ${std.text.join(["${n.written}=${n.who.chat()}" for n in b.named], ",")} ${b.forwarded} ${b.lives}"
+}
+
+priv fn with_info(c: schema.ContextInfo) -> schema.Message {
+    schema.Message { extendedTextMessage: .Some(std.Box.new(schema.ExtendedTextMessage { text: .Some("hi"), contextInfo: .Some(std.Box.new(c.clone())) })) }
+}
+
+priv fn card_line(vcard: str, name: str) -> str {
+    about(schema.Message { contactMessage: .Some(std.Box.new(schema.ContactMessage { displayName: .Some(name.clone()), vcard: .Some(vcard.clone()) })) })
+}
+
+test "a card gives the name and the numbers, however it is written" {
+    assert card_line("BEGIN:VCARD\nVERSION:3.0\nN:;Ada;;;\nFN:Ada B\nTEL;type=CELL;waid=15550100007:+1 555 010 0007\nEND:VCARD", "Ada") == "cards Ada: +1 555 010 0007 |  0 0"
+    // Groups of lines, small letters, a line that goes on, signs that stand for themselves, and the same number twice.
+    assert card_line("fn:Night\\, Watch\r\nitem1.TEL:+1 555 01\r\n 0 0008\r\nitem1.X-ABLabel:work\r\ntel;value=uri:TEL:+15550100009\r\nTEL:+1 555 010 0008", "") == "cards Night, Watch: +1 555 010 0008, +15550100009 |  0 0"
+    for text in ["", ":", "TEL", "TEL:", "TEL:  \nFN", ".:x", ";:x"] { assert card_line(text, "x") == "cards x:  |  0 0" }
+    let many = ""
+    for i in 0..50 { many.push("TEL:$i\n") }
+    assert card_line(many, "x").split(",").len() == 20
+    let one = schema.ContactMessage { displayName: .Some("Ben") }
+    let all = schema.ContactsArrayMessage { contacts: [one.clone() for _ in 0..300], contextInfo: .Some(std.Box.new(schema.ContextInfo { stanzaID: .Some("Q"), expiration: .Some(60) })) }
+    let got = about(schema.Message { contactsArrayMessage: .Some(std.Box.new(all)) })
+    assert got.starts_with("cards Ben: ; Ben: ") && got.split("Ben").len() == 258 && got.ends_with(" to Q |  0 60")
+    assert about(schema.Message { contactsArrayMessage: .Some(std.Box.new(schema.ContactsArrayMessage {})) }).starts_with("<unknown>")
+}
+
+priv fn at(lat: Option<f64>, lon: Option<f64>) -> str {
+    about(schema.Message { locationMessage: .Some(std.Box.new(schema.LocationMessage { degreesLatitude: lat, degreesLongitude: lon, name: .Some("Castle"), address: .Some("Hill 1") })) })
+}
+
+test "a place is on the earth, or it is none" {
+    assert at(.Some(45.5149), .Some(25.3672)) == "place Castle/Hill 1 45514900 25367200 |  0 0"
+    assert at(.Some(-33.8567844), .Some(-180.0)) == "place Castle/Hill 1 -33856784 -180000000 |  0 0"
+    assert at(.Some(0.0), .Some(0.0)) == "place Castle/Hill 1 0 0 |  0 0"
+    // The nearest millionth, on both sides of 0.
+    assert at(.Some(1.0000006), .Some(-1.0000006)) == "place Castle/Hill 1 1000001 -1000001 |  0 0"
+    let zero: f64 = 0.0
+    for bad in [90.1f64, -90.1, 1.0e300, zero / zero, 1.0 / zero, -1.0 / zero] { assert at(.Some(bad), .Some(1.0)).starts_with("<unknown>") }
+    assert at(.Some(1.0), .Some(180.5)).starts_with("<unknown>") && at(.None, .Some(1.0)).starts_with("<unknown>") && at(.Some(1.0), .None).starts_with("<unknown>")
+    let live = schema.LiveLocationMessage { degreesLatitude: .Some(1.5), degreesLongitude: .Some(2.5), caption: .Some("here") }
+    assert about(schema.Message { liveLocationMessage: .Some(std.Box.new(live)) }) == "live place here/ 1500000 2500000 |  0 0"
+}
+
+test "who is named, how often it was passed on and how long it lives is found through every wrapper" {
+    let c = schema.ContextInfo { mentionedJID: ["15550100002@s.whatsapp.net", "100000000000003:7@lid", "120363000000000001@g.us", "nobody"], forwardingScore: .Some(3), expiration: .Some(86400) }
+    let want = "15550100002=15550100002@s.whatsapp.net,100000000000003=100000000000003@lid 3 86400"
+    let m = with_info(c)
+    assert about(m) == "hi | $want"
+    assert about(schema.Message { ephemeralMessage: wrapped(m) }) == "hi | $want"
+    let next = ordered(schema.ProtocolMessage { key: key_of("E", true), r#type: .Some(14), editedMessage: .Some(std.Box.new(m.clone())) })
+    assert about(schema.Message { editedMessage: wrapped(next) }) == "edit E hi | $want"
+    let file = schema.Message { documentMessage: .Some(std.Box.new(schema.DocumentMessage { contextInfo: .Some(std.Box.new(c)) })) }
+    assert about(schema.Message { documentWithCaptionMessage: wrapped(file) }).ends_with("| $want")
+    assert about(with_info(schema.ContextInfo { isForwarded: .Some(true) })) == "hi |  1 0"
+    assert beside(with_info(schema.ContextInfo { mentionedJID: ["1@lid" for _ in 0..500] })).named.len() == 200
+    let deep = m
+    for _ in 0..100 { deep = schema.Message { ephemeralMessage: wrapped(deep) } }
+    assert beside(deep) == Beside {}
+}
+
+priv fn keep(kind: i32) -> str {
+    about(schema.Message { keepInChatMessage: .Some(schema.KeepInChatMessage { key: key_of("K", false), keepType: .Some(kind) }) })
+}
+
+test "keeping a message counts, and taking that back changes nothing" {
+    assert keep(1) == "keep K |  0 0" && keep(2) == "silent |  0 0" && keep(0) == "silent |  0 0"
+}
+
+test "when a message goes" {
+    assert goes_at(1000, 60) == 1060 && goes_at(1000, 0) == 0
+    assert goes_at(i64.MAX, 60) == 0 && goes_at(-5, 60) == 0 && goes_at(1 << 40, u32.MAX) > 0
+}
+
+priv fn key_by(mine: bool, who: str) -> schema.MessageKey { schema.MessageKey { ID: .Some("A"), fromMe: .Some(mine), participant: if who == "" { .None } else { .Some(who.clone()) } } }
+
+test "who reacts or keeps says whose message they mean" {
+    for (mine, who, want) in [(true, "", Writer.Sender), (true, "100000000000002@lid", .Sender), (false, "100000000000002:3@lid", .Other(mina())), (false, "", .Unsaid), (false, "?", .Unsaid)] {
+        assert meaning(schema.Message { reactionMessage: .Some(schema.ReactionMessage { key: .Some(key_by(mine, who)), text: .Some("x") }) }, "") is .Said(.React { by, .. }) && by == want
+        assert meaning(schema.Message { keepInChatMessage: .Some(schema.KeepInChatMessage { key: .Some(key_by(mine, who)), keepType: .Some(1) }) }, "") is .Said(.Keep { by, .. }) && by == want
+    }
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        provide { Disk(a.disk) } { a.c.pair_up(mina_number().user, mina().user)? }
+        a.keep(a.c.finish())
+        let ben = member(a, jid("100000000000003", "lid", 0))?
+        let s = a.on(ben.sends(CREW, "1", schema.Message { reactionMessage: .Some(schema.ReactionMessage { key: .Some(key_by(false, mina_number().chat())), text: .Some("x") }) }, true)?)?
+        assert s.events.any({ e => e is .Message { said: .React { by: .Other(j), .. }, .. } && j == mina() })
+        let kept = a.on(ben.sends(CREW, "2", schema.Message { keepInChatMessage: .Some(schema.KeepInChatMessage { key: .Some(key_by(false, mina_number().chat())), keepType: .Some(1) }) }, false)?)?
+        assert kept.events.any({ e => e is .Message { said: .Keep { by: .Other(j), .. }, .. } && j == mina() })
+    }
+}
+
+test "how long messages live in a chat is what was said last" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let p = peer(a, true)?
+        let out = ""
+        for (id, at, seconds) in [("1", 1_800_000_000u64, 60u32), ("2", 1_800_000_009, 0), ("3", 1_800_000_005, 90)] {
+            let n = message(id, mina(), p.record.seal(4711, padded(ordered(schema.ProtocolMessage { r#type: .Some(3), ephemeralExpiration: .Some(seconds) })))?)
+            for x in mut n.attrs { if x.key == "t" { x.value = .Text("$at") } }
+            let s = a.on(n)?
+            out.push(if shown_in(s) == "" { "-" } else { shown_in(s) })
+        }
+        assert out == "100000000000002/100000000000002: timer 60, 100000000000002/100000000000002: timer 0, -"
+        // The history of the phone is older than that, and here it is not.
+        for (since, want) in [(1_700_000_000i64, 0u32), (0, 0), (1_800_000_009, 0), (1_800_000_010, 30)] {
+            let o = Outline { chats: [PastChat { chat: mina(), name: "", unread: 0, other: .None, messages: 0, complete: true, lives: 30, lives_since: since }], people: [], names: [], messages: 0 }
+            let step = provide { Disk(a.disk) } { a.c.meet(o)? }
+            assert step.events[0] is .PastChats(all) && all[0].lives == want
+            a.keep(step)
+        }
+    }
+}
+
+test "who is named by the number is the person that we know by the LID" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let p = peer(a, true)?
+        let _ = a.disk.insert("lid/15550100009", std.bytes.of_str("100000000000009").clone())
+        let quoted = with_info(schema.ContextInfo { mentionedJID: ["100000000000004@lid"] })
+        let m = with_info(schema.ContextInfo { mentionedJID: ["15550100009@s.whatsapp.net"], stanzaID: .Some("Q"), quotedMessage: .Some(std.Box.new(quoted)) })
+        let s = a.on(message("1", mina(), p.record.seal(4711, padded(m))?))?
+        let seen = false
+        for e in s.events {
+            if e is .Message { beside, said: .Text { quote: .Some(q), .. }, .. } {
+                seen = true
+                assert beside.named == [Named { written: "15550100009", who: Jid { user: "100000000000009", server: LID_SERVER } }]
+                assert q.named == [Named { written: "100000000000004", who: Jid { user: "100000000000004", server: LID_SERVER } }]
+            }
+        }
+        assert seen
+    }
+}

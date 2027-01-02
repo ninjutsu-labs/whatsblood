@@ -1,0 +1,12 @@
+/// Whose chats these are. The chats of two accounts never come into one file.
+namespace wb_store
+
+/// The account that the chats belong to, as it was given to `belongs_to`. `.None` before the first one.
+pub fn Store.owner(mut s: Store) -> Option<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT who FROM owner", [])?
+    if rows.is_empty() { .None } else { .Some(word(rows, 0, 0)) }
+}
+
+pub fn Store.belongs_to(mut s: Store, who: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = s.db.exec_params("INSERT OR REPLACE INTO owner VALUES (1, ?)", [t(who)])?
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -209,6 +210,8 @@ func literal(f protoreflect.FieldDescriptor, v protoreflect.Value) string {
 	switch f.Kind() {
 	case protoreflect.StringKind, protoreflect.BytesKind, protoreflect.MessageKind:
 		return ""
+	case protoreflect.DoubleKind:
+		return strconv.FormatFloat(v.Float(), 'f', 2, 64)
 	}
 	return v.String()
 }
@@ -263,6 +266,8 @@ func sample(f protoreflect.FieldDescriptor, full bool) protoreflect.Value {
 		return protoreflect.ValueOfUint32(uint32(n) << 24)
 	case protoreflect.Uint64Kind, protoreflect.Fixed64Kind:
 		return protoreflect.ValueOfUint64(uint64(n) << 50)
+	case protoreflect.DoubleKind:
+		return protoreflect.ValueOfFloat64(float64(-n) * 1.25)
 	default:
 		panic("no sample for " + f.Kind().String())
 	}

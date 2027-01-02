@@ -78,3 +78,13 @@ message SavedFile {
   uint64 size = 8;
   string mime = 9;
 }
+
+message SavedPoll {
+  // What the votes are sealed with.
+  bytes secret = 1;
+  // Who asks, because it is a part of the seal.
+  bool mine = 2;
+  string from = 3;
+  // The hashes of the answers. A vote names nothing else.
+  repeated bytes options = 4;
+}

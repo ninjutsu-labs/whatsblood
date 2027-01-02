@@ -1,0 +1,48 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+namespace wb_protocol
+
+priv fn my_lid() -> Jid { jid("100000000000001", LID_SERVER, 0) }
+priv fn my_number() -> Jid { jid("15550100001", USER_SERVER, 0) }
+
+test "the chats belong to the first account, and to nobody else" {
+    provide { std.sys.Host } {
+        let login = Node { tag: "success", attrs: [attr("t", "1800000000")] }
+        // Nobody yet, the same account, and one of which only the number was known. Each is told once.
+        for (owner, told) in [(Option<Jid>.None, true), (.Some(my_lid()), false), (.Some(my_number()), true)] {
+            let a = linked_app()?
+            a.c.owner = owner.clone()
+            let s = a.on(login)?
+            assert s.nodes.len() == 1 && s.nodes[0].child("count") is .Some(_)
+            assert (s.events.find_index({ e => e is .Owner(who) && who == my_lid() }) is .Some(_)) == told
+            assert s.events.find_index({ e => e is .OtherAccount }) is .None
+            assert a.on(login)?.events.find_index({ e => e is .Owner(_) }) is .None
+        }
+    }
+}
+
+test "another account goes again at once, and nothing of it is taken" {
+    provide { std.sys.Host } {
+        for other in [jid("100000000000009", LID_SERVER, 0), jid("15550100009", USER_SERVER, 0), jid("15550100001", LID_SERVER, 0)] {
+            let a = linked_app()?
+            let p = peer(a, true)?
+            a.c.owner = .Some(other.clone())
+            a.c.read_only = true
+            let s = a.on(Node { tag: "success", attrs: [attr("t", "1800000000")] })?
+            assert s.events.len() == 1 && s.events[0] is .OtherAccount
+            assert s.nodes.len() == 1 && s.nodes[0].child("remove-companion-device") is .Some(_)
+            let size = a.disk.len()
+            // The server is not that fast.
+            let m = a.on(message("1", mina(), p.writes("for the other one", 1)?))?
+            assert m.events.is_empty() && m.nodes.is_empty() && m.changes.len() == 0 && a.disk.len() == size
+            // And whatever the window wants in the meantime, nothing goes out.
+            a.c.read_only = false
+            let made = provide { Disk(a.disk) } { a.c.order(3, .Make { name: "x", people: [mina()] })? }
+            assert made.nodes.is_empty()
+            let s = a.on(answer(s.nodes[0].text("id") ?? "", []))?
+            assert s.events.len() == 1 && s.events[0] is .LoggedOut && a.disk.len() == 0
+        }
+    }
+}

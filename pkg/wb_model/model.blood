@@ -341,8 +341,10 @@ pub fn Message.may_forward(m: Message) -> bool { !(m.body is .Deleted || m.body 
 priv fn Message.moves(m: Message) -> bool { if m.body is .Place { place } { place.live } else { false } }
 
 /// The same message came once more. What happened to it since then stays. It can only bring more: later
-/// ticks, the content of one that could not be read, an edit, or that it was deleted.
+/// ticks, the content of one that could not be read, an edit, or that it was deleted. Everybody in a group knows the ids of
+/// the others and can write with the same one. That is no copy, and it changes nothing.
 pub fn Message.again(mut m: Message, other: Message) -> bool {
+    if other.from != m.from { return false }
     if m.body is .Deleted { return false }
     if other.body is .Deleted { return m.change(.Deleted { chat: m.chat.clone(), id: m.id.clone() }) }
     let changed = false
@@ -481,8 +483,9 @@ pub fn one_each(move reactions: Vec<Reaction>) -> Vec<Reaction> {
     out
 }
 
-/// Takes in what only the other copy of the same message has, before that copy goes.
+/// Takes in what only the other copy of the same message has, before that copy goes. One by somebody else brings nothing.
 pub fn Message.absorb(mut m: Message, other: Message) {
+    if other.from != m.from { return }
     let _ = m.again(other)
     if m.body is .Deleted { return }
     for r in other.reactions { if m.reactions.find_index({ x => x.from == r.from }) is .None { m.reactions.push(r.clone()) } }
@@ -583,7 +586,7 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             .Results
         }
         // The window keeps these itself.
-        .FoundIn { .. } | .ShelfPage { .. } | .StarredPage { .. } | .Info { .. } | .Receipts { .. } | .Seen { .. } | .People { .. } | .Opened { .. } | .Done { .. } | .Sorry { .. } | .Refused { .. } => .Nothing
+        .FoundIn { .. } | .ShelfPage { .. } | .StarredPage { .. } | .Info { .. } | .Receipts { .. } | .Seen { .. } | .People { .. } | .Opened { .. } | .Done { .. } | .Sorry { .. } | .Refused { .. } | .Halted { .. } => .Nothing
         .Renamed { chat, name } => {
             let .Some(i) = m.chat_at(chat) else { return .Nothing }
             m.chats[i].name = move name

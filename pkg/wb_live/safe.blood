@@ -259,6 +259,10 @@ pub layer SealedKeep(ring: std.sync.Shared<std.sync.Mutex<KeyRing>>): Keep needs
     fn tidied(done: [wb_store.Gone], stuck: [wb_store.Gone]) fails { wb_protocol.VaultError } { Keep.tidied(done, stuck)? }
     fn reached(chat: str, id: str) -> Vec<wb_store.Reached> fails { wb_protocol.VaultError } { Keep.reached(chat, id)? }
     fn counted(chat: str, id: str) -> wb_store.ReachCount fails { wb_protocol.VaultError } { Keep.counted(chat, id)? }
+    fn owner() -> Option<str> fails { wb_protocol.VaultError } { Keep.owner()? }
+    fn belongs_to(who: str) fails { wb_protocol.VaultError } { Keep.belongs_to(who)? }
+    fn trusts(server: i64, here: i64) -> bool fails { wb_protocol.VaultError } { Keep.trusts(server, here)? }
+    fn over(now: i64) -> (Vec<wb_model.Event>, Option<i64>) fails { wb_protocol.VaultError } { Keep.over(now)? }
     fn commit(secrets: [wb_protocol.Change], same: [SamePerson], events: [wb_model.Event], reached: [wb_store.Reached]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let all: Vec<wb_protocol.Change> = []
         let k = key_of(ring)
@@ -278,25 +282,37 @@ pub layer SealedKeep(ring: std.sync.Shared<std.sync.Mutex<KeyRing>>): Keep needs
 /// read: on Windows below the user's own AppData.
 pub fn run_sealed(w: Wire, t: Target, dir: str)
     needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
+    let _ = w.run(t, dir)
+}
+
+/// See `run_sealed`. Gives how it ended, and has told it.
+fn Wire.run(w: Wire, t: Target, dir: str) -> Over
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
     let over = try { w.work_sealed(t, dir)? } catch {
         e => {
             w.note(Fact.safe(e))
             let text = match e {
-                .Gone => "The key for the link with your phone is missing or broken. Your messages are still here, but this device has to be linked again.",
+                .Gone => "",
                 .Disk => "The chats cannot be saved or read. Is the disk full?",
                 .NoCipher => "Nothing can be encrypted on this computer now, so Whatsblood does not connect.",
                 .Busy => "Whatsblood is open already, with the same chats. Use that window.",
             }
-            w.tell(.Trouble { text })
-            if e is .Gone { w.tell(.Linked { link: .LoggedOut }) }
+            if e is .Gone {
+                w.tell(.Linked { link: .LoggedOut })
+                w.tell(.Halted { why: .KeyLost })
+            } else { w.tell(.Trouble { text }) }
             // What was written meanwhile cannot even be saved.
-            w.drop_asks({ c => w.failed(c, .Other) })
-            .GaveUp
+            if w.drop_asks({ c => w.failed(c, .Other) }) { .Unlinked { phone_knows: false } } else if e is .Gone { .KeyLost } else { .GaveUp }
         },
     }
     w.write_down(dir)
+    w.tell_over(over)
+    over
+}
+
+fn Wire.tell_over(w: Wire, over: Over) {
     if over is .Unlinked { phone_knows } { let _ = w.news.try_send(.Unlinked { phone_knows }) }
-    if !(over is .HungUp) { let _ = w.news.try_send(.Stopped) }
+    if !(over is .HungUp) { w.tell_stopped() }
 }
 
 priv fn Wire.work_sealed(w: Wire, t: Target, dir: str) -> Over
@@ -313,6 +329,12 @@ priv fn Wire.work_sealed(w: Wire, t: Target, dir: str) -> Over
     // The locksmith sees what is really in the store, the client sees it unsealed.
     let over = provide { KeySmith(ring, dir) } { provide { SealedKeep(ring) } { w.work(t, dir) } }
     if over is .Unlinked { .. } { start_over(dir)?; return over }
+    if over is .OtherAccount { phone_knows } {
+        start_over(dir)?
+        w.tell(.Linked { link: .LoggedOut })
+        w.tell(.Halted { why: .OtherAccount { phone_knows } })
+        return .GaveUp
+    }
     // When the link has ended, nothing may be left that opens the old pages. If this fails, `open` does it.
     if (names() ?? ["?"]).is_empty() { start_over(dir) ?? () }
     over

@@ -45,6 +45,15 @@ enum LineFault {
     KeyUnsure
 }
 
+/// The certificate is good, and only the date does not fit. As a rule it is the clock of this computer.
+fn LineFault.is_about_time(e: LineFault) -> bool {
+    match e {
+        .Socket(.Transport(.Tls { err: .Cert { fault, .. } })) => fault is .Expired || fault is .NotYetValid,
+        .Untrusted(why) => why is .WrongTime,
+        _ => false,
+    }
+}
+
 impl std.Show for LineFault {
     fn show(x: Self, mut s: str) {
         match x {

@@ -4,8 +4,8 @@ namespace wb_store
 /// So many go in one step, so that a question never waits long.
 priv const OVER_MOST: u64 = 200
 
-/// Takes away the messages whose time is over at `now`, in seconds, and says what the window has to hear. Whoever has the
-/// store calls it before it gives out the first page, and again at `next_over`. It may leave some for the next call.
+/// Takes away the messages whose time is over at `now`, in seconds, and says what the window has to hear. Only the
+/// client calls it, by the time of the server and never by the clock of this computer. It may leave some for the next call.
 pub fn Store.over(mut s: Store, now: i64) -> Vec<wb_model.Event> needs { std.sys.Fs } fails { bsqlite.Error } {
     let rows = s.db.query_params("SELECT chat, id FROM msg INDEXED BY msg_until WHERE until > 0 AND until <= ? ORDER BY until LIMIT ?", [.Int(now), n(OVER_MOST)])?
     if rows.is_empty() { return [] }
@@ -15,6 +15,20 @@ pub fn Store.over(mut s: Store, now: i64) -> Vec<wb_model.Event> needs { std.sys
     let all = s.chats()?
     heard.push(.Chats { chats: [c.clone() for c in all if events.find_index({ e => e is .Gone { chat, .. } && chat == c.id }) is .Some(_)] })
     heard
+}
+
+/// How far the time of the server may jump against the clock of this computer, from one login to the next.
+priv const JUMP: i64 = 24 * 3600
+
+/// Whether messages may go by this time. What goes by a wrong time cannot come back. So the server's time is compared with the
+/// last one that was saved, and with what has passed here since then. `here` is the clock of this computer; both in seconds.
+pub fn Store.trusts(mut s: Store, server: i64, here: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let was = s.db.query_params("SELECT a.value, b.value FROM note a, note b WHERE a.what = 'server time' AND b.what = 'time here'", [])?
+    let good = was.is_empty() || ((server - int(was, 0, 0)) - (here - int(was, 0, 1))).abs() <= JUMP
+    s.db.transaction({ mut db =>
+        for (what, value) in [("server time", server), ("time here", here)] { let _ = db.exec_params("INSERT OR REPLACE INTO note VALUES (?, ?)", [t(what), .Int(value)])? }
+    })?
+    good
 }
 
 /// When the next message goes, in seconds. `.None` when none does.

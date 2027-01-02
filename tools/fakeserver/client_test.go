@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"net"
@@ -70,15 +71,26 @@ func newMeow(t *testing.T, s *Server) *meow {
 	// its own. That makes 3,300 waits for the disk, which took a slow one more
 	// than waitTime. Nobody needs this file after a crash, so it does not wait.
 	db := "file:" + filepath.Join(t.TempDir(), "client.db") + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=synchronous(0)"
-	container, err := sqlstore.New(ctx, "sqlite", db, waLog.Noop)
+	file, err := sql.Open("sqlite", db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = container.Close() })
+	container := sqlstore.NewWithDB(file, "sqlite", waLog.Noop)
+	if err = container.Upgrade(ctx); err != nil {
+		t.Fatal(err)
+	}
 
 	m := &meow{qr: make(chan string, 10), ready: make(chan struct{}, 10), messages: make(chan string, 10),
 		out: make(chan events.ConnectFailureReason, 1)}
 	m.Client = whatsmeow.NewClient(container.NewDevice(), waLog.Noop)
+	t.Cleanup(func() {
+		m.Disconnect()
+		_ = container.Close()
+		// The client may still be writing, and Close does not wait for that. The folder can only go after it.
+		for end := time.Now().Add(waitTime); file.Stats().OpenConnections > 0 && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
+		}
+	})
 	m.EnableAutoReconnect = false
 	toServer := func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", s.listen.Addr().String())

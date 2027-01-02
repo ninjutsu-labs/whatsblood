@@ -20,6 +20,17 @@ test "places and cards come back from their text, whatever is in their names" {
     assert read_cards(cards_text([])).is_empty()
 }
 
+test "somebody else with the same id changes nothing" {
+    for body in [Body.Place { place: Place { lat: 1, lon: 1, live: true } }, .Unsupported, .Text { text: "hi" }] {
+        let m = Message { id: "p", chat: "a", from: "x", name: "X", at: 1, body: body.clone() }
+        let was = m.clone()
+        for other in [Body.Place { place: Place { lat: 9, lon: 9, live: true } }, .Text { text: "no" }, .Deleted] {
+            assert !m.again(Message { body: other.clone(), from: "y", edited: true, ..m.clone() })
+        }
+        assert m == was
+    }
+}
+
 test "a live place moves until it ends, and then stays" {
     let m = Message { id: "p", chat: "a", from: "x", name: "X", at: 1, body: .Place { place: Place { lat: 1, lon: 1, live: true } } }
     assert m.again(Message { body: .Place { place: Place { lat: 2, lon: 1, live: true } }, ..m.clone() })

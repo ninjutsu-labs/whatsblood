@@ -35,6 +35,12 @@ pub enum Event {
     Outdated
     /// Logged in, messages arrive from here on.
     Ready
+    /// The chats here belong to this account from now on, see `Client.owner`.
+    Owner(Jid)
+    /// This is another account than `Client.owner`. `LoggedOut` follows when the server has taken the link back.
+    OtherAccount
+    /// The time at the server, in seconds since 1970. Comes with each login, before `Ready`.
+    ServerTime(i64)
     /// So many messages, receipts and the like have waited at the server and come now.
     Behind(u64)
     /// All of them have come. What follows is new.
@@ -42,10 +48,14 @@ pub enum Event {
     /// A genuine message. `chat` and `from` name people or groups, under their LID when it is known.
     /// `mine` means that it was written on another device of this account. `at` is in seconds since
     /// 1970, as the server says.
-    Message { id: str, chat: Jid, from: Jid, mine: bool, name: str, at: i64, said: Said }
+    Message { id: str, chat: Jid, from: Jid, mine: bool, name: str, at: i64, said: Said, beside: Beside = Beside {} }
     /// A message we could not decrypt. With `more` the sender was asked to send it again. Without,
     /// we have given up.
     Unreadable { id: str, chat: Jid, from: Jid, mine: bool, name: str, at: i64, why: wb_signal.SignalError, more: bool }
+    /// A vote in a poll that we do not know, or that is not sealed for it. So a count may be too low.
+    LostVote { id: str }
+    /// Somebody has written with the id of a message that we still wait for. It is left out.
+    Taken { id: str }
     /// Both addresses belong to the same person. A chat under the number goes on under the LID.
     Person { lid: Jid, number: Jid }
     /// Somebody we know has another phone number than before. `Person` follows and names it. The chat stays, and the old number
@@ -137,6 +147,12 @@ pub struct Client {
     /// Only reads. It writes nothing that a person could see or that changes the account: see `is_harmless`.
     /// It is not saved, so set it after each `new` and `open`.
     pub read_only: bool = false
+    /// The account that the chats here belong to. With another one the client takes the link back at the login, before it has
+    /// taken any message. Not saved here either. `.None` when nobody has logged in
+    /// yet: then the first account that does gets the chats.
+    pub owner: Option<Jid> = .None
+    /// This is another account.
+    foreign: bool = false
     /// What this step changes. It is not on the disk yet.
     priv changes: Map<str, Option<Vec<u8>>>
     /// What the last step has changed. Questions between its end and its saving see it too. Who cannot save a step
@@ -156,6 +172,8 @@ pub struct Client {
     priv spare: Option<u32>
     /// Something may be on the list of `ask_wanted`.
     priv wanting: bool = true
+    /// Whether an id is kept for a message that is to come again, see `await`. `.None` when somebody has to look.
+    priv awaiting: Option<bool> = .None
     priv desk: Desk
     asking: Asking
     orders: Orders
@@ -225,6 +243,7 @@ fn Client.names(c: Client, prefix: str) -> Vec<str> needs { Vault } fails { Vaul
 
 /// Nothing of this step has happened.
 fn Client.undo(mut c: Client) {
+    c.awaiting = .None
     c.changes = Map.new()
     c.events = []
     c.out = []
@@ -237,6 +256,8 @@ pub fn Client.finish(mut c: Client) -> Step {
     c.saving = std.mem.replace(mut c.changes, Map.new())
     let me = c.device.jid ?? server_jid()
     let nodes = may_go(c.read_only, without_device(me), std.mem.replace(mut c.out, []))
+    // Whatever somebody asks for: nothing is said or done in the name of the other account.
+    if c.foreign { nodes.retain({ n => n.child("remove-companion-device") is .Some(_) }) }
     Step { changes, events: std.mem.replace(mut c.events, []), nodes }
 }
 
@@ -324,10 +345,28 @@ pub fn Client.ping(mut c: Client) -> Node {
 
 /// Tells the server that this device is no longer used. `LoggedOut` follows.
 pub fn Client.log_out(mut c: Client) -> Step {
+    c.leave()
+    c.finish()
+}
+
+priv fn Client.leave(mut c: Client) {
     if c.device.jid is .Some(jid) {
         c.ask(.Leaving, "set", "md", [Node { tag: "remove-companion-device", attrs: [address("jid", jid), attr("reason", "user_initiated")] }])
     }
-    c.finish()
+}
+
+/// Whether the chats here belong to the account that is linked. The LID says it, as it stays when the number changes. The
+/// number counts only as long as nothing else is known.
+priv fn Client.claim(mut c: Client) -> bool {
+    let now = c.address() ?? return false
+    if c.owner is .Some(was) {
+        if was == now { return true }
+        let number = c.device.jid ?? return false
+        if was != without_device(number) { return false }
+    }
+    c.owner = .Some(now.clone())
+    c.events.push(.Owner(now))
+    true
 }
 
 /// Deletes everything that was saved for this device.
@@ -341,6 +380,7 @@ priv fn Client.forget(mut c: Client) needs { Vault } fails { VaultError } {
 
 priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fails { VaultError } {
     if c.over { return }
+    if c.foreign && n.tag != "iq" && n.tag != "stream:error" && n.tag != "failure" { return }
     if n.tag == "iq" {
         c.on_iq(n)?
     } else if n.tag == "success" {
@@ -357,6 +397,14 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
             c.device.lid = .Some(lid)
             c.put(DEVICE_KEY, .Some(c.device.save()))
         }
+        if !c.claim() {
+            c.foreign = true
+            c.events.push(.OtherAccount)
+            c.leave()
+            return
+        }
+        let at: Option<i64> = try std.text.parse_i64(n.text("t") ?? "")
+        if at is .Some(t) && t > 0 { c.events.push(.ServerTime(t)) }
         c.ask(.Count, "get", "encrypt", [Node { tag: "count" }])
     } else if n.tag == "message" {
         c.on_message(n)?
