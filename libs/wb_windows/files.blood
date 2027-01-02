@@ -189,10 +189,20 @@ pub fn open_file(path: str) needs { Win } fails { Trouble } {
     if Win.execute(0, wide("open").view_of(), wide(own(path)).view_of(), .None, 0, 1) <= 32 { fail bad("No program was found to open this file.") }
 }
 
-priv fn is_page(address: str) -> bool {
-    let start = address[0..std.num.min<u64>(address.len(), 8)].lower()
-    if !start.starts_with("https://") && !start.starts_with("http://") { return false }
+/// The same stands in libs/wb_desktop, because neither library needs the other. Both change together.
+fn is_page(address: str) -> bool {
+    if !begins(address, "https://") && !begins(address, "http://") { return false }
     for i in 0..address.len() { if address.byte(i) <= ' ' || address.byte(i) == '"' || address.byte(i) == 0x7fu8 { return false } }
+    true
+}
+
+/// Byte by byte, because a cut could go through the middle of a letter.
+priv fn begins(address: str, with: str) -> bool {
+    if address.len() < with.len() { return false }
+    for i in 0..with.len() {
+        let b = address.byte(i)
+        if (if b >= 'A' && b <= 'Z' { b + 32 } else { b }) != with.byte(i) { return false }
+    }
     true
 }
 

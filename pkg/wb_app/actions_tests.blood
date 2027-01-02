@@ -327,6 +327,9 @@ test "the question about a new key: one click says yes, and what waited comes" {
         let here = main_part().child("key").child("new key")
         assert b.d.scene.rect_of(side) is .None && b.d.scene.rect_of(here) is .Some(_)
         let before = b.d.a.state.model.messages.len()
+        // Only the button says yes, not a click somewhere on the question.
+        for part in ["who", "text"] { b.click(here.child(part)) }
+        assert b.d.a.state.model.new_keys.len() == 1
         b.click(here.child("yes"))
         assert b.d.a.state.model.new_keys.is_empty() && b.d.scene.rect_of(here) is .None
         b.wait(1000)

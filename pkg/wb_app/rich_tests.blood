@@ -111,3 +111,8 @@ test "a message full of signs does not stop the window, also when all of it is s
         }
     }
 }
+
+test "an empty block of code does not switch off the next one" {
+    let runs = runs_of("``````\nthen ```real code```")
+    assert runs.find_index({ r => r.form.code && r.text.contains("real") }) is .Some(_)
+}
