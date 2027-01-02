@@ -202,10 +202,10 @@ def five_times(s):
     before = s.state()["dials"]
     s.window()
     s.until("it came five times", lambda: s.state()["dials"] == before + 5, 60)
-    time.sleep(1)
+    # The answer to the last one and the drawing of the card.
+    time.sleep(4)
     s.picture("card")
-    for _ in range(4):
-        s.rest("stopped")
+    s.rest("stopped")
     s.w.kill()
     s.w.wait()
     s.window()
