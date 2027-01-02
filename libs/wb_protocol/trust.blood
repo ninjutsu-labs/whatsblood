@@ -86,6 +86,7 @@ priv fn Client.accept_account(mut c: Client, from: Jid) needs { Vault, std.sys.R
     let who = without_device(person(from))
     for key in c.names("session/${who.user}:")? { if key.ends_with("@${who.server}") { c.put(key, .None) } }
     for key in c.names("unproven/${who.user}:")? { if key.ends_with("@${who.server}") { c.put(key, .None) } }
+    c.forget_group_keys(who)?
     c.put(account_key(person_name(who)), .None)
     c.put(stale_key(person_name(who)), .None)
     for key in c.names("held/${who.user}:")? {
@@ -93,7 +94,7 @@ priv fn Client.accept_account(mut c: Client, from: Jid) needs { Vault, std.sys.R
         for n in c.held(key)? {
             // It was no fault of the connection, so it starts with all its tries.
             let _ = c.retries.remove(n.text("id") ?? "")
-            let _ = c.ask_again(n)?
+            let _ = c.ask_again(n, false)?
         }
         c.put(key, .None)
     }
