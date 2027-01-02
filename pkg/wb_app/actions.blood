@@ -334,6 +334,7 @@ priv fn menu(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
             if quick {
                 v.row("quick", ui.Box { w: .Fill, h: .Fixed(54.0) }, |mut v| {
                     for k in 0..QUICK.len { emoji_button(a, mut v, k, QUICK[k], 48.0, t, .React { id: id.clone(), emoji: QUICK[k].clone() }) }
+                    icon_button(mut v, "more", words.EMOJI, .Plus, 48.0, t, t.muted, .Show { over: .EmojiFor { id: id.clone() } })
                 })
             }
             v.col("items", ui.Box { w: .Fill, h: .Hug }, |mut v| {

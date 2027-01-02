@@ -77,7 +77,7 @@ test "the send button sends, and an emoji goes in at the caret" {
         b.write("night")
         b.click(main_part().child("compose").child("bar").child("emoji"))
         assert b.d.a.state.over is .Emoji
-        b.d.a.state.update(.Pick { emoji: "🦇" })
+        b.d.a.state.update(.Board { it: .Take { emoji: "🦇" } })
         b.settle()
         assert b.d.a.state.draft == "night🦇"
         b.click(main_part().child("compose").child("bar").child("send"))

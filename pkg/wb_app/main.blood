@@ -64,6 +64,7 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     let stored = !option(args, "--store").is_empty()
     let Folders { settings, cache, before } = folders(std.os.target() is .Windows)
     let look_file = std.path.join(settings, "look")
+    let habit_file = if option(args, "--shot").is_empty() { std.path.join(settings, "emoji") } else { "" }
     let wanted = option(args, "--look")
     // A look given on the command line is for this time only.
     if wanted.is_empty() {
@@ -80,6 +81,10 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     let demo = if args.contains("--quiet") || !shot.is_empty() { wb_demo.Demo.quiet(now, mut first) } else { wb_demo.Demo.start(now, mut first) }
     let state = State.new(look, true)
     state.now_ms = now
+    if !habit_file.is_empty() {
+        let habit: Option<str> = try std.sys.Fs.read_text(habit_file)
+        if habit is .Some(text) { state.habit = EmojiHabit.read(text) }
+    }
     state.zone = std.sys.Clock.zone_offset(std.time.Timestamp { ns: now * 1_000_000 }) catch { std.sys.IoError { .. } => 0 }
     if !stored { for e in move first { state.take(move e) } }
     let chat = option(args, "--chat")
@@ -99,7 +104,7 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     }
     defer sh.close()
     let _ = sh.set_min_size(820.0, 520.0)
-    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, WIDTH, HEIGHT), demo: move demo, files, look_file, stored, owed: if stored { 1 } else { 0 } }
+    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, WIDTH, HEIGHT), demo: move demo, files, look_file, habit_file, stored, owed: if stored { 1 } else { 0 } }
     if stored { d.first_chat(chat, line) }
     d.a.logo = logo(mut sh)
     d.a.glyphs.on = std.os.target() is .Windows
@@ -169,7 +174,10 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line) needs { std.sys.Fs
 priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost, wb_windows.Win } {
     for _ in 0..3 { let _ = d.turn(mut sh, line) }
     match over {
-        "emoji" => d.a.state.update(.Show { over: .Emoji })
+        "emoji" => {
+            for e in ["🦇", "🧄", "🩸", "🏰", "🌙"] { d.a.state.habit.used(e) }
+            d.a.state.update(.Show { over: .Emoji })
+        }
         "rich" | "link" => {
             let (chat, now) = (d.a.state.model.current.clone(), d.a.state.now_ms / 1000)
             let said = "*Midnight* means _midnight_, ~not noon~. 🦇 Bring *_garlic-free_* snacks and see https://example.com/castle/how_to_get_there?by=bat&from=the%20old%20mill (or www.example.org)."

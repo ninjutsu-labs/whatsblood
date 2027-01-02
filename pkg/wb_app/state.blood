@@ -9,6 +9,8 @@ pub enum Over {
     Emoji
     /// Choosing a reaction for this message.
     React { id: str }
+    /// Every emoji, to react to this message.
+    EmojiFor { id: str }
     /// What can be done with this message.
     Menu { id: str }
     /// Really delete these messages, and for whom?
@@ -51,6 +53,8 @@ pub enum Ask {
     FocusFind
     /// The search of the chats to pass something on to.
     FocusPass
+    /// The emoji last used and the colour of the skin.
+    SaveHabit { text: str }
     /// The next letters go into the message field.
     FocusText
     /// Replace the whole text of the composer.
@@ -90,10 +94,10 @@ pub enum Msg {
     Show { over: Over }
     /// Closes the top-most thing.
     Back
-    Pick { emoji: str }
     React { id: str, emoji: str }
     /// Yes to the new security key of this person.
     Trust { person: str }
+    Board { it: BoardMsg }
     OpenLink { address: str }
     /// Yes to `Over.Link`.
     OpenLinkNow
@@ -182,6 +186,9 @@ pub struct State {
     pub picked: Option<Vec<wb_model.Message>> = .None
     pub editing: Option<Editing> = .None
     pub passing: Passing = Passing {}
+    pub habit: EmojiHabit = EmojiHabit {}
+    /// The panel with the emoji, while it is open.
+    pub board: Option<Board> = .None
     /// Of the open photo.
     pub zoom: Zoom = Zoom {}
     pub hold: Option<Hold> = .None
@@ -645,7 +652,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             else if !s.query.is_empty() { s.query = ""; s.model.hits = [] }
             s.asks.push(.FocusText)
         }
-        .Pick { emoji } => { s.asks.push(.Insert { text: move emoji }); s.asks.push(.FocusText) }
+        .Board { it } => s.board_update(it)
         .React { id, emoji } => {
             let .Some(i) = s.model.message_at(id) else { return }
             let next = if my_reaction(s.model.messages[i]) == emoji { "" } else { move emoji }
