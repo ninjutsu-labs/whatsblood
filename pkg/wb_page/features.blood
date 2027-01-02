@@ -41,13 +41,19 @@ pub fn read(text: str) -> Result<Vec<Part>, str> {
     .Ok(parts)
 }
 
-/// How much of a column works, in percent. A half counts a half, and what has nothing to do with it does not count.
+/// How much works, in halves, and out of how many features. What is not planned or has nothing to do with it does not count.
+struct Count { halves: u64 = 0, all: u64 = 0 }
+
+fn Count.add(mut c: Count, letter: str) {
+    if letter == "f" || letter == "h" || letter == "n" { c.all += 1 }
+    c.halves += if letter == "f" { 2 } else if letter == "h" { 1 } else { 0 }
+}
+
+/// How much of a column works, in percent.
 pub fn percent(parts: Vec<Part>, k: u64) -> u64 {
-    let (halves, all) = (0u64, 0u64)
-    for p in parts { for f in p.features {
-        match letter(f.states[k]) { .Some("f") => { halves += 2; all += 1 }, .Some("h") => { halves += 1; all += 1 }, .Some("n") => { all += 1 }, _ => {} }
-    } }
-    if all == 0 { 0 } else { 100 * halves / (2 * all) }
+    let c = Count {}
+    for p in parts { for f in p.features { c.add(letter(f.states[k]) ?? "") } }
+    if c.all == 0 { 0 } else { 100 * c.halves / (2 * c.all) }
 }
 
 pub fn table(parts: Vec<Part>) -> str {
@@ -62,14 +68,15 @@ pub fn table(parts: Vec<Part>) -> str {
 
 priv fn safe(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
 
-/// What stands between two of `mark` comes between `tag`s.
-priv fn marked(text: str, mark: str, tag: str) -> str {
+priv fn marked(text: str) -> str { between(between(text, "**", "strong"), "_", "em") }
+
+/// What stands between two of `mark` comes between `tag`s. Marks without a partner, or with nothing between them, stay.
+priv fn between(text: str, mark: str, tag: str) -> str {
     let bits = text.split(mark)
-    let out = ""
-    for i in 0..bits.len() {
-        // The last one is alone when their number is even.
-        if i > 0 { out.push(if i % 2 == 1 { if i + 1 < bits.len() { "<$tag>" } else { mark } } else { "</$tag>" }) }
-        out.push(bits[i])
+    let out = bits[0].clone()
+    let i = 1u64
+    while i < bits.len() {
+        if i + 1 < bits.len() && !bits[i].is_empty() { out.push("<$tag>${bits[i]}</$tag>${bits[i + 1]}"); i += 2 } else { out.push("$mark${bits[i]}"); i += 1 }
     }
     out
 }
@@ -88,7 +95,7 @@ pub fn bags(parts: Vec<Part>) -> str {
             let f = p.features[i]
             let code = ""
             for state in f.states { code.push(letter(state) ?? "") }
-            out.push("<li data-f=\"$s $i\" class=\"${code[0..1]}\" data-s=\"$code\">${marked(marked(safe(f.what), "**", "strong"), "_", "em")}<span class=\"sr\"></span></li>\n")
+            out.push("<li data-f=\"$s $i\" class=\"${code[0..1]}\" data-s=\"$code\">${marked(safe(f.what))}<span class=\"sr\"></span></li>\n")
         }
         out.push("</ul></section>\n")
     }
@@ -96,12 +103,14 @@ pub fn bags(parts: Vec<Part>) -> str {
     out
 }
 
-/// Puts the text between `<!-- name -->` and `<!-- /name -->`. `.None` when they are not there exactly once.
+/// Puts the text between `<!-- name -->` and `<!-- /name -->`. `.None` when they are not there exactly once, each on a line of its own.
 pub fn put(file: str, name: str, text: str) -> Option<str> {
     let (open, shut) = ("<!-- $name -->\n", "<!-- /$name -->")
     let (a, b) = (file.split(open), file.split(shut))
     if a.len() != 2 || b.len() != 2 || a[0].len() > b[0].len() { return .None }
     // The spaces in front of the second mark stay.
     let old = b[0].split("\n")
-    .Some("${a[0]}$open$text\n${old[old.len() - 1]}$shut${b[1]}")
+    let spaces = old[old.len() - 1]
+    if !spaces.trim().is_empty() { return .None }
+    .Some("${a[0]}$open$text\n$spaces$shut${b[1]}")
 }

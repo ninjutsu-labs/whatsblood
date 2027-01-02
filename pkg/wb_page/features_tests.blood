@@ -22,12 +22,34 @@ test "the text goes between the marks, which have to be there once" {
 
 test "the program in the page answers with changes" {
     let page = start("fhnh,fnxo", false)
-    assert told(mut page, 9, 0).contains("html\t.chips\t<button")
+    assert told(mut page, START, 0).contains("html\t.chips\t<button")
     assert told(mut page, BAG, 1).contains("text\t[data-p=\"0\"] h3 span\t½ of 2\t")
     // One question at a time.
     assert told(mut page, ASK, 2).contains("wait\t\t350") && told(mut page, ASK, 1).is_empty()
     assert told(mut page, TIME, 0).contains("types") && told(mut page, TIME, 0).contains("No telemetry.")
     assert told(mut page, ASK, 99).is_empty() && told(mut page, BAG, 99).is_empty() && told(mut page, THEME, 99).is_empty()
+}
+
+test "who wants it calm gets the answer at once, and eyes that stay" {
+    let page = start("fhnh", true)
+    assert told(mut page, START, 0).contains("html\t.chips")
+    let all = told(mut page, ASK, 0)
+    assert all.contains(TALK[0].0) && all.contains(TALK[0].1) && !all.contains("wait") && !all.contains("types")
+    assert told(mut page, ASK, 1).contains(TALK[1].1)
+    page.hear(LOOK, 0, 300.0, 200.0)
+    assert page.out.is_empty()
+}
+
+test "the eyes look to the pointer, and only so far" {
+    let page = start("fhnh", false)
+    page.out = ""
+    page.hear(LOOK, 0, 300.0, 400.0)
+    assert page.out.contains("translate(5.") && page.out.contains("px,10.")
+}
+
+test "signs that stand alone stay what they are, and nobody's text is taken for a mark" {
+    assert marked("a __ b") == "a __ b" && marked("**** x") == "**** x" && marked("_a_ b") == "<em>a</em> b"
+    assert put("<!-- x -->\nold\nword <!-- /x -->\n", "x", "new") is .None
 }
 
 fn told(mut page: Page, kind: u32, i: u32) -> str {

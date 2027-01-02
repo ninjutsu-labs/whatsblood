@@ -20,6 +20,7 @@ pub fn main() -> u8 {
             .Ok(p) => p
             .Err(line) => { say("NOT OK: cannot read the line '$line', fix: four signs as in the legend of docs/features.md"); return 1 }
         }
+        if parts.is_empty() { say("NOT OK: no features in ${args[0]}/docs/features.md, fix: call it in the folder of the repository"); return 1 }
         let old: Vec<str> = []
         for (name, mark, text) in [("README.md", "percent", table(parts)), ("docs/features.md", "percent", table(parts)), ("docs/index.html", "percent", bags(parts)), ("docs/index.html", "themes", themes()), ("docs/index.html", "talk", talk())] {
             let path = "${args[0]}/$name"
@@ -27,7 +28,7 @@ pub fn main() -> u8 {
             let .Some(now) = put(was, mark, text) else { say("NOT OK: $name has no place for $mark, fix: one pair of <!-- $mark --> and <!-- /$mark -->"); return 1 }
             if now == was { continue }
             if !old.contains(name) { old.push(name.clone()) }
-            if !check { std.sys.Fs.write(path, std.bytes.of_str(now)) catch { std.sys.IoError { .. } => { say("NOT OK: cannot write $name"); return 1 } } }
+            if !check { std.sys.Fs.write(path, std.bytes.of_str(now)) catch { std.sys.IoError { .. } => { say("NOT OK: cannot write $name, fix: may you write there, and is there room"); return 1 } } }
         }
         let n = 0u64
         for p in parts { n += p.features.len() }

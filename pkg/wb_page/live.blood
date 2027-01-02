@@ -8,6 +8,8 @@ const BAG: u32 = 2
 const SEEN: u32 = 3
 const TIME: u32 = 4
 const LOOK: u32 = 5
+/// Nothing yet. It is there to fetch what `start` wants changed.
+const START: u32 = 9
 
 struct Page {
     /// For each part of the list, the letters of each feature.
@@ -115,7 +117,7 @@ fn Page.bag(mut p: Page, k: u64) {
     p.press(BAG, 4, k)
     p.change("text", ".say", ABOUT[k], "")
     for s in 0..p.parts.len() {
-        let (halves, all, seen) = (0u64, 0u64, false)
+        let (count, seen) = (Count {}, false)
         for i in 0..p.parts[s].len() {
             let code = p.parts[s][i][k..k + 1].clone()
             let word = match code { "f" => ": works", "h" => ": works in part", "n" => ": not yet", "x" => ": not planned", _ => "" }
@@ -123,10 +125,10 @@ fn Page.bag(mut p: Page, k: u64) {
             p.change("set", at, "class", code)
             p.change("text", "$at .sr", word, "")
             if code != "o" { seen = true }
-            if code == "f" || code == "h" || code == "n" { all += 1 }
-            halves += if code == "f" { 2 } else if code == "h" { 1 } else { 0 }
+            count.add(code)
         }
         p.change("show", "[data-p=\"$s\"]", if seen { "1" } else { "" }, "")
+        let (halves, all) = (count.halves, count.all)
         let half = if halves % 2 == 1 { "½" } else { "" }
         p.change("text", "[data-p=\"$s\"] h3 span", if all == 0 { "" } else if halves == 1 { "½ of $all" } else { "${halves / 2}$half of $all" }, "")
     }

@@ -105,7 +105,7 @@ h2{text-wrap:balance;font-size:clamp(2rem,4.6vw,3.1rem);margin-bottom:1.4rem}
 .panel{border-top:.25rem solid var(--blood);padding-top:1.6rem}
 .say{max-width:42em;min-height:3.2em;margin-bottom:1.4rem}
 .groups{columns:3;column-gap:3rem}
-.groups section{break-inside:avoid;margin-bottom:2rem}
+.groups section{break-inside:avoid;padding-bottom:2rem}
 .groups h3{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;font-size:1.2rem;margin-bottom:.5rem}
 .groups h3 span{font-size:1rem;font-weight:400;white-space:nowrap}
 .groups ul{list-style:none;padding:0}
@@ -320,7 +320,7 @@ let hear=()=>{};
     const text=new TextDecoder().decode(new Uint8Array(e.memory.buffer,at,n));e.blood_free(at,n);
     for(const line of text.split('\n'))if(line){const [what,...rest]=line.split('\t');act[what](...rest)}
   };
-  hear(9);
+  hear(9); // What the start wants changed.
   addEventListener('click',ev=>{const b=ev.target.closest('[data-do]');if(b)hear(...b.dataset.do.split(' '))});
   const eye=$('.who .eye');
   if(!calm)addEventListener('pointermove',ev=>{const r=eye.getBoundingClientRect();hear(5,0,ev.clientX-r.x-r.width/2,ev.clientY-r.y-r.height/2)},{passive:true});
