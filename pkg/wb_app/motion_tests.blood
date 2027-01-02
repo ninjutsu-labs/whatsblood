@@ -163,3 +163,61 @@ test "a chat with a new message slides to the top, and the mark of the open chat
         assert b.d.a.state.sliding_until == 0
     }
 }
+
+/// Everything on screen: where it stands, and how well it can be seen.
+priv fn Bench.picture(b: Bench) -> Vec<str> {
+    let s = b.d.scene.slab.shown
+    let out: Vec<str> = []
+    for i in 0..s.id.len() {
+        let r = s.presented[i]
+        out.push("${s.id[i]} ${r.x} ${r.y} ${r.w} ${r.h} ${s.alpha[i]}")
+    }
+    out
+}
+
+test "after every movement the window looks exactly as it does without any, on every screen" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let other: Vec<str> = []
+        for name in SCREENS {
+            let b = screen(name, false)?
+            let _ = b.pass(40)
+            let (is, should) = (b.picture(), screen(name)?.picture())
+            for k in 0..std.num.min<u64>(is.len(), should.len()) { if is[k] != should[k] { other.push("${name}: ${is[k]} | ${should[k]}"); break } }
+            if is.len() != should.len() { other.push("${name}: ${is.len()} ${should.len()}") }
+            if b.d.scene.wants_frame() { other.push("${name} does not rest") }
+        }
+        assert other == []
+    }
+}
+
+/// How well a thing can be seen, from 0 to 1. What is not there has 0.
+priv fn Bench.alpha_of(b: Bench, id: ui.Id) -> f32 {
+    let s = b.d.scene.slab.shown
+    for i in 0..s.id.len() { if s.id[i] == id { return s.alpha[i] } }
+    0.0
+}
+
+test "a question comes in softly, can be answered at once, and is gone for every click while it fades" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        let rail = ui.key("window").child("parts").child("rail").child("prefs")
+        b.d.a.state.update(.Show { over: .Add })
+        b.d.scene.invalidate()
+        let _ = b.pass(2)
+        let half = b.alpha_of(ui.key("window").child("front").child("over"))
+        assert half > 0.0 && half < 1.0
+        // Nobody waits for it.
+        b.d.scene.input_with(mut b.d.a, .Key { key: .Escape }, draw, on)
+        assert b.d.a.state.over is .None
+        let _ = b.pass(1)
+        assert b.d.scene.slab.shown.exiting_from.to_u64() < b.d.scene.slab.shown.id.len() && b.d.scene.wants_frame()
+        let .Some(r) = b.d.scene.rect_of(rail) else { assert false; return }
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        for e in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] { b.d.scene.input_with(mut b.d.a, e, draw, on) }
+        assert b.d.a.state.over is .Prefs
+        b.d.a.state.update(.Back)
+        b.d.scene.invalidate()
+        let _ = b.pass(40)
+        assert !b.d.scene.wants_frame() && b.d.scene.slab.shown.exiting_from.to_u64() == b.d.scene.slab.shown.id.len()
+    }
+}

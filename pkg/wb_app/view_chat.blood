@@ -427,7 +427,7 @@ priv fn emoji_button(a: Scenery, mut v: ui.View<Msg>, ix: u64, which: str, size:
 priv fn panel(mut v: ui.View<Msg>, t: Theme, w: f32, low: bool, inside: |mut ui.View<Msg>| -> ()) {
     let st = v.style(ui.Style { bg: .Some(t.side), radius: 14.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(12.0) })
     let place = if low { ui.Insets { left: RAIL_W + SIDE_W + 18.0, top: 0.0, right: 0.0, bottom: 78.0 } } else { ui.Insets.zero() }
-    v.col("over", ui.Box { w: .Fill, h: .Fill, align: if low { .Start } else { .Center }, justify: if low { .End } else { .Center }, pad: place }, |mut v| {
+    v.col("over", ui.Box { style: v.style(coming()), w: .Fill, h: .Fill, align: if low { .Start } else { .Center }, justify: if low { .End } else { .Center }, pad: place }, |mut v| {
         v.col("panel", ui.Box { style: st, w: .Fixed(w), h: .Hug, gap: 8.0 }, |mut v| { inside(mut v) })
     })
 }
@@ -470,7 +470,7 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             // around takes the click.
             v.rect("away", ui.Box { w: .Fill, h: .Fill })
             v.on_click(.Back)
-            v.col("over", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }, |mut v| {
+            v.col("over", ui.Box { style: v.style(coming()), w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }, |mut v| {
                 v.row("panel", ui.Box { style: st, w: .Fixed(QUICK_W), h: .Fixed(QUICK_H) }, |mut v| {
                     for k in 0..QUICK.len { emoji_button(a, mut v, k, QUICK[k], 48.0, t, .React { id: id.clone(), emoji: QUICK[k].clone() }) }
                     icon_button(mut v, "more", words.EMOJI, .Plus, 48.0, t, t.muted, .Show { over: .EmojiFor { id: id.clone() } })
@@ -510,9 +510,7 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         .About => about(a, t, mut v)
         .Discard => {
             let st = ink(mut v, 16.0, t.text, true)
-            let st_veil = fill(mut v, t.veil, 0.0, ui.Insets.zero())
-            v.rect("veil", ui.Box { style: st_veil, w: .Fill, h: .Fill })
-            v.on_click(.Back)
+            veil(mut v, t)
             panel(mut v, t, 320.0, false) { mut v =>
                 v.text("ask", words.throw_all(a.state.tray.files.len()), st)
                 v.row("answers", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }, |mut v| {

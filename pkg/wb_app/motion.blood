@@ -145,5 +145,12 @@ pub fn State.move_update(mut s: State, m: MoveMsg) {
     if !(s.level() is .Full) && s.glide is .Some(g) { let goal = g.goal.clone(); s.glide_to(move goal) }
 }
 
-/// For what lies over the window: it rises a little and comes in, and goes faster.
-pub fn coming(s: ui.Style) -> ui.Style { ui.Style { fade_enter: true, fade_exit: true, enter_dy: RISE, ..s } }
+/// For what lies over the window: it rises a little and comes in, and fades away.
+pub fn coming() -> ui.Style { ui.Style { fade_enter: true, fade_exit: true, enter_dy: RISE, transition: .Curve(QUICK_SPRING.enter) } }
+
+/// Makes the window behind a question dark. A click on it closes the question.
+pub fn veil(mut v: ui.View<Msg>, t: Theme) {
+    let st = v.style(ui.Style { bg: .Some(t.veil), fade_enter: true, fade_exit: true, transition: .Curve(QUICK_SPRING.enter) })
+    v.rect("veil", ui.Box { style: st, w: .Fill, h: .Fill })
+    v.on_click(.Back)
+}

@@ -294,7 +294,7 @@ priv fn board_beside(a: Scenery, b: Board, t: Theme, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { bg: .Some(t.side), radius: 14.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(12.0) })
     v.rect("away", ui.Box { w: .Fill, h: .Fill })
     v.on_click(.Back)
-    v.col("over", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }, |mut v| {
+    v.col("over", ui.Box { style: v.style(coming()), w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }, |mut v| {
         v.col("panel", ui.Box { style: st, w: .Fixed(BOARD_W), h: .Hug, gap: 6.0 }, |mut v| { board_view(a, b, t, mut v) })
     })
 }

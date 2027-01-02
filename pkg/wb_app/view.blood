@@ -349,15 +349,14 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
                 if a.state.page_open && a.state.wide { line(mut v, "l4", t, true); info_page(a, t, mut v) }
             })
         }
-        if !(a.state.over is .None) {
-            // Behind what wants an answer nothing can be reached, with the mouse or with a key, until it is closed.
-            let holds = a.state.asks_first()
-            let st_front = v.style(ui.Style { overlay: holds, blocks_input: holds })
-            v.stack("front", ui.Box { style: st_front, w: .Fill, h: .Fill }, |mut v| {
-                overlay(a, t, mut v)
-                if holds { keys(a.state, mut v) }
-            })
-        }
+        // Behind what wants an answer nothing can be reached, with the mouse or with a key, until it is closed. The layer is always
+        // there, because only what is new in something old comes in softly.
+        let holds = a.state.asks_first()
+        let st_front = v.style(ui.Style { overlay: holds, blocks_input: holds })
+        v.stack("front", ui.Box { style: st_front, w: .Fill, h: .Fill }, |mut v| {
+            overlay(a, t, mut v)
+            if holds { keys(a.state, mut v) }
+        })
         if a.state.hanging { hanging(a, t, mut v) }
     })
     if a.state.asks_first() { return }
