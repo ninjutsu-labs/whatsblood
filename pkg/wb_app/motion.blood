@@ -1,0 +1,259 @@
+/// Everything that moves. The state changes at once and only the drawing follows, so nobody waits for a movement. The springs and
+/// distances stand here and nowhere else.
+namespace wb_app
+
+/// Panels, menus and marks.
+pub const QUICK_SPRING: motion.Token = motion.Token { enter: motion.Spring { duration: 0.18, bounce: 0.0 }, exit: motion.Spring { duration: 0.12, bounce: 0.0 } }
+/// Lists that make room.
+pub const SOFT_SPRING: motion.Token = motion.Token { enter: motion.Spring { duration: 0.25, bounce: 0.0 }, exit: motion.Spring { duration: 0.2, bounce: 0.0 } }
+/// A reaction.
+pub const BOUNCY_SPRING: motion.Token = motion.Token { enter: motion.Spring { duration: 0.25, bounce: 0.3 }, exit: motion.Spring { duration: 0.15, bounce: 0.0 } }
+
+/// So far a panel rises, and a message in a chat that does not fill the window.
+pub const RISE: f32 = 8.0
+/// A message of mine comes from the text field.
+pub const RISE_MINE: f32 = 26.0
+/// So many messages in so many milliseconds are a crowd, which comes without a show.
+priv const RUSH_MOST: u64 = 3
+priv const RUSH_MS: i64 = 400
+/// So long the rows of chats know that they slide. Longer than the spring needs.
+priv const SLIDE_MS: i64 = 600
+/// From farther away than this many screens the list jumps.
+priv const GLIDE_SCREENS: f32 = 2.0
+/// Closer than this, in points, it has arrived.
+priv const ARRIVED: f32 = 0.4
+
+/// A reaction begins so much smaller than it is.
+priv const POP: f32 = 0.5
+/// Longer than these springs need.
+priv const POP_NS: u64 = 600_000_000
+/// More at once come without a show.
+priv const POPS_MOST: u64 = 6
+
+/// The one drop of blood falls so long, in seconds, and then it is gone in so many.
+priv const FALL: f32 = 0.55
+priv const DRY: f32 = 0.25
+priv const DROP: f32 = 44.0
+/// So far down the window it falls.
+priv const FALL_TO: f32 = 0.4
+
+/// The colours before the last change of the look.
+@derive(Copy)
+pub struct Blend {
+    from: Theme
+    /// In nanoseconds. 0 until the first frame.
+    began: u64 = 0
+}
+
+/// A reaction that was just given.
+pub struct Pop {
+    id: str
+    emoji: str
+    /// In nanoseconds. 0 until the first frame.
+    began: u64 = 0
+}
+
+/// How much the person wants to see moving.
+@derive(Copy, Eq, Show)
+pub enum Moves { Full, Reduced, Off }
+
+@derive(Copy, Eq, Show)
+pub enum MoveMsg {
+    Wish { to: Moves }
+    /// The system asks for less motion, or no longer.
+    System { calm: bool }
+}
+
+/// Where the list is going.
+@derive(Eq, Show)
+pub enum Goal {
+    End
+    /// This message, with so many points above it.
+    Message { id: str, above: f32 }
+}
+
+/// The list on its way. It knows how far is left and not where it began, so it stays right when messages come in above, and when a
+/// height turns out to be another.
+pub struct Glide {
+    pub goal: Goal
+    way: motion.Segment
+    /// In nanoseconds. 0 until the first frame.
+    began: u64 = 0
+    /// What was left at the last look.
+    last: f32
+}
+
+pub fn Moves.word(m: Moves) -> str { match m { .Full => "full", .Reduced => "reduced", .Off => "off" } }
+
+/// What counts: the wish of the person, and that of the system when it asks for less.
+pub fn State.level(s: State) -> ui.MotionPref {
+    if s.still { return .Instant }
+    match s.prefs.moves { .Off => .Instant, .Reduced => .Reduced, .Full => if s.calm_system { .Reduced } else { .Full } }
+}
+
+priv fn Glide.left(g: Glide, clock: u64) -> motion.Pose {
+    if g.began == 0 || clock <= g.began { return motion.Pose { x: g.way.x0, v: g.way.v0 } }
+    motion.pose(g.way, ((clock - g.began).to_f64() / 1_000_000_000.0).to_f32())
+}
+
+priv fn State.goal_offset(s: State, goal: Goal) -> Option<i64> {
+    let most = std.num.max<i64>(s.rows.rows.total() - s.rows.view, 0)
+    match goal {
+        .End => .Some(most)
+        .Message { id, above } => if s.model.message_at(id) is .Some(i) { .Some(std.num.clamp<i64>(s.rows.rows.top(i) - ui.engine.units(above), 0, most)) } else { .None }
+    }
+}
+
+/// Sets out for a goal from where the list is, with the speed it has. Too far away, or without motion, it is there at once.
+pub fn State.glide_to(mut s: State, move goal: Goal) {
+    let speed = if s.glide is .Some(g) { g.left(s.clock).v } else { 0.0 }
+    s.stick = goal is .End
+    s.glide = .None
+    let .Some(to) = s.goal_offset(goal) else { return }
+    let left = ui.engine.points(to - s.rows.offset())
+    if s.level() is .Full && std.f32.abs(left) > ARRIVED && std.f32.abs(left) <= ui.engine.points(s.rows.view) * GLIDE_SCREENS {
+        s.glide = .Some(Glide { goal: move goal, way: motion.segment(SOFT_SPRING.enter, left, speed, 0.0), last: left })
+    } else { let _ = s.rows.scroll_to(to) }
+}
+
+/// Puts the list where it has to be now. True while it is on its way.
+pub fn State.glide_on(mut s: State, clock: u64) -> bool {
+    s.clock = clock
+    let .Some(g) = s.glide else { return false }
+    let .Some(to) = s.goal_offset(g.goal) else { s.glide = .None; return false }
+    let (way, began) = (g.way, if g.began == 0 { clock } else { g.began })
+    // The height of a new row is a guess until it is drawn. Then the goal is elsewhere, and the way goes on from here.
+    let left = ui.engine.points(to - s.rows.offset())
+    if std.f32.abs(left - g.last) > ARRIVED { way = motion.segment(SOFT_SPRING.enter, left, g.left(clock).v, 0.0); began = clock }
+    let on = Glide { goal: g.goal.clone(), way, began, last: left }
+    let p = on.left(clock)
+    if std.f32.abs(p.x) <= ARRIVED && std.f32.abs(p.v) < 20.0 && began != clock {
+        s.glide = .None
+        let _ = s.rows.scroll_to(to)
+        return false
+    }
+    let _ = s.rows.scroll_to(to - ui.engine.units(p.x))
+    on.last = ui.engine.points(to - s.rows.offset())
+    s.glide = .Some(move on)
+    true
+}
+
+/// A message came in at the end, and the list follows it.
+pub fn State.welcome(mut s: State, id: str) {
+    let now = s.now_ms
+    s.fresh.retain(|f| now - f.1 < RUSH_MS && now >= f.1)
+    s.fresh.push((id.clone(), now))
+    if s.fresh.len() > RUSH_MOST { s.glide = .None; s.to_end() } else { s.glide_to(.End) }
+}
+
+/// Lets a new reaction pop up.
+pub fn State.pop(mut s: State, id: str, emoji: str) {
+    if emoji.is_empty() || !(s.level() is .Full) || s.pops.len() >= POPS_MOST || s.model.message_at(id) is .None { return }
+    s.pops.retain(|p| p.id != id || p.emoji != emoji)
+    s.pops.push(Pop { id: id.clone(), emoji: emoji.clone() })
+}
+
+/// Changes the look. The colours go there softly, also from the middle of another change.
+pub fn State.wear(mut s: State, look: Look) {
+    let now = s.colors()
+    if look != s.look && !(s.level() is .Instant) { s.blend = .Some(Blend { from: now }) }
+    s.look = look
+}
+
+pub fn State.colors(s: State) -> Theme {
+    let to = s.look.theme()
+    let .Some(b) = s.blend else { return to }
+    if s.level() is .Instant { return to }
+    between_looks(b.from, to, 1.0 - motion.pose(motion.segment(SOFT_SPRING.enter, 1.0, 0.0, 0.0), since(b.began, s.clock)).x)
+}
+
+/// A phone was linked. That happens once, so it may be seen.
+pub fn State.drip(mut s: State) { if s.level() is .Full { s.drop = .Some(0) } }
+
+/// In nanoseconds. 0 before the first frame.
+priv fn past(began: u64, clock: u64) -> u64 { if began == 0 { 0 } else { clock.saturating_sub(began) } }
+/// The same in seconds.
+priv fn since(began: u64, clock: u64) -> f32 { (past(began, clock).to_f64() / 1_000_000_000.0).to_f32() }
+
+/// One small drop of blood falls into the window and is gone.
+pub fn drop_of_blood(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let .Some(began) = a.state.drop else { return }
+    let at = since(began, a.state.clock)
+    let fallen = std.num.min<f32>(at / FALL, 1.0)
+    let dry = std.num.clamp<f32>((at - FALL) / DRY, 0.0, 1.0)
+    let room = v.vp()
+    let top = (room.h * FALL_TO + DROP) * fallen * fallen
+    let st = v.style(ui.Style { opacity: std.num.min<f32>(at / 0.1, 1.0) * (1.0 - dry), scale: 1.0 - 0.5 * dry })
+    v.col("drop", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: (room.w - DROP) / 2.0, top, right: 0.0, bottom: 0.0 } }, |mut v| {
+        v.col("d", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| { icon(mut v, "i", .Drop, DROP, t.accent) })
+    })
+}
+
+/// Whether one of the movements goes on that the library knows nothing of.
+pub fn State.has_motion(s: State) -> bool { !s.pops.is_empty() || s.blend is .Some(_) || s.drop is .Some(_) }
+
+/// Goes on with what moves by the clock. True while something does.
+pub fn State.move_on(mut s: State, clock: u64) -> bool {
+    if !s.has_motion() { return false }
+    s.clock = clock
+    if s.blend is .Some(b) { s.blend = if b.began == 0 { .Some(Blend { from: b.from, began: clock }) } else if past(b.began, clock) < POP_NS { .Some(b) } else { .None } }
+    if s.drop is .Some(began) { s.drop = if began == 0 { .Some(clock) } else if since(began, clock) < FALL + DRY { .Some(began) } else { .None } }
+    for i in 0..s.pops.len() { if s.pops[i].began == 0 { s.pops[i].began = clock } }
+    s.pops.retain(|p| past(p.began, clock) < POP_NS)
+    true
+}
+
+/// How large a reaction is drawn now. 1 is its usual size.
+pub fn State.pop_size(s: State, id: str, emoji: str) -> f32 {
+    for p in s.pops {
+        if p.id != id || p.emoji != emoji { continue }
+        return 1.0 - motion.pose(motion.segment(BOUNCY_SPRING.enter, POP, 0.0, 0.0), since(p.began, s.clock)).x
+    }
+    1.0
+}
+
+/// Just came, and not in a crowd.
+pub fn State.is_fresh(s: State, id: str) -> bool {
+    s.fresh.len() <= RUSH_MOST && s.fresh.find_index({ f => f.0 == id && s.now_ms >= f.1 && s.now_ms - f.1 < RUSH_MS }) is .Some(_)
+}
+
+/// The chats on screen, from the top.
+pub fn State.standing(s: State) -> Vec<str> {
+    let at = s.chats.shown()
+    let out: Vec<str> = []
+    for row in at.first..at.end { if s.chat_of_row(row) is .Some(i) { out.push(s.model.chats[i].id.clone()) } }
+    out
+}
+
+/// Lets the chats slide when something changed their order.
+pub fn State.chats_moved(mut s: State) {
+    let now = s.standing()
+    if now == s.stood { return }
+    if !s.stood.is_empty() { s.sliding_until = s.now_ms + SLIDE_MS }
+    s.stood = move now
+}
+
+/// Not when somebody has set the clock of the computer back: the end would be far away then.
+pub fn State.is_sliding(s: State) -> bool { s.now_ms < s.sliding_until && s.sliding_until - s.now_ms <= SLIDE_MS }
+
+pub fn State.move_update(mut s: State, m: MoveMsg) {
+    match m {
+        .Wish { to } => {
+            let other = to != s.prefs.moves
+            s.prefs.moves = to
+            if other { s.asks.push(.SavePrefs { text: s.prefs.text() }) }
+        }
+        .System { calm } => s.calm_system = calm
+    }
+    if !(s.level() is .Full) && s.glide is .Some(g) { let goal = g.goal.clone(); s.glide_to(move goal) }
+}
+
+/// For what lies over the window: it rises a little and comes in, and fades away.
+pub fn coming() -> ui.Style { ui.Style { fade_enter: true, fade_exit: true, enter_dy: RISE, transition: .Curve(QUICK_SPRING.enter) } }
+
+/// Makes the window behind a question dark. A click on it closes the question.
+pub fn veil(mut v: ui.View<Msg>, t: Theme) {
+    let st = v.style(ui.Style { bg: .Some(t.veil), fade_enter: true, fade_exit: true, transition: .Curve(QUICK_SPRING.enter) })
+    v.rect("veil", ui.Box { style: st, w: .Fill, h: .Fill })
+    v.on_click(.Back)
+}

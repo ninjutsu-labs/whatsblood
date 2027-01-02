@@ -22,6 +22,8 @@ pub enum Place {
     Full { w: f32, h: f32 }
     /// In the strip below it.
     Strip
+    /// On the shelf with the stickers.
+    Shelf
     /// In the conversation, until the file itself is there.
     Inside
 }
@@ -52,6 +54,7 @@ pub fn glance(g: Glance) -> Sight needs { std.sys.Fs } {
                 .Alone => small_photo(path, TILE_W * 2.0, TILE_H * 2.0)
                 .Full { w, h } => small_photo(path, w, h)
                 // Sharp on the tiles of the page about a chat too, which are larger.
+                .Shelf => small_photo(path, 160.0, 160.0)
                 .Strip => cut_photo(path, 136, 136)
                 .Tile { w, h } => cut_photo(path, (w * 2.0).to_u32(), (h * 2.0).to_u32())
                 .Inside => Option<image.Image>.None
@@ -180,13 +183,14 @@ pub fn Desk.saw(mut d: Desk, move s: Sight, mut sh: ui.Window) needs { ui.Window
 }
 
 /// Which of a message's pictures this is: it can be needed for three places at once.
-priv fn Place.kind(p: Place) -> u8 { match p { .Alone | .Tile { .. } => 0, .Full { .. } => 1, .Strip => 2, .Inside => 3 } }
+priv fn Place.kind(p: Place) -> u8 { match p { .Alone | .Tile { .. } => 0, .Full { .. } => 1, .Strip => 2, .Inside => 3, .Shelf => 4 } }
 
 /// The person may be in another chat by now, or look at another photo: then nobody needs it any more, and the
 /// next round lets go of it.
 priv fn Desk.saw_photo(mut d: Desk, id: str, place: Place, w: u32, h: u32, pixels: [u8], mut sh: ui.Window) needs { ui.WindowHost } {
     let _ = d.decoding.remove((id.clone(), place.kind()))
     let wanted = match place.kind() {
+        4 => d.a.state.sticker_tab && d.a.state.over is .Emoji
         0 | 3 => d.a.state.model.message_at(id) is .Some(_)
         1 => d.a.state.over is .Photo { .. } && d.a.state.model.message_at(id) is .Some(_)
         _ => (d.a.state.over is .Photo { .. } && d.a.state.model.message_at(id) is .Some(_)) || d.a.state.page_photos().contains(id)
@@ -196,7 +200,7 @@ priv fn Desk.saw_photo(mut d: Desk, id: str, place: Place, w: u32, h: u32, pixel
     if w > 0 {
         let image = sh.upload_image(pixels, w.to_u64(), h.to_u64())
         p = match place {
-            .Alone | .Strip | .Inside => Picture { image, w: w.to_f32() / 2.0, h: h.to_f32() / 2.0 }
+            .Alone | .Strip | .Inside | .Shelf => Picture { image, w: w.to_f32() / 2.0, h: h.to_f32() / 2.0 }
             .Full { w: asked, .. } => Picture { image, w: w.to_f32(), h: h.to_f32(), asked }
             .Tile { w: tw, h: th } => Picture { image, w: tw, h: th, cut: true }
         }
@@ -205,7 +209,16 @@ priv fn Desk.saw_photo(mut d: Desk, id: str, place: Place, w: u32, h: u32, pixel
         1 => { let_go(mut sh, d.a.fulls.remove(id)); let _ = d.a.fulls.insert(id.clone(), p) }
         2 => { let_go(mut sh, d.a.strip.remove(id)); let _ = d.a.strip.insert(id.clone(), p) }
         3 => { let_go(mut sh, d.a.insides.remove(id)); let _ = d.a.insides.insert(id.clone(), p) }
-        _ => { let_go(mut sh, d.a.photos.remove(id)); let _ = d.a.photos.insert(id.clone(), p) }
+        4 => {
+            let_go(mut sh, d.a.stickers.remove(id))
+            // Its file is gone or broken, so it has no place here.
+            if w == 0 { d.a.state.drop_sticker(id) } else { let _ = d.a.stickers.insert(id.clone(), p) }
+        }
+        _ => {
+            if w > 0 && d.a.state.model.message_at(id) is .Some(i) && is_sticker(d.a.state.model.messages[i].body) && wb_model.file_of(d.a.state.model.messages[i].body) is .Some(f) {
+                d.a.state.got_sticker(Sticker { path: f.path.clone(), w: f.width, h: f.height, bytes: f.bytes }, false)
+            }
+            let_go(mut sh, d.a.photos.remove(id)); let _ = d.a.photos.insert(id.clone(), p) }
     }
 }
 

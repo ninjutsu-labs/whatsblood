@@ -137,6 +137,21 @@ needs only random numbers, take `seed: u64` and make them yourself. It runs nati
 - A database must be closed on every path, also after an error. The compiler insists, which found two places here.
 - `bsqlite.Database.open_rw` reads the whole file; `open_rw_trusted` does not. Only for our own file, with a check beside it.
 
+## Found while making things move
+
+- **`fade_enter` works only for what is new inside something old.** When a box and its parent come together, only the style of the parent
+  counts. So keep an empty layer where panels appear.
+- **`View.shared` needs the mark in the picture before.** Mark the small one always, and take the mark away when the large one has it.
+- **`Style.rotation` of a plain box is not drawn** in the pictures we take without a window. We draw the turned shape instead.
+- `View.spring` begins at its goal, so nothing new can pop up with it. We count the time ourselves, see `pkg/wb_app/motion.blood`.
+- **With a loop of one's own the clock of the pictures stands while nothing moves.** `Window.poll_inputs_with` sends ticks only as long as
+  the last `present` said that something moves. What begins after a rest then begins in the past and is over at once. Give the scene a
+  `.Tick` with `ui.WindowHost.now_ns()` before every turn.
+- **What moves by our own count must be said twice**: to `present`, and to whoever decides how long the window sleeps.
+- **Pictures with a clock moved by hand prove nothing about the window.** All ours looked right while nothing moved in the real one. Film the
+  screen: `--move NAME` without `--shot` shows a movement 1.5 seconds after the start.
+- The library does not know that the system asks for less motion. We ask Windows and the desktop ourselves.
+
 ## Found while repairing clicks and emoji
 
 - **What is fully transparent takes no clicks**, and `hover_opacity` does nothing on a plain box: only what can be clicked or

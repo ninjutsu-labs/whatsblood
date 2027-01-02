@@ -9,8 +9,8 @@ priv fn act_row(b: Bench, id: str, what: ChatAct) -> ui.Id {
 priv fn Bench.menu_of(mut b: Bench, id: str) needs { std.sys.Fs, ui.WindowHost } {
     let s = b.d.a.state
     let .Some(at) = s.model.chat_at(id) else { assert false; return }
-    let .Some(row) = s.passing_chats.find_index({ i => i == at }) else { assert false; return }
-    b.right_click(side_id().child("chats").index(row))
+    assert s.passing_chats.contains(at)
+    b.right_click(chat_row_id(id))
     assert b.d.a.state.over == .Chat { id: id.clone(), step: .Menu }
 }
 priv fn shown_chats(b: Bench) -> Vec<str> { [b.d.a.state.model.chats[i].id.clone() for i in b.d.a.state.passing_chats] }
@@ -153,7 +153,7 @@ test "in the list of a search the menu stands beside the chat that was clicked" 
         b.d.scene.invalidate()
         b.settle()
         let .Some(at) = b.d.a.state.model.chat_at("grandma") else { assert false; return }
-        let row = side_id().child("found").index(at)
+        let row = side_id().child("found").child(chat_key(b.d.a.state.model.chats[at].id))
         b.right_click(row)
         assert b.d.a.state.over == .Chat { id: "grandma", step: .Menu } && b.d.a.spot == b.d.scene.rect_of(row) && b.d.a.spot is .Some(_)
     }

@@ -1,0 +1,56 @@
+/// Draws a movement picture by picture, each a sixtieth of a second after the one before, however slow the computer is.
+namespace wb_app
+
+/// So many pictures are enough for the longest movement.
+priv const REEL: u64 = 60
+priv const PICTURE_NS: u64 = 16_666_667
+
+/// Goes on by one picture's time.
+pub fn Desk.tick(mut d: Desk) { d.scene.input_with(mut d.a, .Tick { now_ns: d.scene.now_ns + PICTURE_NS }, draw, on) }
+
+/// What begins to move. False when there is no such movement, or nothing it could happen to. In the chats of a person nothing is
+/// sent and no chat is opened, which could tell others that it was read.
+pub fn Desk.begins(mut d: Desk, what: str) -> bool {
+    let n = d.a.state.model.messages.len()
+    if n == 0 || (d.stored && (what == "send" || what == "chat")) { return false }
+    let last = d.a.state.model.messages[n - 1].id.clone()
+    let chat = d.a.state.model.current.clone()
+    match what {
+        "react" => d.a.state.take(.Reacted { chat, id: last, from: "mina", emoji: "🦇" })
+        "send" => { d.a.state.draft = "On my way, the night is young"; d.a.state.update(.Send) }
+        "panel" => d.a.state.update(.Prefs { it: .Open })
+        "emoji" => d.a.state.update(.Show { over: .Emoji })
+        "look" => d.a.state.update(.SetLook { look: d.a.state.look.next() })
+        "drop" => d.a.state.drip()
+        "chat" => d.a.state.update(.OpenChat { id: "helsing" })
+        "photo" => {
+            // The last one, which is on the screen.
+            let id = ""
+            for m in d.a.state.model.messages { if m.body is .Photo { .. } && d.a.photo(m.id) is .Some(_) { id = m.id.clone() } }
+            if id.is_empty() { return false }
+            d.a.state.update(.ShowPhoto { id })
+        }
+        _ => return false
+    }
+    d.scene.invalidate()
+    true
+}
+
+/// Writes the pictures beside `path`, with their number before the end: a-00.png, a-01.png and so on.
+pub fn Desk.reel(mut d: Desk, mut sh: ui.Window, what: str, path: str) -> bool needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
+    d.a.state.still = false
+    d.a.state.focused = true
+    if !d.begins(what) { return false }
+    let stem = if path.ends_with(".png") { path[0..path.len() - 4].clone() } else { path.clone() }
+    for k in 0..REEL {
+        d.tick()
+        d.a.state.now_ms += 16
+        d.serve()
+        d.talk()
+        let _ = d.paint_emoji(mut sh)
+        let kind = d.step(mut sh)
+        let _ = sh.present_offscreen(mut d.scene, kind, false)
+        if !sh.screenshot("${stem}-${if k < 10 { "0" } else { "" }}${k}.png") { return false }
+    }
+    true
+}

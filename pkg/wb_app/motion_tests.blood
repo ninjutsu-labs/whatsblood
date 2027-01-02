@@ -1,0 +1,394 @@
+namespace wb_app
+
+priv const TICK_NS: u64 = 16_666_667
+
+/// A window in which things move. Its clock only goes on with `Bench.pass`.
+priv fn lively() -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+    let b = bench()?
+    b.d.a.state.still = false
+    b.pass(60)
+    b
+}
+
+/// So many frames. Gives back how far the list stood in each.
+priv fn Bench.pass(mut b: Bench, frames: u64) -> Vec<f32> needs { std.sys.Fs, ui.WindowHost } {
+    let out: Vec<f32> = []
+    for _ in 0..frames {
+        let now = b.d.scene.now_ns + TICK_NS
+        b.d.scene.input_with(mut b.d.a, .Tick { now_ns: now }, draw, on)
+        b.d.a.state.now_ms += 16
+        let _ = b.d.step(mut b.sh)
+        out.push(ui.engine.points(b.d.a.state.rows.offset()))
+    }
+    out
+}
+
+priv fn said_by(from: str, id: str) -> wb_model.Event {
+    .Arrived { message: wb_model.Message { id: id.clone(), chat: "owls", from: from.clone(), name: "Vlad", at: START / 1000, body: .Text { text: "Something that flies in" } } }
+}
+
+/// Enough messages that the list is longer than the window.
+priv fn Bench.fill_up(mut b: Bench) needs { std.sys.Fs, ui.WindowHost } {
+    for k in 0..40 { b.d.a.state.take(said_by("vlad", "fill-${k}")) }
+    b.d.scene.invalidate()
+    b.settle()
+    let _ = b.pass(60)
+}
+
+priv fn Bench.end_of(b: Bench) -> f32 { ui.engine.points(b.d.a.state.rows.rows.total() - b.d.a.state.rows.view) }
+
+test "a new message glides in, each frame a little closer, and then nothing moves and no frame is wanted" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        b.fill_up()
+        let before = ui.engine.points(b.d.a.state.rows.offset())
+        assert !b.d.scene.wants_frame() && b.d.a.state.stick
+        b.d.a.state.take(said_by("vlad", "new"))
+        b.d.scene.invalidate()
+        let way = b.pass(40)
+        // Also the first frame, in which the height of the new bubble becomes known, does not jump.
+        assert way[0] < before + 5.0 && way[0] >= before - 0.1 && b.end_of() > before + 50.0
+        for k in 1..way.len() { assert way[k] >= way[k - 1] - 0.1 }
+        assert way[39] == b.end_of() && b.d.a.state.glide is .None && b.d.a.state.stick && !b.d.scene.wants_frame()
+    }
+}
+
+test "scrolling in the middle of a glide wins at once" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        b.fill_up()
+        b.d.a.state.take(said_by("vlad", "new"))
+        b.d.scene.invalidate()
+        let way = b.pass(3)
+        b.d.a.state.update(.Scroll { dy: -300.0 })
+        b.d.scene.invalidate()
+        let after = b.pass(20)
+        assert std.num.max<f32>(after[0] - (way[2] - 300.0), (way[2] - 300.0) - after[0]) < 1.0 && after[19] == after[0] && !b.d.a.state.stick
+    }
+}
+
+test "many messages at once come without a show, and a second one in the middle does not jump" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        b.fill_up()
+        b.d.a.state.take(said_by("vlad", "one"))
+        b.d.scene.invalidate()
+        let way = b.pass(4)
+        b.d.a.state.take(said_by("vlad", "two"))
+        b.d.scene.invalidate()
+        let more = b.pass(40)
+        assert more[0] - way[3] < 20.0 && more[39] == b.end_of()
+        for k in 0..6 { b.d.a.state.take(said_by("vlad", "crowd-${k}")) }
+        b.d.scene.invalidate()
+        let _ = b.pass(40)
+        for k in 0..6 { b.d.a.state.take(said_by("vlad", "rush-${k}")) }
+        assert b.d.a.state.glide is .None && !b.d.a.state.is_fresh("rush-5")
+    }
+}
+
+test "a message nearby is glided to, one far away is there at once" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        b.fill_up()
+        let end = b.end_of()
+        b.d.a.state.go_to("fill-28")
+        b.d.scene.invalidate()
+        let way = b.pass(40)
+        let .Some(i) = b.d.a.state.model.message_at("fill-28") else { assert false; return }
+        assert way[0] < end + 0.1 && way[0] > way[39] + 50.0 && !b.d.a.state.stick
+        assert way[39] == std.num.min<f32>(ui.engine.points(b.d.a.state.rows.rows.top(i)) - 120.0, end)
+        let first = b.d.a.state.model.messages[0].id.clone()
+        b.d.a.state.glide_to(.End)
+        let _ = b.pass(60)
+        b.d.a.state.rows.view = ui.engine.units(300.0)
+        b.d.a.state.go_to(first)
+        assert b.d.a.state.glide is .None && b.d.a.state.rows.offset() == 0
+    }
+}
+
+test "reduced motion moves no list, off also fades nothing, and the system's wish counts" {
+    provide { std.sys.Host, ui.WindowHost } {
+        for (wish, calm, fades) in [(Moves.Reduced, false, true), (.Full, true, true), (.Off, false, false)] {
+            let b = lively()?
+            b.fill_up()
+            b.d.a.state.update(.Move { it: .Wish { to: wish } })
+            b.d.a.state.update(.Move { it: .System { calm } })
+            b.d.a.state.take(said_by("vlad", "new"))
+            b.d.scene.invalidate()
+            let way = b.pass(2)
+            assert way[1] == b.end_of() && b.d.a.state.glide is .None
+            assert b.d.scene.wants_frame() == fades
+            let _ = b.pass(40)
+            assert !b.d.scene.wants_frame()
+        }
+    }
+}
+
+test "the three choices for motion are real buttons" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.update(.Prefs { it: .Open })
+        b.d.scene.invalidate()
+        b.settle()
+        for (k, to) in [(2u64, Moves.Off), (1, .Reduced), (0, .Full)] {
+            let before = b.d.a.state.prefs.moves
+            b.d.a.state.asks = []
+            b.d.a.state.update(.Move { it: .Wish { to } })
+            // What is written down is what was chosen, and only when it is something else.
+            assert b.d.a.state.asks.len() == (if before == to { 0 } else { 1 })
+            for a in b.d.a.state.asks { assert a is .SavePrefs { text } && Prefs.read(text).moves == to }
+            b.d.a.state.prefs.moves = before
+            b.click(over_panel().child("list").child("motion").child("choices").child("c${k}"))
+            assert b.d.a.state.prefs.moves == to
+        }
+    }
+}
+
+test "a chat with a new message slides to the top, and the mark of the open chat glides with it" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        let last = b.d.a.state.model.chats[5].id.clone()
+        let row = chat_row_id(last)
+        b.d.a.state.update(.OpenChat { id: last.clone() })
+        b.d.scene.invalidate()
+        let _ = b.pass(60)
+        let .Some(was) = b.d.scene.rect_of(row) else { assert false; return }
+        b.d.a.state.take(.Arrived { message: wb_model.Message { id: "up", chat: last.clone(), from: "vlad", name: "Vlad", at: START / 1000 + 5, body: .Text { text: "To the top" } } })
+        b.d.scene.invalidate()
+        let _ = b.pass(3)
+        let .Some(way) = b.d.scene.rect_of(row) else { assert false; return }
+        assert way.y < was.y && way.y > was.y - 5.0 * CHAT_ROW + 20.0
+        // The chat can be opened in the middle of it.
+        b.d.a.state.update(.OpenChat { id: "owls" })
+        b.d.scene.invalidate()
+        let _ = b.pass(60)
+        let .Some(now) = b.d.scene.rect_of(row) else { assert false; return }
+        assert now.y == was.y - 5.0 * CHAT_ROW && !b.d.scene.wants_frame()
+        // Scrolling is no movement of that kind: the row is at once where it has to be.
+        b.d.a.state.chats.view = ui.engine.units(200.0)
+        b.d.a.state.update(.ScrollChats { dy: 40.0 })
+        assert b.d.a.state.sliding_until == 0
+    }
+}
+
+/// Everything on screen: where it stands, and how well it can be seen.
+priv fn Bench.picture(b: Bench) -> Vec<str> {
+    let s = b.d.scene.slab.shown
+    let out: Vec<str> = []
+    for i in 0..s.id.len() {
+        let r = s.presented[i]
+        out.push("${s.id[i]} ${r.x} ${r.y} ${r.w} ${r.h} ${s.alpha[i]}")
+    }
+    out
+}
+
+test "after every movement the window looks exactly as it does without any, on every screen" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let other: Vec<str> = []
+        for name in SCREENS {
+            let b = screen(name, false)?
+            let _ = b.pass(40)
+            let (is, should) = (b.picture(), screen(name)?.picture())
+            for k in 0..std.num.min<u64>(is.len(), should.len()) { if is[k] != should[k] { other.push("${name}: ${is[k]} | ${should[k]}"); break } }
+            if is.len() != should.len() { other.push("${name}: ${is.len()} ${should.len()}") }
+            if b.d.scene.wants_frame() { other.push("${name} does not rest") }
+        }
+        assert other == []
+    }
+}
+
+/// How well a thing can be seen, from 0 to 1. What is not there has 0.
+priv fn Bench.alpha_of(b: Bench, id: ui.Id) -> f32 {
+    let s = b.d.scene.slab.shown
+    for i in 0..s.id.len() { if s.id[i] == id { return s.alpha[i] } }
+    0.0
+}
+
+test "a question comes in softly, can be answered at once, and is gone for every click while it fades" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        let rail = ui.key("window").child("parts").child("rail").child("prefs")
+        b.d.a.state.update(.Show { over: .Add })
+        b.d.scene.invalidate()
+        let _ = b.pass(2)
+        let half = b.alpha_of(ui.key("window").child("front").child("over"))
+        assert half > 0.0 && half < 1.0
+        // Nobody waits for it.
+        b.d.scene.input_with(mut b.d.a, .Key { key: .Escape }, draw, on)
+        assert b.d.a.state.over is .None
+        let _ = b.pass(1)
+        assert b.d.scene.slab.shown.exiting_from.to_u64() < b.d.scene.slab.shown.id.len() && b.d.scene.wants_frame()
+        let .Some(r) = b.d.scene.rect_of(rail) else { assert false; return }
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        for e in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] { b.d.scene.input_with(mut b.d.a, e, draw, on) }
+        assert b.d.a.state.over is .Prefs
+        b.d.a.state.update(.Back)
+        b.d.scene.invalidate()
+        let _ = b.pass(40)
+        assert !b.d.scene.wants_frame() && b.d.scene.slab.shown.exiting_from.to_u64() == b.d.scene.slab.shown.id.len()
+    }
+}
+
+test "a new reaction pops up and rests, and with less motion it is simply there" {
+    provide { std.sys.Host, ui.WindowHost } {
+        for (moves, pops) in [(Moves.Full, true), (.Reduced, false), (.Off, false)] {
+            let b = lively()?
+            b.d.a.state.prefs.moves = moves
+            let id = b.d.a.state.model.messages[0].id.clone()
+            b.d.a.state.take(.Reacted { chat: "owls", id: id.clone(), from: "vlad", emoji: "🦇" })
+            b.d.scene.invalidate()
+            let most: f32 = 0.0
+            let first = b.d.a.state.pop_size(id, "🦇")
+            for _ in 0..50 { let _ = b.pass(1); most = std.num.max<f32>(most, b.d.a.state.pop_size(id, "🦇")) }
+            // It goes a little over its size, and back.
+            assert if pops { first == 0.5 && most > 1.0 && most < 1.1 } else { first == 1.0 && most == 1.0 }
+            assert b.d.a.state.pop_size(id, "🦇") == 1.0 && !b.d.scene.wants_frame()
+            // Taking it back shows nothing.
+            b.d.a.state.take(.Reacted { chat: "owls", id: id.clone(), from: "vlad", emoji: "" })
+            assert b.d.a.state.pops.is_empty()
+        }
+    }
+}
+
+test "a photo grows out of its bubble and goes back, and the next one is simply there" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = lively()?
+        let at = b.send_photos(1)
+        let id = b.d.a.state.model.messages[at].id.clone()
+        // Without a graphics card there is no picture, so this one has only a number.
+        let image = ui.ImageId { raw: 7 }
+        let _ = b.d.a.photos.insert(id.clone(), Picture { image, w: 280.0, h: 187.0 })
+        let _ = b.d.a.fulls.insert(id.clone(), Picture { image, w: 960.0, h: 640.0, asked: 9000.0 })
+        b.d.scene.invalidate()
+        let _ = b.pass(60)
+        let before = b.picture()
+        b.d.a.state.update(.ShowPhoto { id: id.clone() })
+        b.d.scene.invalidate()
+        let (wide, dark): (Vec<f32>, Vec<f32>) = ([], [])
+        let full = ui.key("window").child("front").child("photo").child("viewer").child("full")
+        for _ in 0..40 {
+            let _ = b.pass(1)
+            dark.push(b.alpha_of(ui.key("window").child("front").child("photo")))
+            let s = b.d.scene.slab.shown
+            for i in 0..s.id.len() { if s.id[i] == full { wide.push(s.presented[i].w) } }
+        }
+        assert wide.len() == 40 && wide[0] < wide[39] * 0.7 && wide[39] > 400.0
+        assert dark[0] < 0.5 && dark[39] == 1.0
+        for k in 1..wide.len() { assert wide[k] >= wide[k - 1] - 0.1 }
+        b.d.a.state.update(.Back)
+        b.d.scene.invalidate()
+        let _ = b.pass(60)
+        assert !b.d.scene.wants_frame() && b.picture() == before
+    }
+}
+
+test "the colours blend, also from the middle of another change, and end exactly where they belong" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        let (blood, light) = (Look.Blood.theme().bg.r, Look.Light.theme().bg.r)
+        b.d.a.state.update(.SetLook { look: .Light })
+        b.d.scene.invalidate()
+        // The setting itself counts at once.
+        assert b.d.a.state.look == .Light && b.d.a.state.colors().bg.r == blood
+        let _ = b.pass(6)
+        let half = b.d.a.state.colors().bg.r
+        assert half > blood && half < light
+        b.d.a.state.update(.SetLook { look: .Blood })
+        b.d.scene.invalidate()
+        assert std.f32.abs(b.d.a.state.colors().bg.r - half) < 0.01
+        let _ = b.pass(50)
+        assert b.d.a.state.colors().bg.r == blood && b.d.a.state.blend is .None && !b.d.scene.wants_frame()
+        b.d.a.state.prefs.moves = .Off
+        b.d.a.state.update(.SetLook { look: .Light })
+        assert b.d.a.state.colors().bg.r == light
+    }
+}
+
+test "after linking one drop falls, takes no click, and is gone within a second" {
+    provide { std.sys.Host, ui.WindowHost } {
+        for (moves, falls) in [(Moves.Full, true), (.Reduced, false), (.Off, false)] {
+            let b = screen("link", false)?
+            b.d.a.state.prefs.moves = moves
+            b.d.a.state.update(.Link { it: .Pretend })
+            b.d.scene.invalidate()
+            let _ = b.pass(20)
+            let drop = ui.key("window").child("drop").child("d")
+            assert (b.d.a.state.drop is .Some(_)) == falls && (b.d.scene.rect_of(drop) is .Some(_)) == falls
+            if b.d.scene.rect_of(drop) is .Some(r) {
+                assert r.y > 20.0 && r.y < 400.0
+                // What lies under it is reached.
+                b.click(ui.key("window").child("parts").child("rail").child("prefs"))
+                assert b.d.a.state.over is .Prefs
+            }
+            let _ = b.pass(40)
+            assert b.d.a.state.drop is .None && b.d.scene.rect_of(drop) is .None
+        }
+    }
+}
+
+test "a clock that was set back leaves nothing moving for long" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        let s = b.d.a.state.clone()
+        let id = s.model.messages[s.model.messages.len() - 1].id.clone()
+        s.fresh = [(id.clone(), s.now_ms)]
+        s.sliding_until = s.now_ms + 100
+        assert s.is_fresh(id) && s.is_sliding()
+        s.now_ms -= 3_600_000
+        assert !s.is_fresh(id) && !s.is_sliding()
+        // The clock of the pictures too.
+        s.pop(id, "🦇")
+        assert s.move_on(5_000_000_000) && s.move_on(4_000_000_000) && s.move_on(9_000_000_000)
+        assert s.pops.is_empty()
+    }
+}
+
+test "a picture of a movement sends nothing and opens nothing in the chats of a person" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        let (chat, n) = (b.d.a.state.model.current.clone(), b.d.a.state.model.messages.len())
+        b.d.stored = true
+        for what in ["send", "chat"] { assert !b.d.begins(what) }
+        assert b.d.a.state.model.current == chat && b.d.a.state.model.messages.len() == n && b.d.a.state.out.is_empty()
+        b.d.stored = false
+        assert b.d.begins("send")
+    }
+}
+
+test "the system is asked about motion once a minute at most" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.errands = []
+        for (after, want) in [(0i64, 1u64), (30_000, 1), (31_000, 2), (-3_600_000, 3)] {
+            b.d.a.state.now_ms += after
+            b.d.ask_calm()
+            assert b.d.errands.len() == want
+        }
+    }
+}
+
+test "the window stays awake until a movement is over, also when it begins after a long rest" {
+    provide { std.sys.Host, ui.WindowHost } {
+        for what in ["react", "look", "drop", "panel", "emoji"] {
+            let b = lively()?
+            b.pass(60)
+            b.d.a.state.asks = []
+            b.d.errands = []
+            assert !b.d.is_moving() && b.d.rest() > 8
+            // Nothing moved for a minute, and the clock of the pictures stood.
+            let now = b.d.scene.now_ns + 60_000_000_000
+            assert b.d.begins(what)
+            let n: u64 = 0
+            while n < 400 {
+                b.d.set_clock(now)
+                b.d.serve()
+                let _ = b.d.step(mut b.sh)
+                if !b.d.is_moving() { break }
+                assert b.d.rest() == 8
+                now += TICK_NS
+                n += 1
+            }
+            assert n >= 6 && n < 400
+        }
+    }
+}

@@ -249,3 +249,20 @@ test "who has read it is a question only for what has gone out" {
     s.take(.Ticked { chat: "g", id: "m", ticks: .Sent })
     assert s.actions("m").contains(.Readers)
 }
+
+test "a number without its country is not written to, and the panel says what is missing" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.new_chat()
+        for (text, good) in [("0660 1234567", false), ("+43 660 1234567", true), ("0043 660 1234567", true)] {
+            b.d.a.state.crowd.text = text.clone()
+            b.d.scene.invalidate()
+            b.settle()
+            assert (b.d.scene.rect_of(in_crowd("people").child("number")) is .Some(_)) == good
+            assert (b.d.scene.rect_of(in_crowd("people").child("country")) is .Some(_)) == !good
+        }
+        b.d.a.state.crowd.text = "0660 1234567"
+        b.d.a.state.update(.Crowd { it: .Number })
+        assert b.d.a.state.crowd.due == 0
+    }
+}

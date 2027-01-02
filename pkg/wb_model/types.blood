@@ -51,6 +51,11 @@ pub struct Outgoing {
     pub height: u32 = 0
     /// Always empty for `Audio`, which cannot carry words.
     pub caption: str = ""
+    /// `.Voice` for a voice note that was recorded here, `.Sticker` for a sticker.
+    pub form: Form = .Plain
+    /// Only for a voice note: its length, and how loud it is over its time, 64 heights from 0 to 100.
+    pub seconds: u32 = 0
+    pub wave: Vec<u8> = []
 }
 
 @derive(Eq, Show)

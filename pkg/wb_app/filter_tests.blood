@@ -24,7 +24,7 @@ test "a click on a filter shows only what fits, and a click on a row opens the c
         let s = b.d.a.state
         let groups = [c.id.clone() for c in s.model.chats if c.group]
         assert groups.len() > 1 && rows_of(s) == groups
-        b.click(in_side().child("chats").index(1))
+        b.click(chat_row_id(groups[1]))
         assert b.d.a.state.model.current == groups[1]
         b.click(in_side().child("filters").child("all"))
         b.settle()

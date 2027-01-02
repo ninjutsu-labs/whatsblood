@@ -1,0 +1,120 @@
+/// A voice message as a file: pieces of Opus in an Ogg file (RFC 3533 and RFC 7845).
+namespace wb_opus
+
+/// A page is written for each second, so a file that was cut off is still good up to there.
+priv const PAGE_PIECES: u64 = 50
+
+/// Takes sound as it comes and gives back what belongs at the end of the file.
+///
+/// ```
+/// let w = Writer.new(1)
+/// let file = w.add(sound)
+/// file.append_move(w.end())
+/// ```
+pub struct Writer {
+    priv encoder: Encoder
+    priv serial: u32
+    priv page: u32 = 0
+    /// Values that do not fill a piece yet.
+    priv waiting: Vec<i16> = []
+    /// All values that came in, and all that are in pieces.
+    priv came: u64 = 0
+    priv written: u64 = 0
+    priv pieces: Vec<Vec<u8>> = []
+    priv started: bool = false
+}
+
+/// `serial` tells streams apart, any number will do.
+pub fn Writer.new(serial: u32) -> Writer { Writer { encoder: Encoder.new(), serial } }
+
+/// 48,000 values are a second.
+pub fn Writer.add(mut w: Writer, sound: [i16]) -> Vec<u8> {
+    let out = w.start()
+    w.came += sound.len
+    let at: u64 = 0
+    while w.waiting.len() + (sound.len - at) >= PIECE {
+        let take = PIECE - w.waiting.len()
+        for i in at..at + take { w.waiting.push(sound[i]) }
+        at += take
+        w.piece()
+        // The last piece stays back, because the end of the file has to be marked on it.
+        if w.pieces.len() > PAGE_PIECES { out.append_move(w.flush(PAGE_PIECES, false)) }
+    }
+    for i in at..sound.len { w.waiting.push(sound[i]) }
+    out
+}
+
+/// What is still waiting, and the end.
+pub fn Writer.end(mut w: Writer) -> Vec<u8> {
+    let out = w.start()
+    // The reader is behind, so what it has to hear goes on a little longer than what came in.
+    while w.written < w.came + SKIP || w.pieces.is_empty() { w.piece() }
+    while w.pieces.len() > PAGE_PIECES { out.append_move(w.flush(PAGE_PIECES, false)) }
+    let rest = w.pieces.len()
+    out.append_move(w.flush(rest, true))
+    out
+}
+
+priv fn Writer.piece(mut w: Writer) {
+    let sound = std.mem.replace(mut w.waiting, [])
+    w.pieces.push(w.encoder.piece(sound.view_of()))
+    w.written += PIECE
+}
+
+priv fn Writer.start(mut w: Writer) -> Vec<u8> {
+    if w.started { return [] }
+    w.started = true
+    let head: Vec<u8> = []
+    for b in std.bytes.of_str("OpusHead") { head.push(b) }
+    head.push(1)
+    head.push(1)
+    put(mut head, SKIP, 2)
+    put(mut head, 48_000, 4)
+    put(mut head, 0, 3)
+    let tags: Vec<u8> = []
+    for b in std.bytes.of_str("OpusTags") { tags.push(b) }
+    // The name of the writer and no remarks.
+    put(mut tags, 7, 4)
+    for b in std.bytes.of_str("wb_opus") { tags.push(b) }
+    put(mut tags, 0, 4)
+    let out = w.page_of([head], 0, 2)
+    out.append_move(w.page_of([tags], 0, 0))
+    out
+}
+
+priv fn Writer.flush(mut w: Writer, count: u64, last: bool) -> Vec<u8> {
+    let now = w.pieces[0..count].to_vec()
+    w.pieces = w.pieces[count..w.pieces.len()].to_vec()
+    let until = if last { w.came + SKIP } else { w.written - w.pieces.len() * PIECE }
+    w.page_of(now, until, if last { 4 } else { 0 })
+}
+
+/// One page. Every piece here is shorter than 255 bytes, so each needs one number for its length.
+priv fn Writer.page_of(mut w: Writer, pieces: Vec<Vec<u8>>, until: u64, kind: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str("OggS") { out.push(b) }
+    put(mut out, 0, 1)
+    put(mut out, kind, 1)
+    put(mut out, until, 8)
+    put(mut out, w.serial.to_u64(), 4)
+    put(mut out, w.page.to_u64(), 4)
+    put(mut out, 0, 4)
+    put(mut out, pieces.len(), 1)
+    for p in pieces { put(mut out, p.len(), 1) }
+    for p in pieces { for b in p { out.push(b) } }
+    w.page += 1
+    let sum = checksum(out.view_of())
+    for i in 0..4u64 { out[22 + i] = (sum >> (8 * i).to_u32() & 255).to_u8() }
+    out
+}
+
+priv fn put(mut out: Vec<u8>, x: u64, bytes: u64) { for i in 0..bytes { out.push((x >> (8 * i).to_u32() & 255).to_u8()) } }
+
+priv fn checksum(b: [u8]) -> u64 {
+    let sum: u64 = 0
+    for x in b {
+        sum = sum ^ (x.to_u64() << 24)
+        for _ in 0..8 { sum = if sum & TOP != 0 { ((sum << 1) ^ 0x04c1_1db7) & WORD } else { (sum << 1) & WORD } }
+    }
+    sum
+}

@@ -258,7 +258,7 @@ pub fn info_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     let st_quiet = ink(mut v, 13.0, t.muted, false)
     let free = s.page_may_change()
     let w = (if s.wide { PAGE_W } else { PAGE_MOST }) - 32.0
-    v.col("page", ui.Box { style: fill(mut v, t.side, 0.0, ui.Insets.xy(16.0, 12.0)), w: if s.wide { .Fixed(PAGE_W) } else { .Fill }, h: .Fill, align: .Center }, |mut v| {
+    v.col("page", ui.Box { style: v.style(ui.Style { bg: .Some(t.side), pad: ui.Insets.xy(16.0, 12.0), fade_enter: true, transition: .Curve(QUICK_SPRING.enter) }), w: if s.wide { .Fixed(PAGE_W) } else { .Fill }, h: .Fill, align: .Center }, |mut v| {
         v.col("in", ui.Box { w: .Fixed(w), h: .Fill, gap: 10.0 }, |mut v| {
             v.row("title", ui.Box { w: .Fill, h: .Hug, align: .Center }, |mut v| {
                 v.text_box("t", words.ABOUT_CHAT, .Fill, .Fixed(22.0), ink(mut v, 16.0, t.text, true))

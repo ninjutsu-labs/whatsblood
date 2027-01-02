@@ -117,6 +117,7 @@ pub fn rooms() -> Vec<Room> {
             lines: [
                 "We removed 214 cobwebs. You said to keep the big one, so we did."
                 ">She is called Charlotte."
+                "[voice cobwebs.ogg]"
                 "[doc Invoice 1666 (final) \"really final\".pdf] Invoice attached"
             ]
             answers: ["The red stains on the carpet cost extra.", "Charlotte has laid eggs. That is also extra."]

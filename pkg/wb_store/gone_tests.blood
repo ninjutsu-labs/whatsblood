@@ -153,3 +153,16 @@ test "previews and texts that go are written over in the file" {
         assert check("/t.db") is .Fine
     } }
 }
+
+test "the names of files that begin alike are found, whoever wrote their path" {
+    provide { std.sys.Host } {
+        let s = Store.memory()?
+        defer s.close()
+        for (id, path) in [("1", "a/recorded-1.ogg"), ("2", "C:\\Me\\RECORDED-2.OGG"), ("3", "recorded-x/photo.jpg"), ("4", "a/not-recorded-3.ogg")] {
+            s.save([wb_model.Message { id: id.clone(), chat: "a", from: "", name: "", at: 1, ticks: .Sent, body: .Audio { file: wb_model.File { name: "voice message.ogg", mime: "audio/ogg", bytes: 1, path: path.clone() } } }])?
+        }
+        let names = s.names_with("Recorded-")?
+        names.sort()
+        assert names == ["recorded-1.ogg", "recorded-2.ogg"]
+    }
+}

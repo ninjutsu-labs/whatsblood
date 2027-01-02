@@ -1,4 +1,4 @@
-/// `pick`, `notify TITLE TEXT` (shows it, then "TEXT!" in its place, waits 3 s for a click, takes it away and shows "again"), `open FILE` or `paste`. Prints what came back.
+/// `pick`, `calm`, `notify TITLE TEXT` (shows it, then "TEXT!" in its place, waits 3 s for a click, takes it away and shows "again"), `open FILE` or `paste`. Prints what came back.
 namespace wb_desktop.demo
 
 pub fn main() -> u8 {
@@ -28,6 +28,7 @@ priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.s
     defer b.close()
     std.sys.Stdio.eprintln("on the bus as ${b.name}")
     if what == "pick" { for p in b.pick_files("Choose files")? { std.sys.Stdio.eprintln(p) } }
+    if what == "calm" { std.sys.Stdio.eprintln("${b.wants_calm()?}") }
 }
 
 priv fn notify(title: str, body: str) needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Stdio, std.tasks.Tasks, std.sys.Clock } {

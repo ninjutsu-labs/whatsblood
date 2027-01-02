@@ -49,7 +49,7 @@ Choosing, pasting, dragging in and opening files, and copying the Print key's pi
 | Notifications | `libs/wb_windows` shows them through Windows itself. For that the program writes its name into the registry, `HKCU\Software\Classes\AppUserModelId\Whatsblood`; the uninstaller takes it out again |
 | Start with the computer | A line in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, only after the person switched it on in the settings; the uninstaller takes it out again |
 | Right-to-left lines | The repair in `bidi.blood` is for Linux only. Windows lays them out itself; look at the "Cousins" chat |
-| Check for a damaged file | Does not run while the app has the file open, because Windows lets nobody else in |
+| Check for a damaged file | Only one connection can have the file open there. So the thread of the store reads it through itself, after half a minute without a question, and stops as soon as somebody asks for something |
 
 ## How to read the memory on Windows
 

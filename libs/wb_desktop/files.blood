@@ -1,7 +1,7 @@
 /// Picking files, opening a file and pasting, through the programs and services of the desktop.
 namespace wb_desktop
 
-priv const PORTAL: str = "org.freedesktop.portal.Desktop"
+const PORTAL: str = "org.freedesktop.portal.Desktop"
 
 /// The desktop's own dialog for choosing files. Waits until the person has chosen; an empty answer
 /// means that they changed their mind.

@@ -118,6 +118,7 @@ priv fn tile(a: Scenery, m: wb_model.Message, size: ui.Size, more: u64, at: u64,
     v.stack("t${at}", ui.Box { style: ground, w: .Fixed(size.w), h: .Fixed(size.h) }, |mut v| {
         if a.photo(m.id) is .Some(p) && !p.image.is_none() {
             v.image("photo", size, p.image)
+            mark_photo(a, m.id, mut v)
         } else {
             let st = ink(mut v, 12.5, if mine { t.mine_muted } else { t.muted }, false)
             let failed = a.photo(m.id) is .Some(_) || (!mine && wb_model.file_of(m.body) is .Some(f) && f.state is .Failed)

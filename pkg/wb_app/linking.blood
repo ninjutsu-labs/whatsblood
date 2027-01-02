@@ -84,6 +84,7 @@ fn State.link_hears(mut s: State, codes: bool) {
         s.linking.page = .Before
         return
     }
+    if s.linking.page is .Code && s.model.codes.is_empty() { s.drip() }
     s.linking.since = s.now_ms
     s.linking.page = if s.model.codes.is_empty() { .None } else { .Code }
     // Linked. Whoever links again reads it again.
@@ -135,7 +136,12 @@ pub fn State.link_update(mut s: State, m: LinkMsg) {
             if !(s.over is .Unlink) { return }
             s.over = .None
             // Nothing is deleted in the demo. It shows how it would end.
-            if s.demo { s.unlinked(true) } else { s.asks.push(.Unlink) }
+            if s.demo { s.unlinked(true) } else {
+                // They lie in the folder that is deleted.
+                s.stickers = []
+                s.asks.push(.SaveStickers { text: "" })
+                s.asks.push(.Unlink)
+            }
         }
     }
 }

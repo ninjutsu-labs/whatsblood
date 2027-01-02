@@ -1,0 +1,77 @@
+/// Takes sound apart into its tones (MDCT), by way of the fast Fourier transform. Written from the definition, not ported: a test compares
+/// it with the plain sum. Only the size of the result is that of libopus.
+namespace wb_opus
+
+priv const ROUND: f32 = 6.283_185_5
+
+/// What is needed for pieces of `n` values, which share 120 with the next one.
+struct Waves {
+    n: u64
+    /// cos and sin for each place of the half-long transform.
+    round: Vec<(f32, f32)> = []
+    turn: Vec<(f32, f32)> = []
+}
+
+fn Waves.new(n: u64) -> Waves {
+    let w = Waves { n }
+    let half = n / 2
+    for k in 0..half { let a = ROUND * k.to_f32() / half.to_f32(); w.round.push((std.f32.cos(a), -std.f32.sin(a))) }
+    for k in 0..half { let a = ROUND * (k.to_f32() + 0.125) / (2 * n).to_f32(); w.turn.push((std.f32.cos(a), -std.f32.sin(a))) }
+    w
+}
+
+/// The `n` tones of `n` + 120 values. At both ends the window fades them in and out.
+fn Waves.of(w: Waves, x: [f32], window: [f32]) -> Vec<f32> {
+    let (n, half) = (w.n, w.n / 2)
+    let lap = window.len
+    // The whole transform sees 2n values, with silence at both ends.
+    let quiet = (n - lap) / 2
+    let y = [0.0f32 for _ in 0..2 * n]
+    for i in 0..n + lap {
+        let k = if i < lap { window[i] } else if i >= n { window[n + lap - 1 - i] } else { 1.0 }
+        y[quiet + i] = x[i] * k
+    }
+    // Folded to n values, and those to n / 2 pairs.
+    let f = [0.0f32 for _ in 0..n]
+    for i in 0..half {
+        f[i] = -y[3 * half - 1 - i] - y[3 * half + i]
+        f[half + i] = y[i] - y[n - 1 - i]
+    }
+    let z: Vec<(f32, f32)> = []
+    for i in 0..half {
+        let (re, im) = (f[2 * i], f[n - 1 - 2 * i])
+        let (c, s) = w.turn[i]
+        z.push((re * c - im * s, re * s + im * c))
+    }
+    let t = w.fourier(z.view_of(), 1, half)
+    let out = [0.0f32 for _ in 0..n]
+    let size = 2.0 / n.to_f32()
+    for k in 0..half {
+        let (re, im) = t[k]
+        let (c, s) = w.turn[k]
+        out[2 * k] = (re * c - im * s) * size
+        out[n - 1 - 2 * k] = -(re * s + im * c) * size
+    }
+    out
+}
+
+/// Of `n` values, each `step` after the last, by way of the smallest number that divides them.
+priv fn Waves.fourier(w: Waves, z: [(f32, f32)], step: u64, n: u64) -> Vec<(f32, f32)> {
+    if n == 1 { return [z[0]] }
+    let p: u64 = if n % 2 == 0 { 2 } else if n % 3 == 0 { 3 } else { 5 }
+    let m = n / p
+    let parts: Vec<Vec<(f32, f32)>> = [w.fourier(z[r * step..z.len], step * p, m) for r in 0..p]
+    let all = w.round.len()
+    let out: Vec<(f32, f32)> = []
+    for k in 0..n {
+        let (re, im) = parts[0][k % m]
+        for r in 1..p {
+            let (c, s) = w.round[(r * k * (all / n)) % all]
+            let (a, b) = parts[r][k % m]
+            re += a * c - b * s
+            im += a * s + b * c
+        }
+        out.push((re, im))
+    }
+    out
+}

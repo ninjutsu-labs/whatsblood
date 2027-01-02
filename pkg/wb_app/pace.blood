@@ -86,6 +86,21 @@ pub fn Desk.pace(mut d: Desk, mut sh: ui.Window, line: Line, start: i64) needs {
         d.a.state.update(.Back)
     }
 
+    d.a.state.still = false
+    d.a.state.focused = true
+    for what in ["panel", "emoji", "look", "react", "drop"] {
+        let (ours, showing) = (Times {}, Times {})
+        for _ in 0..3 {
+            if !d.begins(what) { continue }
+            d.until_rest(mut sh, line, mut ours, mut showing)
+            d.a.state.update(.Back)
+            d.until_rest(mut sh, line, mut ours, mut showing)
+        }
+        ours.line("a frame while this moves: ${what}, our work")
+        showing.line("a frame while this moves: ${what}, showing it")
+    }
+    d.a.state.still = true
+
     let keys = Times {}
     for _ in 0..100 {
         d.a.state.edits = []
@@ -95,6 +110,15 @@ pub fn Desk.pace(mut d: Desk, mut sh: ui.Window, line: Line, start: i64) needs {
     }
     keys.line("a frame while typing, our work")
     d.pace_photos(mut sh, line)
+}
+
+priv fn Desk.until_rest(mut d: Desk, mut sh: ui.Window, line: Line, mut ours: Times, mut showing: Times) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
+    d.scene.invalidate()
+    for _ in 0..90 {
+        d.tick()
+        ours.all.push(d.beat(mut sh, line, mut showing))
+        if !d.is_moving() { return }
+    }
 }
 
 /// Four photos as large as those of a phone come into the open chat. While they are decoded the window has to

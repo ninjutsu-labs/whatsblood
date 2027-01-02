@@ -85,7 +85,8 @@ priv fn body_of(line: str) -> wb_model.Body {
             let file = demo_file(name, kind)
             file.form = form
             file.small = small_of(name)
-            if form is .Voice { file.seconds = 5; file.bytes = 10_074; file.wave = [x for x in HOWL_WAVE] }
+            if form is .Voice && name == "cobwebs.ogg" { file.seconds = TALK_SECONDS; file.bytes = TALK_BYTES; file.wave = [x for x in TALK_WAVE] }
+            else if form is .Voice { file.seconds = 5; file.bytes = 10_074; file.wave = [x for x in HOWL_WAVE] }
             if form is .Sticker { file.width = 320; file.height = 320; file.bytes = 9_000 }
             return media_body(kind, move file, line[end + 1..line.len()].trim())
         }
@@ -352,6 +353,7 @@ priv fn Demo.send_files(mut d: Demo, chat: str, files: [wb_model.Outgoing], repl
         let f = files[i]
         let file = wb_model.File {
             name: f.name.clone(), mime: mime_of(f.name), path: f.path.clone(), bytes: f.bytes, width: f.width, height: f.height, state: .Loading
+            form: f.form, seconds: f.seconds, wave: f.wave.clone()
         }
         d.emit(.Arrived { message: wb_model.Message {
             id: f.id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: now_ms / 1000

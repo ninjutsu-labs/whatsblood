@@ -66,6 +66,8 @@ pub shareable extern service Win {
     @target(os: "windows")
     fn full(@ptr path: [u16], len: u32, @ptr mut out: [u16], file: u64) -> u32 = "GetFullPathNameW"
     @target(os: "windows")
+    fn system_says(what: u32, size: u32, mut out: u32, save: u32) -> i32 = "SystemParametersInfoW"
+    @target(os: "windows")
     fn speakers() -> u32 = "waveOutGetNumDevs"
     @target(os: "windows")
     fn sleep(ms: u32) = "Sleep"
@@ -87,6 +89,22 @@ pub shareable extern service Win {
     fn piece_play(speaker: u64, head: u64, len: u32) -> u32 = "waveOutWrite"
     @target(os: "windows")
     fn piece_back(speaker: u64, head: u64, len: u32) -> u32 = "waveOutUnprepareHeader"
+    @target(os: "windows")
+    fn ears() -> u32 = "waveInGetNumDevs"
+    @target(os: "windows")
+    fn ear(mut out: u64, device: u32, @ptr form: [u8], call: u64, with: u64, how: u32) -> u32 = "waveInOpen"
+    @target(os: "windows")
+    fn ear_close(ear: u64) -> u32 = "waveInClose"
+    @target(os: "windows")
+    fn ear_go(ear: u64) -> u32 = "waveInStart"
+    @target(os: "windows")
+    fn ear_empty(ear: u64) -> u32 = "waveInReset"
+    @target(os: "windows")
+    fn ear_ready(ear: u64, head: u64, len: u32) -> u32 = "waveInPrepareHeader"
+    @target(os: "windows")
+    fn ear_fill(ear: u64, head: u64, len: u32) -> u32 = "waveInAddBuffer"
+    @target(os: "windows")
+    fn ear_back(ear: u64, head: u64, len: u32) -> u32 = "waveInUnprepareHeader"
 
     @target(os: "windows")
     @indirect fn plain(f: u64, me: u64) -> u32

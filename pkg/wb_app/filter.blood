@@ -53,6 +53,8 @@ pub fn State.set_filter(mut s: State, f: Filter) {
     s.keep(s.model.current)
     s.rebuild_chats()
     let _ = s.chats.scroll_to(0)
+    s.sliding_until = 0
+    s.stood = s.standing()
 }
 
 pub fn filters(s: State, t: Theme, mut v: ui.View<Msg>) {

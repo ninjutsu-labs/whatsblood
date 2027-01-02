@@ -167,7 +167,7 @@ priv fn chat_menu(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
     v.key(.Up, ui.Mods {}, .LightChat { by: -1 })
     v.key(.Down, ui.Mods {}, .LightChat { by: 1 })
     if a.state.lit is .Some(_) { v.key(.Enter, ui.Mods {}, .LightChat { by: 0 }) }
-    v.col("over", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }, |mut v| {
+    v.col("over", ui.Box { style: v.style(coming()), w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }, |mut v| {
         v.col("panel", ui.Box { style: st, w: .Fixed(ACTS_W), h: .Fixed(h) }, |mut v| {
             for k in 0..all.len() {
                 let (which, label) = face_of_act(all[k])
