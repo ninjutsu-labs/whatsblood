@@ -114,7 +114,7 @@ priv fn tray(a: Scenery, name: str, t: Theme, mut v: ui.View<Msg>) {
 /// Over the whole window while files of another program hang above it: where they will go.
 priv fn hanging(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     let s = a.state
-    let st = fill(mut v, t.veil, 0.0, ui.Insets.all(28.0))
+    let st = v.style(ui.Style { bg: .Some(t.veil), pad: ui.Insets.all(28.0), fade_enter: true, fade_exit: true, transition: .Curve(QUICK_SPRING.enter) })
     let st_box = v.style(ui.Style { bg: .Some(t.side), radius: 18.0, border_w: 2.5, border: .Some(t.accent_text), pad: ui.Insets.all(34.0) })
     let st_sub = ink(mut v, 14.0, t.muted, false)
     let (title, sub) = match s.model.chat_at(s.model.current) {

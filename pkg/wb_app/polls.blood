@@ -151,9 +151,7 @@ priv fn poll_words(a: Scenery, mut v: ui.View<Msg>, key: str, text: str, w: f32,
 
 /// A panel in the middle, over a veil that closes it.
 priv fn middle_panel(mut v: ui.View<Msg>, t: Theme, w: f32, inside: |mut ui.View<Msg>| -> ()) {
-    let st_veil = fill(mut v, t.veil, 0.0, ui.Insets.zero())
-    v.rect("veil", ui.Box { style: st_veil, w: .Fill, h: .Fill })
-    v.on_click(.Back)
+    veil(mut v, t)
     panel(mut v, t, w, false, inside)
 }
 

@@ -127,6 +127,7 @@ priv fn Desk.beside(mut d: Desk, near: Vec<str>, beside: Vec<str>, want: str, ro
 
 /// Where the file of this message lies, if it is here. A file that broke is shown as broken.
 fn Desk.path_of(d: Desk, id: str) -> Option<str> {
+    if id == RECORDING { return if d.a.state.recorded() is .Some(r) && !r.path.is_empty() { .Some(r.path.clone()) } else { .None } }
     let m = if d.a.state.model.message_at(id) is .Some(i) { d.a.state.model.messages[i].clone() } else { d.a.state.page.messages[d.a.state.page.messages.find_index({ x => x.id == id })?].clone() }
     let f = wb_model.file_of(m.body)?
     if has_file(m) || f.state is .Failed { .Some(f.path.clone()) } else { .None }
@@ -151,6 +152,22 @@ priv fn Scenery.frame(a: Scenery, id: str, room_w: f32, room_h: f32) -> Frame {
     Frame { w: size.w, h: size.h, room_w, room_h }
 }
 
+/// The picture to show large, and whether its file is broken.
+priv fn Scenery.large(a: Scenery, id: str) -> (Option<ui.ImageId>, bool) {
+    match a.full(id) {
+        .Some(p) => (Option<ui.ImageId>.Some(p.image), p.image.is_none())
+        // The small one from the conversation is there at once. The large one takes its place.
+        .None => (if a.photo(id) is .Some(p) && !p.cut && !p.image.is_none() { Option<ui.ImageId>.Some(p.image) } else { Option<ui.ImageId>.None }, false)
+    }
+}
+
+/// Marks a small photo that was just drawn. The large one takes the mark as soon as it is there, and gives it back when it closes: so the
+/// library lets one grow out of the other.
+pub fn mark_photo(a: Scenery, id: str, mut v: ui.View<Msg>) {
+    let taken = a.state.over is .Photo { .. } && a.state.grown == id && a.large(id).0 is .Some(_)
+    if !taken { v.shared("photo ${id}") }
+}
+
 priv fn viewer(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
     let white = ui.Color.from_rgb(0xffffff, 1.0)
     let soft = ui.Color.from_rgb(0xffffff, 0.75)
@@ -160,19 +177,17 @@ priv fn viewer(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
     let st_bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 12.0) })
     let f = a.frame(id, room.w, room.h)
     let z = a.state.zoom.held(f)
-    v.stack("photo", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+    let st_all = v.style(ui.Style { fade_enter: true, fade_exit: true, transition: .Curve(QUICK_SPRING.enter) })
+    v.stack("photo", ui.Box { style: st_all, w: .Fill, h: .Fill }, |mut v| {
         v.col("viewer", ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
             if a.state.is_film(id) { film_view(a, id, room.w - 48.0, room.h - 2.0 * BARS, t, mut v); return }
-            let (have, broken) = match a.full(id) {
-                .Some(p) => (Option<ui.ImageId>.Some(p.image), p.image.is_none())
-                // The small one from the conversation is there at once. The large one takes its place.
-                .None => (if a.photo(id) is .Some(p) && !p.cut && !p.image.is_none() { Option<ui.ImageId>.Some(p.image) } else { Option<ui.ImageId>.None }, false)
-            }
+            let (have, broken) = a.large(id)
             if have is .Some(image) && !broken && f.w > 0.0 {
                 // The library enlarges round a point of the picture that stays where it is, so the way aside is
                 // said by choosing that point.
                 let (ax, ay) = if z.k > 1.0 { (0.5 + z.x / (1.0 - z.k) / f.w, 0.5 + z.y / (1.0 - z.k) / f.h) } else { (0.5f32, 0.5f32) }
-                v.image_styled("full", ui.Size.new(f.w, f.h), image, v.style(ui.Style { scale: z.k, anchor_x: ax, anchor_y: ay }))
+                v.image_styled("full", ui.Size.new(f.w, f.h), image, v.style(ui.Style { scale: z.k, anchor_x: ax, anchor_y: ay, transition: .Curve(SOFT_SPRING.enter) }))
+                if a.state.grown == id { v.shared("photo ${id}") }
             } else { v.text("t", if broken { words.BROKEN_PHOTO } else { words.LOADING }, st_text) }
         })
         v.on_input_masked(ui.InputMask.of(.Down).with(.Move).with(.Up).with(.Cancel).with(.Wheel)) { move e =>

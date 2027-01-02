@@ -47,6 +47,19 @@ test "only the owner can read the file and the files beside it" {
     }
 }
 
+test "nobody else can look into the folder of the files" {
+    provide { std.sys.Host, std.Unsafe, WinStart } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let folder = std.path.join(home.path(), "one.db-files")
+        for _ in 0..2u64 {
+            make_private_folder(folder)?
+            assert std.sys.Fs.stat(folder)?.kind is .Dir
+            assert std.os.target() is .Windows || std.sys.Fs.stat(folder)?.mode & 0o777 == 0o700
+        }
+    }
+}
+
 test "the window says why nothing can be sent" {
     assert words.of_link(.Replaced) == words.REPLACED && words.of_link(.LoggedOut) == words.LOGGED_OUT
     assert words.of_link(.Connecting) == words.NO_LINK

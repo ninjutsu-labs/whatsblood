@@ -23,6 +23,7 @@ pub struct Prefs {
     pub ring_sound: bool = true
     /// Photos and voice notes come as soon as they are on the screen. Otherwise only after a press.
     pub media_comes: bool = true
+    pub moves: Moves = .Full
     /// Others see that I have read what they wrote.
     pub receipts: bool = true
 }
@@ -45,6 +46,8 @@ pub fn Prefs.read(text: str) -> Prefs {
             "notify plain" => p.notify = .Plain
             "sound off" => p.ring_sound = false
             "media press" => p.media_comes = false
+            "motion reduced" => p.moves = .Reduced
+            "motion off" => p.moves = .Off
             "receipts off" => p.receipts = false
             other => for size in SIZES { if other == "size ${size}" { p.size = size } }
         }
@@ -54,7 +57,7 @@ pub fn Prefs.read(text: str) -> Prefs {
 
 pub fn Prefs.text(p: Prefs) -> str {
     let notify = match p.notify { .Off => "off", .Plain => "plain", .Words => "words" }
-    "size ${p.size}\nenter ${if p.enter_sends { "send" } else { "line" }}\nonline ${if p.online { "on" } else { "off" }}\nnotify ${notify}\nsound ${if p.ring_sound { "on" } else { "off" }}\nmedia ${if p.media_comes { "comes" } else { "press" }}\nreceipts ${if p.receipts { "on" } else { "off" }}\n"
+    "size ${p.size}\nenter ${if p.enter_sends { "send" } else { "line" }}\nonline ${if p.online { "on" } else { "off" }}\nnotify ${notify}\nsound ${if p.ring_sound { "on" } else { "off" }}\nmedia ${if p.media_comes { "comes" } else { "press" }}\nmotion ${p.moves.word()}\nreceipts ${if p.receipts { "on" } else { "off" }}\n"
 }
 
 @derive(Eq, Show)
@@ -177,6 +180,9 @@ pub fn prefs_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                     }
                     setting(mut v, "size", words.SIZE, "", t) { mut v =>
                         for k in 0..SIZES.len { choice(mut v, "c${k}", "${SIZES[k]} %", s.prefs.size == SIZES[k], true, t, .Prefs { it: .Size { percent: SIZES[k] } }) }
+                    }
+                    setting(mut v, "motion", words.MOTION, if s.calm_system && s.prefs.moves is .Full { words.MOTION_SYSTEM } else if s.prefs.moves is .Reduced { words.MOTION_LESS } else { "" }, t) { mut v =>
+                        for (k, to, label) in [(0u64, Moves.Full, words.MOTION_FULL), (1, .Reduced, words.MOTION_REDUCED), (2, .Off, words.OFF)] { choice(mut v, "c${k}", label, s.prefs.moves == to, true, t, .Move { it: .Wish { to } }) }
                     }
                     setting(mut v, "enter", words.ENTER_KEY, if s.prefs.enter_sends { words.ENTER_SENDS_MORE } else { words.ENTER_LINE_MORE }, t) { mut v =>
                         choice(mut v, "c0", words.ENTER_SENDS, s.prefs.enter_sends, true, t, .Prefs { it: .Enter { sends: true } })

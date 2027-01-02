@@ -14,6 +14,7 @@ TEXTS = [
     ("Whatsblood", "The app itself: AGPL-3.0", "LICENSE"),
     ("WhatsApp protocol", "libs/wb_protocol: MPL-2.0", "libs/wb_protocol/LICENSE"),
     ("Our other libraries", "libs/wb_signal, libs/wb_qr, libs/wb_desktop, libs/wb_windows: MIT", "libs/wb_desktop/LICENSE"),
+    ("Opus", "libs/wb_opus writes voice messages: MIT, with parts of libopus: BSD", "libs/wb_opus/LICENSE"),
     ("Blood", "The language, its window library and its database: MIT", "assets/licenses/blood.txt"),
     ("Parts of Blood", "What Blood contains of others", "assets/licenses/blood-parts.md"),
     ("Unicode", "Tables about letters in Blood, and the names of the emoji: Unicode License", "assets/licenses/unicode.txt"),

@@ -1,0 +1,29 @@
+namespace wb_opus.trial
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2 { std.sys.Stdio.eprintln("NOT OK: two files are needed, fix: IN OUT"); return 2 }
+        let done = try { run(args[0], args[1])? }
+        match done {
+            .Ok(text) => { std.sys.Stdio.eprintln("OK: ${text}"); 0 }
+            .Err(_) => { std.sys.Stdio.eprintln("NOT OK: a file cannot be read or written, fix: look at both paths"); 1 }
+        }
+    }
+}
+
+priv fn run(from: str, to: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read(from)?
+    let sound: Vec<i16> = []
+    for i in 0..raw.len() / 2 {
+        let v = raw[2 * i].to_i64() + raw[2 * i + 1].to_i64() * 256
+        sound.push((if v >= 32768 { v - 65536 } else { v }).to_i16())
+    }
+    let began = std.sys.Clock.now()
+    let w = wb_opus.Writer.new(1)
+    let file = w.add(sound.view_of())
+    file.append_move(w.end())
+    let took = (std.sys.Clock.now() - began) / 1000
+    std.sys.Fs.write(to, file)?
+    "${sound.len() / 48} ms of sound became ${file.len()} bytes in ${took} us"
+}

@@ -69,6 +69,7 @@ priv fn photo_tile(a: Scenery, id: str, file: wb_model.File, mine: bool, t: Them
         if !p.image.is_none() {
             let st = v.style(ui.Style { radius: 8.0 })
             v.image_styled("photo", fit(p.w, p.h, TILE_W, TILE_H), p.image, st)
+            mark_photo(a, id, mut v)
             return
         }
         broken = true
@@ -150,6 +151,7 @@ priv fn reactions(a: Scenery, m: wb_model.Message, t: Theme, mut v: ui.View<Msg>
             let st = v.style(ui.Style {
                 bg: .Some(t.theirs), radius: 11.0, pad: ui.Insets.xy(8.0, 2.0), border_w: 1.0
                 border: .Some(if counted[i].mine { t.accent } else { t.line }), hover_bg: .Some(t.hover)
+                scale: a.state.pop_size(m.id, counted[i].emoji)
             })
             let st_text = ink(mut v, 13.0, t.text, false)
             v.row_ix(i, ui.Box { style: st, w: .Hug, h: .Fixed(24.0), gap: 4.0, align: .Center }, |mut v| {
@@ -255,7 +257,9 @@ priv fn message(a: Scenery, i: u64, group: bool, t: Theme, mut v: ui.View<Msg>) 
     if m.body is .Notice { text } { notice(a, i, text, t, mut v); return }
     let (_, photos) = a.state.group(i)
     let near = v.hover_within(rows_id().index(i)) || a.state.over == .React { id: m.id.clone() } || a.state.over == .Menu { id: m.id.clone() }
-    v.col_ix(i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 38.0, top: 0.0, right: 38.0, bottom: 9.0 }, gap: 3.0, align: if mine { .End } else { .Start } }, |mut v| {
+    // While the list glides, that alone moves it.
+    let st = if a.state.is_fresh(m.id) { v.style(ui.Style { fade_enter: true, enter_dy: if a.state.glide is .Some(_) { 0.0 } else if mine { RISE_MINE } else { RISE } }) } else { ui.StyleId.none() }
+    v.col_ix(i, ui.Box { style: st, w: .Fill, h: .Hug, pad: ui.Insets { left: 38.0, top: 0.0, right: 38.0, bottom: 9.0 }, gap: 3.0, align: if mine { .End } else { .Start } }, |mut v| {
         day(a.state, i, t, mut v)
         if a.state.picked is .Some(all) {
             // A click anywhere on it chooses the message, so nothing in it can be clicked.
@@ -369,6 +373,16 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             v.row("closed", ui.Box { style: st, w: .Fill, h: .Fixed(46.0), align: .Center, justify: .Center }, |mut v| { v.text("t", s.closed_words(), ink(mut v, 14.0, t.muted, false)) })
             return
         }
+        if s.recorded() is .Some(r) {
+            v.row("record", ui.Box { style: st, w: .Fill, h: .Hug, gap: 4.0, align: .Center }, |mut v| { recording_bar(a, r, t, mut v) })
+            // Only what listens to something can have the focus.
+            v.on_input_masked(ui.InputMask.of(.Down)) { move _ => .Pass }
+            v.describe_label(words.RECORDING_BAR)
+            v.on_key(.Enter, ui.Mods {}, .Voice { it: .Send })
+            v.on_key(letter(' '), ui.Mods {}, .Voice { it: if r.going { .Stop } else { .Play } })
+            v.on_key(.Delete, ui.Mods {}, .Voice { it: .Throw })
+            return
+        }
         proof_line(a, t, mut v)
         v.row("bar", ui.Box { style: st, w: .Fill, h: .Hug, gap: 4.0, align: .End }, |mut v| {
             icon_button(mut v, "attach", words.ADD, .Plus, 36.0, t, t.muted, .Show { over: .Add })
@@ -399,7 +413,8 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                 }
                 v.on_key(letter('v'), ui.Mods { cmd: true }, .Paste)
             })
-            icon_button(mut v, "send", words.SEND, .Send, 36.0, t, if s.draft.is_empty() && s.tray.files.is_empty() { t.muted } else { t.accent_text }, .Send)
+            if s.may_record() { icon_button(mut v, "record", words.RECORD, .Mic, 36.0, t, t.muted, .Voice { it: .Start }) }
+            else { icon_button(mut v, "send", words.SEND, .Send, 36.0, t, if s.draft.is_empty() && s.tray.files.is_empty() { t.muted } else { t.accent_text }, .Send) }
         })
     })
 }
@@ -414,7 +429,7 @@ priv fn emoji_button(a: Scenery, mut v: ui.View<Msg>, ix: u64, which: str, size:
 priv fn panel(mut v: ui.View<Msg>, t: Theme, w: f32, low: bool, inside: |mut ui.View<Msg>| -> ()) {
     let st = v.style(ui.Style { bg: .Some(t.side), radius: 14.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(12.0) })
     let place = if low { ui.Insets { left: RAIL_W + SIDE_W + 18.0, top: 0.0, right: 0.0, bottom: 78.0 } } else { ui.Insets.zero() }
-    v.col("over", ui.Box { w: .Fill, h: .Fill, align: if low { .Start } else { .Center }, justify: if low { .End } else { .Center }, pad: place }, |mut v| {
+    v.col("over", ui.Box { style: v.style(coming()), w: .Fill, h: .Fill, align: if low { .Start } else { .Center }, justify: if low { .End } else { .Center }, pad: place }, |mut v| {
         v.col("panel", ui.Box { style: st, w: .Fixed(w), h: .Hug, gap: 8.0 }, |mut v| { inside(mut v) })
     })
 }
@@ -442,7 +457,13 @@ pub fn beside(spot: Option<ui.Rect>, size: ui.Size, room: ui.Size) -> (f32, f32)
 priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     match a.state.over {
         .None => {}
-        .Emoji => { if a.state.board is .Some(b) { panel(mut v, t, BOARD_W, true) { mut v => board_view(a, b, t, mut v) } } }
+        .Emoji => { if a.state.board is .Some(b) { panel(mut v, t, BOARD_W, true) { mut v =>
+            v.row("tabs", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
+                choice(mut v, "emoji", words.EMOJI_TAB, !a.state.sticker_tab, true, t, .Stickers { it: .Tab { on: false } })
+                choice(mut v, "stickers", words.STICKERS, a.state.sticker_tab, true, t, .Stickers { it: .Tab { on: true } })
+            })
+            if a.state.sticker_tab { sticker_shelf(a, t, mut v) } else { board_view(a, b, t, mut v) }
+        } } }
         .EmojiFor { .. } => { if a.state.board is .Some(b) { board_beside(a, b, t, mut v) } }
         .React { id } => {
             let st = v.style(ui.Style { bg: .Some(t.side), radius: 30.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(5.0) })
@@ -451,7 +472,7 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             // around takes the click.
             v.rect("away", ui.Box { w: .Fill, h: .Fill })
             v.on_click(.Back)
-            v.col("over", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }, |mut v| {
+            v.col("over", ui.Box { style: v.style(coming()), w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }, |mut v| {
                 v.row("panel", ui.Box { style: st, w: .Fixed(QUICK_W), h: .Fixed(QUICK_H) }, |mut v| {
                     for k in 0..QUICK.len { emoji_button(a, mut v, k, QUICK[k], 48.0, t, .React { id: id.clone(), emoji: QUICK[k].clone() }) }
                     icon_button(mut v, "more", words.EMOJI, .Plus, 48.0, t, t.muted, .Show { over: .EmojiFor { id: id.clone() } })
@@ -491,9 +512,7 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         .About => about(a, t, mut v)
         .Discard => {
             let st = ink(mut v, 16.0, t.text, true)
-            let st_veil = fill(mut v, t.veil, 0.0, ui.Insets.zero())
-            v.rect("veil", ui.Box { style: st_veil, w: .Fill, h: .Fill })
-            v.on_click(.Back)
+            veil(mut v, t)
             panel(mut v, t, 320.0, false) { mut v =>
                 v.text("ask", words.throw_all(a.state.tray.files.len()), st)
                 v.row("answers", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }, |mut v| {

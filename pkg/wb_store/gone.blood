@@ -71,6 +71,12 @@ fn name_in(path: str) -> str {
     path[at..]
 }
 
+/// The names of all files in messages that begin with `start`, in small letters. Capital letters make no difference.
+pub fn Store.names_with(mut s: Store, start: str) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT lower(stored) FROM msg INDEXED BY msg_stored WHERE stored > '' AND instr(lower(stored), ?) = 1", [t(start.lower())])?
+    [word(rows, r, 0) for r in 0..rows.len()]
+}
+
 /// The files of `done` are deleted, and those of `stuck` could not be: nothing else waits for them. Goes on with what is being
 /// cleared, and then empties some of the free pages, and the log beside the file when that was all. Call it until `gone` has
 /// nothing more.

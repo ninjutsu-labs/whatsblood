@@ -1,0 +1,221 @@
+/// Recording a voice note: press, see the wave and the time, listen to it, throw it away or send it. The microphone is open only while
+/// the red point is there. Each chat can have one recording that waits, like its draft.
+namespace wb_app
+
+/// How the file of a recording begins.
+pub const RECORDED: str = "recorded-"
+/// Stands for the recording of the open chat where a message's id is asked for.
+pub const RECORDING: str = "recording"
+/// It ends by itself after this time.
+pub const RECORD_MOST: i64 = 15 * 60_000
+/// Shorter than this it was a mistake.
+pub const RECORD_LEAST: i64 = 500
+/// One height for so much sound: a tenth of a second of 16-bit numbers.
+pub const LEVEL_BYTES: u64 = 9_600
+/// What is quieter than this, in decibels below the loudest there is, has no height.
+priv const QUIET: f32 = 50.0
+
+@derive(Eq, Show)
+pub struct Recording {
+    /// The microphone is open.
+    pub going: bool = true
+    pub ms: i64 = 0
+    /// How loud each tenth of a second was, from 0 to 100.
+    pub levels: Vec<u8> = []
+    /// Where the finished file lies.
+    pub path: str = ""
+    pub bytes: u64 = 0
+    /// Goes as soon as it is finished.
+    pub send: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum VoiceMsg { Start, Stop, Play, Throw, Send }
+
+@derive(Copy, Eq, Show)
+pub enum MicAsk {
+    Open
+    /// Ends it, and makes the file of this chat's recording.
+    Finish
+    /// Ends it and forgets what it heard.
+    Drop
+}
+
+/// One of the 16-bit numbers that sound is made of.
+pub fn sound_at(sound: [u8], i: u64) -> i32 {
+    let raw = sound[i * 2].to_i32() | (sound[i * 2 + 1].to_i32() << 8)
+    if raw > 32_767 { raw - 65_536 } else { raw }
+}
+
+/// How loud this piece of sound is, from 0 to 100.
+pub fn loudness(sound: [u8]) -> u8 {
+    let n = sound.len / 2
+    if n == 0 { return 0 }
+    let sum: f64 = 0.0
+    for i in 0..n {
+        let x = sound_at(sound, i).to_f64() / 32_768.0
+        sum += x * x
+    }
+    let mean = std.f64.sqrt(sum / n.to_f64()).to_f32()
+    if mean <= 0.000_01 { return 0 }
+    // A voice is seldom louder than a quarter of what is possible, so that is the full height.
+    between((20.0 * std.f32.log10(mean) + QUIET) / (QUIET - 12.0) * 100.0, 0.0, 100.0).to_u8()
+}
+
+/// 64 heights for the whole, each the loudest of its part.
+pub fn wave_of(levels: [u8]) -> Vec<u8> {
+    if levels.len == 0 { return [0u8 for _ in 0..64] }
+    let out: Vec<u8> = []
+    for k in 0..64u64 {
+        let (from, end) = (k * levels.len / 64, std.num.max<u64>((k + 1) * levels.len / 64, k * levels.len / 64 + 1))
+        let most: u8 = 0
+        for i in from..end { if levels[i] > most { most = levels[i] } }
+        out.push(most)
+    }
+    out
+}
+
+/// The recording of the open chat.
+pub fn State.recorded(s: State) -> Option<Recording> { s.recording_of(s.model.current) }
+
+priv fn State.recording_of(s: State, chat: str) -> Option<Recording> {
+    let r = s.recordings.get(chat) catch { NotFound {} => return .None }
+    .Some(r.clone())
+}
+
+/// The button for it is there.
+pub fn State.may_record(s: State) -> bool {
+    s.can_record && s.draft.is_empty() && s.tray.files.is_empty() && s.editing is .None && !s.model.current.is_empty() && s.may_write() != .Some(false)
+}
+
+pub fn State.voice_update(mut s: State, m: VoiceMsg) {
+    let chat = s.model.current.clone()
+    match m {
+        .Start => {
+            // The one before it is finished in a moment. Until then its file would belong to nobody.
+            if !s.may_record() || s.recorded() is .Some(_) || !s.making.is_empty() { return }
+            s.over = .None
+            s.stop_sound()
+            s.mic += 1
+            let _ = s.recordings.insert(chat, Recording {})
+            s.asks.push(.Mic { ask: .Open })
+        }
+        .Stop => {
+            let .Some(r) = s.recorded() else { return }
+            if !r.going { return }
+            if r.ms < RECORD_LEAST { s.voice_update(.Throw); return }
+            s.end_recording()
+        }
+        .Play => if s.recorded() is .Some(r) && !r.path.is_empty() { s.play_inside(RECORDING, true) }
+        .Throw => {
+            let .Some(r) = s.recorded() else { return }
+            s.stop_sound()
+            s.asks.push(if r.going { .Mic { ask: .Drop } } else { .DropFile { path: r.path.clone() } })
+            // A file that is still being made belongs to nobody now.
+            if s.making == chat { s.making = ""; s.mic += 1 }
+            let _ = s.recordings.remove(chat)
+            s.asks.push(.FocusText)
+        }
+        .Send => {
+            let .Some(r) = s.recorded() else { return }
+            if r.going {
+                if r.ms < RECORD_LEAST { return }
+                let _ = s.recordings.insert(chat, Recording { send: true, ..r.clone() })
+                s.end_recording()
+            } else if !r.path.is_empty() { s.send_recording(chat) }
+            else { let _ = s.recordings.insert(chat, Recording { send: true, ..r.clone() }) }
+        }
+    }
+}
+
+/// Closes the microphone. What was said stays with its chat.
+pub fn State.end_recording(mut s: State) {
+    let chat = s.recorder()
+    if chat.is_empty() { return }
+    if s.recording_of(chat) is .Some(r) { let _ = s.recordings.insert(chat.clone(), Recording { going: false, ..r.clone() }) }
+    s.making = chat
+    s.asks.push(.Mic { ask: .Finish })
+}
+
+/// The chat whose microphone is open, or nothing.
+pub fn State.recorder(s: State) -> str {
+    for (chat, r) in s.recordings.entries() { if r.going { return chat.clone() } }
+    ""
+}
+
+/// More was heard: so many milliseconds in all, and these heights are new.
+pub fn State.heard(mut s: State, ms: i64, move levels: Vec<u8>) {
+    let chat = s.recorder()
+    let .Some(r) = s.recording_of(chat) else { return }
+    let now = Recording { ms, ..r.clone() }
+    now.levels.append_move(move levels)
+    let _ = s.recordings.insert(chat, move now)
+    if ms >= RECORD_MOST { s.say(words.RECORD_FULL); s.end_recording() }
+}
+
+/// The file is there, or could not be made.
+pub fn State.recording_made(mut s: State, path: str, bytes: u64, ms: i64) {
+    let chat = std.mem.replace(mut s.making, "")
+    let .Some(r) = s.recording_of(chat) else { return }
+    if path.is_empty() { let _ = s.recordings.remove(chat); s.say(words.RECORD_LOST); return }
+    let send = r.send
+    let _ = s.recordings.insert(chat.clone(), Recording { path: path.clone(), bytes, ms, send: false, ..r.clone() })
+    if send { s.send_recording(chat) }
+}
+
+/// The microphone could not be opened, or is gone. `why` is for a person.
+pub fn State.no_mic(mut s: State, why: str) {
+    let chat = s.recorder()
+    s.say(why)
+    if s.recording_of(chat) is .Some(r) && r.ms >= RECORD_LEAST { s.end_recording(); return }
+    let _ = s.recordings.remove(chat)
+    s.asks.push(.Mic { ask: .Drop })
+}
+
+priv fn State.send_recording(mut s: State, chat: str) {
+    let .Some(r) = s.recording_of(chat) else { return }
+    s.stop_sound()
+    s.sent += 1
+    let here = chat == s.model.current
+    s.out.push(.SendFiles { chat: chat.clone(), reply: if here { std.mem.replace(mut s.reply, .None) } else { .None }, files: [wb_model.Outgoing {
+        id: "out-${s.now_ms}-${s.sent}", path: r.path.clone(), name: "voice message${RECORD_END}", kind: .Audio, bytes: r.bytes
+        form: .Voice, seconds: ((r.ms + 500) / 1000).to_u32(), wave: wave_of(r.levels.view_of())
+    }] })
+    let _ = s.recordings.remove(chat)
+    if here { s.newest(); s.asks.push(.FocusText) }
+}
+
+/// Lets go of the sound that plays, if it is the recording.
+priv fn State.stop_sound(mut s: State) {
+    if s.film is .Some(f) && f.sound { s.film = .None; s.asks.push(.Film { ask: .Stop }) }
+}
+
+/// What stands in the message field while there is a recording.
+pub fn recording_bar(a: Scenery, r: Recording, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let now: Option<Playing> = if s.film is .Some(f) && f.id == RECORDING { .Some(f.clone()) } else { .None }
+    icon_button(mut v, "throw", words.RECORD_THROW, .Trash, 36.0, t, t.muted, .Voice { it: .Throw })
+    v.row("middle", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 10.0, align: .Center }, |mut v| {
+        if r.going {
+            v.rect("red", ui.Box { style: fill(mut v, t.accent, 5.0, ui.Insets.zero()), w: .Fixed(10.0), h: .Fixed(10.0) })
+            v.describe_image(words.RECORD_ON)
+        } else { icon_button(mut v, "play", if now is .Some(f) && f.going { words.SOUND_REST } else { words.SOUND_PLAY }, if now is .Some(f) && f.going { .Rest } else { .Play }, 32.0, t, t.accent_text, .Voice { it: .Play }) }
+        let ms = if now is .Some(f) { f.at_ms } else { r.ms }
+        v.text_box("time", wb_model.length_label((ms / 1000).to_u32()), .Fixed(44.0), .Hug, ink(mut v, 14.0, t.text, false))
+        let room = std.num.max<f32>(a.chat_w() - 32.0 - 16.0 - 36.0 * 3.0 - 130.0, 40.0)
+        let most = (room / (BAR_W + BAR_GAP)).to_u64()
+        // While it goes, the newest at the right end. Afterwards the whole.
+        let n = r.levels.len()
+        let heights: Vec<u8> = if r.going { r.levels[n - std.num.min<u64>(n, most)..n].to_vec() } else { wave_of(r.levels.view_of()) }
+        let part = if now is .Some(f) && f.length_ms > 0 { between(f.at_ms.to_f32() / f.length_ms.to_f32(), 0.0, 1.0) } else { 0.0 }
+        v.row("wave", ui.Box { w: .Fill, h: .Fixed(WAVE_H), gap: BAR_GAP, align: .Center }, |mut v| {
+            let (st_done, st_rest) = (v.style(ui.Style { bg: .Some(t.accent_text), radius: 1.5 }), v.style(ui.Style { bg: .Some(t.muted), radius: 1.5 }))
+            for k in 0..std.num.min<u64>(heights.len(), most) {
+                let done = r.going || k.to_f32() < part * heights.len().to_f32()
+                v.row_ix(k, ui.Box { style: if done { st_done } else { st_rest }, w: .Fixed(BAR_W), h: .Fixed(BAR_W + std.num.min<f32>(heights[k].to_f32() / 100.0, 1.0) * (WAVE_H - BAR_W)) }, |_| {})
+            }
+        })
+    })
+    if r.going { icon_button(mut v, "stop", words.RECORD_STOP, .Stop, 36.0, t, t.text, .Voice { it: .Stop }) }
+    icon_button(mut v, "send", words.SEND, .Send, 36.0, t, t.accent_text, .Voice { it: .Send })
+}

@@ -1,0 +1,144 @@
+/// Shares out the bits of a piece among its bands. The reader does the same sums, so nothing here may be changed. Ported from libopus
+/// (https://github.com/xiph/opus, commit 02ba31e11009478dfde4a0604f2e56a8cefd7548, celt/rate.c and celt/rate.h), BSD licence, see LICENSE.
+namespace wb_opus
+
+const BANDS: u64 = 21
+/// A piece of 20 ms is eight times as long as the shortest.
+const SIZE: i64 = 3
+
+fn most(a: i64, b: i64) -> i64 { if a > b { a } else { b } }
+fn least(a: i64, b: i64) -> i64 { if a < b { a } else { b } }
+fn wide(j: u64) -> i64 { EDGES[j + 1] - EDGES[j] }
+
+struct Shares {
+    /// For the pulses of each band, in eighths of a bit.
+    bits: Vec<i64> = []
+    /// Whole bits for its loudness.
+    fine: Vec<i64> = []
+    later: Vec<bool> = []
+    over: i64 = 0
+    coded: u64 = 0
+}
+
+/// At most so much helps a band.
+fn caps() -> Vec<i64> { [(CAPS[BANDS * 6 + j] + 64) * (wide(j) << SIZE) >> 2 for j in 0..BANDS] }
+
+fn curve(k: u64, j: u64, tilt: i64) -> i64 {
+    let x = wide(j) * SHARES[k * BANDS + j] << SIZE >> 2
+    if x > 0 { most(0, x + tilt) } else { x }
+}
+
+fn share(mut p: Pen, end: u64, caps: [i64], trim: i64, all: i64, before: u64) -> Shares {
+    let all = most(all, 0)
+    let kept: i64 = if all >= 8 { 8 } else { 0 }
+    all -= kept
+    let least_of: Vec<i64> = [most(8, (3 * wide(j) << SIZE << 3) >> 4) for j in 0..end]
+    let tilt: Vec<i64> = [wide(j) * (trim - 5 - 3) * (end - j - 1).to_i64() * 64 >> 6 for j in 0..end]
+    let (lo, hi) = (1i64, 10i64)
+    while lo <= hi {
+        let mid = lo + hi >> 1
+        let (sum, done) = (0i64, false)
+        for back in 0..end {
+            let j = end - 1 - back
+            let x = curve(mid.to_u64(), j, tilt[j])
+            if x >= least_of[j] || done { done = true; sum += least(x, caps[j]) } else if x >= 8 { sum += 8 }
+        }
+        if sum > all { hi = mid - 1 } else { lo = mid + 1 }
+    }
+    hi = lo
+    lo -= 1
+    let first: Vec<i64> = [curve(lo.to_u64(), j, tilt[j]) for j in 0..end]
+    let step: Vec<i64> = [most(0, (if hi >= 11 { caps[j] } else { curve(hi.to_u64(), j, tilt[j]) }) - first[j]) for j in 0..end]
+    let (lo, hi) = (0i64, 64i64)
+    for _ in 0..6 {
+        let mid = lo + hi >> 1
+        let (sum, done) = (0i64, false)
+        for back in 0..end {
+            let j = end - 1 - back
+            let x = first[j] + (mid * step[j] >> 6)
+            if x >= least_of[j] || done { done = true; sum += least(x, caps[j]) } else if x >= 8 { sum += 8 }
+        }
+        if sum > all { hi = mid } else { lo = mid }
+    }
+    let s = Shares { bits: [0i64 for _ in 0..end], fine: [0i64 for _ in 0..end], later: [false for _ in 0..end] }
+    let (sum, done) = (0i64, false)
+    for back in 0..end {
+        let j = end - 1 - back
+        let x = first[j] + (lo * step[j] >> 6)
+        if x < least_of[j] && !done { x = if x >= 8 { 8 } else { 0 } } else { done = true }
+        x = least(x, caps[j])
+        s.bits[j] = x
+        sum += x
+    }
+    // Which of the highest bands are left out.
+    let coded = end
+    loop {
+        let j = coded - 1
+        if j == 0 { all += kept; break }
+        let left = all - sum
+        let each = left / EDGES[coded]
+        if left < 0 { each = 0 }
+        left -= EDGES[coded] * each
+        let rest = most(left - EDGES[j], 0)
+        let here = s.bits[j] + each * wide(j) + rest
+        if here >= most(least_of[j], 16) {
+            let deep: i64 = if coded > 17 { if j < before { 7 } else { 9 } } else { 0 }
+            if coded <= 2 || here > (deep * wide(j) << SIZE << 3) >> 4 { p.yes(true, 1); break }
+            p.yes(false, 1)
+            sum += 8
+            here -= 8
+        }
+        sum -= s.bits[j]
+        if here >= 8 { sum += 8; s.bits[j] = 8 } else { s.bits[j] = 0 }
+        coded -= 1
+    }
+    s.coded = coded
+    let left = all - sum
+    let each = left / EDGES[coded]
+    left -= EDGES[coded] * each
+    for j in 0..coded { s.bits[j] += each * wide(j) }
+    for j in 0..coded { let x = least(left, wide(j)); s.bits[j] += x; left -= x }
+    let over: i64 = 0
+    for j in 0..coded {
+        let n = wide(j) << SIZE
+        let bit = s.bits[j] + over
+        let more = most(bit - caps[j], 0)
+        s.bits[j] = bit - more
+        let logs = n * (BAND_LOG[j] + 24)
+        let shift = (logs >> 1) - n * 21
+        if s.bits[j] + shift < n * 16 { shift += logs >> 2 } else if s.bits[j] + shift < n * 24 { shift += logs >> 3 }
+        let fine = most(0, s.bits[j] + shift + n * 4) / n >> 3
+        if fine > s.bits[j] >> 3 { fine = s.bits[j] >> 3 }
+        fine = least(fine, 8)
+        s.later[j] = fine * n * 8 >= s.bits[j] + shift
+        s.bits[j] -= fine * 8
+        if more > 0 {
+            let extra = least(more >> 3, 8 - fine)
+            fine += extra
+            s.later[j] = extra * 8 >= more - over
+            more -= extra * 8
+        }
+        s.fine[j] = fine
+        over = more
+    }
+    s.over = over
+    for j in coded..end { s.fine[j] = s.bits[j] >> 3; s.bits[j] = 0; s.later[j] = s.fine[j] < 1 }
+    s
+}
+
+/// The steps in which the number of pulses grows.
+fn pulses_at(i: i64) -> i64 { if i < 8 { i } else { (8 + (i & 7)) << ((i >> 3) - 1) } }
+
+fn costs(band: u64, size: i64) -> u64 { COST_AT[(size + 1).to_u64() * BANDS + band].to_u64() }
+
+fn pulses_for(band: u64, size: i64, bits: i64) -> i64 {
+    let at = costs(band, size)
+    let (lo, hi, bits) = (0i64, COSTS[at], bits - 1)
+    for _ in 0..6 {
+        let mid = lo + hi + 1 >> 1
+        if COSTS[at + mid.to_u64()] >= bits { hi = mid } else { lo = mid }
+    }
+    if bits - (if lo == 0 { -1 } else { COSTS[at + lo.to_u64()] }) <= COSTS[at + hi.to_u64()] - bits { lo } else { hi }
+}
+
+fn cost_of(band: u64, size: i64, q: i64) -> i64 { if q == 0 { 0 } else { COSTS[costs(band, size) + q.to_u64()] + 1 } }

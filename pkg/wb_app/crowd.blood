@@ -82,6 +82,9 @@ pub fn number_in(text: str) -> Option<str> {
     if digits >= DIGITS_LEAST { .Some(out) } else { .None }
 }
 
+/// Only with its country a number is the same everywhere. Without it nobody would be found.
+pub fn has_country(number: str) -> bool { number.starts_with("+") || number.starts_with("00") }
+
 /// Looks again who fits what is written. An address book can be long, so this is not done for every frame.
 priv fn State.sift_crowd(mut s: State) {
     s.crowd.rows = []
@@ -202,7 +205,7 @@ priv fn State.crowd_take(mut s: State, m: CrowdMsg) {
             if s.crowd.due > 0 { return }
             if s.crowd.picked.contains(person) { s.crowd.picked.retain({ p => p != person }) } else { s.crowd.picked.push(person.clone()) }
         }
-        .Number => { if s.crowd.step == .Chat && number_in(s.crowd.text) is .Some(n) { s.write_to(n) } }
+        .Number => { if s.crowd.step == .Chat && number_in(s.crowd.text) is .Some(n) && has_country(n) { s.write_to(n) } }
         .Turn { step } => { if s.crowd.due == 0 && step == .Group && s.crowd.step == .Name { s.crowd.step = .Group; s.crowd.text = ""; s.asks.push(.FocusPass) } }
         .Enter => {
             let choosing = s.crowd.step == .Chat || s.crowd.step == .Group || s.crowd.step == .Add
@@ -304,7 +307,10 @@ priv fn crowd_people(a: Scenery, many: bool, t: Theme, mut v: ui.View<Msg>) {
     v.scroll("people", ui.Box { w: .Fill, h: .Fixed(std.num.clamp<f32>(v.vp().h - 300.0, 120.0, 330.0)) }, |mut v| {
         if s.crowd.step == .Chat {
             if s.crowd.text.trim().is_empty() { crowd_line(mut v, "group", .Chats, words.NEW_GROUP, t, t.accent_text, .Crowd { it: .Start { step: .Group } }) }
-            if number_in(s.crowd.text) is .Some(n) && s.crowd.due == 0 { crowd_line(mut v, "number", .Send, words.write_to(n), t, t.accent_text, .Crowd { it: .Number }) }
+            if number_in(s.crowd.text) is .Some(n) && s.crowd.due == 0 {
+                if has_country(n) { crowd_line(mut v, "number", .Send, words.write_to(n), t, t.accent_text, .Crowd { it: .Number }) }
+                else { v.text("country", words.NO_COUNTRY, ink(mut v, 14.0, t.muted, false)) }
+            }
         }
         if !s.crowd.loaded && rows.is_empty() { v.text("wait", words.LOADING, ink(mut v, 14.0, t.muted, false)) }
         else if rows.is_empty() && number_in(s.crowd.text) is .None { v.text("none", words.NO_HITS, ink(mut v, 14.0, t.muted, false)) }

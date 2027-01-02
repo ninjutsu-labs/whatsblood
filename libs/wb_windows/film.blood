@@ -144,12 +144,17 @@ priv fn Film.open_voice(mut f: Film, move v: Voice) needs { Win } fails { Troubl
     if f.silent { fail bad("nothing to hear it with") }
 }
 
-/// Starts Media Foundation.
-priv fn Film.begin(mut f: Film) needs { Win } fails { Trouble } {
+/// Starts Media Foundation, which sounds and films need. A `Film` does it by itself.
+pub fn start_media() needs { Win } fails { Trouble } {
+    if !(std.os.target() is .Windows) { fail bad("This works on Windows only.") }
     let _ = Win.start(0, 0)
     let startup = named("mfplat.dll", "MFStartup")
     if startup == 0 { fail bad("no Media Foundation") }
     check("start", Win.startup(startup, 0x20070, 0))?
+}
+
+priv fn Film.begin(mut f: Film) needs { Win } fails { Trouble } {
+    start_media()?
     f.started = true
 }
 

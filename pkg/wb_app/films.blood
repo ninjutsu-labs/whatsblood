@@ -212,7 +212,7 @@ priv fn Desk.sees(d: Desk, id: str) -> bool {
 
 /// Stops a film that is not on screen any more, hands over what was asked, and takes the newest picture in.
 pub fn Desk.show_film(mut d: Desk, mut sh: ui.Window, l: Line) needs { ui.WindowHost } {
-    let here = d.a.state.film is .Some(f) && (if f.sound { d.a.state.model.message_at(f.id) is .Some(_) } else if f.inside { d.sees(f.id) && !(d.a.state.over is .Photo { .. }) } else { d.a.state.over == .Photo { id: f.id.clone() } })
+    let here = d.a.state.film is .Some(f) && (if f.id == RECORDING { d.a.state.recorded() is .Some(_) } else if f.sound { d.a.state.model.message_at(f.id) is .Some(_) } else if f.inside { d.sees(f.id) && !(d.a.state.over is .Photo { .. }) } else { d.a.state.over == .Photo { id: f.id.clone() } })
     if !here && d.a.state.film is .Some(_) {
         d.a.state.film = .None
         d.film_asks.push(.Stop)

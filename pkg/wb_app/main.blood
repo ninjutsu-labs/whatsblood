@@ -9,6 +9,7 @@
 ///   --look NAME       blood, dark or light
 ///   --chat ID         open this chat
 ///   --over NAME       emoji, keys, photo, files, sending, throw, hanging, names, zoom, key, rich, link, menu, edit, delete, forward, select, about, license or trouble on top
+///   --move NAME       with --shot: 60 pictures of react, send, panel, emoji, look, drop, chat or photo, a sixtieth of a second apart
 ///   --shot FILE.png   draw once without a window, write the picture, and end
 namespace wb_app
 
@@ -22,8 +23,10 @@ priv fn option(args: Vec<str>, name: str) -> str {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, WinStart, std.Unsafe, wb_windows.Win, ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.sys.FsSys, WinStart, std.Unsafe, wb_windows.Win, ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {
         let args = std.os.args()
+        // Everything beside the store is named after it, and messages remember these names. So it has one spelling.
+        for i in 1..args.len() { if args[i - 1] == "--store" { args[i] = whole_path(args[i]) } }
         if args.contains("--version") {
             let _ = join_console()
             let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${words.APP} ${VERSION}\n").view_of())
@@ -46,11 +49,13 @@ pub fn main() -> u8 {
         scope {
             let now = std.time.wall_ns() / 1_000_000_000
             if !option(args, "--store").is_empty() { make_private(option(args, "--store")) }
-            let history = fork { keep_history(option(args, "--store"), line, now) }
+            let files = files_folder(option(args, "--store"), cache)
+            let history = fork { keep_history(option(args, "--store"), line, now, files, if std.os.target() is .Windows { CALM_NS } else { 0 }) }
             let health = fork { keep_health(option(args, "--store"), line) }
             let errands = fork { run_errands(line, session) }
             let looks = fork { run_glances(line) }
             let films = fork { run_films(line) }
+            let mics = fork { run_mic(line) }
             let signs = fork { run_signs(session, cache, line, bell, ear) }
             let busy = fork { if args.contains("--grow") { keep_busy(line, now) } }
             let code = run(args, line, heard, ear)
@@ -64,6 +69,7 @@ pub fn main() -> u8 {
             let _ = std.tasks.Task.join(move health)
             let _ = std.tasks.Task.join(move looks)
             let _ = std.tasks.Task.join(move films)
+            let _ = std.tasks.Task.join(move mics)
             let _ = std.tasks.Task.join(move busy)
             code
         }
@@ -102,6 +108,9 @@ priv fn on_windows_signs(cache: str, l: Line, ear: wb_windows.Ear) needs { std.s
     }
 }
 
+/// Where the files of the chats lie. Each store has its own folder beside it, so that nobody clears away what another one shows.
+pub fn files_folder(store: str, cache: str) -> str { if store.is_empty() { std.path.join(cache, "demo") } else { "${store}-files" } }
+
 priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb_windows.Ear>) -> u8 needs { std.sys.Net,  std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, WinStart, ui.WindowHost, wb_windows.Win } {
     let stored = !option(args, "--store").is_empty()
     let Folders { settings, cache, before } = folders(std.os.target() is .Windows)
@@ -116,6 +125,9 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
         if saved is .Some(word) { wanted = word.clone() }
         std.sys.Fs.make_dir_all(settings) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the settings folder; the theme will not be kept.") }
     } else { look_file = "" }
+    // Who only draws pictures, measures or looks at a movement leaves everything as it is.
+    let keeps = option(args, "--shot").is_empty() && option(args, "--pace").is_empty() && option(args, "--move").is_empty()
+    if !keeps { look_file = ""; habit_file = "" }
     let look = Look.from_word(wanted.trim())
     let shot = option(args, "--shot")
     let now = std.time.wall_ns() / 1_000_000
@@ -127,7 +139,12 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
         let habit: Option<str> = try std.sys.Fs.read_text(habit_file)
         if habit is .Some(text) { state.habit = EmojiHabit.read(text) }
     }
-    let prefs_file = if shot.is_empty() { std.path.join(settings, "settings") } else { "" }
+    let sticker_file = if keeps { shelf_file(option(args, "--store"), settings) } else { "" }
+    if !sticker_file.is_empty() {
+        let kept: Option<str> = try std.sys.Fs.read_text(sticker_file)
+        if kept is .Some(text) { state.stickers = read_stickers(text) }
+    }
+    let prefs_file = if keeps { std.path.join(settings, "settings") } else { "" }
     if !prefs_file.is_empty() {
         let prefs: Option<str> = try std.sys.Fs.read_text(prefs_file)
         if prefs is .Some(text) { state.prefs = Prefs.read(text) }
@@ -141,8 +158,8 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
     if !stored { state.update(.OpenChat { id: chat.clone() }) }
     let .Some(a) = scenery(move state) else { return 1 }
 
-    let files = std.path.join(cache, "demo")
-    std.sys.Fs.make_dir_all(files) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the cache folder; files will not open.") }
+    let files = files_folder(option(args, "--store"), cache)
+    make_private_folder(files) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the cache folder; files will not open.") }
 
     let mode = if shot.is_empty() { ui.SurfaceMode.Standard {} } else { ui.SurfaceMode.Headless { scale: .Retina2x } }
     // For pictures of a narrow window.
@@ -156,15 +173,17 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
     }
     defer sh.close()
     resize(mut sh, size_now, 100, width, HEIGHT)
-    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, width, HEIGHT), demo: move demo, files, look_file, habit_file, prefs_file, config: if shot.is_empty() { std.path.parent(settings) ?? "" } else { "" }, stored, store: option(args, "--store"), owed: if stored { 1 } else { 0 } }
+    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, width, HEIGHT), demo: move demo, files, look_file, habit_file, sticker_file, prefs_file, config: if keeps { std.path.parent(settings) ?? "" } else { "" }, stored, store: option(args, "--store"), owed: if stored { 1 } else { 0 } }
     if stored { d.first_chat(chat, line) }
     d.a.logo = logo(mut sh)
     d.a.glyphs.on = std.os.target() is .Windows
     d.a.state.plays = std.os.target() is .Windows
+    // Over a picture for the readme it does not matter that nobody listens.
+    d.a.state.can_record = std.os.target() is .Windows || !shot.is_empty()
     let start: Option<i64> = try std.num.parse_i64(option(args, "--pace"))
     if start is .Some(at) { d.pace(mut sh, line, at); return 0 }
     if shot.is_empty() { d.target = wb_windows.Target.new(wb_windows.window_called(words.APP)) }
-    if shot.is_empty() { d.live(mut sh, line, heard, ear); 0 } else { d.picture(mut sh, line, option(args, "--over"), shot) }
+    if shot.is_empty() { d.live(mut sh, line, heard, ear, option(args, "--move")); 0 } else { d.picture(mut sh, line, option(args, "--over"), option(args, "--move"), shot) }
 }
 
 priv fn logo(mut sh: ui.Window) -> ui.ImageId needs { ui.WindowHost } {
@@ -183,9 +202,17 @@ priv fn Desk.first_chat(mut d: Desk, chat: str, line: Line) {
     d.a.state.update(.OpenChat { id })
 }
 
+/// Asks the system whether it wants less motion, at most once a minute.
+pub fn Desk.ask_calm(mut d: Desk) {
+    let now = d.a.state.now_ms
+    if d.calm_at != 0 && now >= d.calm_at && now - d.calm_at < 60_000 { return }
+    d.calm_at = now
+    d.errands.push(.Calm)
+}
+
 /// How long the window may sleep: until the demo's next event, or the next minute for the clock.
-priv fn Desk.rest(d: Desk) -> u64 {
-    if d.scene.wants_frame_now() { return 8 }
+pub fn Desk.rest(d: Desk) -> u64 {
+    if d.is_moving() { return 8 }
     // A wish that came up while others were carried out.
     if !d.a.state.asks.is_empty() || !d.errands.is_empty() || !d.glances.is_empty() || !d.a.state.out.is_empty() { return 1 }
     // An answer of the database is a matter of milliseconds.
@@ -193,6 +220,7 @@ priv fn Desk.rest(d: Desk) -> u64 {
     if d.looking > 0 { return 8 }
     // The next picture of a film, or the first one after the start or a jump.
     if d.a.state.film is .Some(f) && !f.broken && (f.going || !f.ready) { return 10 }
+    if !d.a.state.recorder().is_empty() || !d.a.state.making.is_empty() { return 40 }
     if d.away > 0 { return 60 }
     let now = d.a.state.now_ms
     let wake = now - now % 60_000 + 60_000
@@ -205,18 +233,36 @@ priv fn Desk.rest(d: Desk) -> u64 {
     if wake <= now { 1 } else { (wake - now).to_u64() }
 }
 
-priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.os.Fd>, ear: Option<wb_windows.Ear>) needs { std.sys.Net, std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
+priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.os.Fd>, ear: Option<wb_windows.Ear>, show: str) needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost, wb_windows.Win } {
     let ring: Option<ui.FdWake> = if heard is .Some(fd) { sh.watch_fd(fd.borrow().raw_fd()) } else { .None }
+    d.a.state.still = false
     // The system says when it has the keys.
     d.a.state.update(.Prefs { it: .Focus { on: false } })
+    d.ask_calm()
     let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let text = ui.OutlineText {}
     let look = d.a.state.look
     let size = d.a.state.prefs.size
     let open = true
+    // A movement to look at, a moment after the start.
+    let (what, due) = (show.clone(), d.a.state.now_ms + 1500)
+    let (drawn, late, before) = (0u64, 0i64, 0i64)
     while open {
+        if !what.is_empty() && before == 0 && d.a.state.now_ms >= due { if d.begins(what) { before = (std.perf.now_ns() / 1000).to_i64() } else { what = "" } }
+        d.set_clock(ui.WindowHost.now_ns())
         let kind = d.turn(mut sh, line)
-        if !(kind is .Idle) { let _ = sh.present(mut d.scene, kind, d.scene.wants_frame()) }
+        if !(kind is .Idle) { let _ = sh.present(mut d.scene, kind, d.is_moving()) }
+        if before != 0 && !(kind is .Idle) {
+            let now = (std.perf.now_ns() / 1000).to_i64()
+            drawn += 1
+            late = std.num.max<i64>(late, now - before)
+            before = now
+            if !d.is_moving() {
+                std.sys.Stdio.eprintln("${what}: ${drawn} pictures in the window, the longest wait for one ${late / 1000} ms, motion ${match d.a.state.level() { .Full => "full", .Instant => "off", _ => "reduced" }}")
+                what = ""
+                before = 0
+            }
+        }
         if look != d.a.state.look {
             look = d.a.state.look
             let _ = sh.set_theme(look.base())
@@ -226,7 +272,7 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.
             size = d.a.state.prefs.size
             d.scene.invalidate()
         }
-        let wait = d.rest()
+        let wait = if what.is_empty() { d.rest() } else { std.num.min<u64>(d.rest(), 50) }
         open = {
             let into = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
             sh.poll_inputs_with(wait, mut into, mut d.scene, mut d.a, text, draw, on)
@@ -244,7 +290,11 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.
             let kind = ev[i].kind
             if kind == ui.engine.EV_BLUR { d.a.state.update(.Prefs { it: .Focus { on: false } }) }
             // Who types or clicks here is here, should the system have said nothing.
-            else if !d.a.state.focused && (kind == ui.engine.EV_FOCUS || kind == ui.engine.EV_KEY || kind == ui.engine.EV_DOWN) { d.a.state.update(.Prefs { it: .Focus { on: true } }) }
+            else if !d.a.state.focused && (kind == ui.engine.EV_FOCUS || kind == ui.engine.EV_KEY || kind == ui.engine.EV_DOWN) {
+                d.a.state.update(.Prefs { it: .Focus { on: true } })
+                // Who changed it in the settings of the system comes back from there.
+                d.ask_calm()
+            }
             ev[i].kind = 0
         }
     }
@@ -267,12 +317,28 @@ priv fn resize(mut sh: ui.Window, percent: u64, old: u64, w: f32, h: f32) needs 
 }
 
 /// Draws one picture into a file, for the readme and for looking at changes without a screen.
-priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost, wb_windows.Win } {
+priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, moves: str, path: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost, wb_windows.Win } {
     for _ in 0..3 { let _ = d.turn(mut sh, line) }
     match over {
         "emoji" => {
             for e in ["🦇", "🧄", "🩸", "🏰", "🌙"] { d.a.state.habit.used(e) }
             d.a.state.update(.Show { over: .Emoji })
+        }
+        "stickers" => {
+            for (k, name) in [(1i64, "castle.jpg"), (2, "cat.jpg"), (3, "bat.webp")] {
+                let .Ok(bytes) = (try wb_demo.build_file(name)) else { continue }
+                let path = std.path.join(d.files, name)
+                let _ = try std.sys.Fs.write(path, bytes)
+                if make_sticker(path, d.files, k) is .Sticker { it } { d.a.state.got_sticker(it, true) }
+            }
+            d.a.state.update(.Show { over: .Emoji })
+            d.a.state.update(.Stickers { it: .Tab { on: true } })
+        }
+        "record" | "recorded" => {
+            d.a.state.update(.Voice { it: .Start })
+            d.a.state.heard(7_400, [(20 + (k * 37 + k * k * 11) % 75).to_u8() for k in 0..74u64])
+            if over == "recorded" { d.a.state.end_recording(); d.a.state.recording_made("voice.ogg", 700_000, 7_400) }
+            d.a.state.asks = []
         }
         "call" => d.a.state.asks.push(.Insert { text: "Who wakes @" })
         "proof" => d.a.state.asks.push(.Insert { text: "Come at *midnight*, _quietly_ 🦇 שלום עולם" })
@@ -427,5 +493,10 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
     d.scene.invalidate()
     kind = kind.join(d.turn(mut sh, line))
     let _ = sh.present_offscreen(mut d.scene, kind, false)
+    if !moves.is_empty() {
+        if d.reel(mut sh, moves, path) { return 0 }
+        std.sys.Stdio.eprintln("There is no such movement here, or the pictures could not be written.")
+        return 1
+    }
     if sh.screenshot(path) { 0 } else { std.sys.Stdio.eprintln("The picture could not be written."); 1 }
 }

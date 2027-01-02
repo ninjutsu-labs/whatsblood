@@ -1,0 +1,280 @@
+namespace wb_app
+
+priv fn bar_id(name: str) -> ui.Id { main_part().child("compose").child("bar").child(name) }
+priv fn tape_id(name: str) -> ui.Id { main_part().child("compose").child("record").child(name) }
+
+/// Half a second in which somebody speaks, by pressing the button for it.
+priv fn recorder() -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+    let b = bench()?
+    b.d.a.state.can_record = true
+    b.d.scene.invalidate()
+    b.settle()
+    b.click(bar_id("record"))
+    assert b.d.a.state.recorded() is .Some(r) && r.going && b.d.mic_asks.len() == 1 && b.d.mic_asks[0].1 == .Open
+    b.d.mic_asks = []
+    b.d.a.state.heard(700, [20, 60, 80, 40, 10, 90, 30])
+    b.d.scene.invalidate()
+    b.settle()
+    b
+}
+
+priv fn tone(loud: i32, samples: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..samples {
+        let x = if i % 100 < 50 { loud } else { 65_536 - loud }
+        out.push((x & 0xff).to_u8())
+        out.push((x >> 8).to_u8())
+    }
+    out
+}
+
+test "silence has no height, a voice a good one, and nothing goes over the top" {
+    assert loudness([]) == 0 && loudness(tone(0, 0).view_of()) == 0 && loudness([0u8 for _ in 0..200]) == 0
+    let (soft, normal, loud) = (loudness(tone(300, 4800).view_of()), loudness(tone(2500, 4800).view_of()), loudness(tone(32_000, 4800).view_of()))
+    assert soft > 5 && soft < 40 && normal > 50 && normal < 90 && loud == 100
+}
+
+test "a wave always has 64 heights, and the loudest stay" {
+    assert wave_of([]).len() == 64
+    let short = wave_of([5, 100])
+    assert short.len() == 64 && short[0] == 5 && short[63] == 100
+    let long = [0u8 for _ in 0..9000]
+    long[4500] = 99
+    let w = wave_of(long.view_of())
+    assert w.len() == 64 && w[32] == 99 && w[31] == 0
+}
+
+test "press, speak, listen to it, and send it" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = recorder()?
+        b.click(tape_id("stop"))
+        assert b.d.mic_asks.len() == 1 && b.d.mic_asks[0].1 == .Finish && b.d.a.state.recorder() == ""
+        b.d.a.state.recording_made("/files/recorded-1.ogg", 67_244, 700)
+        b.d.scene.invalidate()
+        b.settle()
+        b.click(tape_id("middle").child("play"))
+        assert b.d.a.state.film is .Some(f) && f.id == RECORDING && f.sound
+        assert b.d.film_asks.len() == 1 && b.d.film_asks[0] is .Play { path, sound, .. } && path == "/files/recorded-1.ogg" && sound
+        b.d.a.state.out = []
+        b.click(tape_id("send"))
+        assert b.d.a.state.recorded() is .None && b.d.a.state.film is .None
+        let m = b.last()
+        assert m.body is .Audio { file } && file.form is .Voice && file.wave.len() == 64 && file.seconds == 1 && file.path == "/files/recorded-1.ogg"
+    }
+}
+
+test "send while speaking ends it first, and a press by mistake leaves nothing" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = recorder()?
+        b.click(tape_id("send"))
+        assert b.d.a.state.recorded() is .Some(r) && r.send && !r.going && b.d.mic_asks[0].1 == .Finish
+        b.d.a.state.recording_made("/files/recorded-1.ogg", 67_244, 700)
+        assert b.d.a.state.recorded() is .None && b.d.a.state.out.len() == 1
+        // Too short.
+        let s = State.new(.Blood, false)
+        s.can_record = true
+        s.model.current = "vlad"
+        s.update(.Voice { it: .Start })
+        s.heard(200, [3, 4])
+        s.update(.Voice { it: .Stop })
+        assert s.recorded() is .None && s.asks.contains(.Mic { ask: .Drop })
+    }
+}
+
+test "thrown away is gone, the file too, also one that is still being made" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = recorder()?
+        b.click(tape_id("throw"))
+        assert b.d.a.state.recorded() is .None && b.d.mic_asks[0].1 == .Drop
+        let b = recorder()?
+        b.click(tape_id("stop"))
+        b.d.a.state.recording_made("/files/recorded-2.ogg", 67_244, 700)
+        b.d.scene.invalidate()
+        b.settle()
+        b.click(tape_id("throw"))
+        assert b.d.a.state.recorded() is .None && b.d.errands == [Errand.Drop { path: "/files/recorded-2.ogg" }]
+        let b = recorder()?
+        let before = b.d.a.state.mic
+        b.click(tape_id("stop"))
+        b.click(tape_id("throw"))
+        assert b.d.a.state.mic != before && b.d.a.state.making == "" && b.d.a.state.recorded() is .None
+    }
+}
+
+test "the keys do the same: space stops, enter sends, delete throws away, escape only stops" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = recorder()?
+        b.put(.Key { key: .Char { ch: 32 } })
+        assert b.d.a.state.recorder() == "" && b.d.a.state.recorded() is .Some(_)
+        b.d.a.state.recording_made("/files/recorded-1.ogg", 67_244, 700)
+        b.d.scene.invalidate()
+        b.settle()
+        b.put(.Key { key: .Enter })
+        assert b.last().body is .Audio { .. }
+        let b = recorder()?
+        b.put(.Key { key: .Escape })
+        assert b.d.a.state.recorder() == "" && b.d.a.state.recorded() is .Some(_)
+        b.put(.Key { key: .Delete })
+        assert b.d.a.state.recorded() is .None
+    }
+}
+
+test "what is written in the search stays in the search while a recording waits" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = recorder()?
+        b.click(ui.key("window").child("parts").child("side").child("search"))
+        b.put(.Key { key: .Char { ch: 32 } })
+        b.put(.Key { key: .Delete })
+        b.put(.Key { key: .Enter })
+        assert b.d.a.state.recorded() is .Some(r) && r.going && !r.send
+    }
+}
+
+test "the microphone is closed as soon as one does not see it any more, and what was said waits in its chat" {
+    provide { std.sys.Host, ui.WindowHost, wb_windows.Win, std.Unsafe } {
+        let l = Line.new()
+        defer Line.release(move l)
+        let b = recorder()?
+        let chat = b.d.a.state.model.current.clone()
+        b.d.show_mic(l)
+        assert b.d.a.state.recorder() == chat
+        b.d.a.state.update(.OpenChat { id: b.d.a.state.model.chats[3].id.clone() })
+        b.d.show_mic(l)
+        assert b.d.a.state.recorder() == "" && b.d.a.state.recorded() is .None && b.d.a.state.asks.contains(.Mic { ask: .Finish })
+        let _ = l.mic_news.try_send((b.d.a.state.mic, MicNews.Made { path: "/nowhere/a.ogg", bytes: 9, ms: 700 }))
+        b.d.show_mic(l)
+        b.d.a.state.update(.OpenChat { id: chat })
+        assert b.d.a.state.recorded() is .Some(r) && r.path == "/nowhere/a.ogg" && !r.going
+        // A page over the chat closes it as well.
+        let b = recorder()?
+        b.d.a.state.update(.Prefs { it: .Open })
+        b.d.show_mic(l)
+        assert b.d.a.state.recorder() == ""
+    }
+}
+
+test "without a microphone it says why, and one that is pulled out keeps what was said" {
+    let s = State.new(.Blood, false)
+    s.can_record = true
+    s.model.current = "vlad"
+    s.update(.Voice { it: .Start })
+    s.no_mic("No microphone was found.")
+    assert s.recorded() is .None && s.notice == "No microphone was found."
+    s.update(.Voice { it: .Start })
+    s.heard(5000, [50u8 for _ in 0..50])
+    s.asks = []
+    s.no_mic(words.RECORD_GONE)
+    assert s.recorded() is .Some(r) && !r.going && s.asks.contains(.Mic { ask: .Finish })
+}
+
+test "after 15 minutes it stops by itself" {
+    let s = State.new(.Blood, false)
+    s.can_record = true
+    s.model.current = "vlad"
+    s.update(.Voice { it: .Start })
+    s.heard(RECORD_MOST - 100, [])
+    assert s.recorder() == "vlad"
+    s.heard(RECORD_MOST, [])
+    assert s.recorder() == "" && s.notice == words.RECORD_FULL
+}
+
+test "with words, files or a correction in the field there is no button for it, and none where one may not write" {
+    let s = State.new(.Blood, false)
+    s.model.current = "vlad"
+    assert !s.may_record()
+    s.can_record = true
+    assert s.may_record()
+    s.draft = "a"
+    assert !s.may_record()
+}
+
+test "the file holds all that was heard, only for this person, and nothing is left of a broken one" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let path = std.path.join(home.path(), "recorded-1.ogg")
+        let .Some(t) = new_tape(path, 7) else { assert false; return }
+        let tape = move t
+        assert tape.add(tone(2500, 3000)).is_empty() && tape.ms() == 62
+        assert tape.add(tone(2500, 7000)).len() == 2
+        assert tape.add(tone(2500, 48_000 * 3)).len() == 30
+        let .Some(size) = tape.finish() else { assert false; return }
+        let bytes = std.sys.Fs.read(path)?
+        assert bytes.len() == size
+        // The reader we have for voice messages of others takes it.
+        let .Some(v) = wb_windows.read_voice(bytes.view_of()) else { assert false; return }
+        assert v.ways == 1 && v.length_ms == 154_000 / 48 && v.skip == wb_opus.SKIP
+        // Nobody overwrites an older one.
+        assert new_tape(path, 7) is .None
+        tape.forget()
+        assert !std.sys.Fs.exists(path)?
+        assert new_tape(std.path.join(home.path(), "no/such/folder.ogg"), 7) is .None
+    }
+}
+
+test "the next recording waits until the file of the one before is there" {
+    provide { std.sys.MemFs, ui.WindowHost } {
+        let b = recorder()?
+        b.click(tape_id("stop"))
+        let serial = b.d.a.state.mic
+        b.d.a.state.model.current = "nosfe"
+        assert b.d.a.state.may_record()
+        b.d.a.state.voice_update(.Start)
+        assert b.d.a.state.recorded() is .None && b.d.a.state.mic == serial
+        b.d.a.state.recording_made("/files/recorded-1.ogg", 9000, 700)
+        b.d.a.state.voice_update(.Start)
+        assert b.d.a.state.recorded() is .Some(r) && r.going
+    }
+}
+
+test "what was recorded and never sent is gone after the next start, and what a message shows stays" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let folder = home.path()
+        let now = 1_800_000_000_000i64
+        let (old, sent, fresh, other) = ("recorded-${now - 9_000_000}-1.ogg", "recorded-${now - 9_000_000}-2.ogg", "recorded-${now - 60_000}-1.ogg", "recorded-by hand.ogg")
+        for name in [old.clone(), sent.clone(), fresh.clone(), other.clone()] { std.sys.Fs.write(std.path.join(folder, name), [1u8])? }
+        let s = wb_store.Store.memory()?
+        defer s.close()
+        s.save([wb_model.Message { id: "m", chat: "vlad", from: "", name: "", at: 1, ticks: .Sent, body: .Audio { file: wb_model.File { name: "voice message.ogg", mime: "audio/ogg", bytes: 1, path: std.path.join(folder, sent) } } }])?
+        clear_recordings(mut s, folder, now)
+        for (name, there) in [(old, false), (sent, true), (fresh, true), (other, true)] { assert std.sys.Fs.exists(std.path.join(folder, name))? == there }
+    }
+}
+
+/// What libopus hears in the file of the next test: every 607th value from 4801 on. The decoder of ffmpeg differs by one step at most.
+priv const HEARD: [i32; 64] = [
+    -8396, -6941, 4042, 8481, 1924, -8240, -6094, 3491, 8818, -593, -8255, -4991, 5071, 9428, -764, -8579, -3788, 5506, 7581, -2212, -8472, -4037,
+    6730, 7038, -2310, -8003, -2717, 7496, 7242, -2061, -8596, -1625, 7592, 7031, -3523, -8708, -775, 7513, 4663, -4241, -8846, 661, 7063, 4395,
+    -5145, -9175, 1682, 9392, 4283, -6858, -7932, 2460, 9218, 2728, -6260, -6805, 3196, 9952, 1381, -7342, -5175, 3065, 9589, 923
+]
+
+test "Windows hears what we wrote" {
+    provide { std.sys.Host, std.Unsafe, wb_windows.Win } {
+        let w = wb_opus.Writer.new(1)
+        let sound: Vec<i16> = [(std.f32.sin(i.to_f32() * 0.06) * 9000.0).to_i16() for i in 0..48_000u64]
+        let file = w.add(sound.view_of())
+        file.append_move(w.end())
+        let read = wb_windows.read_voice(file.view_of())
+        assert read is .Some(v) && v.length_ms == 1000
+        if !(std.os.target() is .Windows) { return }
+        let .Some(v) = read else { return }
+        wb_windows.start_media()?
+        let o = wb_windows.open_opus(move v)?
+        defer o.close()
+        let (got, off): (Vec<u8>, f64) = ([], 0.0)
+        while o.read()? is .Some((_, piece)) { got.append_move(piece.clone()) }
+        assert got.len() == 96_000
+        for i in 4800..43_200u64 {
+            let d = (sound_at(got.view_of(), i) - sound[i].to_i32()).to_f64()
+            off += d * d
+        }
+        // The same as the others. Only the last steps of rounding may differ.
+        let most: i32 = 0
+        for k in 0..HEARD.len { most = std.num.max<i32>(most, (sound_at(got.view_of(), 4801 + k * 607) - HEARD[k]).abs()) }
+        assert std.num.max<i32>(most, 4) == 4
+        // How good our encoder is: without the first and the last tenth of the second it is 673 away from the tone.
+        assert std.f64.sqrt(off / 38_400.0) < 750.0
+    }
+}

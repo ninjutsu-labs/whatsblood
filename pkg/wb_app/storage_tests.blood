@@ -1,5 +1,40 @@
 namespace wb_app
 
+test "a store has one spelling, from wherever it is opened" {
+    provide { std.sys.Host, std.sys.FsSys } {
+        let flavor = std.path.host_flavor()
+        let whole = whole_path("one.db")
+        assert std.path.is_abs_in(flavor, whole) && whole.ends_with("one.db") && whole_path("") == ""
+        for other in ["./one.db", "x/../one.db", ".//one.db", whole.clone()] { assert whole_path(other) == whole }
+        if std.os.target() is .Windows { assert whole_path(whole.replace("\\", "/")) == whole && whole_path(".\\one.db") == whole }
+    }
+}
+
+priv fn note_name(k: u64) -> str { "recorded-1700000000000-${k}.ogg" }
+
+test "a voice note that was sent keeps its file, however its path was written" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let folder = home.path()
+        let now = 1_800_000_000_000i64
+        let s = wb_store.Store.memory()?
+        defer s.close()
+        for (k, path) in [(1u64, "one.db-files/${note_name(1)}"), (2, "./one.db-files/${note_name(2)}"), (3, "${folder}/${note_name(3)}"), (4, "C:\\Me\\ONE.DB-files\\${note_name(4).upper()}"), (5, "c:/me/one.db-files/${note_name(5)}")] {
+            s.save([wb_model.Message { id: "m${k}", chat: "vlad", from: "", name: "", at: 1, ticks: .Sent, body: .Audio { file: wb_model.File { name: "voice message.ogg", mime: "audio/ogg", bytes: 1, path: path.clone() } } }])?
+        }
+        for k in 1..7u64 { std.sys.Fs.write(std.path.join(folder, note_name(k)), [1u8])? }
+        clear_recordings(mut s, folder, now)
+        for k in 1..7u64 { assert std.sys.Fs.exists(std.path.join(folder, note_name(k)))? == (k < 6) }
+    }
+}
+
+test "no two stores have the same folder for their files" {
+    let all = [files_folder("", "/cache"), files_folder("/a/one.db", "/cache"), files_folder("/a/two.db", "/cache")]
+    assert all[0] == "/cache/demo" || std.os.target() is .Windows
+    assert all[0] != all[1] && all[1] != all[2] && all[0] != all[2]
+}
+
 priv fn full_folder(name: str) -> str needs { std.sys.Fs } {
     let folder = "build/tests/${name}"
     let _ = try std.sys.Fs.remove_tree(folder)
@@ -129,5 +164,20 @@ test "the errand that removes files knows what waits to be sent, however its pat
         assert b.d.errands[k] is .Sweep { files, keep, .. } && files == folder && sweep_files(files, keep.view_of())
         for left in ["a.jpg", "b.ogg"] { assert (try std.sys.Fs.exists("${folder}/${left}")).ok() == .Some(true) }
         let _ = try std.sys.Fs.remove_tree(folder)
+    }
+}
+
+test "each store has its own shelf of stickers, which stays when files are removed" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let store = std.path.join(home.path(), "one.db")
+        let shelf = shelf_file(store, "/settings")
+        assert shelf != shelf_file(std.path.join(home.path(), "two.db"), "/settings") && shelf_file("", "/settings") == std.path.join("/settings", "stickers")
+        let folder = files_folder(store, "")
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write(shelf, [1u8])?
+        std.sys.Fs.write(std.path.join(folder, "photo.jpg"), [1u8])?
+        assert sweep_files(folder, []) && std.sys.Fs.exists(shelf)? && !std.sys.Fs.exists(std.path.join(folder, "photo.jpg"))?
     }
 }

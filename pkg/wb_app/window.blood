@@ -26,6 +26,8 @@ pub struct Desk {
     /// Files to look at, and how many of these looks are not back yet.
     pub glances: Vec<Glance> = []
     pub film_asks: Vec<FilmAsk> = []
+    /// For the thread that listens: which recording, what to do, and where its file goes.
+    pub mic_asks: Vec<(u64, MicAsk, str)> = []
     /// The code whose picture is on the graphics card.
     priv code_shown: Option<wb_model.Code> = .None
     /// The messages whose files were here when somebody looked.
@@ -56,18 +58,25 @@ pub struct Desk {
     priv to_pass: bool = false
     /// Where the chosen look is kept, empty for nowhere.
     pub look_file: str = ""
+    /// When the system was asked last whether it wants less motion.
+    pub calm_at: i64 = 0
     /// The file with the last used emoji, empty when nothing is kept.
     pub habit_file: str = ""
+    pub sticker_file: str = ""
     pub prefs_file: str = ""
 }
 
 priv fn rows_id() -> ui.Id { ui.key("window").child("parts").child("main").child("talk").child("rows") }
-priv fn chats_id() -> ui.Id { ui.key("window").child("parts").child("side").child("chats") }
+priv fn chats_id() -> ui.Id { ui.key("window").child("parts").child("side").child("chat area").child("chats") }
+
+/// The row of a chat in the list.
+fn chat_row_id(chat: str) -> ui.Id { chats_id().child(chat_key(chat)) }
 priv fn search_id() -> ui.Id { ui.key("window").child("parts").child("side").child("search") }
 priv fn find_id() -> ui.Id { ui.key("window").child("parts").child("main").child("find").child("text") }
 fn front_id() -> ui.Id { ui.key("window").child("front") }
 priv fn pass_id() -> ui.Id { front_id().child("over").child("panel").child("search") }
 priv fn viewer_id() -> ui.Id { front_id().child("photo").child("viewer") }
+priv fn record_id() -> ui.Id { ui.key("window").child("parts").child("main").child("compose").child("record") }
 priv fn editor_id() -> ui.Id {
     ui.key("window").child("parts").child("main").child("compose").child("bar").child("write").child("text")
 }
@@ -189,10 +198,12 @@ priv fn Desk.keep_focus(mut d: Desk) {
         if at != find_id() { d.scene.input_with(mut d.a, .Focus { id: find_id() }, draw, on) }
         return
     }
-    if at == editor_id() { d.to_text = false; return }
+    // A recording stands where the message field is.
+    let field = if d.a.state.recorded() is .Some(_) { record_id() } else { editor_id() }
+    if at == field { d.to_text = false; return }
     if !d.to_text && (at == search_id() || at == find_id() || (!at.is_none() && d.scene.focus_visible())) { return }
     d.to_text = false
-    d.scene.input_with(mut d.a, .Focus { id: editor_id() }, draw, on)
+    d.scene.input_with(mut d.a, .Focus { id: field }, draw, on)
 }
 
 /// Where the bubble is that a reaction is being chosen for, or whose menu is open. Both are drawn beside it.
@@ -213,8 +224,8 @@ priv fn Desk.find_spot(mut d: Desk) {
         if s.menu_at_head { now = d.scene.rect_of(parts.child("main").child("head").child("menu")) }
         else if s.model.chat_at(id) is .Some(at) {
             // While somebody searches, the chats that were found stand there under their place in the model.
-            if !s.query.trim().is_empty() { now = d.scene.rect_of(parts.child("side").child("found").index(at)) }
-            else if s.passing_chats.find_index({ i => i == at }) is .Some(k) { now = d.scene.rect_of(parts.child("side").child("chats").index(k)) }
+            if !s.query.trim().is_empty() { now = d.scene.rect_of(parts.child("side").child("found").child(chat_key(s.model.chats[at].id))) }
+            else { now = d.scene.rect_of(chat_row_id(s.model.chats[at].id)) }
         }
     }
     if now == d.a.spot { return }
@@ -222,8 +233,22 @@ priv fn Desk.find_spot(mut d: Desk) {
     d.scene.invalidate()
 }
 
+/// Whether the next picture differs from this one by itself, because something is on its way.
+pub fn Desk.is_moving(d: Desk) -> bool { d.scene.wants_frame_now() || d.a.state.glide is .Some(_) || d.a.state.has_motion() }
+
+/// The library lets its clock stand as long as nothing moves. Whatever begins then would begin in the past, and be over with the next
+/// picture. So the clock is set before every turn, and a movement also ends in a window that nobody sees.
+pub fn Desk.set_clock(mut d: Desk, now_ns: u64) {
+    if now_ns > d.scene.now_ns { d.scene.input_with(mut d.a, .Tick { now_ns }, draw, on) }
+}
+
 /// Draws until every height on screen is right, which takes one or two rounds.
 pub fn Desk.step(mut d: Desk, mut sh: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost } {
+    d.scene.prefer(d.a.state.level())
+    // One more frame after the last step, for the place where it ends.
+    let on_its_way = d.a.state.glide is .Some(_)
+    if d.a.state.glide_on(d.scene.now_ns) || on_its_way { d.scene.invalidate() }
+    if d.a.state.move_on(d.scene.now_ns) { d.scene.invalidate() }
     d.find_spot()
     let kind = d.scene.step_host_with(d.a, mut sh, draw)
     for _ in 0..4 {
@@ -378,6 +403,7 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
     if !d.a.state.prefs.media_comes { far.clear() }
     if d.on_screen.look(chat, far, d.a.state.now_ms) { d.a.state.out.push(.Visible { chat, ids: move far }) }
     d.viewer_photos(mut sh)
+    d.sticker_pictures(mut sh)
 }
 
 /// Sends errands out and takes in what they brought.
@@ -402,7 +428,9 @@ pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost,
             .Files { paths } => d.a.state.update(.Chosen { paths })
             .Text => if sh.clipboard_read() is .Some(text) { d.write(text, false); d.a.state.update(.Typed) }
             .Saved => d.a.state.say(words.SAVED)
+            .Sticker { it } => d.a.state.got_sticker(it, true)
             .AtLogin { on } => d.a.state.at_login = .Some(on)
+            .Calm { on } => d.a.state.update(.Move { it: .System { calm: on } })
             .Weighed { room, swept, whole } => d.weighed(room, swept, whole)
             .Sorry { text } => d.a.state.say(text)
         }
@@ -432,6 +460,8 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .SaveFile { path, name, foreign } => d.errands.push(.Save { path: path.clone(), name: name.clone(), foreign: foreign || d.came_in(path) })
             .ShowFile { path, foreign } => d.errands.push(.Show { path: path.clone(), foreign: foreign || d.came_in(path) })
             .OpenFile { path, foreign } => d.errands.push(.Open { path: path.clone(), foreign: foreign || d.came_in(path) })
+            .SaveStickers { text } => { if !d.sticker_file.is_empty() { let _ = try std.sys.Fs.write(d.sticker_file, std.bytes.of_str(text)) } }
+            .MakeSticker => d.errands.push(.MakeSticker { into: d.files.clone(), stamp: d.a.state.now_ms })
             .SaveHabit { text } => { if !d.habit_file.is_empty() { let _ = try std.sys.Fs.write(d.habit_file, std.bytes.of_str(text)) } }
             .SavePrefs { text } => { if !d.prefs_file.is_empty() { std.sys.Fs.write(d.prefs_file, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_PREFS) } } }
             .Notify { sign } => d.signs.push(sign.clone())
@@ -451,6 +481,8 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
                 }
             }
             .Film { ask } => d.film_asks.push(ask.clone())
+            .Mic { ask } => d.mic_asks.push((d.a.state.mic, ask, std.path.join(d.files, "${RECORDED}${d.a.state.now_ms}-${d.a.state.mic}${RECORD_END}")))
+            .DropFile { path } => d.errands.push(.Drop { path: path.clone() })
             .FocusSearch => {}
             .FocusText => { d.to_text = true; d.to_find = false }
             .FocusPass => d.to_pass = true
@@ -493,6 +525,7 @@ pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind
     d.errands_(sh, l)
     d.exchange_looks(mut sh, l)
     d.show_film(mut sh, l)
+    d.show_mic(l)
     d.show_code(mut sh)
     d.talk()
     d.exchange(l)

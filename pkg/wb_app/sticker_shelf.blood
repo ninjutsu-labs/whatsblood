@@ -1,0 +1,183 @@
+/// The stickers one has: those that were shown in a chat, and those made from an own picture. They lie beside the emoji.
+namespace wb_app
+
+@derive(Eq, Show)
+pub struct Sticker {
+    pub path: str
+    pub w: u32
+    pub h: u32
+    pub bytes: u64 = 0
+}
+
+/// So many are kept, the newest first.
+pub const STICKERS_MOST: u64 = 40
+priv const STICKER_CELLS: u64 = 4
+priv const STICKER_CELL: f32 = 94.0
+priv const SHELF_H: f32 = 420.0
+/// A sticker for WhatsApp is a square of at most 512 points and 100 kB.
+pub const STICKER_BYTES: u64 = 100_000
+/// Tried one after the other until it is small enough. The last one always is.
+priv const STICKER_SIDES: [u32; 10] = [512, 448, 384, 352, 320, 288, 256, 224, 192, 128]
+
+@derive(Eq, Show)
+pub enum StickerMsg {
+    Tab { on: bool }
+    /// Sends it, or takes it off the shelf while that is what one does.
+    Press { path: str }
+    Make
+    Removing { on: bool }
+}
+
+pub fn State.sticker_update(mut s: State, m: StickerMsg) {
+    match m {
+        .Tab { on } => { s.sticker_tab = on; s.removing = false; if !on { s.asks.push(.FocusPass) } }
+        .Make => s.asks.push(.MakeSticker)
+        .Removing { on } => s.removing = on
+        .Press { path } => {
+            let .Some(k) = s.stickers.find_index({ x => x.path == path }) else { return }
+            let it = s.stickers[k].clone()
+            if s.removing {
+                s.drop_sticker(path)
+                if s.stickers.is_empty() { s.removing = false }
+                return
+            }
+            if s.may_write() == .Some(false) || s.model.current.is_empty() { return }
+            s.sent += 1
+            s.out.push(.SendFiles { chat: s.model.current.clone(), reply: std.mem.replace(mut s.reply, .None), files: [wb_model.Outgoing {
+                id: "out-${s.now_ms}-${s.sent}", path: it.path.clone(), name: "sticker.webp", kind: .Photo, form: .Sticker, bytes: it.bytes, width: it.w, height: it.h
+            }] })
+            s.got_sticker(it, true)
+            s.over = .None
+            s.newest()
+            s.asks.push(.FocusText)
+        }
+    }
+}
+
+/// One more for the shelf. One that is only seen again stays where it is; one that was used comes to the front.
+pub fn State.got_sticker(mut s: State, it: Sticker, front: bool) {
+    if it.path.is_empty() || it.path.contains("\n") { return }
+    let here = s.stickers.find_index({ x => x.path == it.path })
+    if here == .Some(0) || (here is .Some(_) && !front) { return }
+    let now: Vec<Sticker> = [it.clone()]
+    for x in s.stickers { if x.path != it.path && now.len() < STICKERS_MOST { now.push(x.clone()) } }
+    s.stickers = move now
+    s.asks.push(.SaveStickers { text: stickers_text(s.stickers) })
+}
+
+/// Takes it off the shelf. The file belongs to the message it came with, so it stays.
+pub fn State.drop_sticker(mut s: State, path: str) {
+    s.stickers.retain({ x => x.path != path })
+    s.asks.push(.SaveStickers { text: stickers_text(s.stickers) })
+}
+
+/// As it is written into its file, one on each line.
+pub fn stickers_text(all: Vec<Sticker>) -> str {
+    let out = ""
+    for x in all { out.push("${x.w} ${x.h} ${x.bytes} ${x.path}\n") }
+    out
+}
+
+/// Lines that are not understood are left out.
+pub fn read_stickers(text: str) -> Vec<Sticker> {
+    let out: Vec<Sticker> = []
+    for line in text.split("\n") {
+        let parts = [p.clone() for p in line.split(" ")]
+        if parts.len() < 4 || out.len() >= STICKERS_MOST { continue }
+        let (w, h, bytes) = (Option<u64>.None, Option<u64>.None, Option<u64>.None)
+        w = try std.num.parse_u64(parts[0])
+        h = try std.num.parse_u64(parts[1])
+        bytes = try std.num.parse_u64(parts[2])
+        let path = line[parts[0].len() + parts[1].len() + parts[2].len() + 3..line.len()].clone()
+        if w is .Some(a) && h is .Some(b) && bytes is .Some(c) && a <= 16_384 && b <= 16_384 && !path.is_empty() {
+            out.push(Sticker { path, w: a.to_u32(), h: b.to_u32(), bytes: c })
+        }
+    }
+    out
+}
+
+/// A picture as a sticker: a square with nothing round the picture, as sharp as the size allows. `.None` for what is no picture.
+pub fn sticker_of(path: str) -> Option<(Vec<u8>, u32)> needs { std.sys.Fs } {
+    let whole = small_photo(path, 512.0, 512.0)?
+    for side in STICKER_SIDES {
+        // A small picture is not made larger than it is.
+        let square = if whole.w <= side && whole.h <= side { squared(whole) } else {
+            let size = fit(whole.w.to_f32(), whole.h.to_f32(), side.to_f32(), side.to_f32())
+            let .Ok(x) = (try image.resize(whole, size.w.to_u32(), size.h.to_u32())) else { return .None }
+            squared(x)
+        }
+        let side_now = square.w
+        let .Ok(bytes) = (try image.webp_encode(square)) else { return .None }
+        if bytes.len() <= STICKER_BYTES { return .Some((bytes, side_now)) }
+    }
+    .None
+}
+
+/// In the middle of a square that can be seen through.
+fn squared(p: image.Image) -> image.Image {
+    let side = std.num.max<u32>(p.w, p.h)
+    if p.w == p.h { return p.clone() }
+    let (row, from) = (p.w.to_u64() * 4, ((side - p.w) / 2).to_u64() * 4)
+    let top = ((side - p.h) / 2).to_u64()
+    let pixels: Vec<u8> = [0u8 for _ in 0..side.to_u64() * side.to_u64() * 4]
+    for y in 0..p.h.to_u64() {
+        let at = (top + y) * side.to_u64() * 4 + from
+        for x in 0..row { pixels[at + x] = p.pixels[y * row + x] }
+    }
+    image.Image { w: side, h: side, pixels }
+}
+
+/// Makes the file of a new sticker.
+pub fn make_sticker(path: str, into: str, stamp: i64) -> Brought needs { std.sys.Fs } {
+    let .Some((bytes, side)) = sticker_of(path) else { return .Sorry { text: words.STICKER_BAD } }
+    let place = std.path.join(into, "sticker-${stamp}.webp")
+    let len = bytes.len()
+    std.sys.Fs.write(place, bytes) catch { std.sys.IoError { .. } => return .Sorry { text: words.NO_ROOM } }
+    .Sticker { it: Sticker { path: place, w: side, h: side, bytes: len } }
+}
+
+/// Decodes what the open shelf shows, and gives everything back when it is closed.
+pub fn Desk.sticker_pictures(mut d: Desk, mut sh: ui.Window) needs { ui.WindowHost } {
+    let open = d.a.state.sticker_tab && d.a.state.over is .Emoji
+    for (path, p) in d.a.stickers.entries() {
+        if open && d.a.state.stickers.find_index({ x => x.path == path }) is .Some(_) { continue }
+        let_go(mut sh, .Some(p))
+        let _ = d.a.stickers.remove(path)
+    }
+    if !open { return }
+    for x in d.a.state.stickers.clone() { if !d.a.stickers.contains(x.path) { d.decode(x.path, x.path, .Shelf) } }
+}
+
+pub fn sticker_shelf(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    v.scroll("grid", ui.Box { w: .Fill, h: .Fixed(SHELF_H), gap: 0.0 }, |mut v| {
+        if s.stickers.is_empty() {
+            v.col("nothing", ui.Box { w: .Fill, h: .Fixed(SHELF_H - 8.0), align: .Center, justify: .Center }, |mut v| { v.text("t", words.NO_STICKERS, ink(mut v, 14.0, t.muted, false)) })
+        }
+        for row in 0..(s.stickers.len() + STICKER_CELLS - 1) / STICKER_CELLS {
+            v.row_ix(row, ui.Box { w: .Fill, h: .Fixed(STICKER_CELL) }, |mut v| {
+                for k in row * STICKER_CELLS..std.num.min<u64>((row + 1) * STICKER_CELLS, s.stickers.len()) { sticker_cell(a, k, t, mut v) }
+            })
+        }
+    })
+    v.row("below", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+        choice(mut v, "make", words.STICKER_MAKE, false, true, t, .Stickers { it: .Make })
+        if !s.stickers.is_empty() { choice(mut v, "remove", if s.removing { words.STICKERS_DONE } else { words.STICKERS_REMOVE }, s.removing, true, t, .Stickers { it: .Removing { on: !s.removing } }) }
+    })
+}
+
+priv fn sticker_cell(a: Scenery, k: u64, t: Theme, mut v: ui.View<Msg>) {
+    let it = a.state.stickers[k]
+    let st = v.style(ui.Style { radius: 10.0, hover_bg: .Some(t.hover), pressed_bg: .Some(t.line) })
+    v.stack_ix(k % STICKER_CELLS, ui.Box { style: st, w: .Fixed(STICKER_CELL), h: .Fixed(STICKER_CELL) }, |mut v| {
+        v.col("mid", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+            let p = a.stickers.get(it.path) catch { NotFound {} => return }
+            if !p.image.is_none() { v.image("i", ui.Size.new(p.w, p.h), p.image) }
+        })
+        if a.state.removing {
+            v.row("off", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets.all(4.0) }, |mut v| { icon(mut v, "x", .Close, 18.0, t.accent_text) })
+        }
+    })
+    v.on_click(.Stickers { it: .Press { path: it.path.clone() } })
+    v.describe_label(if a.state.removing { words.STICKER_REMOVE } else { words.STICKER_SEND })
+}

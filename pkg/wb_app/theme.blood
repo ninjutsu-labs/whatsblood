@@ -54,6 +54,30 @@ pub fn Look.theme(look: Look) -> Theme {
     }
 }
 
+/// The colours on the way from one look to another. 0 is the first, 1 the second.
+pub fn between_looks(a: Theme, b: Theme, part: f32) -> Theme {
+    Theme {
+        bg: ui.Color.mix_srgb(a.bg, b.bg, part)
+        side: ui.Color.mix_srgb(a.side, b.side, part)
+        rail: ui.Color.mix_srgb(a.rail, b.rail, part)
+        line: ui.Color.mix_srgb(a.line, b.line, part)
+        hover: ui.Color.mix_srgb(a.hover, b.hover, part)
+        text: ui.Color.mix_srgb(a.text, b.text, part)
+        muted: ui.Color.mix_srgb(a.muted, b.muted, part)
+        theirs: ui.Color.mix_srgb(a.theirs, b.theirs, part)
+        mine: ui.Color.mix_srgb(a.mine, b.mine, part)
+        mine_muted: ui.Color.mix_srgb(a.mine_muted, b.mine_muted, part)
+        accent: ui.Color.mix_srgb(a.accent, b.accent, part)
+        on_accent: ui.Color.mix_srgb(a.on_accent, b.on_accent, part)
+        accent_text: ui.Color.mix_srgb(a.accent_text, b.accent_text, part)
+        read: ui.Color.mix_srgb(a.read, b.read, part)
+        quote: ui.Color.mix_srgb(a.quote, b.quote, part)
+        warn: ui.Color.mix_srgb(a.warn, b.warn, part)
+        on_warn: ui.Color.mix_srgb(a.on_warn, b.on_warn, part)
+        veil: ui.Color.mix_srgb(a.veil, b.veil, part)
+    }
+}
+
 pub fn Look.next(look: Look) -> Look { match look { .Blood => .Dark, .Dark => .Light, .Light => .Blood } }
 
 pub fn Look.word(look: Look) -> str { match look { .Blood => "blood", .Dark => "dark", .Light => "light" } }

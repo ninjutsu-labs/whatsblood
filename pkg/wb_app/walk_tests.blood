@@ -22,12 +22,13 @@ priv fn Bench.told(b: Bench) -> str {
     "${s.over} ${s.page_open} ${s.page.tab} ${s.page_serial} ${s.look} ${s.prefs} ${s.model.current} ${s.filter} ${s.query} ${s.chosen} ${s.draft} ${s.reply.is_none()} ${s.editing.is_none()} ${s.picked.is_none()} ${s.crowd.step} ${s.crowd.picked} ${s.asked_serial} ${s.new_poll} ${s.passing.to} ${s.passing.query} ${find} ${film} ${s.habit.tone} ${s.reader.page} ${s.out.len()} ${s.asks.len()} ${s.expanded.len()} ${s.rows.offset()} ${s.zoom} ${s.linking.page} ${s.linking.coming} ${s.storage.asked} ${s.prefs_tab}"
 }
 
-priv const SCREENS: [str; 31] = [
-    "chat", "find", "info", "people", "narrow", "stars", "crowd", "group", "rename", "leave", "member", "poll", "add", "menu", "delete", "forward", "readers", "prefs", "about", "photo", "chat menu", "mute", "clear", "drop", "link", "unlink", "unlinked", "prefs notify", "prefs privacy", "prefs phone", "before"
+pub const SCREENS: [str; 34] = [
+    "chat", "find", "info", "people", "narrow", "stars", "crowd", "group", "rename", "leave", "member", "poll", "add", "menu", "delete", "forward", "readers", "prefs", "about", "photo", "chat menu", "mute", "clear", "drop", "link", "unlink", "unlinked", "prefs notify", "prefs privacy", "prefs phone", "before", "record", "recorded", "stickers"
 ]
 
-priv fn screen(name: str) -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+pub fn screen(name: str, still: bool = true) -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
     let b = bench()?
+    b.d.a.state.still = still
     if name == "narrow" { b.d.scene = ui.Scene.open<Msg>(1024, 900.0, 800.0); b.settle() }
     if name == "info" || name == "people" || name == "narrow" || name == "rename" || name == "leave" || name == "member" {
         b.d.a.state.update(.Page { it: .Open })
@@ -56,6 +57,17 @@ priv fn screen(name: str) -> Bench needs { std.sys.Fs, ui.WindowHost } fails { N
         "readers" => b.d.a.state.act(mine, .Readers)
         "prefs notify" => { b.d.a.state.update(.Prefs { it: .Open }); b.d.a.state.update(.Prefs { it: .Turn { tab: .Notify } }) }
         "prefs privacy" => { b.d.a.state.update(.Prefs { it: .Open }); b.d.a.state.update(.Prefs { it: .Turn { tab: .Privacy } }) }
+        "stickers" => {
+            for k in 0..3u64 { b.d.a.state.got_sticker(Sticker { path: "/files/${k}.webp", w: 300, h: 300 }, true); let _ = b.d.a.stickers.insert("/files/${k}.webp", Picture { image: ui.ImageId.none(), w: 60.0, h: 60.0 }) }
+            b.d.a.state.update(.Show { over: .Emoji })
+            b.d.a.state.update(.Stickers { it: .Tab { on: true } })
+        }
+        "record" | "recorded" => {
+            b.d.a.state.can_record = true
+            b.d.a.state.update(.Voice { it: .Start })
+            b.d.a.state.heard(900, [10, 50, 90])
+            if name == "recorded" { b.d.a.state.end_recording(); b.d.a.state.recording_made("/files/voice.ogg", 9000, 900) }
+        }
         "prefs phone" => { b.d.a.state.update(.Prefs { it: .Open }); b.d.a.state.update(.Prefs { it: .Turn { tab: .Phone } }); b.d.a.state.storage.room = .Some(Room { files: 1000, count: 2 }) }
         "prefs" => { b.d.a.state.update(.Prefs { it: .Open }) }
         "chat menu" => b.d.a.state.update(.ChatMenu { id: "owls", head: true })

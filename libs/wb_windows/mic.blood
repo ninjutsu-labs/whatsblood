@@ -1,0 +1,98 @@
+/// The microphone of Windows. It is open only between `open_mic` and `close`, and Windows shows that itself too.
+namespace wb_windows
+
+/// Sound comes as 48,000 numbers of 16 bits in a second, for one ear.
+pub const MIC_RATE: u64 = 48_000
+/// A piece is a tenth of a second. So many lie ready, so the window may be busy for two seconds and nothing is lost.
+priv const MIC_PIECE: u64 = 9_600
+priv const MIC_PIECES: u64 = 20
+/// The bit in a piece's head that says Windows is done with it.
+priv const DONE: u64 = 1
+
+pub struct Mic {
+    priv ear: u64 = 0
+    /// Head and room of each piece, in the order in which Windows fills them.
+    priv pieces: Vec<u64> = []
+}
+
+/// Opens the microphone and begins. It fails without one, and when the person or the company forbids it.
+pub fn open_mic() -> Mic needs { Win } fails { Trouble } {
+    if !(std.os.target() is .Windows) { fail Trouble { text: "Recording works on Windows only so far." } }
+    if Win.ears() == 0 { fail Trouble { text: "No microphone was found." } }
+    let form = bytes_of(1, 2)
+    for (x, len) in [(1u64, 2u64), (MIC_RATE, 4), (MIC_RATE * 2, 4), (2, 2), (16, 2), (0, 2)] { form.append_move(bytes_of(x, len)) }
+    let m = Mic {}
+    if Win.ear(mut m.ear, 0xffff_ffff, form.view_of(), 0, 0, 0) != 0 { m.ear = 0 }
+    let good = m.ear != 0
+    for _ in 0..MIC_PIECES { if good { good = m.give() } }
+    if good { good = Win.ear_go(m.ear) == 0 }
+    if !good {
+        let _ = m.close()
+        fail Trouble { text: "The microphone cannot be used. Windows can forbid it, under Privacy and Microphone." }
+    }
+    m
+}
+
+/// Hands one more empty piece to Windows.
+priv fn Mic.give(mut m: Mic) -> bool needs { Win } {
+    let place = Win.alloc(48 + MIC_PIECE)
+    if place == 0 { return false }
+    let head = bytes_of(place + 48, 8)
+    head.append_move(bytes_of(MIC_PIECE, 4))
+    head.append_move([0 for _ in 0..36])
+    let _ = Win.write(place, head.view_of(), 48)
+    if Win.ear_ready(m.ear, place, 48) != 0 { Win.free(place); return false }
+    if Win.ear_fill(m.ear, place, 48) != 0 { let _ = Win.ear_back(m.ear, place, 48); Win.free(place); return false }
+    m.pieces.push(place)
+    true
+}
+
+/// What came in since the last time. `.None` when the microphone is gone, for example pulled out.
+pub fn Mic.take(mut m: Mic) -> Option<Vec<u8>> needs { Win } {
+    let out: Vec<u8> = []
+    for _ in 0..MIC_PIECES {
+        if m.pieces.is_empty() { return .None }
+        let place = m.pieces[0]
+        let head: Vec<u8> = [0 for _ in 0..48]
+        let _ = Win.read(mut head[..], place, 48)
+        if number(head.view_of(), 24, 4) & DONE == 0 { break }
+        let len = std.num.min<u64>(number(head.view_of(), 12, 4), MIC_PIECE)
+        let bytes: Vec<u8> = [0 for _ in 0..len]
+        if len > 0 { let _ = Win.read(mut bytes[..], place + 48, len) }
+        out.append_move(move bytes)
+        m.drop_piece()
+        // What was heard until now counts. The next call finds no more pieces.
+        if !m.give() { break }
+    }
+    .Some(out)
+}
+
+priv fn Mic.drop_piece(mut m: Mic) needs { Win } {
+    let place = m.pieces.remove(0) catch { NotFound {} => return }
+    let _ = Win.ear_back(m.ear, place, 48)
+    Win.free(place)
+}
+
+/// Ends it at once. What was not taken yet comes back.
+pub fn Mic.close(mut m: Mic) -> Vec<u8> needs { Win } {
+    let (ear, pieces) = (m.ear, std.mem.replace(mut m.pieces, []))
+    m.ear = 0
+    let out: Vec<u8> = []
+    if ear == 0 { return out }
+    // This gives all pieces back, also the one that is half full.
+    let _ = Win.ear_empty(ear)
+    for place in pieces {
+        let head: Vec<u8> = [0 for _ in 0..48]
+        let _ = Win.read(mut head[..], place, 48)
+        let len = std.num.min<u64>(number(head.view_of(), 12, 4), MIC_PIECE)
+        if len > 0 && number(head.view_of(), 24, 4) & DONE != 0 {
+            let bytes: Vec<u8> = [0 for _ in 0..len]
+            let _ = Win.read(mut bytes[..], place + 48, len)
+            out.append_move(move bytes)
+        }
+        let _ = Win.ear_back(ear, place, 48)
+        Win.free(place)
+    }
+    let _ = Win.ear_close(ear)
+    out
+}

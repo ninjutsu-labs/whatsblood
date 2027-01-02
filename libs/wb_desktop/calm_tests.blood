@@ -1,0 +1,6 @@
+namespace wb_desktop
+
+test "only a clear no to animations means calm" {
+    assert says_calm([any(any(.Bool { x: false }))]) && says_calm([any(.Bool { x: false })])
+    assert !says_calm([any(any(.Bool { x: true }))]) && !says_calm([]) && !says_calm([.Text { x: "false" }])
+}

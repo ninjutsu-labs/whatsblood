@@ -256,6 +256,14 @@ test "hits of a search that began before two chats became one lead to the chat o
     assert s.model.hits.len() == 2 && s.model.hits[0].chat == "y" && s.model.hits[1].chat == "b"
 }
 
+test "the old number of a person who has a new one belongs to nobody any more" {
+    let s = opened()
+    s.take(.Joined { chat: "person", was: "first" })
+    assert s.chat_now("first") == "person"
+    s.take(.Joined { chat: "person", was: "second" })
+    assert s.chat_now("second") == "person" && s.chat_now("first") == "first"
+}
+
 test "what is typed in both of two chats that become one is all kept" {
     for open_old in [true, false] {
         let s = opened()

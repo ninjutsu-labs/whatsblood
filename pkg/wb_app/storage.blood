@@ -21,7 +21,7 @@ pub struct Storage {
 
 /// A file that came here whole. What the client still works on has other endings, and is its own. A pasted picture may be all there is
 /// of a message that waits to be sent, in any chat.
-pub fn is_whole(name: str) -> bool { !name.starts_with("pasted-") && !name.ends_with(".part") && !name.ends_with(".new") && !name.ends_with(".state") }
+pub fn is_whole(name: str) -> bool { !name.starts_with("pasted-") && !name.starts_with(RECORDED) && !name.ends_with(".part") && !name.ends_with(".new") && !name.ends_with(".state") }
 
 /// How much room there is. What cannot be read counts nothing.
 pub fn weigh(store: str, files: str) -> Room needs { std.sys.Fs } {
@@ -46,7 +46,30 @@ priv fn whole_files(folder: str) -> Vec<(str, u64)> needs { std.sys.Fs } {
     out
 }
 
+/// A recording that was never sent is over when the window closes, and nobody could find its file again. So it goes at the next start.
+/// One that a message shows stays. Its name alone decides, because a path can be written in many ways. Whenever it is not sure, the file
+/// stays. What is newer than an hour may belong to a second window.
+pub fn clear_recordings(mut s: wb_store.Store, folder: str, now_ms: i64) needs { std.sys.Fs } {
+    if folder.is_empty() { return }
+    let .Ok(all) = (try std.sys.Fs.list(folder)) else { return }
+    let old: Vec<str> = []
+    for f in all {
+        let parts = f.name.split("-")
+        if !f.name.starts_with(RECORDED) || parts.len() < 2 { continue }
+        let stamp: Option<i64> = try std.text.parse_i64(parts[1])
+        if stamp is .Some(at) && at <= now_ms - 3_600_000 { old.push(f.name.clone()) }
+    }
+    if old.is_empty() { return }
+    let .Ok(shown) = (try s.names_with(RECORDED)) else { return }
+    for name in old { if !shown.contains(name.lower()) { drop_file(std.path.join(folder, name)) } }
+}
+
 priv fn name_alone(path: str) -> str { (std.path.file_name(path) ?? path.clone()).lower() }
+
+/// The list of the stickers one has. That of a store lies with its files, so each has its own, and it goes when they go.
+pub fn shelf_file(store: str, settings: str) -> str { std.path.join(if store.is_empty() { settings.clone() } else { files_folder(store, "") }, SHELF) }
+
+priv const SHELF: str = "stickers"
 
 /// Removes the files that came here, but none of `keep`. The name alone decides, because a path can be written in many ways. So rather
 /// one too many stays. Gives back whether all of it worked.
@@ -54,7 +77,7 @@ pub fn sweep_files(folder: str, keep: [str]) -> bool needs { std.sys.Fs } {
     let good = true
     let names: Vec<str> = [name_alone(k) for k in keep]
     for (path, _) in whole_files(folder) {
-        if names.contains(name_alone(path)) { continue }
+        if names.contains(name_alone(path)) || name_alone(path) == SHELF { continue }
         std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => good = false }
     }
     good
@@ -65,6 +88,8 @@ pub fn State.needed_files(s: State) -> Vec<str> {
     let out: Vec<str> = []
     for f in s.tray.files { out.push(f.path.clone()) }
     for (_, tray) in s.trays.entries() { for f in tray.files { out.push(f.path.clone()) } }
+    for x in s.stickers { out.push(x.path.clone()) }
+    for (_, r) in s.recordings.entries() { if !r.path.is_empty() { out.push(r.path.clone()) } }
     for m in s.model.messages { if m.unsent() && wb_model.file_of(m.body) is .Some(f) { out.push(f.path.clone()) } }
     out
 }

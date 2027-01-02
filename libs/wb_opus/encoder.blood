@@ -1,0 +1,152 @@
+/// From sound to pieces of Opus. This is the half of Opus that is made for music (CELT), with fixed settings: one voice, 48,000 values in a
+/// second, pieces of 20 ms that are all equally long, up to 12 kHz. Ported in parts from libopus (https://github.com/xiph/opus, commit
+/// 02ba31e11009478dfde4a0604f2e56a8cefd7548, celt/celt_encoder.c and celt/quant_bands.c), BSD licence, see LICENSE.
+namespace wb_opus
+
+/// So many values make a piece.
+pub const PIECE: u64 = 960
+/// The reader is so many values behind, and leaves them out at the start.
+pub const SKIP: u64 = 120
+/// Bytes of a piece: 32,000 bits in a second.
+pub const PIECE_BYTES: u64 = 80
+priv const LAP: u64 = 120
+/// Bands up to 12 kHz. A voice has next to nothing above.
+priv const END: u64 = 19
+/// Mono, one piece of 20 ms, up to 12 kHz.
+priv const KIND: u8 = 0xd8
+
+pub struct Encoder {
+    /// The last values of the piece before, which both pieces share.
+    priv lap: Vec<f32>
+    priv last: f32 = 0.0
+    priv loud: Vec<f32>
+    priv first: bool = true
+    priv coded: u64 = 0
+    priv calm: f32 = 0.0
+    priv ways: Vec<u32>
+    priv window: Vec<f32>
+    priv long: Waves
+    priv short: Waves
+    priv caps: Vec<i64>
+}
+
+pub fn Encoder.new() -> Encoder {
+    let window: Vec<f32> = []
+    for i in 0..LAP {
+        let s = std.f32.sin(1.570_796_4 * (i.to_f32() + 0.5) / LAP.to_f32())
+        window.push(std.f32.sin(1.570_796_4 * s * s))
+    }
+    Encoder { lap: [0.0f32 for _ in 0..LAP], loud: [0.0f32 for _ in 0..BANDS], ways: pulse_ways(), window, long: Waves.new(PIECE), short: Waves.new(LAP), caps: caps() }
+}
+
+/// A piece of Opus from 960 values of 16 bits. Missing ones are silent.
+pub fn Encoder.piece(mut e: Encoder, sound: [i16]) -> Vec<u8> {
+    let x: Vec<f32> = [v for v in e.lap]
+    for i in 0..PIECE {
+        let v = if i < sound.len { sound[i].to_f32() } else { 0.0 }
+        // High tones are lifted, and the reader lowers them again with the noise that came in between.
+        x.push(v - 0.850_006_1 * e.last)
+        e.last = v
+    }
+    e.lap = x[PIECE..PIECE + LAP].to_vec()
+    let short = e.sudden(x.view_of())
+    let lines = if short { [0.0f32 for _ in 0..PIECE] } else { e.long.of(x.view_of(), e.window.view_of()) }
+    if short {
+        for b in 0..8u64 {
+            let some = e.short.of(x[b * LAP..(b + 2) * LAP], e.window.view_of())
+            for j in 0..LAP { lines[j * 8 + b] = some[j] }
+        }
+    }
+    let loud: Vec<f32> = []
+    for i in 0..END {
+        let (from, to) = ((EDGES[i] * 8).to_u64(), (EDGES[i + 1] * 8).to_u64())
+        let size = std.f32.sqrt(energy(lines[from..to]) + 1.0e-20)
+        loud.push(std.num.max<f32>(std.f32.log2(size) - USUAL[i], -12.0))
+        for k in from..to { lines[k] = lines[k] / size }
+    }
+    let p = Pen { size: PIECE_BYTES - 1 }
+    let all = (p.size * 8).to_i64()
+    // Not silent, no echo of a tone, and whether it was cut into short pieces.
+    p.yes(false, 15)
+    p.yes(false, 1)
+    p.yes(short, 3)
+    let rest = e.loudness(mut p, loud.view_of())
+    // How the bands are cut in time and tone: as they are.
+    for i in 0..END { p.yes(short && i == 0, if i == 0 { if short { 2 } else { 4 } } else if short { 4 } else { 5 }) }
+    if short { p.yes(false, 1) }
+    p.one_of(2, [25, 23, 2, 0], 5)
+    // No band gets more than its share.
+    for _ in 0..END { p.yes(false, 6) }
+    let trim = tilt(loud.view_of())
+    p.one_of(trim.to_u64(), [126, 124, 119, 109, 87, 41, 19, 9, 4, 2, 0], 7)
+    let bits = (all << 3) - p.eighths() - 1
+    let kept: i64 = if short && bits >= 40 { 8 } else { 0 }
+    let s = share(mut p, END, e.caps.view_of(), trim, bits - kept, e.coded)
+    e.coded = s.coded
+    for i in 0..END {
+        if s.fine[i] <= 0 { continue }
+        let many = 1i64 << s.fine[i]
+        let q = least(most(std.f32.floor((rest[i] + 0.5) * many.to_f32()).to_i64(), 0), many - 1)
+        p.plain(q.to_u64(), s.fine[i].to_u64())
+        let d = (q.to_f32() + 0.5) / many.to_f32() - 0.5
+        e.loud[i] += d
+        rest[i] -= d
+    }
+    shapes(mut p, mut lines[..], END, s, short, (all << 3) - kept, e.ways.view_of())
+    if kept > 0 { p.plain(1, 1) }
+    let left = all - p.used()
+    for late in [false, true] {
+        for i in 0..END {
+            if left < 1 { break }
+            if s.fine[i] >= 8 || s.later[i] != late { continue }
+            let up = rest[i] >= 0.0
+            p.plain(if up { 1 } else { 0 }, 1)
+            let d = (if up { 0.5f32 } else { -0.5 }) / (1i64 << s.fine[i] + 1).to_f32()
+            e.loud[i] += d
+            rest[i] -= d
+            left -= 1
+        }
+    }
+    let out: Vec<u8> = [KIND]
+    out.append_move(p.finish())
+    out
+}
+
+/// Something begins in the middle of the piece. A long piece would smear it over the silence before it.
+priv fn Encoder.sudden(mut e: Encoder, x: [f32]) -> bool {
+    let found = false
+    for b in 1..9u64 {
+        let now = energy(x[b * LAP..(b + 1) * LAP]) / LAP.to_f32()
+        if now > 15.0 * e.calm + 20_000.0 { found = true }
+        e.calm = if now > e.calm { now } else { 0.6 * e.calm + 0.4 * now }
+    }
+    found
+}
+
+/// Writes how loud the bands are, in steps of 6 dB from what was likely. Gives back what is left of each.
+priv fn Encoder.loudness(mut e: Encoder, mut p: Pen, loud: [f32]) -> Vec<f32> {
+    let alone = std.mem.replace(mut e.first, false)
+    p.yes(alone, 3)
+    let (from_last, from_below) = if alone { (0.0f32, 4915.0f32 / 32768.0) } else { (0.5f32, 6554.0f32 / 32768.0) }
+    let below = 0.0f32
+    let rest: Vec<f32> = []
+    for i in 0..END {
+        let old = std.num.max<f32>(e.loud[i], -9.0)
+        let far = loud[i] - from_last * old - below
+        let guess = if alone { (GUESS_FIRST[2 * i], GUESS_FIRST[2 * i + 1]) } else { (GUESS_NEXT[2 * i], GUESS_NEXT[2 * i + 1]) }
+        // In 79 bytes there is room for the largest changes, so they never have to be cut.
+        let q = p.change(std.f32.floor(far + 0.5).to_i64(), guess.0 << 7, guess.1 << 6).to_f32()
+        rest.push(far - q)
+        e.loud[i] = from_last * old + below + q
+        below += q - from_below * q
+    }
+    rest
+}
+
+/// More bits for the low bands when the sound lies there, and the other way round.
+priv fn tilt(loud: [f32]) -> i64 {
+    let sum = 0.0f32
+    for i in 0..END - 1 { sum += loud[i] * (2.0 + 2.0 * i.to_f32() - END.to_f32()) }
+    let way = std.num.clamp<f32>((sum / (END - 1).to_f32() + 1.0) / 6.0, -2.0, 2.0)
+    std.num.clamp<i64>(std.f32.floor(4.5 - way).to_i64(), 0, 10)
+}

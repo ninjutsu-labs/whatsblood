@@ -8,12 +8,14 @@ Package {
         Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "ui.authority", source: .Blood }
         Dep { name: "ui.doc", source: .Blood }
+        Dep { name: "motion", source: .Blood }
         Dep { name: "image", source: .Blood }
         Dep { name: "svg", source: .Blood }
         Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "wb_desktop", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "wb_windows", allow_ffi: true }
         Dep { name: "wb_model" }
+        Dep { name: "wb_opus" }
         Dep { name: "wb_qr" }
         Dep { name: "wb_store", caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "wb_demo" }

@@ -4,9 +4,9 @@ namespace wb_demo
 pub const PHOTO_W: u32 = 960
 pub const PHOTO_H: u32 = 640
 
-pub const FILES: [str; 11] = [
+pub const FILES: [str; 12] = [
     "castle.jpg", "cat.jpg", "sunset.jpg", "broken.jpg", "Minutes of the last meeting.pdf", "Invoice 1666 (final) \"really final\".pdf"
-    "Toccata (demo).wav", "howling.avi", "moon.avi", "bat.webp", "howl.ogg"
+    "Toccata (demo).wav", "howling.avi", "moon.avi", "bat.webp", "howl.ogg", "cobwebs.ogg"
 ]
 
 priv const BAT: str = "M0 0c6-10 14-12 20-8c2-5 6-5 8 0c6-4 14-2 20 8c-8-3-13 0-15 6c-4-4-7-3-9 2c-2-5-5-6-9-2c-2-6-7-9-15-6z"
@@ -230,6 +230,7 @@ pub fn build_file(name: str) -> Vec<u8> fails { image.Error } {
         "howling.avi" | "moon.avi" => film()?
         "bat.webp" => sticker()?
         "howl.ogg" => howl()
+        "cobwebs.ogg" => talk()
         _ => if name.ends_with(".wav") { tune() } else { page(name) }
     }
 }
