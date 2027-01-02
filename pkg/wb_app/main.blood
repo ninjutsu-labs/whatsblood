@@ -8,7 +8,7 @@
 ///   --quiet           the same chats, but nobody writes
 ///   --look NAME       blood, dark or light
 ///   --chat ID         open this chat
-///   --over NAME       emoji, keys, photo, files, sending, throw, hanging, names, about, license or trouble on top
+///   --over NAME       emoji, keys, photo, files, sending, throw, hanging, names, zoom, about, license or trouble on top
 ///   --shot FILE.png   draw once without a window, write the picture, and end
 namespace wb_app
 
@@ -197,15 +197,25 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
             d.a.state.now_ms += 1500
             d.talk()
         }
-        "photo" => {
+        "photo" | "zoom" => {
             let id = ""
             for m in d.a.state.model.messages { if m.body is .Photo { .. } { id = m.id.clone() } }
-            d.a.state.update(.Show { over: .Photo { id } })
+            d.a.state.show_photo(id)
+            // The left side of the photo in the middle of the window.
+            if over == "zoom" { d.a.state.zoom = Zoom { k: 2.5, x: 500.0, y: 0.0 } }
         }
         _ => {}
     }
     d.scene.invalidate()
     let kind = d.turn(mut sh, line)
+    // The photos are decoded by another thread. Some of them are asked for only when others are there.
+    let calm: u64 = 0
+    for _ in 0..2000 {
+        kind = kind.join(d.turn(mut sh, line))
+        calm = if d.rest() == 8 || d.looking > 0 || !d.glances.is_empty() { 0 } else { calm + 1 }
+        if calm > 3 { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
+    }
     d.scene.invalidate()
     kind = kind.join(d.turn(mut sh, line))
     let _ = sh.present_offscreen(mut d.scene, kind, false)

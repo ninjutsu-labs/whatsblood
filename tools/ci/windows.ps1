@@ -79,7 +79,7 @@ function Invoke-Try {
   Test-Picture $exe "$out\pictures\whatsblood-windows.png"
   # The emoji come from Windows itself, so somebody should see them.
   Test-Picture $exe "$out\pictures\whatsblood-windows-emoji.png" @("--over", "emoji")
-  foreach ($name in "files", "sending", "hanging", "about", "license") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name) }
+  foreach ($name in "files", "sending", "hanging", "photo", "about", "license") { Test-Picture $exe "$out\pictures\whatsblood-windows-$name.png" @("--over", $name) }
   # Blood orders Hebrew and Arabic differently on each system, so somebody should see them too.
   Test-Picture $exe "$out\pictures\whatsblood-windows-names.png" @("--over", "names", "--chat", "cousins")
 

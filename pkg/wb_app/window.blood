@@ -12,8 +12,6 @@ pub struct Desk {
     /// Jobs for the thread with the database, and how many answers it still owes.
     pub jobs: Vec<Job> = []
     pub owed: u64 = 0
-    /// The photo that `Scenery.full` shows.
-    priv full_id: str = ""
     /// The demo's messages were handed to the database, which happens at the first search.
     priv indexed: bool = false
     pub errands: Vec<Errand> = []
@@ -27,8 +25,8 @@ pub struct Desk {
     /// The files of the tray whose pictures were asked for.
     priv asked: Set<u64> = Set.new<u64>()
     priv asked_big: u64 = 0
-    /// The photos that are being decoded, and whether for the viewer.
-    pub decoding: Set<(str, bool)> = Set.new<(str, bool)>()
+    /// The photos that are being decoded, and for which kind of place.
+    pub decoding: Set<(str, u8)> = Set.new<(str, u8)>()
     /// Takes the files that somebody drags onto the window. Only on Windows.
     pub target: Option<wb_windows.Target> = .None
     /// What paints the emoji, one for each size in pixels.
@@ -43,6 +41,7 @@ pub struct Desk {
 priv fn rows_id() -> ui.Id { ui.key("window").child("parts").child("main").child("talk").child("rows") }
 priv fn chats_id() -> ui.Id { ui.key("window").child("parts").child("side").child("chats") }
 priv fn search_id() -> ui.Id { ui.key("window").child("parts").child("side").child("search") }
+priv fn viewer_id() -> ui.Id { ui.key("window").child("photo").child("viewer") }
 priv fn editor_id() -> ui.Id {
     ui.key("window").child("parts").child("main").child("compose").child("bar").child("write").child("text")
 }
@@ -98,12 +97,16 @@ priv fn settle(scene: ui.Scene<Msg>, id: ui.Id, mut list: ui.VList) -> bool {
 }
 
 /// The message field has the focus unless the person went somewhere else: into the search, or to a button
-/// with the keyboard. So whoever just starts to write, writes a message.
+/// with the keyboard. So whoever just starts to write, writes a message. Over a photo the keys belong to the photo.
 priv fn Desk.keep_focus(mut d: Desk) {
-    if d.a.state.model.current.is_empty() || d.a.state.over is .Photo { .. } { return }
+    if d.a.state.model.current.is_empty() { return }
     // In the middle of a click this would take the click away.
     if !d.scene.pressed().is_none() { return }
     let at = d.scene.focused()
+    if d.a.state.over is .Photo { .. } {
+        if at == editor_id() || at == search_id() { d.scene.input_with(mut d.a, .Focus { id: viewer_id() }, draw, on) }
+        return
+    }
     if at == editor_id() { d.to_text = false; return }
     if !d.to_text && (at == search_id() || (!at.is_none() && d.scene.focus_visible())) { return }
     d.to_text = false
@@ -247,18 +250,7 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
             d.decode(id, path, if size is .Some(s) { Place.Tile { w: s.w, h: s.h } } else { Place.Alone })
         }
     }
-    let want = match d.a.state.over { .Photo { id } => id.clone(), _ => "" }
-    if want != d.full_id {
-        d.full_id = want.clone()
-        if d.a.full is .Some(p) { if !p.image.is_none() { sh.release_image(p.image) } }
-        d.a.full = .None
-    }
-    if !want.is_empty() && d.a.full is .None && d.a.state.model.message_at(want) is .Some(i) {
-        if wb_model.file_of(d.a.state.model.messages[i].body) is .Some(g) && g.state is .Remote { d.a.state.out.push(.Fetch { chat: d.a.state.model.current.clone(), id: want.clone() }) }
-        if (has_file(d.a.state.model.messages[i]) || (wb_model.file_of(d.a.state.model.messages[i].body) is .Some(g) && g.state is .Failed)) && wb_model.file_of(d.a.state.model.messages[i].body) is .Some(f) {
-            d.decode(want, f.path, .Full)
-        }
-    }
+    d.viewer_photos(mut sh)
 }
 
 /// Sends errands out and takes in what they brought.

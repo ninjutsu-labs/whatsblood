@@ -4,12 +4,12 @@ namespace wb_app
 
 priv const START: i64 = 1_798_800_000_000
 
-priv struct Bench {
+pub struct Bench {
     d: Desk
     sh: ui.Window
 }
 
-priv fn bench() -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+pub fn bench() -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
     let first: Vec<wb_model.Event> = []
     let demo = wb_demo.Demo.quiet(START, mut first)
     let state = State.new(.Blood, true)
@@ -22,7 +22,7 @@ priv fn bench() -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } 
     b
 }
 
-priv fn Bench.settle(mut b: Bench) needs { std.sys.Fs, ui.WindowHost } {
+pub fn Bench.settle(mut b: Bench) needs { std.sys.Fs, ui.WindowHost } {
     for _ in 0..3 {
         b.d.serve()
         b.d.talk()
@@ -32,12 +32,12 @@ priv fn Bench.settle(mut b: Bench) needs { std.sys.Fs, ui.WindowHost } {
     }
 }
 
-priv fn Bench.put(mut b: Bench, e: ui.Input) needs { std.sys.Fs, ui.WindowHost } {
+pub fn Bench.put(mut b: Bench, e: ui.Input) needs { std.sys.Fs, ui.WindowHost } {
     b.d.scene.input_with(mut b.d.a, e, draw, on)
     b.settle()
 }
 
-priv fn Bench.click(mut b: Bench, id: ui.Id) needs { std.sys.Fs, ui.WindowHost } {
+pub fn Bench.click(mut b: Bench, id: ui.Id) needs { std.sys.Fs, ui.WindowHost } {
     let .Some(r) = b.d.scene.rect_of(id) else { assert false; return }
     let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
     b.put(.Move { x, y })
@@ -45,7 +45,7 @@ priv fn Bench.click(mut b: Bench, id: ui.Id) needs { std.sys.Fs, ui.WindowHost }
     b.put(.Up { x, y })
 }
 
-priv fn Bench.write(mut b: Bench, words: str) needs { std.sys.Fs, ui.WindowHost } {
+pub fn Bench.write(mut b: Bench, words: str) needs { std.sys.Fs, ui.WindowHost } {
     b.click(editor_id())
     b.put(.Commit { text: words.clone() })
 }
@@ -134,7 +134,7 @@ test "every chat of the demo draws inside the window, in all themes" {
 
 priv fn over_panel() -> ui.Id { ui.key("window").child("over").child("panel") }
 
-priv fn Bench.reactions(b: Bench, i: u64) -> Vec<(str, u64, bool)> {
+pub fn Bench.reactions(b: Bench, i: u64) -> Vec<(str, u64, bool)> {
     [(r.emoji.clone(), r.count, r.mine) for r in wb_model.tally(b.d.a.state.model.messages[i].reactions)]
 }
 
@@ -177,7 +177,7 @@ test "a real click on the smile and on an emoji reacts, and a click on the react
     }
 }
 
-priv fn Bench.type_only(mut b: Bench, words: str) needs { std.sys.Fs, ui.WindowHost } { b.put(.Commit { text: words.clone() }) }
+pub fn Bench.type_only(mut b: Bench, words: str) needs { std.sys.Fs, ui.WindowHost } { b.put(.Commit { text: words.clone() }) }
 
 test "whoever just starts to write, writes a message" {
     provide { std.sys.Host, ui.WindowHost } {
@@ -231,7 +231,7 @@ test "the choice of reactions stays inside the window" {
 }
 
 /// Paints every emoji as an orange square, as Windows would paint the real one.
-priv fn Bench.paint(mut b: Bench) needs { ui.WindowHost } {
+pub fn Bench.paint(mut b: Bench) needs { ui.WindowHost } {
     let missing = b.d.a.emoji_missing()
     let painted: Vec<Option<Vec<u8>>> = []
     for g in missing {
@@ -313,7 +313,7 @@ priv fn tray_id() -> ui.Id { main_part().child("tray") }
 
 /// Writes files for real and lets them be chosen: a photo, a broken photo, a folder, an empty file, one
 /// with a long name in Hebrew and one that is not there.
-priv fn Bench.choose_mixed(mut b: Bench) -> Vec<str> needs { std.sys.Fs, ui.WindowHost } fails { std.sys.IoError, std.Malformed, NotFound } {
+pub fn Bench.choose_mixed(mut b: Bench) -> Vec<str> needs { std.sys.Fs, ui.WindowHost } fails { std.sys.IoError, std.Malformed, NotFound } {
     let at = "/mixed"
     std.sys.Fs.make_dir_all("${at}/folder.jpg")?
     let out = ["${at}/castle.jpg", "${at}/broken.jpg", "${at}/folder.jpg", "${at}/empty.txt", "${at}/${std.text.repeat("שלום ", 24)}.pdf", "${at}/gone.pdf"]
@@ -450,7 +450,7 @@ test "the page about the app opens, reads, copies and closes with real clicks, a
 }
 
 /// Sends `count` documents to the open chat and returns the row of the first.
-priv fn Bench.send_papers(mut b: Bench, count: u64) -> u64 needs { std.sys.Fs, ui.WindowHost } {
+pub fn Bench.send_papers(mut b: Bench, count: u64) -> u64 needs { std.sys.Fs, ui.WindowHost } {
     let row = b.d.a.state.model.messages.len()
     for i in 0..count { let _ = try std.sys.Fs.write("/${i}.pdf", std.bytes.of_str("%PDF")) }
     let files = [wb_model.Outgoing { id: "up${i}", path: "/${i}.pdf", name: "${i}.pdf", bytes: 2_000_000 } for i in 0..count]
@@ -460,7 +460,7 @@ priv fn Bench.send_papers(mut b: Bench, count: u64) -> u64 needs { std.sys.Fs, u
 }
 
 /// Lets the demo's clock run.
-priv fn Bench.wait(mut b: Bench, ms: i64) needs { std.sys.Fs, ui.WindowHost } {
+pub fn Bench.wait(mut b: Bench, ms: i64) needs { std.sys.Fs, ui.WindowHost } {
     b.d.a.state.now_ms += ms
     b.settle()
 }
@@ -527,7 +527,7 @@ test "a small picture that comes while another chat is open is asked for again" 
     }
 }
 
-priv fn Bench.file_state(b: Bench, id: str) -> str {
+pub fn Bench.file_state(b: Bench, id: str) -> str {
     if b.d.a.state.model.message_at(id) is .Some(i) && wb_model.file_of(b.d.a.state.model.messages[i].body) is .Some(f) { "${f.state}" } else { "none" }
 }
 
@@ -551,7 +551,7 @@ test "a file that vanishes before it goes fails and says why, the others go, and
 }
 
 /// Sends photos to the open chat and returns the row of the first.
-priv fn Bench.send_photos(mut b: Bench, count: u64) -> u64 needs { std.sys.Fs, ui.WindowHost } {
+pub fn Bench.send_photos(mut b: Bench, count: u64) -> u64 needs { std.sys.Fs, ui.WindowHost } {
     let row = b.d.a.state.model.messages.len()
     if (try wb_demo.build_file("castle.jpg")) is .Ok(bytes) { let _ = try std.sys.Fs.write("/castle.jpg", bytes) }
     let files = [wb_model.Outgoing { id: "p${i}", path: "/castle.jpg", name: "castle.jpg", kind: .Photo, bytes: 1_000_000, width: 960, height: 640 } for i in 0..count]
@@ -562,7 +562,7 @@ priv fn Bench.send_photos(mut b: Bench, count: u64) -> u64 needs { std.sys.Fs, u
 }
 
 /// Loads the photos on screen, which the window does between two pictures.
-priv fn Bench.see(mut b: Bench) needs { std.sys.Fs, ui.WindowHost } {
+pub fn Bench.see(mut b: Bench) needs { std.sys.Fs, ui.WindowHost } {
     for _ in 0..40 {
         b.d.photos(mut b.sh)
         let more = !b.d.glances.is_empty()
@@ -615,7 +615,7 @@ test "photos in a row are one group: real clicks open, cancel and react, and key
         b.click(all.child("left side").child("left"))
         assert b.d.a.state.over == .Photo { id: "p4" }
         b.d.a.state.asks = []
-        b.click(all.child("bar").child("close"))
+        b.click(all.child("edges").child("bar").child("close"))
         assert b.d.a.state.over is .None
     }
 }
@@ -646,7 +646,7 @@ test "saving and showing a file are asked for with real clicks" {
         b.click(rows_id().index(row).child("line").child("tools").child("save"))
         assert b.d.errands.len() == 1 && b.d.errands[0] is .Save { name, foreign, .. } && name == "castle.jpg" && !foreign
         b.click(bubble_id(row))
-        let bar = ui.key("window").child("photo").child("bar")
+        let bar = ui.key("window").child("photo").child("edges").child("bar")
         b.click(bar.child("folder"))
         b.click(bar.child("save"))
         assert b.d.errands.len() == 3 && b.d.errands[1] is .Show { path } && path == "/castle.jpg" && b.d.errands[2] is .Save { .. }

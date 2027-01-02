@@ -389,30 +389,6 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                 })
             }
         }
-        .Photo { id } => {
-            let st = fill(mut v, t.veil, 0.0, ui.Insets.all(24.0))
-            let st_text = ink(mut v, 15.0, ui.Color.from_rgb(0xffffff, 1.0), false)
-            let room = v.vp()
-            let st_bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 12.0) })
-            v.stack("photo", ui.Box { w: .Fill, h: .Fill }, |mut v| {
-            v.col("viewer", ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
-                if a.full is .Some(p) && !p.image.is_none() { v.image("full", fit(p.w, p.h, room.w - 48.0, room.h - 48.0), p.image) }
-                else { v.text("t", if a.full is .Some(_) { words.BROKEN_PHOTO } else { words.LOADING }, st_text) }
-            })
-            v.on_click(.Back)
-            let white = ui.Color.from_rgb(0xffffff, 1.0)
-            v.row("bar", ui.Box { style: st_bar, w: .Fill, h: .Hug, gap: 8.0, justify: .End }, |mut v| {
-                icon_button(mut v, "folder", words.SHOW_IN_FOLDER, .Folder, 40.0, t, white, .ShowFile { id: id.clone() })
-                icon_button(mut v, "save", words.SAVE_AS, .Save, 40.0, t, white, .SaveFile { id: id.clone() })
-                icon_button(mut v, "close", words.CLOSE, .Close, 40.0, t, white, .Back)
-            })
-            for (key, by, label, which) in [("left", -1i64, words.PHOTO_BEFORE, Icon.Left), ("right", 1, words.PHOTO_AFTER, Icon.Right)] {
-                if a.state.next_photo(id, by) is .None { continue }
-                v.col("${key} side", ui.Box { style: st_bar, w: .Fill, h: .Fill, justify: .Center, align: if by < 0 { .Start } else { .End } }, |mut v| {
-                    icon_button(mut v, key, label, which, 48.0, t, white, .StepPhoto { by })
-                })
-            }
-            })
-        }
+        .Photo { id } => viewer(a, id, t, mut v)
     }
 }

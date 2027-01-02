@@ -13,7 +13,14 @@ pub enum Glance {
 
 /// Where a photo is shown, which decides how large it is decoded.
 @derive(Copy, Eq)
-pub enum Place { Alone, Tile { w: f32, h: f32 }, Full }
+pub enum Place {
+    Alone
+    Tile { w: f32, h: f32 }
+    /// In the viewer, in a room of so many pixels.
+    Full { w: f32, h: f32 }
+    /// In the strip below it.
+    Strip
+}
 
 pub enum Sight {
     Facts { id: u64, facts: Facts }
@@ -39,7 +46,8 @@ pub fn glance(g: Glance) -> Sight needs { std.sys.Fs } {
         .Photo { id, path, place } => {
             let found = match place {
                 .Alone => small_photo(path, TILE_W * 2.0, TILE_H * 2.0)
-                .Full => small_photo(path, 3200.0, 2400.0)
+                .Full { w, h } => small_photo(path, w, h)
+                .Strip => cut_photo(path, 96, 96)
                 .Tile { w, h } => cut_photo(path, (w * 2.0).to_u32(), (h * 2.0).to_u32())
             }
             match found {
@@ -146,29 +154,36 @@ pub fn Desk.saw(mut d: Desk, move s: Sight, mut sh: ui.Window) needs { ui.Window
     }
 }
 
-/// The person may be in another chat by now, or look at another photo: then nobody needs it any more.
+/// Which of a message's pictures this is: it can be needed for three places at once.
+priv fn Place.kind(p: Place) -> u8 { match p { .Alone | .Tile { .. } => 0, .Full { .. } => 1, .Strip => 2 } }
+
+/// The person may be in another chat by now, or look at another photo: then nobody needs it any more, and the
+/// next round lets go of it.
 priv fn Desk.saw_photo(mut d: Desk, id: str, place: Place, w: u32, h: u32, pixels: [u8], mut sh: ui.Window) needs { ui.WindowHost } {
-    let full = place is .Full
-    let _ = d.decoding.remove((id.clone(), full))
-    if full { if d.full_id != id { return } } else if d.a.state.model.message_at(id) is .None { return }
+    let _ = d.decoding.remove((id.clone(), place.kind()))
+    if d.a.state.model.message_at(id) is .None { return }
+    if place.kind() > 0 && !(d.a.state.over is .Photo { .. }) { return }
     let p = Picture { image: ui.ImageId.none(), w: 0.0, h: 0.0 }
     if w > 0 {
         let image = sh.upload_image(pixels, w.to_u64(), h.to_u64())
         p = match place {
-            .Alone => Picture { image, w: w.to_f32() / 2.0, h: h.to_f32() / 2.0 }
-            .Full => Picture { image, w: w.to_f32(), h: h.to_f32() }
+            .Alone | .Strip => Picture { image, w: w.to_f32() / 2.0, h: h.to_f32() / 2.0 }
+            .Full { w: asked, .. } => Picture { image, w: w.to_f32(), h: h.to_f32(), asked }
             .Tile { w: tw, h: th } => Picture { image, w: tw, h: th, cut: true }
         }
     }
-    if full { let_go(mut sh, d.a.full); d.a.full = .Some(p) }
-    else { let_go(mut sh, d.a.photos.remove(id)); let _ = d.a.photos.insert(id.clone(), p) }
+    match place.kind() {
+        1 => { let_go(mut sh, d.a.fulls.remove(id)); let _ = d.a.fulls.insert(id.clone(), p) }
+        2 => { let_go(mut sh, d.a.strip.remove(id)); let _ = d.a.strip.insert(id.clone(), p) }
+        _ => { let_go(mut sh, d.a.photos.remove(id)); let _ = d.a.photos.insert(id.clone(), p) }
+    }
 }
 
 /// Asks for a photo, if it is not on its way. Only two at once: who scrolls past a hundred photos wants to
 /// see the ones where they stop, not wait for all.
 pub fn Desk.decode(mut d: Desk, id: str, path: str, place: Place) {
-    let key = (id.clone(), place is .Full)
-    if d.decoding.contains(key) || (d.decoding.len() >= 2 && !(place is .Full)) { return }
+    let key = (id.clone(), place.kind())
+    if d.decoding.contains(key) || (d.decoding.len() >= 2 && place.kind() != 1) { return }
     d.decoding.insert(key)
     d.glances.push(.Photo { id: id.clone(), path: path.clone(), place })
 }

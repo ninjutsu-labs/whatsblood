@@ -78,6 +78,11 @@ pub enum Msg {
     ShowFile { id: str }
     /// The photo before (-1) or after (1) the one that is open.
     StepPhoto { by: i64 }
+    ShowPhoto { id: str }
+    /// What the mouse does over the open photo, counted from its middle.
+    Touch { what: Touch, x: f32, y: f32, frame: Frame }
+    /// By keys, toward the middle. 0 shows the whole photo again.
+    ZoomBy { by: f32 }
     Attach
     Paste
     /// Files the person chose. They wait above the text until Send.
@@ -118,6 +123,9 @@ pub struct State {
     pub drafts: Map<str, str> = Map.new<str, str>()
     pub reply: Option<wb_model.Quote> = .None
     pub over: Over = .None
+    /// Of the open photo.
+    pub zoom: Zoom = Zoom {}
+    pub hold: Option<Hold> = .None
     /// Files to be sent with the next Send, and those that wait in other chats.
     pub tray: Tray = Tray {}
     pub trays: Map<str, Tray> = Map.new<str, Tray>()
@@ -422,7 +430,7 @@ priv fn State.press(mut s: State, id: str) {
         .Remote | .Failed => s.out.push(.Fetch { chat: s.model.current.clone(), id: id.clone() })
         .Loading => {}
         .Ready => {
-            if s.model.messages[i].body is .Photo { .. } { s.over = .Photo { id: id.clone() } }
+            if s.model.messages[i].body is .Photo { .. } { s.show_photo(id) }
             else { s.asks.push(.OpenFile { path, foreign: s.model.messages[i].from != wb_model.ME }) }
         }
     }
@@ -435,6 +443,13 @@ priv fn State.file_ask(mut s: State, id: str, save: bool) {
     let .Some(f) = wb_model.file_of(m.body) else { return }
     let ask = if save { Ask.SaveFile { path: f.path.clone(), name: wb_model.safe_name(f.name), foreign: m.from != wb_model.ME } } else { Ask.ShowFile { path: f.path.clone(), foreign: m.from != wb_model.ME } }
     s.asks.push(move ask)
+}
+
+/// Opens a photo over the window, whole.
+pub fn State.show_photo(mut s: State, id: str) {
+    s.over = .Photo { id: id.clone() }
+    s.zoom = Zoom {}
+    s.hold = .None
 }
 
 /// The next photo of the open chat in that direction, among the loaded messages.
@@ -530,7 +545,13 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Press { id } => s.press(id)
         .SaveFile { id } => s.file_ask(id, true)
         .ShowFile { id } => s.file_ask(id, false)
-        .StepPhoto { by } => { if s.over is .Photo { id } && s.next_photo(id, by) is .Some(next) { s.over = .Photo { id: next } } }
+        .StepPhoto { by } => { if s.over is .Photo { id } && s.next_photo(id, by) is .Some(next) { s.show_photo(next) } }
+        .ShowPhoto { id } => s.show_photo(id)
+        .Touch { what, x, y, frame } => { if s.over is .Photo { .. } { s.touch(what, x, y, frame) } }
+        .ZoomBy { by } => {
+            let k = between(s.zoom.k * by, 1.0, ZOOM_MOST)
+            s.zoom = if k == 1.0 { Zoom {} } else { Zoom { k, x: s.zoom.x * k / s.zoom.k, y: s.zoom.y * k / s.zoom.k } }
+        }
         .Cancel { id } => s.out.push(.Cancel { chat: s.model.current.clone(), id })
         .CancelGroup { id } => {
             let .Some(i) = s.model.message_at(id) else { return }
