@@ -11,7 +11,7 @@ Package {
             "CoInitializeEx", "CoCreateInstance", "CoTaskMemAlloc", "CoTaskMemFree", "LoadLibraryExW", "GetProcAddress"
             "D2D1CreateFactory", "DWriteCreateFactory"
             "OleInitialize", "RegisterDragDrop", "RevokeDragDrop", "ReleaseStgMedium", "DragQueryFileW", "PostMessageW", "ScreenToClient"
-            "FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId"
+            "FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId", "IsIconic", "ShowWindow", "SetForegroundWindow"
             "OpenClipboard", "CloseClipboard", "GetClipboardData", "RegisterClipboardFormatW", "GlobalLock", "GlobalUnlock", "GlobalSize", "ShellExecuteW"
             "GetFullPathNameW", "SystemParametersInfoW", "waveOutGetNumDevs"
             "waveOutOpen", "waveOutClose", "waveOutRestart", "waveOutPause", "waveOutReset", "waveOutGetPosition", "waveOutPrepareHeader", "waveOutWrite", "waveOutUnprepareHeader"

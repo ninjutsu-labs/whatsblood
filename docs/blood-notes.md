@@ -163,3 +163,11 @@ needs only random numbers, take `seed: u64` and make them yourself. It runs nati
 - **`blood check` and the tests accept a call to a function of another system; only `blood build` refuses it**, when it can be
   reached. `if !(std.os.target() is .Windows) { return … }` in front of it is enough.
 - **An `@indirect` function needs `std.Unsafe` where the service is provided**, which only `main` and tests can do.
+
+## Found while letting only one window have a store
+
+- **`std.path.parent`, `file_name` and `join` split at `/` alone, on Windows too.** For `C:\Me\one.db` the parent is empty. For the paths of
+  the system take `parent_in`, `file_name_in` and `join_in` with `std.path.host_flavor()`. A path of our own that ends in `/name` hides the mistake.
+- **`Fs.write` takes a lock away.** It writes a new file and gives it the name of the old one, and a lock of `Fs.try_lock_path` stays with
+  the old one. Who wants to leave a word in the file of a lock opens it (`.WriteOnlyNoFollow`), and uses `truncate` and `write_all`. On
+  Windows that works too, because the lock lies far behind the end of the file.

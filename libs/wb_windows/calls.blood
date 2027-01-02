@@ -46,6 +46,12 @@ pub shareable extern service Win {
     @target(os: "windows")
     fn owner(window: u64, mut process: u32) -> u32 = "GetWindowThreadProcessId"
     @target(os: "windows")
+    fn is_small(window: u64) -> i32 = "IsIconic"
+    @target(os: "windows")
+    fn show_window(window: u64, how: i32) -> i32 = "ShowWindow"
+    @target(os: "windows")
+    fn to_front(window: u64) -> i32 = "SetForegroundWindow"
+    @target(os: "windows")
     fn process() -> u32 = "GetCurrentProcessId"
     @target(os: "windows")
     fn open_clipboard(window: u64) -> i32 = "OpenClipboard"

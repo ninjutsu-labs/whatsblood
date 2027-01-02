@@ -18,7 +18,7 @@ pub enum Errand {
     /// How much room this database and the files of this folder take.
     Weigh { store: str, files: str }
     /// Removes the files of this folder but those in `keep`, and looks again.
-    Sweep { store: str, files: str, keep: Vec<str> }
+    Sweep { store: str, files: str, keep: Vec<str>, now_ms: i64 }
     /// Lets the person choose a picture, and makes a sticker of it.
     MakeSticker { into: str, stamp: i64 }
     /// Asks the system whether the person wants fewer things to move.
@@ -112,8 +112,8 @@ priv fn on_windows(e: Errand) -> Brought needs { std.sys.Fs, wb_windows.Win } {
 priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { std.sys.Clock, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, wb_windows.Win } fails { wb_desktop.Trouble } {
     // These are the same everywhere.
     if e is .Weigh { store, files } { return .Weighed { room: weigh(store, files), swept: false, whole: true } }
-    if e is .Sweep { store, files, keep } {
-        let whole = sweep_files(files, keep.view_of())
+    if e is .Sweep { store, files, keep, now_ms } {
+        let whole = sweep_files(files, keep.view_of(), now_ms)
         return .Weighed { room: weigh(store, files), swept: true, whole }
     }
     if e is .Drop { path } {

@@ -128,24 +128,89 @@ function Test-Motion([string]$exe) {
 "@
   $on = -1
   $null = [Try.Calm]::Get(0x1042, 0, [ref]$on, 0)
+  $was = $on
   "the animations of Windows were: $on"
-  foreach ($want in 0, 1) {
-    if (-not [Try.Calm]::Set(0x1043, 0, [IntPtr]$want, 0)) { throw "the animations of Windows cannot be set" }
-    $null = [Try.Calm]::Get(0x1042, 0, [ref]$on, 0)
-    "the animations of Windows are now: $on"
-    $level = if ($want) { "full" } else { "reduced" }
-    $names = if ($want) { "panel", "react", "look", "send", "drop", "photo" } else { "panel", "look" }
-    foreach ($name in $names) {
-      $chat = if ($name -eq "photo") { "grandma" } else { "owls" }
-      $p = Start-Process $exe -ArgumentList "--demo", "--quiet", "--chat", $chat, "--move", $name -PassThru -RedirectStandardError "$temp\move.txt"
-      for ($i = 0; $i -lt 40 -and -not (Select-String -Path "$temp\move.txt" -Pattern "pictures in the window" -Quiet); $i++) { Start-Sleep -Milliseconds 500 }
-      if (-not $p.HasExited) { $p.Kill() }
-      $p.WaitForExit()
-      $said = Get-Content "$temp\move.txt" | Select-String "pictures in the window"
-      "moves: $said"
-      if (-not ("$said" -match ": (\d+) pictures.*motion $level") -or [int]$Matches[1] -lt 3) { throw "nothing moves in the window, or not as Windows wishes: $name, $level" }
+  try {
+    foreach ($want in 0, 1) {
+      if (-not [Try.Calm]::Set(0x1043, 0, [IntPtr]$want, 0)) { throw "the animations of Windows cannot be set" }
+      $null = [Try.Calm]::Get(0x1042, 0, [ref]$on, 0)
+      "the animations of Windows are now: $on"
+      $level = if ($want) { "full" } else { "reduced" }
+      $names = if ($want) { "panel", "react", "look", "send", "drop", "photo" } else { "panel", "look" }
+      foreach ($name in $names) {
+        $chat = if ($name -eq "photo") { "grandma" } else { "owls" }
+        $p = Start-Process $exe -ArgumentList "--demo", "--quiet", "--chat", $chat, "--move", $name -PassThru -RedirectStandardError "$temp\move.txt"
+        for ($i = 0; $i -lt 40 -and -not (Select-String -Path "$temp\move.txt" -Pattern "pictures in the window" -Quiet); $i++) { Start-Sleep -Milliseconds 500 }
+        if (-not $p.HasExited) { $p.Kill() }
+        $p.WaitForExit()
+        $said = Get-Content "$temp\move.txt" | Select-String "pictures in the window"
+        "moves: $said"
+        if (-not ("$said" -match ": (\d+) pictures.*motion $level") -or [int]$Matches[1] -lt 3) { throw "nothing moves in the window, or not as Windows wishes: $name, $level" }
+      }
     }
+  } finally { $null = [Try.Calm]::Set(0x1043, 0, [IntPtr]$was, 0) }
+}
+
+# Who starts the program a second time gets the window that is open already. A window that was killed keeps nobody out.
+function Test-Second([string]$exe, [string[]]$more) {
+  # A type can be made once only.
+  if (-not ("Try.Front" -as [type])) {
+  Add-Type -Namespace Try -Name Front -MemberDefinition @"
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
+"@
   }
+  $first = Start-Process $exe -ArgumentList $more -PassThru
+  Start-Sleep -Seconds 3
+  $first.Refresh()
+  $window = $first.MainWindowHandle
+  $null = [Try.Front]::ShowWindow($window, 6) # Small, in the bar at the bottom.
+  Start-Sleep -Seconds 1
+  "the first window is small: $([Try.Front]::IsIconic($window))"
+  $second = Start-Process $exe -ArgumentList $more -PassThru
+  $null = $second.Handle
+  $ended = $second.WaitForExit(10000)
+  "the second program ended: $ended, the first window is small: $([Try.Front]::IsIconic($window)), has the keys: $([Try.Front]::GetForegroundWindow() -eq $window)"
+  if (-not $ended) { $second.Kill(); $first.Kill(); throw "the second program stayed" }
+  if ($second.ExitCode -ne 0 -or [Try.Front]::IsIconic($window)) { $first.Kill(); throw "the second program did not bring the first window back: $($second.ExitCode)" }
+  $first.Kill()
+  $first.WaitForExit()
+  $third = Start-Process $exe -ArgumentList $more -PassThru
+  $null = $third.Handle
+  if ($third.WaitForExit(4000)) { throw "a window that was killed keeps others out: $($third.ExitCode)" }
+  $third.Kill()
+  $third.WaitForExit()
+}
+
+# The folder for the files must not be a link itself: then a window says why nothing starts, and nothing is made. A link further up, like a
+# user folder that was moved, is fine.
+function Test-Link([string]$exe) {
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  Add-Type -Namespace Try -Name Box -MemberDefinition @"
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr w, System.Text.StringBuilder name, int most);
+"@
+  New-Item -ItemType Directory -Force "$temp\elsewhere", "$temp\moved" | Out-Null
+  New-Item -ItemType Junction -Path "$temp\linked.db-files" -Target "$temp\elsewhere" | Out-Null
+  $p = Start-Process $exe -ArgumentList "--store", "`"$temp\linked.db`"" -PassThru
+  Start-Sleep -Seconds 3
+  $p.Refresh()
+  $class = New-Object System.Text.StringBuilder 100
+  $null = [Try.Box]::GetClassName($p.MainWindowHandle, $class, 100)
+  "a folder that is a link: window '$($p.MainWindowTitle)' of the kind $class"
+  Save-Screen "$out\pictures\whatsblood-windows-screen-link.png"
+  $ended = $p.HasExited
+  if (-not $ended) { $p.Kill(); $p.WaitForExit() }
+  # #32770 is the kind of every message box.
+  if ($ended -or "$class" -ne "#32770") { throw "no window says that the folder is a link" }
+  if (Test-Path "$temp\linked.db") { throw "chats were made although the program did not start" }
+
+  New-Item -ItemType Junction -Path "$temp\profile" -Target "$temp\moved" | Out-Null
+  $before = $env:LOCALAPPDATA
+  $env:LOCALAPPDATA = "$temp\profile"
+  try { Test-Picture $exe "$temp\moved.png" } finally { $env:LOCALAPPDATA = $before }
+  if (-not (Test-Path "$temp\moved\Whatsblood\cache\demo")) { throw "a moved user folder was not used" }
+  "a link further up is fine"
 }
 
 function Wait-Until([string]$what, [scriptblock]$done) {
@@ -196,6 +261,13 @@ function Invoke-Try {
   $p.Kill()
   # It was 92 MB on 2 January 2027, and 142 with coloured edges of letters.
   if ($mb -gt 120) { throw "the program takes $mb MB, more than the 120 it may" }
+
+  "a second start"
+  Test-Second $exe @("--demo")
+  Test-Second $exe @("--store", "`"$temp\second.db`"")
+
+  "links"
+  Test-Link $exe
 
   "a notification"
   # It only tells what it sees: whether Windows shows one depends on the computer, and a person looks at the pictures.

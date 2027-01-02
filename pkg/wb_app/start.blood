@@ -34,6 +34,8 @@ pub fn folders(windows: bool) -> Folders needs { std.sys.Env } {
 priv extern service WinStart {
     @target(os = "linux", os = "macos")
     fn chmod(@ptr path: [u8], mode: u32) -> i32 = "chmod"
+    @target(os = "linux", os = "macos")
+    fn me() -> u32 = "geteuid"
     @target(os: "windows")
     fn message_box(window: u64, @ptr text: Option<[u16]>, @ptr title: Option<[u16]>, kind: u32) -> i32 = "MessageBoxW"
     @target(os: "windows")
@@ -62,13 +64,171 @@ pub fn whole_path(path: str) -> str needs { std.sys.FsSys } {
     match here { .Some(h) => std.path.normalize_in(flavor, std.path.join(h, path)), .None => path.clone() }
 }
 
-/// Makes the folder for the files that came here. Nobody else may look into it.
-pub fn make_private_folder(path: str) needs { std.sys.Fs, std.sys.Stdio, WinStart } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all(path)?
-    // Somebody put a link there, to a folder of their own. Its rights are theirs.
-    if (try std.sys.Fs.read_link(path)) is .Ok(_) { return }
-    if std.os.target() is .Windows || std.sys.Fs.stat(path)?.mode & 0o077 == 0 { return }
-    if WinStart.chmod(std.bytes.of_str("${path}\0").view_of(), 0o700) != 0 { std.sys.Stdio.eprintln(words.others_can_read(path)) }
+/// The folder for the files of the chats, as it was found or made.
+@derive(Copy, Eq, Show)
+pub enum Folder {
+    /// Nobody else may look into it.
+    Ours
+    /// It is ours, but this disk knows no rights, like many USB sticks.
+    Open
+    /// It leads to another place.
+    Link
+    /// It belongs to somebody else.
+    Foreign
+    /// It could not be made.
+    Missing
+}
+
+/// Makes the folder for the files that came here. It is made, opened and then looked at through what is open, without following a
+/// link. So nobody can put another one there in between.
+pub fn private_folder(path: str) -> Folder needs { std.sys.Fs, std.os.Libc, WinStart } {
+    if std.os.target() is .Windows {
+        // Only real links say where they lead. A folder that OneDrive keeps says nothing, and is fine.
+        if (try std.sys.Fs.read_link(path)) is .Ok(_) { return .Link }
+        // The folder of a person is theirs alone there, and a new folder has the rights of the one around it.
+        return if (try std.sys.Fs.make_dir_all(path)) is .Ok(_) { .Ours } else { .Missing }
+    }
+    let _ = try std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")
+    let _ = try std.os.mkdir(path, 0o700)
+    let opened = try std.os.DirFd.open_dir_nofollow(path)
+    let dir = match move opened { .Ok(d) => move d, .Err(_) => return closed_folder(path) }
+    defer std.os.DirFd.close_quiet(move dir)
+    let here = std.bytes.of_str(".")
+    let .Ok(found) = (try dir.fstatat_bytes(here.view_of(), 0)) else { return .Missing }
+    if std.sys.stat_uid(found) != WinStart.me() { return .Foreign }
+    if std.sys.stat_mode(found) & 0o077 == 0 { return .Ours }
+    let _ = try std.os.fchmod(dir.raw_fd(), 0o700)
+    // Some disks say yes and change nothing.
+    if (try dir.fstatat_bytes(here.view_of(), 0)) is .Ok(now) && std.sys.stat_mode(now) & 0o077 == 0 { .Ours } else { .Open }
+}
+
+/// Why a folder could not be opened. One of somebody else may be closed to us.
+fn closed_folder(path: str) -> Folder needs { std.sys.Fs, std.os.Libc, WinStart } {
+    if (try std.sys.Fs.read_link(path)) is .Ok(_) { return .Link }
+    if (try std.os.lstat(path)) is .Ok(found) && std.sys.stat_uid(found) != WinStart.me() { .Foreign } else { .Missing }
+}
+
+/// The file a path leads to in the end, so that a store has one lock, however it is called.
+fn end_of_links(path: str) -> str needs { std.sys.Fs } {
+    let at = path.clone()
+    for _ in 0..16u64 {
+        let .Ok(next) = (try std.sys.Fs.read_link(at)) else { return at }
+        let flavor = std.path.host_flavor()
+        at = if std.path.is_abs_in(flavor, next) { next } else { std.path.join_in(flavor, std.path.parent_in(flavor, at) ?? "", next) }
+    }
+    at
+}
+
+/// The name that the library gives to the file it locks.
+fn lock_file(place: str, flavor: std.path.PathFlavor = std.path.host_flavor()) -> str {
+    std.path.join_in(flavor, std.path.parent_in(flavor, place) ?? "", ".${std.path.file_name_in(flavor, place) ?? ""}.lock")
+}
+
+/// Writes into the file that is there. `Fs.write` would put a new one in its place, and the lock would stay with the old one.
+priv fn leave_number(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .WriteOnlyNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.truncate(fd, 0)?
+    std.sys.Fs.write_all(fd, std.bytes.of_str("${std.os.current_pid()}").view_of())?
+}
+
+/// What came of asking for a place for one window alone.
+pub enum Seat {
+    /// It is ours until it is let go, or the program ends, no matter how: the system sees to that.
+    Ours { lock: std.sys.Fs.Lock }
+    /// The window of this program has it, 0 if it did not say which.
+    Taken { process: u32 }
+    /// The window that has it is in front now.
+    Fetched
+    /// This disk has no locks, or nothing can be written there.
+    Unknown
+}
+
+/// Asks for `place`: a store, or the folder of the demo. Two windows with one file would overwrite each other's work.
+pub fn take_seat(place: str) -> Seat needs { std.sys.Fs, std.sys.Stdio, WinStart } {
+    let place = end_of_links(place)
+    let asked = try std.sys.Fs.try_lock_path(place)
+    match move asked {
+        .Ok(.Some(lock)) => {
+            // The next one reads here whom to call.
+            let _ = try { leave_number(lock_file(place))? }
+            if !(std.os.target() is .Windows) { let _ = WinStart.chmod(std.bytes.of_str("${lock_file(place)}\0").view_of(), 0o600) }
+            .Ours { lock: move lock }
+        }
+        .Ok(.None) => {
+            let who: Option<str> = try std.sys.Fs.read_text(lock_file(place))
+            let number: Option<i64> = if who is .Some(word) { try std.num.parse_i64(word.trim()) } else { .None }
+            .Taken { process: if number is .Some(x) && x > 0 && x < 0xffff_ffff { x.to_u32() } else { 0 } }
+        }
+        .Err(_) => .Unknown
+    }
+}
+
+/// The same, but a window that is just closing gets a second for it. One that stays is brought to the front, where that is possible.
+pub fn find_seat(place: str) -> Seat needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, WinStart, wb_windows.Win } {
+    for _ in 0..10u64 {
+        let s = take_seat(place)
+        if !(s is .Taken { .. }) { return move s }
+        if s is .Taken { process } && wb_windows.fetch_window(words.APP, process) { s.leave(); return .Fetched }
+        s.leave()
+        std.time.sleep(std.time.millis(100))
+    }
+    take_seat(place)
+}
+
+pub fn Seat.leave(move s: Seat) needs { std.sys.Fs } { if move s is .Ours { lock } { std.sys.Fs.Lock.release(move lock) } }
+
+/// What the start does after a look at something.
+@derive(Eq, Show)
+pub enum Next {
+    /// Goes on. What is not empty is worth a line.
+    Go { say: str }
+    /// Ends. The person has to know why.
+    Stop { why: str }
+    /// Ends, and all is well.
+    Done
+}
+
+/// The demo may be drawn or measured beside an open window, because that changes nothing. A store always has one window.
+pub fn needs_seat(store: str, watched: bool) -> bool { watched || !store.is_empty() }
+
+pub fn after_seat(s: Seat, store: str) -> Next {
+    match s {
+        .Ours { .. } => .Go { say: "" }
+        .Fetched => .Done
+        .Taken { .. } => .Stop { why: words.OPEN_ALREADY }
+        .Unknown => .Go { say: if store.is_empty() { "" } else { words.NO_LOCK } }
+    }
+}
+
+pub fn after_folder(f: Folder, path: str) -> Next {
+    match f {
+        .Ours => .Go { say: "" }
+        .Open => .Go { say: words.others_can_read(path) }
+        .Missing => .Go { say: words.no_folder(path) }
+        .Link => .Stop { why: words.folder_link(path) }
+        .Foreign => .Stop { why: words.folder_foreign(path) }
+    }
+}
+
+/// Says in a small window why the program does not start.
+pub fn explain(why: str, look: Look) needs { std.sys.Stdio, WinStart, ui.WindowHost } {
+    cannot_start(why)
+    if std.os.target() is .Windows { return }
+    let t = look.theme()
+    let _ = ui.run(words.APP, REASON_W, REASON_H, why.clone(), { text, mut v => reason(text, t, mut v) }, { mut _text, move _msg, move cmds => { cmds.quit(); move cmds } })
+}
+
+/// Room for a long path too.
+const REASON_W: f32 = 480.0
+const REASON_H: f32 = 280.0
+
+fn reason(why: str, t: Theme, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(t.side), pad: ui.Insets.all(24.0) })
+    v.col("reason", ui.Box { style: st, w: .Fill, h: .Fill, gap: 18.0, align: .End, justify: .SpaceBetween }, |mut v| {
+        v.text("why", why, ink(mut v, 15.0, t.text, false))
+        word_button(mut v, "ok", words.OK, true, t, .Back)
+    })
 }
 
 /// Uses the console of the program that started ours, if there is one. True when words printed there
