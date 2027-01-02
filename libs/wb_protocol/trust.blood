@@ -42,6 +42,23 @@ fn Client.vouch(c: Client, device: Jid, old: Option<Jid>, identity: [u8; 32], pr
     if (known ?? account) == account { .Ok(account) } else { .Err(.NewAccount) }
 }
 
+/// The key that somebody has to say yes to.
+priv fn doubted_key(person: str) -> str { "doubted/$person" }
+
+/// Remembers which new key of an account has raised the question. A yes is for the first one and for no other, or else
+/// somebody could put another in its place while the person makes up their mind.
+fn Client.doubt(mut c: Client, device: Jid, identity: [u8; 32], proof: [u8]) needs { Vault } fails { VaultError } {
+    let key = doubted_key(person_name(device))
+    if c.entry(key)? is .Some(_) { return }
+    let account: Option<[u8; 32]> = .Some(identity)
+    if device.device != 0 {
+        let signed: Option<schema.ADVSignedDeviceIdentity> = try schema.ADVSignedDeviceIdentity.decode(proof, proto.Options {})
+        account = .None
+        if signed is .Some(s) { account = wb_signal.key32(s.accountSignatureKey ?? []) }
+    }
+    if account is .Some(a) { c.put(key, .Some(a.to_vec())) }
+}
+
 /// Remembers the key of an account. Only after a message or a session has proved genuine.
 fn Client.remember_account(mut c: Client, device: Jid, account: [u8; 32]) needs { Vault } fails { VaultError } {
     if c.is_me(device) { return }
@@ -91,6 +108,9 @@ pub fn Client.waiting_for_trust(c: Client) -> Vec<(Jid, u64)> needs { Vault } fa
         add_to(mut out, c.canonical(without_device(who))?, c.held(key)?.len())
     }
     for e in c.desk.errands { if e.stage is .Held { add_to(mut out, c.canonical(without_device(person(e.to)))?, 1) } }
+    // When too many others wait, a message is not remembered, and the question comes all the same.
+    for key in c.names("doubted/")? { add_to(mut out, c.canonical(Jid.from_chat(key[8..key.len()]) ?? fail VaultError.Damaged)?, 0) }
+    for w in mut out { if w.1 == 0 { w.1 = 1 } }
     out
 }
 
@@ -102,11 +122,7 @@ priv fn add_to(mut all: Vec<(Jid, u64)>, who: Jid, n: u64) {
 priv fn Client.accept_account(mut c: Client, from: Jid) needs { Vault, std.sys.Random } fails { VaultError } {
     let who = without_device(person(from))
     // What came before the LID was known lies under the number.
-    if who.server == LID_SERVER {
-        if c.entry("number/${who.user}")? is .Some(data) {
-            c.accept(Jid { user: (std.bytes.to_str(data) ?? fail VaultError.Damaged).clone(), server: USER_SERVER })?
-        }
-    }
+    if c.number_of(who)? is .Some(number) { c.accept(number)? }
     c.accept(who)?
     c.release(who)?
     c.pump()?
@@ -116,7 +132,9 @@ priv fn Client.accept(mut c: Client, who: Jid) needs { Vault, std.sys.Random } f
     for key in c.names("session/${who.user}:")? { if key.ends_with("@${who.server}") { c.put(key, .None) } }
     for key in c.names("unproven/${who.user}:")? { if key.ends_with("@${who.server}") { c.put(key, .None) } }
     c.forget_group_keys(who)?
-    c.put(account_key(person_name(who)), .None)
+    let doubted = doubted_key(person_name(who))
+    c.put(account_key(person_name(who)), c.entry(doubted)?)
+    c.put(doubted, .None)
     c.put(stale_key(person_name(who)), .None)
     for key in c.names("held/${who.user}:")? {
         if !key.ends_with("@${who.server}") { continue }
@@ -151,9 +169,9 @@ priv fn Client.ask_for(mut c: Client, name: str, all: Vec<Node>) needs { Vault, 
             })
             continue
         }
-        // It was no fault of the connection, so it starts with all its tries.
+        // It was no fault of the connection, so it starts with all its tries. The old sessions are gone, so with keys.
         let _ = c.retries.remove(plain.text("id") ?? "")
-        let _ = c.ask_again(plain, false)?
+        let _ = c.ask_again(plain, true)?
         plain.attrs.push(attr(TRIES, "${tries + 1}"))
         open.push(plain)
     }

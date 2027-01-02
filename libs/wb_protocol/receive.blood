@@ -36,6 +36,8 @@ priv struct Letter {
     id: str
     name: str
     at: i64
+    /// There is a part for the whole group in it.
+    beside: bool = false
 }
 
 fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random } fails { VaultError } {
@@ -49,6 +51,7 @@ fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random } fai
     let parts: Vec<Node> = []
     if n.content is .Nodes(all) { for p in all { if p.tag == "enc" { parts.push(p.clone()) } } }
     if parts.is_empty() { parts.push(Node { tag: "enc" }) }
+    for p in parts { if p.text("type") == .Some("skmsg") { l.beside = true } }
     // To a group each device writes once for all. Who does not have its key yet gets that beside it, in a
     // message of two, and that one comes first.
     let (direct, opened, repeated) = (false, false, false)
@@ -58,6 +61,7 @@ fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random } fai
             // Status updates. Nobody can help by sending them again.
             c.events.push(.Message { id: l.id.clone(), chat: s.chat.clone(), from: without_device(s.from), mine: s.mine, name: l.name.clone(), at: l.at, said: .Unsupported { kind: "group" } })
             c.acknowledge(n)
+            c.has_come(s, l.id)?
             return
         }
         match if shared { c.open_for_all(s, n, p, l, !direct)? } else { c.open_direct(s, n, p, l)? } {
@@ -131,6 +135,7 @@ priv fn Client.open_direct(mut c: Client, s: Source, n: Node, sealed: Node, l: L
         wb_signal.SignalError.Repeated => .Repeated,
         wb_signal.SignalError.NewIdentity => {
             c.hold(s.from, n)?
+            if (try wb_signal.PreKeyMessage.parse(sealed.bytes())) is .Ok(first) { c.doubt(s.from, first.identity, (n.child("device-identity") ?? Node { tag: "" }).bytes())? }
             c.events.push(.Untrusted { id: l.id.clone(), from: s.from.clone() })
             c.acknowledge(n)
             .Nothing
@@ -171,6 +176,8 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str,
         }
     }
     let what = meaning(m, kind)
+    // The key for the group came with it, and the message itself is beside it.
+    if l.beside && !shared && m.senderKeyDistributionMessage is .Some(_) && what is .Said(.Unsupported { .. }) { return }
     // Only our own devices have a history for us.
     if what is .History(h) { if s.mine && !shared { c.announced(l.id, h) } }
     if what is .Said(it) {
@@ -214,7 +221,7 @@ priv fn held_key(name: str) -> str { "held/$name" }
 /// So many messages with an unknown key are remembered for each device.
 priv const MAX_HELD: u64 = 50
 /// And so many devices. Only a server that makes them up has more.
-priv const MAX_HOLDERS: u64 = 200
+const MAX_HOLDERS: u64 = 200
 
 /// Remembers a message that came with a new identity key, so that it can be asked for after a yes.
 priv fn Client.hold(mut c: Client, from: Jid, n: Node) needs { Vault } fails { VaultError } {

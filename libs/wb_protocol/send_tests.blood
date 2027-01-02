@@ -599,3 +599,22 @@ test "only what is on the list gets out of a client that only reads" {
     let all: Vec<Node> = [typed("presence", "available"), typed("receipt", "read"), typed("receipt", "inactive"), asked_in("usync"), typed("message", "text")]
     assert may_go(true, all.clone()) == [typed("receipt", "inactive")] && may_go(false, all.clone()) == all
 }
+
+test "a request to send again under the LID cannot hide that the account is a new one" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        let _ = a.sends(mut w, mina(), "A", "hello")?
+        let _ = w.took()
+        // As if we had known her by the number, and learnt the LID since from a group.
+        let key = a.disk.remove("account/100000000000002@lid") ?? fail VaultError.Damaged
+        let _ = a.disk.insert("account/15550100002@s.whatsapp.net", key)
+        let _ = a.disk.insert("lid/15550100002", std.bytes.of_str("100000000000002").clone())
+        let _ = a.disk.insert("number/100000000000002", std.bytes.of_str("15550100002").clone())
+        let fake = gadget("fake", mina(), wb_signal.KeyPair.generate()?, .None)?
+        let i = w.find("mina")
+        w.gadgets[i] = fake.clone()
+        let s = a.on(wants_again(mina(), "A", 2, fake.key_nodes()))?
+        assert w.serve(mut a, s)? == "untrusted A" && w.took() == ""
+    }
+}

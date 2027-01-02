@@ -47,6 +47,11 @@ priv fn GroupKeys.from_seed(seed: [u8; 32]) -> GroupKeys {
     k
 }
 
+priv fn GroupKeys.wipe(mut k: GroupKeys) {
+    std.mem.volatile_zero(mut k.cipher)
+    std.mem.volatile_zero(mut k.iv)
+}
+
 /// Both messages have the same numbers in front: which key, and how far its chain is.
 priv struct Parts {
     id: u32
@@ -111,6 +116,7 @@ pub fn GroupSender.seal(mut s: GroupSender, plain: [u8]) -> Vec<u8> needs { std.
     let chain = s.chain.clone()
     let index = chain.index
     let keys = GroupKeys.from_seed(chain.next())
+    defer keys.wipe()
     let out: Vec<u8> = [VERSION]
     out.push_bytes(start_message(s.id, index, aes_cbc_encrypt(keys.cipher, keys.iv, plain)).finish())
     let signature = try { s.signing.sign(out)? } catch { _ => fail SignalError.NoRandom }
@@ -151,6 +157,7 @@ pub fn GroupRecord.open(mut r: GroupRecord, data: [u8]) -> Vec<u8> fails { Signa
         if !xeddsa_verify(r.keys[i].line.ratchet, body, data[body.len()..]) { fail SignalError.BadSignature }
         let line = r.keys[i].line.clone()
         let keys = GroupKeys.from_seed(line.seed(m.index)?)
+        defer keys.wipe()
         let plain = try { aes_cbc_decrypt(keys.cipher, keys.iv, m.third)? } catch { _ => fail SignalError.Malformed }
         r.keys[i].line = line
         return plain

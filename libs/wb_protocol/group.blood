@@ -47,6 +47,7 @@ fn Client.learn_group_key(mut c: Client, s: Source, key: schema.SenderKeyDistrib
     let group = Jid.from_chat(key.groupID ?? "") ?? return false
     if group.user != s.chat.user || group.server != s.chat.server { return false }
     let record = c.group_record(s)?
+    // A broken key is no reason to doubt the group: what was written with it cannot be opened, and is asked for again.
     if (try record.learn(key.axolotlSenderKeyDistributionMessage ?? [])) is .Ok(_) { c.keep_group(s, record)? }
     true
 }

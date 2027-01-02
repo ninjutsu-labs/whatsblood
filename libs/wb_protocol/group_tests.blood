@@ -317,3 +317,91 @@ test "a new key under the LID is not taken in silence when the server leaves out
         assert a.count("session/15550100002") == 0 && a.count("account/15550100002") == 0
     } }
 }
+
+test "a yes is for the key that the question was about, and for no other" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let old = member(a, mina())?
+        let _ = a.on(old.writes(CREW, "1", "hello", true)?)?
+        let (new, false_one) = (member(a, mina())?, member(a, mina())?)
+        assert outcome(mut a, new.writes(CREW, "2", "my new phone", true)?)? == "untrusted | ack"
+        // Whoever comes later does not get in by the same yes.
+        assert outcome(mut a, false_one.writes(CREW, "3", "me too", true)?)? == "untrusted | ack"
+        let _ = a.trusts(mina())?
+        assert a.count("doubted/") == 0
+        assert outcome(mut a, false_one.writes(CREW, "3", "me too", true)?)? == "untrusted | ack"
+        assert outcome(mut a, new.writes(CREW, "2", "my new phone", true)?)? == "100000000000002: my new phone | receipt:inactive"
+        // Only a second yes lets the other one in.
+        let second = a.trusts(mina())?
+        assert second == "| receipt:retry 3"
+    }
+}
+
+test "a laptop with a new account is let in by its account" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let old = member(a, mina())?
+        let _ = a.on(old.writes(CREW, "1", "hello", true)?)?
+        let account = wb_signal.KeyPair.generate()?
+        let laptop = member(a, jid("100000000000002", "lid", 3))?
+        laptop.proof = .Some(signed_for(account, laptop.peer.keys.public)?)
+        assert outcome(mut a, laptop.writes(CREW, "2", "from my laptop", true)?)? == "untrusted | ack"
+        let _ = a.trusts(mina())?
+        assert (a.disk.get("account/100000000000002@lid") ?? []) == account.public.to_vec()
+        assert outcome(mut a, laptop.writes(CREW, "2", "from my laptop", true)?)? == "100000000000002: from my laptop | receipt:inactive"
+    }
+}
+
+test "after a yes the sender gets keys for a new session at once" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let old = member(a, mina())?
+        let _ = a.on(old.writes(CREW, "1", "hello", true)?)?
+        let new = member(a, mina())?
+        let _ = a.on(new.writes(CREW, "2", "my new phone", true)?)?
+        let s = provide { Disk(a.disk) } { a.c.trust(mina())? }
+        assert s.nodes.len() == 1 && s.nodes[0].child("keys") is .Some(_)
+    }
+}
+
+test "a status update that waited for a yes is asked for until it is here" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let old = member(a, mina())?
+        let _ = a.on(old.writes(CREW, "1", "hello", true)?)?
+        let new = member(a, mina())?
+        let all = new.writes("status", "2", "my day", true)?
+        all.attrs[1] = address("from", jid("status", "broadcast", 0))
+        assert outcome(mut a, all)? == "untrusted | ack"
+        assert a.trusts(mina())? == "| receipt:retry 2" && a.count("wanted/") == 1
+        let alone = new.writes("status", "2", "my day", false)?
+        alone.attrs[1] = address("from", jid("status", "broadcast", 0))
+        let _ = a.on(alone)?
+        assert a.count("wanted/") == 0
+    }
+}
+
+test "a key beside a picture is no message of its own" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let m = member(a, mina())?
+        let n = m.writes(CREW, "1", "look", true)?
+        let parts = parts_of(n)
+        for p in mut parts { p.attrs.push(attr("mediatype", "image")) }
+        assert outcome(mut a, in_group(CREW, "1", m.at, parts))? == "100000000000002: look | receipt:inactive"
+    }
+}
+
+test "somebody with a new key is asked about, however many others wait" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let m = member(a, mina())?
+        let _ = a.on(m.writes(CREW, "1", "hello", true)?)?
+        for i in 0..MAX_HOLDERS { let _ = a.disk.insert("held/${i}:0@lid", (Node { tag: "held", content: .Nodes([message("$i", jid("$i", "lid", 0), .Later([1]))]) }).encode()) }
+        let new = member(a, mina())?
+        assert outcome(mut a, new.writes(CREW, "2", "my new phone", true)?)? == "untrusted | ack"
+        assert a.waits()?.find_index({ w => w.0 == mina() && w.1 == 1 }) is .Some(_)
+        let _ = a.trusts(mina())?
+        assert a.waits()?.find_index({ w => w.0 == mina() }) is .None
+    }
+}
