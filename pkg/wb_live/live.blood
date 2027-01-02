@@ -241,6 +241,8 @@ struct Live {
     later_at: u64 = 0
     /// Perhaps the phone has announced a part of the history that nobody has looked at.
     more_past: bool = true
+    /// There is no connection, see `digest_alone`.
+    alone: bool = false
     /// There is more to tidy up, see `tidy`.
     untidy: bool = false
     /// Where files are fetched from.
@@ -375,11 +377,11 @@ priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, 
     let halted = false
     if p.stops() is .Some(why) {
         w.note(Fact.still_stopped())
-        w.tell(.Halted { why })
-        return .GaveUp
+        w.halt(why)
+        if w.rest(.None, t, mut f, mut watch, mut p, mut click, mut d, loads) is .Some(over) { return over }
     }
     let left = p.left(now_seconds())
-    if left > 0 { if w.rest(left, t, mut f, mut watch, mut p, mut click) is .Some(over) { return over } }
+    if left > 0 { if w.rest(.Some(left), t, mut f, mut watch, mut p, mut click, mut d, loads) is .Some(over) { return over } }
     loop {
         let opened = open_saved(t)
         if opened is .Err(.Unasked) {
@@ -427,6 +429,8 @@ priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, 
         }
         w.note(Fact.end(end))
         w.write_down(dir)
+        // Only a person goes on. Who wants that before all is saved need not wait.
+        let stopped = false
         match end {
             .Again => {
                 p.tries = 0
@@ -442,14 +446,15 @@ priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, 
             },
             .Replaced => {
                 w.tell(.Linked { link: .Replaced })
-                w.tell(.Halted { why: .Replaced })
-                return .GaveUp
+                w.halt(.Replaced)
+                stopped = true
             },
             .Outdated => {
-                w.tell(.Halted { why: .Outdated })
-                return .GaveUp
+                w.halt(.Outdated)
+                stopped = true
             },
-            .Stopped | .Unasked => return .GaveUp,
+            .Stopped => stopped = true,
+            .Unasked => return .GaveUp,
             .Disk(why) => w.tell(.Trouble { text: trouble(why) }),
             .Broken(why) => if why.is_about_time() && !halted {
                 halted = true
@@ -467,13 +472,10 @@ priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, 
         // Without a link there is nothing to keep: each start needs a person.
         let entry: Option<Vec<u8>> = if linked { p.save() } else { .None }
         if entry is .Some(_) || counted { if (try Keep.commit([wb_protocol.Change { key: PATIENCE.clone(), value: entry.clone() }], [], [], [])) is .Ok(_) { counted = entry is .Some(_) } }
-        if p.stops() is .Some(why) {
-            w.tell(.Halted { why })
-            return .GaveUp
-        }
-        w.note(Fact.pause(p.pause()))
+        if !stopped { if p.stops() is .Some(why) { w.halt(why); stopped = true } }
+        if !stopped { w.note(Fact.pause(p.pause())) }
         w.write_down(dir)
-        if w.rest(p.pause(), t, mut f, mut watch, mut p, mut click) is .Some(over) { return over }
+        if w.rest(if stopped { .None } else { .Some(p.pause()) }, t, mut f, mut watch, mut p, mut click, mut d, loads) is .Some(over) { return over }
     }
 }
 
@@ -497,25 +499,40 @@ fn start(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, std.sys.Ran
 /// A pause of so many seconds is worth a word to the person.
 priv const TELL_PAUSE: u64 = 4
 
+/// Only a person goes on, and may do so from now on. `Stopped` follows when all is saved.
+priv fn Wire.halt(w: Wire, why: wb_model.Halt) {
+    std.sync.Shared.with(w.stopped, { a => a.store(PAUSING, .SeqCst) })
+    w.tell(.Halted { why })
+}
+
 /// Waits before the next try. What is written meanwhile is saved at once, and goes out after the next
-/// login. Gives something when there is no next try. `click` is when a person has ended a pause the last time.
-priv fn Wire.rest(w: Wire, seconds: u64, t: Target, mut f: Files, mut watch: Watch, mut p: Patience, mut click: Option<u64>) -> Option<Over> needs { Keep, std.sys.Clock, std.sys.Random } {
+/// login. Old messages that are here are saved. Gives something when there is no next try. `click` is when a person has ended a
+/// pause the last time. Without `pause` the client has stopped, and this is only what is left to do.
+priv fn Wire.rest(w: Wire, pause: Option<u64>, t: Target, mut f: Files, mut watch: Watch, mut p: Patience, mut click: Option<u64>, mut d: Digest, loads: Loads) -> Option<Over>
+    needs { Keep, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let seconds = pause ?? 0
     // Not every program in the world shall come back in the same second.
     let chance: u64 = 0
     let bytes: Option<Vec<u8>> = try wb_signal.random_bytes(1)
     if bytes is .Some(b) { chance = b[0].to_u64() }
-    let until = std.sys.Clock.now() + seconds * SECOND + seconds * SECOND / 4 * chance / 255
+    let until = if pause is .None { std.u64.MAX } else { std.sys.Clock.now() + seconds * SECOND + seconds * SECOND / 4 * chance / 255 }
     defer { let _ = std.sync.Shared.with(w.stopped, { a => a.compare_exchange(PAUSING, 0, .SeqCst, .SeqCst) }) }
     if seconds >= TELL_PAUSE && p.met_somebody() {
         std.sync.Shared.with(w.stopped, { a => a.store(PAUSING, .SeqCst) })
         let _ = w.news.try_send(.Pause { until: std.time.wall_ns() / 1_000_000 + ((until - std.sys.Clock.now()) / 1_000_000).to_i64() })
     }
+    let alone: Option<Live> = .None
     loop {
         let now = std.sys.Clock.now()
         if now >= until { return if w.asks.is_closed() { .Some(.HungUp) } else { .None } }
-        let got = w.asks.recv_timeout(until - now)
+        // One small piece, and then whoever has asked for something comes first.
+        let works = w.saves_past(mut alone, t, mut d, loads)
+        if !works && pause is .None && until == std.u64.MAX { return .Some(.GaveUp) }
+        let got = w.asks.recv_timeout(if works { 1 } else { until - now })
         match move got {
             .Ok(.Do(c)) => {
+                // It saves something itself, and this one would not know.
+                alone = .None
                 watch.follow(c)
                 if !f.takes(c, w) { w.keep_for_later(c, t) }
             },
@@ -530,6 +547,19 @@ priv fn Wire.rest(w: Wire, seconds: u64, t: Target, mut f: Files, mut watch: Wat
             .Err(why) => if why is .Closed { return .Some(.HungUp) },
         }
     }
+}
+
+/// Saves a little of the old messages that are here. False when there is nothing to do.
+priv fn Wire.saves_past(w: Wire, mut alone: Option<Live>, t: Target, mut d: Digest, loads: Loads) -> bool needs { Keep, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if alone is .None {
+        let .Ok(client) = start(t) else { return false }
+        if client.device.jid is .None { return false }
+        alone = .Some(Live { client, local: t.is_local() })
+    }
+    let l = move std.mem.replace(mut alone, .None) ?? return false
+    let works = l.digest_alone(mut d, w, loads)
+    alone = .Some(move l)
+    works
 }
 
 priv fn Wire.abandon(w: Wire, id: str, t: Target) needs { Keep, std.sys.Clock, std.sys.Random } {
@@ -932,6 +962,7 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
                 if e is .GroupNews { chat, what: .Expires(seconds), .. } { events.push(.Vanishing { chat: chat.chat(), seconds: lifetime(seconds) }) }
                 if e is .Stopped { reason, .. } {
                     l.said_no = true
+                    if reason == LOCKED { std.sync.Shared.with(w.stopped, { a => a.store(PAUSING, .SeqCst) }) }
                     end = .Some(if reason == LOCKED { .Stopped } else { .Broken(.Closed) })
                 }
             },
