@@ -21,9 +21,10 @@ that only reads is worth trying. Then everything that writes.
 | Part | Events | Commands that begin to work |
 |---|---|---|
 | 1, 2 | `Arrived` in groups, `Chats`, `Info`, notices ("Mina added Vlad") | `AskInfo` |
+| 1b | `NewKey` | `Trust` |
 | 3 | `FileChanged`, `Progress` | `Retry`, `Cancel` (download) |
 | 4 | `Chats`, `Gone`, `Starred` | `AskStarred`, `AskMedia` and `SearchIn` (both from the store alone) |
-| 5 | `Ticked`, `Receipts`, `NewKey` | `Read`, `AskReceipts`, `Trust` |
+| 5 | `Ticked`, `Receipts` | `Read`, `AskReceipts` |
 | 6 | `Arrived`, `Changed`, `Deleted` | `Send` in groups, `Edit`, `Delete`, `Forward`, `Vote`, `SendPoll`, `SendContact`, `SendPlace`, `Vanish` |
 | 7 | `Progress`, `FileChanged` | `Send` with files |
 | 8 | `Chats`, `Gone` | `Pin`, `Mute`, `Archive`, `MarkUnread`, `Star`, `ClearChat`, `DeleteChat` |
@@ -46,6 +47,15 @@ Files: `libs/wb_signal/group.blood`; `receive.blood`, `vault.blood`; fake server
 - [x] The sender inside of the message, the one on the envelope and the one of the key are the same, or it is not shown.
 - [x] Measured: 5,000 messages of 200 devices in 2.6 seconds, 15 MB.
 
+### 1b. A contact has a new security key
+
+Before anybody tries the client: without it, what comes from a contact with a new phone is missing, in groups too.
+
+- [ ] `NewKey` names the person and how many messages wait. It comes when it happens, and after each start as long as nobody has answered.
+- [ ] `Trust` accepts the key, and the messages that waited are asked for again. The yes stays on this computer: nobody can see it, and a
+      client that only reads may do it too. Asking again is a technical answer, as for any message that could not be read.
+- [ ] Without an answer everything stays as it is. Nothing is ever accepted by itself.
+
 ### 2. Who is in a group
 
 Files: `libs/wb_protocol/groups.blood`; fake server: answers to `w:g2`, and the notices of changes.
@@ -61,7 +71,8 @@ Files: `libs/wb_protocol/groups.blood`; fake server: answers to `w:g2`, and the 
 Files: `libs/wb_protocol/files.blood` (keys, check, address); `pkg/wb_live/files.blood`; fake server: the file server of the history, with every kind.
 
 - [ ] Picture, video, GIF, sound, voice note, sticker, file: kind, size, name, caption, small picture, length. The small picture shows at once.
-- [ ] Download on demand, pictures and voice notes by themselves. Two at a time, and the history waits for them.
+- [ ] By itself only what a person sees on the screen: pictures and voice notes in the open chat, never the whole history, and nothing from
+      people who are not contacts. Everything else on demand. Two at a time, and the history waits for them.
 - [ ] Hash and signature are checked before the file gets its name. Until then it is `<name>.part`, and it goes on where it stopped.
 - [ ] Gone from the server: the phone is asked to upload it again (a receipt `server-error` to our own phone, which nobody else sees).
 - [ ] The name in the message never decides the path. Our own name on the disk, and the sender's name only when a person saves it.
@@ -80,7 +91,7 @@ Files: `libs/wb_protocol/state.blood` (ported from whatsmeow's `appstate`), `lib
 
 ### 5. Receipts
 
-Part 5 of the plan before, as written there, for groups too: who got it, who has read it. `Trust` and `NewKey` are connected.
+Part 5 of the plan before, as written there, for groups too: who got it, who has read it.
 
 ### 6. Write in groups, and everything that is no file
 
@@ -108,7 +119,7 @@ Part 5 of the plan before, as written there, for groups too: who got it, who has
 
 - **A group's key from the wrong person** would let somebody write in another's name. Part 1 gets a review of its own.
 - **Writing the state wrong** can confuse all devices of the account: the phone may then ask for everything anew or unlink us. So part 8
-  comes late, and is tried first with an account that nobody needs.
+  comes late, and is tried first with an account that nobody needs. Without such an account it is not tried.
 - **Many questions after linking** look like a robot. One question for all groups, pictures of chats only when they are seen.
 - **Voice notes and videos**: this plan moves the bytes. Whether they can be played is the window's part.
 
