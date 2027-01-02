@@ -135,6 +135,14 @@ fn Wire.ends_pause(w: Wire) -> bool {
     done
 }
 
+/// The time of the pause is up. False when somebody clicks in this very moment: that has to be heard in this pause, and not in a
+/// later one, so it goes on for a little. `open` while a person may end it.
+fn Wire.pause_over(w: Wire, mut open: bool) -> bool {
+    if !open || w.ends_pause() { return true }
+    open = false
+    false
+}
+
 /// Says that the client has stopped. From now on a person may start it.
 fn Wire.tell_stopped(w: Wire) {
     std.sync.Shared.with(w.stopped, { a => a.store(STOPPED, .SeqCst) })
@@ -404,13 +412,11 @@ priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, 
     if p.stops() is .Some(why) {
         w.note(Fact.still_stopped())
         w.halt(why)
-        if w.rest(.None, t, mut f, mut watch, mut p, mut click, mut d, loads) is .Some(over) { return over }
-        w.remember(p, mut counted)
+        if w.rest(.None, t, mut f, mut watch, mut p, mut counted, mut click, mut d, loads) is .Some(over) { return over }
     }
     let left = p.left(now_seconds())
     if left > 0 {
-        if w.rest(.Some(left), t, mut f, mut watch, mut p, mut click, mut d, loads) is .Some(over) { return over }
-        if p.is_clear() { w.remember(p, mut counted) }
+        if w.rest(.Some(left), t, mut f, mut watch, mut p, mut counted, mut click, mut d, loads) is .Some(over) { return over }
     }
     loop {
         let opened = open_saved(t)
@@ -510,9 +516,7 @@ priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, 
         if !stopped { if p.stops() is .Some(why) { w.halt(why); stopped = true } }
         if !stopped { w.note(Fact.pause(p.pause())) }
         w.write_down(dir)
-        if w.rest(if stopped { .None } else { .Some(p.pause()) }, t, mut f, mut watch, mut p, mut click, mut d, loads) is .Some(over) { return over }
-        // Somebody has clicked.
-        if p.is_clear() { w.remember(p, mut counted) }
+        if w.rest(if stopped { .None } else { .Some(p.pause()) }, t, mut f, mut watch, mut p, mut counted, mut click, mut d, loads) is .Some(over) { return over }
     }
 }
 
@@ -553,7 +557,7 @@ fn Wire.halt(w: Wire, why: wb_model.Halt) {
 /// Waits before the next try. What is written meanwhile is saved at once, and goes out after the next
 /// login. Old messages that are here are saved. Gives something when there is no next try. `click` is when a person has ended a
 /// pause the last time. Without `pause` the client has stopped, and this is only what is left to do.
-priv fn Wire.rest(w: Wire, pause: Option<u64>, t: Target, mut f: Files, mut watch: Watch, mut p: Patience, mut click: Option<u64>, mut d: Digest, loads: Loads) -> Option<Over>
+priv fn Wire.rest(w: Wire, pause: Option<u64>, t: Target, mut f: Files, mut watch: Watch, mut p: Patience, mut counted: bool, mut click: Option<u64>, mut d: Digest, loads: Loads) -> Option<Over>
     needs { Keep, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let seconds = pause ?? 0
     // Not every program in the world shall come back in the same second.
@@ -573,9 +577,7 @@ priv fn Wire.rest(w: Wire, pause: Option<u64>, t: Target, mut f: Files, mut watc
         let now = std.sys.Clock.now()
         if now >= until {
             if w.asks.is_closed() { return .Some(.HungUp) }
-            if !open || w.ends_pause() { return .None }
-            // Somebody has clicked in this very moment. That is heard here, and not in a later pause.
-            open = false
+            if w.pause_over(mut open) { return .None }
             until = now + SECOND
         }
         // One small piece, and then whoever has asked for something comes first.
@@ -598,6 +600,7 @@ priv fn Wire.rest(w: Wire, pause: Option<u64>, t: Target, mut f: Files, mut watc
                 open = false
                 w.hears_click()
                 p.click()
+                w.remember(p, mut counted)
             },
             .Err(why) => if why is .Closed { return .Some(.HungUp) },
         }

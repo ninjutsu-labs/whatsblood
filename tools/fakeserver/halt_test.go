@@ -190,6 +190,10 @@ func TestOurClientDoesNotComeWithEachClick(t *testing.T) {
 	if d := time.Since(begin); d < 9*time.Second {
 		t.Errorf("the second click was heard after %v", d)
 	}
+	// The ten minutes do not come back with the next start.
+	p.kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	stays(t, s, file).wait("link Link.Connected")
 }
 
 // What ends before the login without a word is not clear. It counts apart.

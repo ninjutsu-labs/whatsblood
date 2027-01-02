@@ -36,6 +36,8 @@ test "a click in a pause is heard once, and is no yes" {
     w.start(false)
     w.start(false)
     // It came in the last moment, so the pause is not over yet, and it lasts until the client has stopped.
+    let open = true
+    assert !w.pause_over(mut open) && !open && w.pause_over(mut open)
     assert !w.ends_pause() && !w.drop_asks({ _ => () })
     // So it goes on, and no second click counts, nor a yes.
     w.stop_or_go_on()
@@ -56,7 +58,8 @@ test "a click in a pause is heard once, and is no yes" {
     w.start(false)
     assert w.asks.drain(mut got) == 1
     w.halt(.Refused)
-    assert w.ends_pause()
+    open = true
+    assert w.pause_over(mut open)
     w.start(false)
     assert w.asks.drain(mut got) == 0
 }
