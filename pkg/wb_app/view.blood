@@ -258,6 +258,11 @@ priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             let st_warn = fill(mut v, t.warn, 10.0, ui.Insets.xy(12.0, 10.0))
             let st_text = ink(mut v, 13.0, t.on_warn, false)
             v.col("trouble", ui.Box { style: st_warn, w: .Fill, h: .Hug }, |mut v| { v.text("text", s.model.trouble, st_text) })
+            if s.file_broken { word_button(mut v, "forget", words.DELETE_HERE, false, t, .Link { it: .AskUnlink }) }
+        }
+        if s.is_cut() {
+            let st_cut = fill(mut v, t.warn, 10.0, ui.Insets.xy(12.0, 8.0))
+            v.row("cut", ui.Box { style: st_cut, w: .Fill, h: .Hug }, |mut v| { v.text("text", words.NO_LINK, ink(mut v, 13.0, t.on_warn, false)) })
         }
         halt_card(s, t, mut v)
         // One question at a time. The one about the open chat stands there.

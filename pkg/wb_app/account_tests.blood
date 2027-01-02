@@ -73,15 +73,16 @@ test "over a damaged file the client never starts, also when somebody says yes" 
         defer Line.release(move l)
         provide { NoNet(looked) } { scope {
             let t = fork { keep_account(path, l, 0, "", 0, nowhere(), keys) }
-            let first = answer(l)
-            assert first.len() == 1 && first[0] is .Trouble { .. }
+            assert l.answers.recv_timeout(20_000_000_000) is .Ok(first) && first.broken && first.events.len() == 1 && first.events[0] is .Trouble { .. }
             l.wire.start(true)
             ask(l, .Search { serial: 1, text: "bat" })
-            assert !answer(l).is_empty()
+            assert !answer(l).is_empty() && (try std.sys.Fs.exists(path)) is .Ok(true)
+            // The person can begin anew.
+            assert l.asks.try_send(.Forget) is .Ok(_) && l.answers.recv_timeout(20_000_000_000) is .Ok(end) && end.deleted == .Some(true)
             l.hang_up()
             let _ = std.tasks.Task.join(move t)
         } }
-        assert looked.len() == 0 && l.wire.news.len() == 0 && !std.sys.Fs.exists(keys)?
+        assert looked.len() == 0 && l.wire.news.len() == 0 && !std.sys.Fs.exists(keys)? && !std.sys.Fs.exists(path)?
     }
 }
 

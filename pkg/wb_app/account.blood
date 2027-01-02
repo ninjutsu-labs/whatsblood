@@ -38,7 +38,8 @@ fn keep_account(path: str, l: Line, now: i64, files: str, calm_ns: u64, t: wb_li
     let (opened, keeper) = open_history(path, l, now, files, calm_ns)
     let k = move keeper
     match move opened {
-        .None => answer_without(l)
+        // There is no client to tell the phone, and the window says so.
+        .None => { if answer_without(l) { delete_here(path, l, keys) } }
         .Some(s) => {
             let one = wb_live.OneStore.new(move s)
             let over = scope {
@@ -54,10 +55,16 @@ fn keep_account(path: str, l: Line, now: i64, files: str, calm_ns: u64, t: wb_li
             }
             wb_live.OneStore.close(move one)
             if !over { return }
-            let gone = try wb_live.delete_all(path, keys)
-            let _ = l.answers.try_send(Answer { events: [], deleted: .Some(gone is .Ok(_)) })
-            answer_without(l)
+            delete_here(path, l, keys)
         }
+    }
+}
+
+priv fn delete_here(path: str, l: Line, keys: str) needs { std.sys.Fs } {
+    loop {
+        let gone = try wb_live.delete_all(path, keys)
+        let _ = l.answers.try_send(Answer { events: [], deleted: .Some(gone is .Ok(_)) })
+        if !answer_without(l) { return }
     }
 }
 

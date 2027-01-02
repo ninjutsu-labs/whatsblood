@@ -232,6 +232,8 @@ function Test-Account {
   $home_ = "$temp\account-home"
   $empty = "$temp\account-empty"
   New-Item -ItemType Directory $home_, $empty | Out-Null
+  # Closed to others, like the folder of a user. What lies below has to stay so.
+  icacls $home_ /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" | Out-Null
   $server = Start-Process "$temp\fakeserver.exe" -PassThru -RedirectStandardOutput "$temp\ready.txt" -RedirectStandardError "$temp\fakeserver.txt"
   $before = $env:LOCALAPPDATA
   $env:LOCALAPPDATA = $home_

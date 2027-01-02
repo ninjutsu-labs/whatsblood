@@ -7,8 +7,14 @@ screen and then something happens. Never the real WhatsApp. About a minute.
 PROGRAM is from tools/window/build.sh, FAKESERVER from `go build` in tools/fakeserver. Pictures and logs go to FOLDER, which has to be
 new; a person has to look at the pictures. Needs Xvfb and ffmpeg.
 """
+import ctypes
+import hashlib
 import json
 import os
+import random
+import shutil
+import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -22,6 +28,14 @@ program, server, folder = (Path(a).resolve() for a in sys.argv[1:4])
 # So many at a time. Each is a window that draws without a graphics card.
 TOGETHER = 4
 say_lock = threading.Lock()
+# The app itself, as `blood build wb_app.main --release -o build/whatsblood` makes it.
+APP = Path(__file__).resolve().parents[2] / "build" / "whatsblood"
+X11, XTEST = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXtst.so.6")
+X11.XOpenDisplay.restype = ctypes.c_void_p
+for f in (X11.XFlush, X11.XCloseDisplay):
+    f.argtypes = [ctypes.c_void_p]
+XTEST.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
+XTEST.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
 
 
 class Story:
@@ -96,6 +110,21 @@ class Story:
         self.until("the message has arrived", lambda: self.state()["delivered"])
         if away:
             self.close()
+
+    def click(self, x, y):
+        """Like a hand with a mouse. The places are those of the pictures: when a page looks different, they have to follow."""
+        d = X11.XOpenDisplay(self.display.encode())
+        XTEST.XTestFakeMotionEvent(d, -1, x, y, 0)
+        X11.XFlush(d)
+        time.sleep(0.2)
+        XTEST.XTestFakeButtonEvent(d, 1, 1, 0)
+        XTEST.XTestFakeButtonEvent(d, 1, 0, 50)
+        X11.XCloseDisplay(d)
+        time.sleep(0.6)
+
+    def files(self, *below):
+        """Everything below these folders and what is in it."""
+        return {str(p.relative_to(self.dir)): hashlib.sha256(p.read_bytes()).hexdigest() for b in below for p in sorted((self.dir / b).rglob("*")) if p.is_file()}
 
     def log(self):
         found = list((self.dir / "data").rglob("log"))
@@ -253,12 +282,200 @@ def load(s):
     s.say(f"after a new start memory {s.memory()}")
 
 
+OLD = 300_000
+# With LONG=1 as often as the plan says, which takes five minutes.
+CUTS = 100 if os.environ.get("LONG") else 10
+AGAIN = (131, 153)
+
+
+def whole(s, count):
+    """Every message once, and the file is sound. Looks at a copy, because the window may still have the file."""
+    copy = s.dir / "copy.db"
+    for end in ("", "-wal"):
+        if (found := next((s.dir / "data").rglob("chats.db" + end), None)) and found.is_file():
+            shutil.copy(found, f"{copy}{end}")
+    db = sqlite3.connect(copy)
+    sound = db.execute("PRAGMA integrity_check").fetchone()[0]
+    rows, once = db.execute("SELECT count(*), count(DISTINCT chat || ' ' || id) FROM msg").fetchone()
+    s.say(f"{rows} messages, {once} different ones, the file: {sound}")
+    if (rows, once, sound) != (count, count, "ok"):
+        s.wrong(f"there should be {count} messages, each once, in a sound file")
+
+
+def all_saved(s):
+    """Says the log, which is cheap to read. Copying the file all the time would slow the saving down."""
+    return "history part saved, 100 percent" in s.log()
+
+
+def finish(s):
+    """Lets the window run until all old chats are saved."""
+    s.until("everything is saved", lambda: all_saved(s), 90)
+    time.sleep(2)
+    s.close()
+    whole(s, OLD + 1)
+
+
+def kills(s):
+    """The program is killed 50 times while it saves."""
+    s.link(away=False)
+    s.must("/past", json.dumps({"count": OLD, "chats": 300, "parts": 60}).encode())
+    chance, busy = random.Random(5), 0
+    for _ in range(50):
+        time.sleep(chance.uniform(0.4, 0.8))
+        busy += not all_saved(s)
+        s.w.kill()
+        s.w.wait()
+        s.window()
+    s.say(f"killed 50 times, {busy} times before all was there")
+    if busy < 25:
+        s.wrong("most kills came too late to say anything")
+    finish(s)
+
+
+class Cutter:
+    """Stands between the window and the server, and cuts each line after a moment."""
+
+    def __init__(self, to, cuts):
+        self.to, self.left, self.chance = to, cuts, random.Random(6)
+        self.door = socket.create_server(("127.0.0.1", 0))
+        self.port = self.door.getsockname()[1]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            a, _ = self.door.accept()
+            b = socket.create_connection(("127.0.0.1", self.to))
+            for x, y in ((a, b), (b, a)):
+                threading.Thread(target=self.pipe, args=(x, y), daemon=True).start()
+            if self.left > 0:
+                self.left -= 1
+                threading.Timer(self.chance.uniform(0.1, 0.8), self.cut, args=(a, b)).start()
+
+    def cut(self, *ends):
+        for x in ends:
+            try:
+                x.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def pipe(self, a, b):
+        try:
+            while data := a.recv(4096):
+                b.sendall(data)
+        except OSError:
+            pass
+        self.cut(a, b)
+
+
+def cuts(s):
+    """The line is cut in the middle, again and again, while the old chats come."""
+    s.link()
+    way = s.ready["ws"]
+    port = int(way.split("//127.0.0.1:")[1].split("/")[0])
+    cutter = Cutter(port, CUTS)
+    s.ready["ws"] = way.replace(f":{port}/", f":{cutter.port}/")
+    s.must("/past", json.dumps({"count": OLD, "chats": 300, "parts": 60}).encode())
+    s.window()
+    begin, clicks = time.monotonic(), 0
+    while not (all_saved(s) and cutter.left == 0) and time.monotonic() - begin < 6 * CUTS + 60:
+        time.sleep(1.5)
+        last = (s.log().splitlines() or [""])[-1]
+        if " end, " in last:
+            # After five short connections it waits for a person.
+            s.picture("stopped")
+            s.click(*AGAIN)
+            clicks += 1
+    s.say(f"cut {CUTS - cutter.left} times in {time.monotonic() - begin:.0f} s, {clicks} times a person had to press the button")
+    if cutter.left > 0:
+        s.wrong("it has stopped coming")
+    s.picture("cut")
+    finish(s)
+
+
+def second(s):
+    """Another start while the window is open says so, and connects to nothing."""
+    s.link(away=False)
+    dials, first = s.state()["dials"], s.w
+    s.window()
+    time.sleep(2)
+    s.picture("two")
+    if s.state()["dials"] != dials or first.poll() is not None or "open already" not in (s.dir / "window.err").read_text():
+        s.wrong("the second program has not kept out")
+    s.w.kill()
+    s.w = first
+
+
 def no_server(s):
     s.link(away=False)
     s.fake.kill()
+    time.sleep(2)
+    s.picture("just-gone")
     time.sleep(3)
     s.picture("gone")
     s.say(s.log().splitlines()[-1] if s.log() else "no log")
+
+
+def deleted(s, at, close):
+    """Presses "Delete everything here" at this place, says yes, and closes the window."""
+    s.picture("card")
+    s.click(*at)
+    s.picture("question")
+    s.click(*YES)
+    s.until("nothing is left", lambda: not [f for f in s.files("data") if not f.endswith(".lock")])
+    time.sleep(0.5)
+    s.picture("deleted")
+    s.click(*close)
+    s.until("the window is closed", lambda: s.w.poll() == 0)
+
+
+# Where the buttons are.
+YES, CLOSE, CLOSE_LONG = (746, 449), (459, 461), (459, 479)
+
+
+def delete(s):
+    s.link(away=False)
+    s.must("/unlink")
+    time.sleep(2)
+    deleted(s, (185, 178), CLOSE)
+
+
+def delete_damaged(s):
+    s.link()
+    for p in (s.dir / "data").rglob("chats.db"):
+        p.write_bytes(b"no database any more, only some text that is long enough")
+    s.window()
+    time.sleep(2)
+    deleted(s, (185, 145), CLOSE_LONG)
+
+
+def demo(s, *more):
+    env = {**os.environ, "DISPLAY": s.display, **{f"XDG_{w}_HOME": str(s.dir / w.lower()) for w in ("CONFIG", "CACHE", "DATA")}}
+    s.w = s.start("window", APP, "--demo", env=env)
+    time.sleep(3)
+    s.picture("demo")
+    s.w.terminate()
+    s.w.wait(timeout=20)
+
+
+def apart(s):
+    """The demo before an account, and after it: neither touches what the other has."""
+    demo(s)
+    if s.files("data"):
+        s.wrong("the demo has made files of an account")
+    # The driver of the screen has a folder of its own beside it.
+    place = "cache/wb-desktop/demo"
+    before = s.files(place)
+    s.link()
+    if {k: v for k, v in s.files(place).items()} != before or not before or not s.files("data"):
+        s.wrong("the account has changed the files of the demo")
+    mine = s.files("data")
+    demo(s)
+    if s.files("data") != mine:
+        s.wrong("the demo has changed the files of the account")
+    s.window()
+    s.until("the account is there as before", lambda: s.state()["phase"] == "ready")
+    time.sleep(1)
+    s.picture("account")
 
 
 def lost_key(s):
@@ -286,7 +503,7 @@ def damaged(s):
 STORIES = {
     "nobody-asked": nobody_asked, "reads": reads, "locked": refused("402", expire="7200"), "too-old": refused("405"), "refused": refused("418"),
     "logged-out": refused("403"), "five-times": five_times, "clock": clock, "missed": missed, "past": past, "load": load, "no-server": no_server,
-    "lost-key": lost_key, "damaged": damaged,
+    "lost-key": lost_key, "damaged": damaged, "delete": delete, "delete-damaged": delete_damaged, "apart": apart, "second": second, "kills": kills, "cuts": cuts,
 }
 
 
@@ -295,7 +512,7 @@ def run(name):
     s = Story(name)
     try:
         STORIES[name](s)
-        if s.w.poll() is not None:
+        if s.w.poll() is not None and not name.startswith("delete") and name not in ("kills", "cuts"):
             s.wrong(f"the window has ended with {s.w.returncode}")
     except Exception as e:  # a story that breaks is a wrong one, and the others go on
         s.wrong(repr(e))
@@ -309,7 +526,7 @@ def run(name):
 
 
 # The long ones first, so that nothing waits for them at the end.
-names = sys.argv[4:] or sorted(STORIES, key=lambda n: n not in ("load", "five-times", "clock", "past", "missed"))
+names = sys.argv[4:] or sorted(STORIES, key=lambda n: n not in ("cuts", "kills", "load", "five-times", "clock", "past", "missed"))
 with ThreadPoolExecutor(TOGETHER) as pool:
     bad = [b for found in pool.map(run, names) for b in found]
 print(f"NOT OK: {'; '.join(bad)}, fix: read the logs in {folder}" if bad else f"OK: {len(names)} stories, next: look at the pictures in {folder}")

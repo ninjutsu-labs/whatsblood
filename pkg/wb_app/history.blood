@@ -14,6 +14,8 @@ pub enum Job {
     List { now: i64 }
     /// The link has ended and everything is to be deleted, so the store is closed.
     Over
+    /// The file is damaged for good, and the person wants everything deleted. Only an account does it.
+    Forget
     /// What the full check of the file found.
     Health { health: wb_store.Health, now: i64 }
 }
@@ -25,6 +27,8 @@ pub struct Answer {
     pub needed: Needed = .NotAsked
     /// The link has ended, and everything here was deleted, or not all of it.
     pub deleted: Option<bool> = .None
+    /// The file with the chats is damaged, and nobody can read it.
+    pub broken: bool = false
 }
 
 /// The files that have to stay because their messages wait to be sent.
@@ -178,7 +182,8 @@ pub fn keep_history(path: str, l: Line, now: i64, files: str = "", calm_ns: u64 
             k.work(one, l, calm_ns)
             wb_live.OneStore.close(move one)
         }
-        .None => answer_without(l)
+        // Only an account can be deleted.
+        .None => while answer_without(l) {}
     }
 }
 
@@ -195,7 +200,16 @@ fn open_history(path: str, l: Line, now: i64, files: str, calm_ns: u64) -> (Opti
                 let chats = try s.chats()
                 match move chats {
                     .Ok(list) => { k.listed = true; let _ = l.listed.try_send(true); l.say([.Chats { chats: move list }], true) }
-                    .Err(e) => { k.stuck = true; l.say([.Trouble { text: words.cannot_open(bsqlite.error_text(e)) }], true) }
+                    .Err(e) => {
+                        if wb_store.is_damage(e) {
+                            // Without the list of chats nothing of it can be used.
+                            s.close()
+                            say_closed(l, e)
+                            return (.None, move k)
+                        }
+                        k.stuck = true
+                        l.say([.Trouble { text: words.cannot_open(bsqlite.error_text(e)) }], true)
+                    }
                 }
                 if !((try s.needs_check(now)) is .Ok(x) && !x) { if calm_ns > 0 { k.doubt = .Some(now) } else { let _ = l.doubts.try_send(now) } }
             }
@@ -204,7 +218,7 @@ fn open_history(path: str, l: Line, now: i64, files: str, calm_ns: u64) -> (Opti
         }
         .Err(e) => e
     }
-    l.say([.Trouble { text: if trouble is .Unsupported { words.NEWER } else { words.cannot_open(bsqlite.error_text(trouble)) } }], true)
+    say_closed(l, trouble)
     if !path.is_empty() && !wb_store.is_damage(trouble) && !(trouble is .Unsupported) {
         // A full disk, for example. It is tried again until it works.
         let later = try wb_store.Store.waiting(path)
@@ -216,10 +230,18 @@ fn open_history(path: str, l: Line, now: i64, files: str, calm_ns: u64) -> (Opti
     (.None, Keeper {})
 }
 
-/// Every question still gets its answer, so that the window never waits for one.
-fn answer_without(l: Line) {
+/// The window hears why there are no chats, and whether that is for good.
+priv fn say_closed(l: Line, e: bsqlite.Error) {
+    let text = if e is .Unsupported { words.NEWER } else { words.cannot_open(bsqlite.error_text(e)) }
+    let _ = l.answers.try_send(Answer { events: [.Trouble { text }], broken: wb_store.is_damage(e) })
+}
+
+/// Every question still gets its answer, so that the window never waits for one. It ends with the window, or gives `true` when everything
+/// is to be deleted.
+fn answer_without(l: Line) -> bool {
     loop {
-        match l.asks.recv() catch { std.sync.ChannelClosed => return } {
+        match l.asks.recv() catch { std.sync.ChannelClosed => return false } {
+            .Forget => return true
             .Ask { command, now } => l.say(no_answer(command, now), true)
             .Save { quiet, .. } => if !quiet { l.say([], true) }
             .Tell { .. } | .List { .. } => l.say([], true)
@@ -262,6 +284,8 @@ priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job
         // A message that still waits to be saved goes first, or it would come back after it was deleted.
         .Tell { event } => { while !k.saves.is_empty() && (try k.save(mut s, l)) is .Ok(_) {}; let _ = try s.commit([], [move event]); l.say([], true) }
         .Over => k.over = true
+        // With a file that can be read the client does it.
+        .Forget => {}
         .List { now } => { s.now = now; match try s.chats() { .Ok(list) => l.say([.Chats { chats: list }], true), .Err(_) => l.say([], true) } }
         .Needed => {
             while !k.saves.is_empty() && (try k.save(mut s, l)) is .Ok(_) {}

@@ -180,6 +180,12 @@ priv fn State.start_client(mut s: State, agreed: bool) {
     s.asks.push(.Start { agreed })
 }
 
+/// So long a connection may be away before the window says so. Most come back at once.
+pub const CUT_MS: i64 = 3000
+
+/// There is no connection for a while now, and the client goes on trying.
+pub fn State.is_cut(s: State) -> bool { s.lost_at != 0 && !s.is_halted() && (s.now_ms < s.lost_at || s.now_ms >= s.lost_at + CUT_MS) }
+
 /// The client is not at it, so "trying again" would not be true.
 pub fn State.is_halted(s: State) -> bool { s.linking.halt is .Some(why) && !(why is .WrongClock { .. }) }
 
@@ -199,7 +205,7 @@ pub fn State.link_update(mut s: State, m: LinkMsg) {
         }
         .Close => { if s.link_closes() { s.linking.page = .None; s.linking.agreed = false; s.model.codes = []; s.asks.push(.FocusText) } }
         .Again => if s.linking.agreed { s.more_codes() } else { s.linking.page = .Before }
-        .AskUnlink => if s.demo || s.can_unlink { s.over = .Unlink }
+        .AskUnlink => if s.demo || s.can_unlink || s.file_broken { s.over = .Unlink }
         .Unlink => {
             if !(s.over is .Unlink) { return }
             s.over = .None
@@ -209,7 +215,7 @@ pub fn State.link_update(mut s: State, m: LinkMsg) {
                 s.stickers = []
                 s.asks.push(.SaveStickers { text: "" })
                 s.linking.page = .Leaving
-                s.asks.push(.Unlink)
+                s.asks.push(if s.file_broken { .Forget } else { .Unlink })
             }
         }
         .Retry => s.start_client(false)
@@ -220,7 +226,13 @@ pub fn State.link_update(mut s: State, m: LinkMsg) {
 }
 
 /// The client has gone, and everything of it here, or not `all`.
-pub fn State.unlinked(mut s: State, phone_knows: bool, all: bool) { s.linking = Linking { page: .Gone { phone_knows, all } } }
+pub fn State.unlinked(mut s: State, phone_knows: bool, all: bool) {
+    // It was the phone that has logged this computer out.
+    let told = phone_knows || s.linking.halt is .Some(.LoggedOut)
+    s.lost_at = 0
+    s.model.trouble = ""
+    s.linking = Linking { page: .Gone { phone_knows: told, all } }
+}
 
 priv fn State.more_codes(mut s: State) {
     if s.demo { s.made_up_codes(); return }
@@ -273,6 +285,12 @@ pub fn link_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         if !s.notice.is_empty() {
             let st_warn = fill(mut v, t.warn, 8.0, ui.Insets.xy(12.0, 6.0))
             v.row("notice", ui.Box { style: st_warn, w: .Hug, h: .Hug }, |mut v| { v.text("text", s.notice, ink(mut v, 13.0, t.on_warn, false)) })
+        }
+        // Without the chats beside it nothing else would say it.
+        let said = [s.model.trouble.clone(), if s.is_cut() { words.NO_LINK.clone() } else { "" }]
+        for k in 0..said.len {
+            let text = said[k]
+            if !text.is_empty() { v.row_ix(k, ui.Box { style: fill(mut v, t.warn, 8.0, ui.Insets.xy(12.0, 6.0)), w: .Hug, h: .Hug }, |mut v| { v.text("text", text, ink(mut v, 13.0, t.on_warn, false)) }) }
         }
         v.row("name", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }, |mut v| {
             if !a.logo.is_none() { v.image("logo", ui.Size.new(46.0, 46.0), a.logo) }

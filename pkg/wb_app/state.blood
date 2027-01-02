@@ -85,6 +85,8 @@ pub enum Ask {
     ShowLog
     /// Takes this computer off the phone and deletes everything. `State.unlinked` follows.
     Unlink
+    /// The same when the file is damaged, without the client. The phone is not told.
+    Forget
     /// Starts with the computer, or no longer. Without a wish it only looks.
     AtLogin { wish: Option<bool> }
     /// Looks how much room everything takes, and with `sweep` removes the files before.
@@ -228,6 +230,10 @@ pub struct State {
     pub quits: bool = false
     /// There is a client that can end the link. Before that nothing offers it.
     pub can_unlink: bool = false
+    /// The file with the chats is damaged, so the client never starts.
+    pub file_broken: bool = false
+    /// Since when there is no connection, or 0.
+    pub lost_at: i64 = 0
     pub storage: Storage = Storage {}
     /// Here one can record.
     pub can_record: bool = false
@@ -548,6 +554,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
         e = .Found { serial, hits: [wb_model.Hit { chat: s.chat_now(h.chat), ..h.clone() } for h in hits] }
     }
     if e is .Halted { why } { s.halts(why) }
+    if e is .Linked { link } { s.lost_at = if link is .Connected { 0 } else if s.lost_at != 0 { s.lost_at } else { std.num.max<i64>(s.now_ms, 1) } }
     if e is .Linked { link } && link is .Connected { s.linking.halt = .None; s.linking.stopped = false; if s.linking.coming is .Missed { .. } { s.linking.coming = .Nothing } }
     let codes = e is .Codes { .. }
     defer s.link_hears(codes)

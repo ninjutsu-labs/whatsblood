@@ -233,3 +233,48 @@ test "old chats from the phone are read from the file, and the open chat goes on
     s.hear(.Past { percent: 100 })
     assert s.linking.coming == .Nothing
 }
+
+test "a short break of the connection is no word worth, a longer one is, and a halt says it better" {
+    let s = State.new(.Blood, false)
+    s.now_ms = 10_000
+    s.take(.Linked { link: .Connecting })
+    s.now_ms = 12_999
+    // Each new try says it again. The time goes on from the first.
+    s.take(.Linked { link: .Connecting })
+    assert !s.is_cut()
+    s.now_ms = 13_000
+    assert s.is_cut()
+    s.take(.Halted { why: .Refused })
+    assert !s.is_cut()
+    s.take(.Linked { link: .Connected })
+    assert !s.is_cut() && s.lost_at == 0
+    // The clock was put back meanwhile.
+    s.take(.Linked { link: .Connecting })
+    s.now_ms = 5
+    assert s.is_cut()
+}
+
+test "with a damaged file everything can be deleted, after the question" {
+    let s = State.new(.Blood, false)
+    s.take(.Trouble { text: "broken" })
+    s.update(.Link { it: .AskUnlink })
+    assert !(s.over is .Unlink)
+    s.file_broken = true
+    s.update(.Link { it: .AskUnlink })
+    assert s.over is .Unlink && s.asks.is_empty()
+    s.update(.Link { it: .Unlink })
+    assert s.asks.contains(.Forget) && !s.asks.contains(.Unlink) && s.linking.page == .Leaving
+    s.unlinked(false, true)
+    assert s.model.trouble == "" && s.linking.page == .Gone { phone_knows: false, all: true }
+}
+
+test "a phone that has logged this computer out itself need not be told" {
+    let s = State.new(.Blood, false)
+    s.take(.Halted { why: .LoggedOut })
+    s.unlinked(false, true)
+    assert s.linking.page == .Gone { phone_knows: true, all: true }
+    let other = State.new(.Blood, false)
+    other.take(.Halted { why: .KeyLost })
+    other.unlinked(false, true)
+    assert other.linking.page == .Gone { phone_knows: false, all: true }
+}
