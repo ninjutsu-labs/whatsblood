@@ -69,6 +69,55 @@ function Test-Picture([string]$exe, [string]$png, [string[]]$more = @()) {
   if ((Get-Item $png).Length -lt 100000) { throw "the picture is too small to be one" }
 }
 
+function Save-Screen([string]$png) {
+  $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $b = New-Object Drawing.Bitmap $r.Width, $r.Height
+  $g = [Drawing.Graphics]::FromImage($b)
+  $g.CopyFromScreen($r.Location, [Drawing.Point]::Empty, $r.Size)
+  $b.Save($png)
+  $g.Dispose(); $b.Dispose()
+}
+
+# A message comes while another window has the keys and covers ours. Windows is set to "do not disturb" on this computer, so it shows
+# no banner: the notification lies in the list that opens with the Windows key and N. It is clicked there.
+function Show-Notification([string]$exe) {
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  Add-Type -Namespace Try -Name User -MemberDefinition @"
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint how, uint x, uint y, uint data, UIntPtr more);
+[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint how, UIntPtr more);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
+"@
+  $p = Start-Process $exe -PassThru
+  Start-Sleep -Seconds 3
+  $other = Start-Process notepad -PassThru
+  try {
+    Start-Sleep -Seconds 2
+    $other.Refresh(); $p.Refresh()
+    $null = [Try.User]::SetForegroundWindow($other.MainWindowHandle)
+    $null = [Try.User]::ShowWindow($other.MainWindowHandle, 3) # As large as the screen.
+    "before: the program has the keys: $([Try.User]::GetForegroundWindow() -eq $p.MainWindowHandle)"
+    Start-Sleep -Seconds 6
+    $known = Get-ItemProperty "HKCU:\Software\Classes\AppUserModelId\Whatsblood" -ErrorAction SilentlyContinue
+    "its name in the registry: $($known.DisplayName)"
+    "its picture: $($known.IconUri), $(if ($known.IconUri -and (Test-Path $known.IconUri)) { (Get-Item $known.IconUri).Length } else { 'no such file' })"
+    foreach ($k in @(0x5B, 0), @(0x4E, 0), @(0x4E, 2), @(0x5B, 2)) { [Try.User]::keybd_event($k[0], 0, $k[1], [UIntPtr]::Zero) }
+    Start-Sleep -Seconds 3
+    Save-Screen "$out\pictures\whatsblood-windows-screen-list.png"
+    "with the list open: the program has the keys: $([Try.User]::GetForegroundWindow() -eq $p.MainWindowHandle)"
+    # The list does not tell other programs what is in it. The newest notification is always at the same place, the top right, and
+    # the other window covers ours, so only the notification can bring it back.
+    $null = [Try.User]::SetCursorPos([Windows.Forms.Screen]::PrimaryScreen.Bounds.Right - 180, 262)
+    [Try.User]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    [Try.User]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Seconds 2
+    Save-Screen "$out\pictures\whatsblood-windows-screen-clicked.png"
+    "after the click: the program has the keys: $([Try.User]::GetForegroundWindow() -eq $p.MainWindowHandle)"
+  } finally { foreach ($x in $other, $p) { if (-not $x.HasExited) { $x.Kill() } } }
+}
+
 function Wait-Until([string]$what, [scriptblock]$done) {
   for ($i = 0; $i -lt 60; $i++) { if (& $done) { return }; Start-Sleep -Milliseconds 500 }
   throw "after 30 seconds still not: $what"
@@ -109,7 +158,12 @@ function Invoke-Try {
   if ($p.WaitForExit(8000)) { throw "the program closed by itself: $($p.ExitCode)" }
   $p.Refresh()
   "window: '$($p.MainWindowTitle)', memory of its own: $([math]::Round($p.PrivateMemorySize64 / 1MB)) MB"
+  try { & "$PSScriptRoot\memory.ps1" -Id $p.Id } catch { "no answer: $_" }
   $p.Kill()
+
+  "a notification"
+  # It only tells what it sees: whether Windows shows one depends on the computer, and a person looks at the pictures.
+  try { Show-Notification $exe } catch { "no answer: $_" }
 
   "the installer"
   $version = Get-Content "$out\pictures\version.txt" -Raw
@@ -131,8 +185,12 @@ function Invoke-Try {
   $files = (Get-ChildItem $app -Recurse -File | Sort-Object Name).Name -join " "
   if ($files -ne "unins000.dat unins000.exe whatsblood.exe") { throw "other files were installed: $files" }
   Test-Picture "$app\whatsblood.exe" "$temp\installed.png"
+  $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+  Set-ItemProperty $run -Name Whatsblood -Value "`"$app\whatsblood.exe`""
   Start-Process "$app\unins000.exe" -ArgumentList $quiet
   Wait-Until "the program is gone" { -not (Test-Path $app) -and -not (Test-Path $link) }
+  if ((Get-Item $run).GetValue("Whatsblood")) { throw "removing the program left it starting with the computer" }
+  if (Test-Path "HKCU:\Software\Classes\AppUserModelId\Whatsblood") { throw "removing the program left its name in the registry" }
   if (-not (Test-Path $chats)) { throw "removing the program took the chats with it" }
 }
 

@@ -62,6 +62,10 @@ file and renames it.
 **The program is not told when the window gets the keys or loses them.** `ui.app.Runner` knows it, a loop of one's own does not.
 Way round: after `poll_inputs_with` we look for `EV_FOCUS` and `EV_BLUR` in the events it has read.
 
+**A window on Linux cannot be brought to the front.** `Window.set_visible(true)` does nothing when the window is visible, and the
+word that Wayland wants for it (`ActivationToken` of the notification) cannot be given to the library. So a click on a notification
+opens the chat, but other windows may stay in front. On Windows the same call brings the window to the front.
+
 **Tab walks through what lies behind a panel,** unless the panel lies in a container that fills the window and has the style
 `overlay: true, blocks_input: true`. That also keeps the keys of `v.key` away from what is behind it, so the keys that shall work
 there are declared inside.

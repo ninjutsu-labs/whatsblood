@@ -1,0 +1,57 @@
+/// Starting a program when the person logs in, by a line in their own part of the registry. Windows shows it on its page "Startup"
+/// and can switch it off there.
+namespace wb_windows
+
+priv const RUN: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+/// Where Windows writes what the person switched off on that page.
+priv const SWITCHED: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
+/// HKEY_CURRENT_USER.
+const PERSON: u64 = 0xffff_ffff_8000_0001
+
+/// A value from the registry, or nothing.
+priv fn value_of(key: str, name: str) -> Vec<u8> needs { Win } {
+    let out: Vec<u8> = [0 for _ in 0..66_000]
+    let len: u32 = 66_000
+    let get = named("advapi32.dll", "RegGetValueW")
+    // Of any kind.
+    if get == 0 || Win.registry_get(get, PERSON, wide(key).view_of(), wide(name).view_of(), 0xffff, 0, mut out[..], mut len) != 0 { return [] }
+    out.truncate(len.to_u64())
+    out
+}
+
+/// Not when the program it names is gone, because then Windows starts nothing.
+pub fn starts_at_login(name: str) -> bool needs { Win, std.sys.Fs } {
+    if !(std.os.target() is .Windows) { return false }
+    let line = value_of(RUN, name)
+    if line.is_empty() { return false }
+    let units: Vec<u16> = [line[i * 2].to_u16() | (line[i * 2 + 1].to_u16() << 8) for i in 0..line.len() / 2]
+    units.retain(|u| u != 0 && u != 0x22)
+    let program = std.sys.utf16_to_utf8(units) catch { std.sys.Utf16Invalid => return false }
+    if (try std.sys.Fs.exists(program)) is .Ok(there) && !there { return false }
+    // An odd first byte means "off".
+    let switched = value_of(SWITCHED, name)
+    switched.is_empty() || switched[0] & 1 == 0
+}
+
+pub fn start_at_login(name: str, on: bool) needs { Win } fails { Trouble } {
+    if !(std.os.target() is .Windows) { fail Trouble { text: "Only Windows has this." } }
+    let sorry = "Whether it starts with the computer could not be changed."
+    let (set_value, drop_value) = (named("advapi32.dll", "RegSetKeyValueW"), named("advapi32.dll", "RegDeleteKeyValueW"))
+    let path_of = named("kernel32.dll", "GetModuleFileNameW")
+    if set_value == 0 || drop_value == 0 || path_of == 0 { fail Trouble { text: sorry } }
+    // The mark of the page goes too, or it would still be off there.
+    let _ = Win.registry_drop(drop_value, PERSON, wide(SWITCHED).view_of(), wide(name).view_of())
+    if !on {
+        let _ = Win.registry_drop(drop_value, PERSON, wide(RUN).view_of(), wide(name).view_of())
+        if !value_of(RUN, name).is_empty() { fail Trouble { text: sorry } }
+        return
+    }
+    let path: Vec<u16> = [0 for _ in 0..32_768]
+    let len = Win.module_path(path_of, 0, mut path[..], 32_768).to_u64()
+    if len == 0 || len >= 32_768 { fail Trouble { text: sorry } }
+    // A path cannot hold this sign, so the quotes around it are enough.
+    let line = bytes_of(0x22, 2)
+    for k in 0..len { line.append_move(bytes_of(path[k].to_u64(), 2)) }
+    line.append_move(bytes_of(0x22, 4))
+    if Win.registry(set_value, PERSON, wide(RUN).view_of(), wide(name).view_of(), 1, line.view_of(), line.len().to_u32()) != 0 { fail Trouble { text: sorry } }
+}

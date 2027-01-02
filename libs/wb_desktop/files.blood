@@ -51,17 +51,6 @@ pub fn path_of(uri: str) -> Option<str> {
     if good is .Ok(_) && path.starts_with("/") && !path.contains("\u{0}") { .Some(path) } else { .None }
 }
 
-/// Shows a small message outside the window.
-pub fn Bus.notify(mut b: Bus, app: str, title: str, body: str) needs { std.sys.Net } fails { Trouble } {
-    let _ = b.call("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", [
-        .Text { x: app.clone() }, .Num { x: 0 }, .Text { x: "" }, .Text { x: title.clone() }, .Text { x: plain(body) }
-        .List { of: "s", items: [] }, options([]), .Int { x: -1 }
-    ])?
-}
-
-/// Notifications may hold a little HTML, so the signs of a message are made harmless.
-pub fn plain(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
-
 /// Pictures, video, sound, and documents that cannot carry macros or scripts. That leaves out SVG, HTML
 /// and the formats of OpenDocument.
 priv const HARMLESS: [str; 26] = [

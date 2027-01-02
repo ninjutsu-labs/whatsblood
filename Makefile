@@ -5,7 +5,7 @@ export BLOOD_CC ?= $(WB_UI_PREFIX)/bin/wgpu-clang
 export PATH := $(HOME)/.blood/bin:$(PATH)
 APP := build/whatsblood
 
-.PHONY: help setup check lint test test-go build run-demo
+.PHONY: help setup check lint test test-go build run-demo try-desktop
 
 help:            ## Show this list
 	@grep -hE '^[a-z-]+: *.*##' $(MAKEFILE_LIST) | sed -E 's/: *[^#]*## /\t/' | expand -t 14
@@ -36,6 +36,11 @@ $(BLOOD_CC):
 build: | $(BLOOD_CC)  ## Build the release program into build/
 	@mkdir -p build
 	blood build wb_app.main -o $(APP)
+
+try-desktop: build | $(BLOOD_CC)  ## Notifications and dialogs with made-up services on a real message bus (needs Xvfb, python3-dbus, python3-gi)
+	blood build wb_desktop.demo.main -o build/desktop-demo
+	dbus-run-session -- /usr/bin/python3 libs/wb_desktop/live_test.py build/desktop-demo
+	dbus-run-session -- /usr/bin/python3 tools/notify_test.py $(APP)
 
 run-demo: build  ## Start the window with made-up chats (no account, no network)
 	$(APP) --demo

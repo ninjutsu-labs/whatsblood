@@ -1,8 +1,8 @@
-/// `pick`, `notify TITLE TEXT`, `open FILE` or `paste`. Prints what came back.
+/// `pick`, `notify TITLE TEXT` (shows it, then "TEXT!" in its place, waits 3 s for a click, takes it away and shows "again"), `open FILE` or `paste`. Prints what came back.
 namespace wb_desktop.demo
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         let args = std.os.args()
         let done = try { run(args)? }
         match done {
@@ -12,7 +12,7 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Stdio } fails { wb_desktop.Trouble } {
+priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, std.sys.Clock } fails { wb_desktop.Trouble } {
     let what = if args.is_empty() { "" } else { args[0].clone() }
     if what == "open" && args.len() == 2 { wb_desktop.open_file(args[1])?; return }
     if what == "paste" {
@@ -23,9 +23,31 @@ priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.s
         }
         return
     }
+    if what == "notify" && args.len() == 3 { notify(args[1], args[2]); return }
     let b = wb_desktop.Bus.of(wb_desktop.Session.here())?
     defer b.close()
     std.sys.Stdio.eprintln("on the bus as ${b.name}")
-    if what == "notify" && args.len() == 3 { b.notify("Demo", args[1], args[2])? }
     if what == "pick" { for p in b.pick_files("Choose files")? { std.sys.Stdio.eprintln(p) } }
+}
+
+priv fn notify(title: str, body: str) needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Stdio, std.tasks.Tasks, std.sys.Clock } {
+    let here = wb_desktop.Session.here()
+    let notes = std.sync.Channel.new<wb_desktop.Note>(0)
+    let clicks = std.sync.Channel.new<bool>(0)
+    let (bell, heard) = std.sys.Unix.pair() catch { std.sys.IoError { .. } => { std.sync.Channel.release(move notes); std.sync.Channel.release(move clicks); return } }
+    scope {
+        let shows = fork { wb_desktop.show_notes(here, "Demo", "", notes, clicks, bell) }
+        let _ = notes.try_send(wb_desktop.Note { title: title.clone(), body: body.clone(), loud: true })
+        let _ = notes.try_send(wb_desktop.Note { title: title.clone(), body: "${body}!" })
+        std.sys.Stdio.eprintln(if clicks.recv_timeout(3_000_000_000) is .Ok(_) { "clicked" } else { "no click" })
+        // Taken away, then another one, which goes away with the program.
+        let _ = notes.try_send(wb_desktop.Note {})
+        let _ = notes.try_send(wb_desktop.Note { title: title.clone(), body: "again" })
+        std.sync.Channel.close(notes)
+        let _ = std.tasks.Task.join(move shows)
+    }
+    std.sys.Net.close_quiet(move bell)
+    std.sys.Net.close_quiet(move heard)
+    std.sync.Channel.release(move notes)
+    std.sync.Channel.release(move clicks)
 }
