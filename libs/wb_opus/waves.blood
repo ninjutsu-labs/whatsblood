@@ -1,4 +1,5 @@
-/// Takes sound apart into its tones (MDCT), by way of the fast Fourier transform.
+/// Takes sound apart into its tones (MDCT), by way of the fast Fourier transform. Written from the definition, not ported: a test compares
+/// it with the plain sum. Only the size of the result is that of libopus.
 namespace wb_opus
 
 priv const ROUND: f32 = 6.283_185_5

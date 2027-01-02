@@ -35,6 +35,23 @@ test "pulses can lie in as many ways as the book says" {
     assert way_of(ways.view_of(), 3, 2) + way_of(ways.view_of(), 3, 3) == 18
 }
 
+test "no band can get so many pulses that their places do not fit into 32 bits" {
+    let ways = pulse_ways()
+    let most: u64 = 0
+    for size in [-1i64, 0, 1, 2, 3] {
+        for band in 0..END {
+            let n = if size < 0 { wide(band) / 2 } else { wide(band) << size }
+            if n < 2 { continue }
+            let k = pulses_at(COSTS[costs(band, size)])
+            let sum = way_of(ways.view_of(), n.to_u64(), k) + way_of(ways.view_of(), n.to_u64(), k + 1)
+            assert sum < WORD
+            if sum > most { most = sum }
+        }
+    }
+    // The table of libopus goes up to what fits.
+    assert most > WORD / 8
+}
+
 test "every piece has the same length, whatever the sound is" {
     let e = Encoder.new()
     for turn in 0..30u64 {

@@ -1,5 +1,11 @@
 namespace wb_app
 
+test "no two stores have the same folder for their files" {
+    let all = [files_folder("", "/cache"), files_folder("/a/one.db", "/cache"), files_folder("/a/two.db", "/cache")]
+    assert all[0] == "/cache/demo" || std.os.target() is .Windows
+    assert all[0] != all[1] && all[1] != all[2] && all[0] != all[2]
+}
+
 priv fn full_folder(name: str) -> str needs { std.sys.Fs } {
     let folder = "build/tests/${name}"
     let _ = try std.sys.Fs.remove_tree(folder)

@@ -7,9 +7,9 @@ test "without a microphone it says so, and with one it opens, listens and closes
             .Ok(m) => {
                 let mic = move m
                 // The first tenth of a second comes soon. A computer that gives none in two seconds says that it has no sound.
-                let (heard, until): (Vec<u8>, u64) = ([], std.sys.Clock.now() + 2_000_000_000)
-                while heard.is_empty() && std.sys.Clock.now() < until { if mic.take() is .Some(more) { heard = more.clone() } else { break } }
-                assert heard.len() % 2 == 0 && heard.len() <= MIC_RATE * 2
+                let (heard, there, until): (Vec<u8>, bool, u64) = ([], true, std.sys.Clock.now() + 2_000_000_000)
+                while there && heard.is_empty() && std.sys.Clock.now() < until { if mic.take() is .Some(more) { heard = more.clone() } else { there = false } }
+                assert there && heard.len() % 2 == 0 && heard.len() <= MIC_RATE * 2
                 let rest = mic.close()
                 assert rest.len() % 2 == 0
                 // Closing twice does no harm.
