@@ -361,7 +361,10 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             v.row("notice", ui.Box { style: st_warn, w: .Hug, h: .Hug }, |mut v| { v.text("text", s.notice, st_say) })
         }
         if s.may_write() == .Some(false) {
-            v.row("closed", ui.Box { style: st, w: .Fill, h: .Fixed(46.0), align: .Center, justify: .Center }, |mut v| { v.text("t", s.closed_words(), ink(mut v, 14.0, t.muted, false)) })
+            v.row("closed", ui.Box { style: st, w: .Fill, h: .Fixed(46.0), gap: 12.0, align: .Center, justify: .Center }, |mut v| {
+                words_line(a, mut v, "t", s.closed_words(), .Hug, a.chat_w() - 180.0, 20.0, 14.0, t.muted, false)
+                if s.blocked_here() && s.model.can.block && !s.reads { word_button(mut v, "free", words.UNBLOCK, false, t, .Unblock { person: s.model.current.clone() }) }
+            })
             return
         }
         if s.recorded() is .Some(r) {
@@ -479,6 +482,10 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         .Votes { id } => votes_panel(a, id, t, mut v)
         .Readers { .. } => readers_panel(a, t, mut v)
         .Crowd => crowd_panel(a, t, mut v)
+        .Filters => menu_panel(a, filter_rows(a.state), 260.0, t, mut v)
+        .Main => menu_panel(a, main_rows(a.state), 260.0, t, mut v)
+        .Blocked => blocked_panel(a, t, mut v)
+        .Lists => lists_panel(a, t, mut v)
         .Chat { id, step } => chat_panel(a, id, step, t, mut v)
         .Prefs => prefs_panel(a, t, mut v)
         .Unlink => unlink_question(a.state, t, mut v)

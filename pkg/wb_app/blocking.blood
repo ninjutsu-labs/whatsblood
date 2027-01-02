@@ -1,0 +1,49 @@
+/// People who are blocked: nothing can be written to them, and the list of them is in the settings.
+namespace wb_app
+
+pub fn State.is_blocked(s: State, person: str) -> bool { s.model.blocked.contains(person) }
+
+/// The open chat is with somebody who is blocked.
+pub fn State.blocked_here(s: State) -> bool { !s.model.current.is_empty() && s.is_blocked(s.model.current) }
+
+pub fn State.unblock(mut s: State, person: str) {
+    if !s.model.can.block || !s.is_blocked(person) { return }
+    let serial = s.next_serial(false)
+    s.out.push(.Block { serial, person: person.clone(), on: false })
+}
+
+pub fn State.blocked_name(s: State, person: str) -> str {
+    if s.model.chat_at(person) is .Some(i) { return wb_model.one_line(s.model.chats[i].name) }
+    if s.crowd.people.find_index({ p => p.id == person }) is .Some(i) { return wb_model.one_line(s.crowd.people[i].name) }
+    words.SOMEBODY.clone()
+}
+
+/// So many are drawn. Whoever has blocked more finds the others in their chats.
+priv const BLOCKED_MOST: u64 = 200
+priv const BLOCKED_W: f32 = 400.0
+
+/// The names that the panel shows, for the emoji in them.
+pub fn State.blocked_names(s: State) -> Vec<str> { [s.blocked_name(s.model.blocked[k]) for k in 0..std.num.min<u64>(s.model.blocked.len(), BLOCKED_MOST)] }
+
+pub fn blocked_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let n = std.num.min<u64>(s.model.blocked.len(), BLOCKED_MOST)
+    middle_panel(mut v, t, BLOCKED_W) { mut v =>
+        v.text("title", words.BLOCKED, ink(mut v, 16.0, t.text, true))
+        if n == 0 { v.text("none", words.NOBODY_BLOCKED, ink(mut v, 14.0, t.muted, false)) }
+        else {
+            v.scroll("people", ui.Box { w: .Fill, h: .Fixed(std.num.min<f32>(n.to_f32() * 50.0, std.num.clamp<f32>(v.vp().h - 260.0, 100.0, 350.0))) }, |mut v| {
+                for k in 0..n {
+                    let id = s.model.blocked[k]
+                    let name = s.blocked_name(id)
+                    v.row_ix(k, ui.Box { w: .Fill, h: .Fixed(50.0), gap: 12.0, align: .Center }, |mut v| {
+                        avatar(mut v, id, name, 36.0)
+                        words_line(a, mut v, "name", name, .Fill, BLOCKED_W - 220.0, 20.0, 14.5, t.text, false)
+                        if s.model.can.block && !s.reads { word_button(mut v, "free", words.UNBLOCK, false, t, .Unblock { person: id.clone() }) }
+                    })
+                }
+            })
+        }
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, justify: .End }, |mut v| { word_button(mut v, "keep", words.CLOSE, false, t, .Back) })
+    }
+}

@@ -27,6 +27,14 @@ pub enum Over {
     Readers { id: str }
     /// New chats and groups, see `State.crowd`.
     Crowd
+    /// Every filter of the chats, and the own lists.
+    Filters
+    /// What is about the whole program.
+    Main
+    /// Who is blocked.
+    Blocked
+    /// One's own lists, see `State.listing`.
+    Lists
     /// What can be done with this chat.
     Chat { id: str, step: ChatStep }
     Prefs
@@ -112,7 +120,12 @@ pub enum Msg {
     Step { by: i64 }
     Scroll { dy: f32 }
     ScrollChats { dy: f32 }
-    Filter { to: Filter }
+    /// `list` is only for `Filter.List`.
+    Filter { to: Filter, list: str }
+    Lists { it: ListMsg }
+    Unblock { person: str }
+    /// Up and down in a menu with so many lines.
+    StepMenu { by: i64, count: u64 }
     Newest
     Search { text: str }
     /// Opens the search inside this chat.
@@ -142,7 +155,6 @@ pub enum Msg {
     /// What can be done with this chat, asked in the list or at the head of the chat.
     ChatMenu { id: str, head: bool }
     ChatDo { id: str, what: ChatAct }
-    LightChat { by: i64 }
     /// Yes to the new security key of this person.
     Trust { person: str }
     Board { it: BoardMsg }
@@ -280,6 +292,11 @@ pub struct State {
     pub stick: bool = true
     pub query: str = ""
     pub filter: Filter = .All
+    /// The list that is shown with `Filter.List`, and the chats in it, or the favourites.
+    pub list: str = ""
+    in_list: Set<str> = Set.new<str>()
+    pub counts: Counts = Counts {}
+    pub listing: Listing = Listing {}
     /// The chat that was opened while only the unread ones are listed.
     pub kept: str = ""
     /// With a filter: the places of the chats that the list shows.
@@ -450,6 +467,8 @@ priv fn State.rebuild_rows(mut s: State) {
 
 pub fn State.rebuild_chats(mut s: State) {
     s.sift()
+    // The places of the chats have changed.
+    s.sift_listing()
     s.chats_moved()
     let want = s.listed()
     if s.chats.len() == want { return }
@@ -656,6 +675,13 @@ priv fn State.draft_of(s: State, id: str) -> str {
 
 fn State.open(mut s: State, id: str) {
     if id == s.model.current || s.model.chat_at(id) is .None { return }
+    s.turn_to(id)
+}
+
+/// Back to the empty page. What was written there stays as a draft.
+pub fn State.close_chat(mut s: State) { if !s.model.current.is_empty() { s.turn_to("") } }
+
+priv fn State.turn_to(mut s: State, id: str) {
     s.stop_typing()
     s.stop_edit()
     s.due = ""
@@ -684,7 +710,7 @@ fn State.open(mut s: State, id: str) {
     s.reply = .None
     s.over = .None
     s.expanded = Set.new<str>()
-    s.out.push(.Open { chat: id.clone() })
+    if !id.is_empty() { s.out.push(.Open { chat: id.clone() }) }
     s.room = .None
     s.room_names = Map.new<str, str>()
     s.seen = .None
@@ -739,6 +765,7 @@ pub fn State.in_group(s: State) -> bool { if s.model.chat_at(s.model.current) is
 /// Whether I may write in the open chat. `.None`: the client did not say it yet.
 pub fn State.may_write(s: State) -> Option<bool> {
     if s.reads { return .Some(false) }
+    if s.blocked_here() { return .Some(false) }
     if !s.in_group() { return .Some(true) }
     if s.room is .Some(i) { .Some(i.may_write) } else { .None }
 }
@@ -857,7 +884,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .OpenChat { id } => { if id == s.model.current { s.unmark(id) }; s.open(id) }
         .ChatMenu { id, head } => { s.menu_at_head = head; s.chat_do(id, .Ask { step: .Menu }) }
         .ChatDo { id, what } => s.chat_do(id, what)
-        .LightChat { by } => s.light_chat(by)
+        .Unblock { person } => s.unblock(person)
         .Step { by } => {
             let at = match s.open_row() { .Some(i) => i.to_i64() + by, .None => 0 }
             if at < 0 { return }
@@ -872,7 +899,9 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.seen()
         }
         .ScrollChats { dy } => { s.sliding_until = 0; let _ = s.chats.scroll_by(dy); s.stood = s.standing() }
-        .Filter { to } => s.set_filter(to)
+        .Filter { to, list } => s.set_filter(to, list)
+        .Lists { it } => s.list_update(it)
+        .StepMenu { by, count } => s.step_lit(count, by)
         .Newest => { s.newest(); s.seen() }
         .Search { text } => {
             s.query = move text
@@ -950,6 +979,8 @@ pub fn State.update(mut s: State, move msg: Msg) {
             else if s.finding is .Some(_) { s.finding = .None }
             else if s.page_open { s.page_open = false }
             else if !s.query.is_empty() { s.query = ""; s.model.hits = [] }
+            else if s.filter == .Archive { s.set_filter(.All, "") }
+            else { s.close_chat() }
             s.asks.push(.FocusText)
         }
         .Board { it } => s.board_update(it)
@@ -964,6 +995,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .CallTake { row } => s.call_take(row)
         .Page { it } => s.page_update(it)
         .React { id, emoji } => {
+            if s.blocked_here() { s.over = .None; s.say(s.closed_words()); return }
             let .Some(i) = s.model.message_at(id) else { return }
             let next = if my_reaction(s.model.messages[i]) == emoji { "" } else { move emoji }
             s.out.push(.React { chat: s.model.current.clone(), id: move id, emoji: move next })

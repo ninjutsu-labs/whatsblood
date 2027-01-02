@@ -113,11 +113,12 @@ priv fn rail(s: State, logo: ui.ImageId, t: Theme, mut v: ui.View<Msg>) {
     v.col("rail", ui.Box { style: st, w: .Fixed(RAIL_W), h: .Fill, gap: 14.0, align: .Center }, |mut v| {
         if logo.is_none() { icon(mut v, "logo", .Theme, 36.0, t.accent) } else { v.image("logo", ui.Size.new(36.0, 36.0), logo) }
         v.describe_image(words.APP)
-        icon_button(mut v, "chats", words.CHATS, .Chats, 40.0, t, t.accent_text, .Newest)
+        v.stack("chats", ui.Box { w: .Fixed(44.0), h: .Fixed(40.0) }, |mut v| {
+            icon_button(mut v, "button", words.CHATS, .Chats, 40.0, t, t.accent_text, .Newest)
+            if s.counts.all > 0 { v.row("many", ui.Box { w: .Fill, h: .Hug, justify: .End }, |mut v| { badge(mut v, s.counts.all, t) }) }
+        })
         icon_button(mut v, "stars", words.STARRED, .Star, 40.0, t, t.muted, .Page { it: .Stars })
         icon_button(mut v, "theme", words.THEME, .Theme, 40.0, t, t.muted, .SetLook { look: s.look.next() })
-        icon_button(mut v, "keys", words.KEYS, .Keys, 40.0, t, t.muted, .Show { over: .Keys })
-        icon_button(mut v, "about", words.ABOUT, .Info, 40.0, t, t.muted, .ReadPage { page: 0 })
         v.rect("space", ui.Box { w: .Fixed(1.0), h: .Fill })
         icon_button(mut v, "prefs", words.SETTINGS, .Gear, 40.0, t, t.muted, .Prefs { it: .Open })
     })
@@ -253,6 +254,7 @@ priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         v.row("title", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| {
             v.text_box("app", words.APP, .Fill, .Fixed(28.0), st_title)
             if !s.reads { icon_button(mut v, "new", words.NEW_CHAT, .Plus, 32.0, t, t.text, .Crowd { it: .Start { step: .Chat } }) }
+            icon_button(mut v, "main", words.MAIN_MENU, .Dots, 32.0, t, t.text, .Show { over: .Main })
         })
         if !s.model.trouble.is_empty() {
             let st_warn = fill(mut v, t.warn, 10.0, ui.Insets.xy(12.0, 10.0))
@@ -267,7 +269,7 @@ priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         v.field("search", words.SEARCH, s.query, ui.FieldSpec { h: .Fixed(38.0), style: st_search }) { move text => .Search { text } }
         coming_line(s, t, mut v)
         if s.query.trim().is_empty() {
-            filters(s, t, mut v)
+            filters(a, t, mut v)
             archive_row(s, t, mut v)
             if s.listed() == 0 { v.text("nothing", nothing_passes(s.filter), ink(mut v, 14.0, t.muted, false)) }
             let at = s.chats.shown()
@@ -311,7 +313,7 @@ priv fn head(a: Scenery, c: wb_model.Chat, t: Theme, mut v: ui.View<Msg>) {
         v.on_click(.Page { it: .Open })
         v.describe_label(words.ABOUT_CHAT)
         if s.tray.files.is_empty() { icon_button(mut v, "find", words.FIND, .Search, 40.0, t, t.muted, if s.finding is .Some(_) { .CloseFind } else { .OpenFind }) }
-        if !s.reads { icon_button(mut v, "menu", words.CHAT_MENU, .Dots, 40.0, t, t.muted, .ChatMenu { id: c.id.clone(), head: true }) }
+        icon_button(mut v, "menu", words.CHAT_MENU, .Dots, 40.0, t, t.muted, .ChatMenu { id: c.id.clone(), head: true })
     })
 }
 

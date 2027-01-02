@@ -25,6 +25,7 @@ fn State.chat_goes(mut s: State, e: wb_model.Event) {
             let about_it = s.crowd.chat == chat && !(s.crowd.step is .Chat || s.crowd.step is .Group || s.crowd.step is .Name)
             if s.over is .Crowd && about_it { s.over = .None }
             if s.over is .Chat { id, .. } && id == chat { s.over = .None }
+            if s.over is .Lists && s.listing.step == .Of && s.listing.chat == chat { s.over = .None }
             if chat != s.model.current { return }
             s.editing = .None
             s.picked = .None
@@ -40,7 +41,7 @@ fn State.chat_goes(mut s: State, e: wb_model.Event) {
             s.draft = ""
             s.asks.push(.SetText { text: "" })
             // What is about the whole program stays open.
-            if !(s.over is .Prefs || s.over is .Stars || s.over is .Keys || s.over is .About || s.over is .Crowd) { s.over = .None }
+            if !(s.over is .Prefs || s.over is .Stars || s.over is .Keys || s.over is .About || s.over is .Crowd || s.over is .Filters || s.over is .Lists || s.over is .Main || s.over is .Blocked) { s.over = .None }
         }
         _ => {}
     }

@@ -1,0 +1,46 @@
+/// The lists of chats, who is blocked, and a chat piece by piece for a file.
+namespace wb_store
+
+/// So many messages of an export come at once.
+const EXPORT_PAGE: u64 = 500
+
+/// All lists in their order, the favourites too.
+pub fn Store.lists(mut s: Store) -> Vec<wb_model.List> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT id, name FROM list ORDER BY at", [])?
+    let out: Vec<wb_model.List> = []
+    for r in 0..rows.len() {
+        let of = s.db.query_params("SELECT chat FROM listed WHERE list = ? ORDER BY at", [t(word(rows, r, 0))])?
+        out.push(wb_model.List { id: word(rows, r, 0), name: word(rows, r, 1), chats: [word(of, k, 0) for k in 0..of.len()] })
+    }
+    out
+}
+
+pub fn Store.blocked(mut s: Store) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT who FROM blocked ORDER BY at", [])?
+    [word(rows, r, 0) for r in 0..rows.len()]
+}
+
+fn put_lists(mut db: bsqlite.Database, lists: [wb_model.List]) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec("DELETE FROM list; DELETE FROM listed")?
+    for l in lists {
+        let _ = db.exec_params("INSERT OR IGNORE INTO list(id, name) VALUES (?, ?)", [t(l.id), t(l.name)])?
+        for c in l.chats { let _ = db.exec_params("INSERT OR IGNORE INTO listed(list, chat) VALUES (?, ?)", [t(l.id), t(c)])? }
+    }
+}
+
+fn put_blocked(mut db: bsqlite.Database, people: [str]) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec("DELETE FROM blocked")?
+    for p in people { let _ = db.exec_params("INSERT OR IGNORE INTO blocked(who) VALUES (?)", [t(p)])? }
+}
+
+/// The messages of a chat behind row `after`, the oldest first, and the row to go on from. A message that is deleted in between
+/// does not stop it, as a row is only a place. 0 is the beginning, and the end.
+pub fn Store.export(mut s: Store, chat: str, after: i64, limit: u64) -> (Vec<wb_model.Message>, i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let from = if after == 0 { std.i64.MIN } else { after }
+    let shown = s.shown()?
+    let rows = s.db.query_params("SELECT m.n FROM msg m WHERE m.chat = ? AND m.n > ?$shown ORDER BY m.n LIMIT ?", [t(chat), .Int(from), n(limit + 1)])?
+    let out: Vec<wb_model.Message> = []
+    let most = std.num.min<u64>(rows.len(), limit)
+    for r in 0..most { out.push(message_at(mut s.db, int(rows, r, 0))?) }
+    (out, if rows.len() > limit { int(rows, most - 1, 0) } else { 0 })
+}

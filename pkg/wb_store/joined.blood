@@ -42,6 +42,10 @@ priv fn join(mut db: bsqlite.Database, chat: str, was: str) needs { std.sys.Fs }
     let _ = db.exec_params("UPDATE also SET chat = ? WHERE chat = ?", [t(chat), t(was)])?
     let _ = db.exec_params("DELETE FROM also WHERE was = ?", [t(chat)])?
     let _ = db.exec_params("INSERT OR REPLACE INTO also VALUES (?, ?)", [t(was), t(chat)])?
+    for (table, who) in [("listed", "chat"), ("blocked", "who")] {
+        let _ = db.exec_params("UPDATE OR IGNORE $table SET $who = ? WHERE $who = ?", [t(chat), t(was)])?
+        let _ = db.exec_params("DELETE FROM $table WHERE $who = ?", [t(was)])?
+    }
     // What is still to be tidied up is found under the name of now.
     // When there is one under both names, each is done under its own.
     let _ = db.exec_params("UPDATE OR IGNORE gone SET chat = ? WHERE chat = ?", [t(chat), t(was)])?

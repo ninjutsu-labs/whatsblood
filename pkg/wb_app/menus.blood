@@ -1,0 +1,63 @@
+/// A menu beside the button or the row that it belongs to: lines with a sign, by mouse and by keyboard.
+namespace wb_app
+
+pub struct MenuRow {
+    pub icon: Icon
+    pub label: str
+    pub msg: Msg
+    /// Cannot be taken back, or nearly.
+    pub hard: bool = false
+    /// A line above it.
+    pub rule: bool = false
+    /// The one that is chosen now.
+    pub on: bool = false
+}
+
+priv const MENU_ROW: f32 = 36.0
+priv const MENU_RULE: f32 = 9.0
+
+/// How high the menu is. A low window cuts it, and then it scrolls.
+pub fn menu_height(rows: [MenuRow], room: f32) -> f32 {
+    let h: f32 = 10.0
+    for r in rows { h += if r.rule { MENU_ROW + MENU_RULE } else { MENU_ROW } }
+    std.num.min<f32>(h, std.num.max<f32>(room - 16.0, MENU_ROW))
+}
+
+pub fn menu_panel(a: Scenery, rows: Vec<MenuRow>, w: f32, t: Theme, mut v: ui.View<Msg>) {
+    let h = menu_height(rows, v.vp().h)
+    let st = v.style(ui.Style { bg: .Some(t.side), radius: 14.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(5.0) })
+    let (x, y) = beside(a.spot, ui.Size.new(w, h), v.vp())
+    v.rect("away", ui.Box { w: .Fill, h: .Fill })
+    v.on_click(.Back)
+    v.key(.Up, ui.Mods {}, .StepMenu { by: -1, count: rows.len() })
+    v.key(.Down, ui.Mods {}, .StepMenu { by: 1, count: rows.len() })
+    if a.state.lit is .Some(k) && k < rows.len() { v.key(.Enter, ui.Mods {}, rows[k].msg.clone()) }
+    v.col("over", ui.Box { style: v.style(coming()), w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }, |mut v| {
+        v.scroll("panel", ui.Box { style: st, w: .Fixed(w), h: .Fixed(h) }, |mut v| {
+            for k in 0..rows.len() {
+                let r = rows[k]
+                if r.rule { v.col("rule ${k}", ui.Box { w: .Fill, h: .Fixed(MENU_RULE), justify: .Center }, |mut v| { line(mut v, "l", t, false) }) }
+                let color = if r.hard || r.on { t.accent_text } else { t.text }
+                let st_item = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(12.0, 0.0), hover_bg: .Some(t.hover), bg: if a.state.lit == .Some(k) { .Some(t.hover) } else { .None } })
+                v.row_ix(k, ui.Box { style: st_item, w: .Fill, h: .Fixed(MENU_ROW), gap: 12.0, align: .Center }, |mut v| {
+                    icon(mut v, "i", r.icon, 19.0, if r.hard || r.on { t.accent_text } else { t.muted })
+                    words_line(a, mut v, "t", r.label, .Fill, w - 75.0, 20.0, 14.5, color, r.on)
+                })
+                v.on_click(r.msg.clone())
+                v.describe_label(r.label)
+            }
+        })
+    })
+}
+
+/// The three dots beside the plus: what is about the whole program.
+pub fn main_rows(s: State) -> Vec<MenuRow> {
+    let out: Vec<MenuRow> = []
+    if !s.reads { out.push(MenuRow { icon: .People, label: words.NEW_GROUP.clone(), msg: .Crowd { it: .Start { step: .Group } } }) }
+    out.push(MenuRow { icon: .Star, label: words.STARRED.clone(), msg: .Page { it: .Stars } })
+    out.push(MenuRow { icon: .Gear, label: words.SETTINGS.clone(), msg: .Prefs { it: .Open } })
+    out.push(MenuRow { icon: .Keys, label: words.KEYS.clone(), msg: .Show { over: .Keys } })
+    out.push(MenuRow { icon: .Info, label: words.ABOUT.clone(), msg: .ReadPage { page: 0 } })
+    if !s.demo && s.can_unlink { out.push(MenuRow { icon: .Left, label: words.UNLINK.clone(), msg: .Link { it: .AskUnlink }, hard: true, rule: true }) }
+    out
+}

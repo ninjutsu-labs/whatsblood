@@ -1,0 +1,58 @@
+namespace wb_store
+
+priv fn in_chat(chat: str, id: str, at: i64) -> wb_model.Message {
+    wb_model.Message { id: id.clone(), chat: chat.clone(), from: chat.clone(), name: "Anna", at, body: .Text { text: "garlic $id" } }
+}
+
+test "lists and blocked people are there after a new start, in their order" {
+    provide { std.sys.MemFs } {
+        let all: Vec<wb_model.List> = [
+            wb_model.List { id: wb_model.FAVOURITES.clone(), chats: ["b", "a"] }, wb_model.List { id: "9", name: "Family", chats: ["a", "not here"] },
+            wb_model.List { id: "2", name: "It's \"work\"" }
+        ]
+        {
+            let s = Store.open("/a.db")?
+            defer s.close()
+            assert s.lists()?.is_empty() && s.blocked()?.is_empty()
+            let _ = s.commit([], [.Lists { lists: [wb_model.List { id: "old", name: "Old", chats: ["a"] }] }, .Lists { lists: all.clone() }, .Blocked { people: ["z", "a"] }])?
+        }
+        let s = Store.open("/a.db")?
+        defer s.close()
+        assert s.lists()? == all && s.blocked()? == ["z", "a"]
+        let _ = s.commit([], [.Lists { lists: [] }, .Blocked { people: [] }])?
+        assert s.lists()?.is_empty() && s.blocked()?.is_empty()
+    }
+}
+
+test "a chat under its other address stays in a list once, and a chat that is gone leaves all of them" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([in_chat("was", "1", 10), in_chat("now", "2", 20), in_chat("c", "3", 30)])?
+        let _ = s.commit([], [.Lists { lists: [wb_model.List { id: "x", name: "X", chats: ["was", "c", "now"] }, wb_model.List { id: "y", name: "Y", chats: ["was"] }] }, .Blocked { people: ["was"] }])?
+        let _ = s.commit([], [.Joined { chat: "now", was: "was" }])?
+        let lists = s.lists()?
+        assert lists[0].chats.len() == 2 && lists[0].chats.contains("now") && lists[0].chats.contains("c") && lists[1].chats == ["now"] && s.blocked()? == ["now"]
+        let _ = s.commit([], [.Cleared { chat: "now", until: 99, stars: false }, .ChatGone { chat: "now" }])?
+        let after = s.lists()?
+        assert after.len() == 2 && after[0].chats == ["c"] && after[1].chats.is_empty()
+    }
+}
+
+test "a chat is read from the oldest message on, piece by piece, also when one goes in between" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([in_chat("a", "m$i", 100 + i) for i in 0i64..7])?
+        s.save([in_chat("b", "other", 103)])?
+        let (first, next) = s.export("a", 0, 3)?
+        assert [m.id.clone() for m in first] == ["m0", "m1", "m2"] && next != 0
+        // The one at the edge, and the next one.
+        let _ = s.commit([], [.Gone { chat: "a", id: "m2" }, .Gone { chat: "a", id: "m3" }])?
+        let (second, later) = s.export("a", next, 3)?
+        assert [m.id.clone() for m in second] == ["m4", "m5", "m6"] && later == 0
+        let (none, end) = s.export("nobody", 0, 3)?
+        assert none.is_empty() && end == 0
+        assert s.answer(.AskExport { serial: 5, chat: "a", after: 0 })? is .Some(.ExportPage { serial, messages, next: last }) && serial == 5 && messages.len() == 5 && last == 0
+    }
+}

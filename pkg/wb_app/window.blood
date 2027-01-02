@@ -168,7 +168,7 @@ priv fn settle(scene: ui.Scene<Msg>, id: ui.Id, mut list: ui.VList) -> bool {
 /// The message field has the focus unless the person went somewhere else: into the search, or to a button
 /// with the keyboard. So whoever just starts to write, writes a message. Over a photo the keys belong to the photo.
 priv fn Desk.keep_focus(mut d: Desk) {
-    if d.a.state.model.current.is_empty() { return }
+    if d.a.state.model.current.is_empty() && !(d.a.state.over is .Crowd || d.a.state.over is .Lists) { return }
     // In the middle of a click this would take the click away.
     if !d.scene.pressed().is_none() { return }
     let at = d.scene.focused()
@@ -183,7 +183,7 @@ priv fn Desk.keep_focus(mut d: Desk) {
         }
         return
     }
-    if d.a.state.over is .Poll || d.a.state.over is .Crowd {
+    if d.a.state.over is .Poll || d.a.state.over is .Crowd || d.a.state.over is .Lists {
         let first = front_id().child("over").child("panel").child(if d.a.state.over is .Poll { "question" } else { "field" })
         if d.to_pass && d.scene.rect_of(first) is .Some(_) {
             d.to_pass = false
@@ -234,6 +234,8 @@ priv fn Desk.find_spot(mut d: Desk) {
         // In a group the photo itself, when it has a tile.
         if photos > 1 && tile_at(photos, i - first) is .Some((r, c)) { now = d.scene.rect_of(bubble.child("group").index(r).child("t${c}")) }
     }
+    if d.a.state.over is .Filters { now = d.scene.rect_of(ui.key("window").child("parts").child("side").child("filters").child("more")) }
+    if d.a.state.over is .Main { now = d.scene.rect_of(ui.key("window").child("parts").child("side").child("title").child("main")) }
     if d.a.state.over is .Chat { id, .. } {
         let parts = ui.key("window").child("parts")
         let s = d.a.state

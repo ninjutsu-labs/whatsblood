@@ -201,9 +201,9 @@ fn open_history(path: str, l: Line, now: i64, files: str, calm_ns: u64) -> (Opti
             if !k.listed {
                 s.now = now
                 // An empty list would look as if all chats were gone.
-                let chats = try s.chats()
+                let chats = try of_chats(mut s)
                 match move chats {
-                    .Ok(list) => { k.listed = true; let _ = l.listed.try_send(true); l.say([.Chats { chats: move list }], true) }
+                    .Ok(list) => { k.listed = true; let _ = l.listed.try_send(true); l.say(move list, true) }
                     .Err(e) => {
                         if wb_store.is_damage(e) {
                             // Without the list of chats nothing of it can be used.
@@ -290,7 +290,7 @@ priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job
         .Over => k.over = true
         // The client has never started, or the window would have asked it.
         .Forget => { k.forget = true; k.over = true }
-        .List { now } => { s.now = now; match try s.chats() { .Ok(list) => l.say([.Chats { chats: list }], true), .Err(_) => l.say([], true) } }
+        .List { now } => { s.now = now; match try of_chats(mut s) { .Ok(list) => l.say(list, true), .Err(_) => l.say([], true) } }
         .Needed => {
             while !k.saves.is_empty() && (try k.save(mut s, l)) is .Ok(_) {}
             let names: Option<Vec<str>> = if k.saves.is_empty() { try s.names_waiting() } else { .None }
@@ -390,7 +390,7 @@ priv fn Keeper.settle(mut k: Keeper, l: Line) {
 priv fn Keeper.reach(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } fails { bsqlite.Error } {
     let there = try {
         s.revive()?
-        if !k.listed { l.say([.Chats { chats: s.chats()? }], false); let _ = l.listed.try_send(true) }
+        if !k.listed { l.say(of_chats(mut s)?, false); let _ = l.listed.try_send(true) }
     }
     if there is .Err(e) {
         for (command, now) in std.mem.replace(mut k.asks, []) {
@@ -505,4 +505,9 @@ priv fn Keeper.save(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.s
     }
     if k.saves.is_empty() || failure is .Some(_) { k.settle(l) }
     if failure is .Some(e) { fail e }
+}
+
+/// The list of chats as the file knows it, and what belongs to it.
+priv fn of_chats(mut s: wb_store.Store) -> Vec<wb_model.Event> needs { std.sys.Fs } fails { bsqlite.Error } {
+    [.Chats { chats: s.chats()? }, .Lists { lists: s.lists()? }, .Blocked { people: s.blocked()? }]
 }

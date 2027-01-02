@@ -1,0 +1,51 @@
+/// The favourites, own lists, and who is blocked, in the demo.
+namespace wb_demo
+
+fn first_lists() -> Vec<wb_model.List> {
+    [
+        wb_model.List { id: wb_model.FAVOURITES.clone(), chats: ["grandma", "owls"] }
+        wb_model.List { id: "list-family", name: "Family", chats: ["grandma", "aunt"] }
+        wb_model.List { id: "list-night", name: "Night shift", chats: ["owls", "werewolves", "band"] }
+    ]
+}
+
+fn Demo.order_lists(mut d: Demo, c: wb_model.Command, mut out: Vec<wb_model.Event>) {
+    let (serial, why) = match c {
+        .Block { serial, person, on } => {
+            d.blocked.retain({ p => p != person })
+            if on { d.blocked.push(person.clone()) }
+            out.push(.Blocked { people: d.blocked.clone() })
+            out.push(.Done { serial, why: .Nothing })
+            return
+        }
+        .NewList { serial, name, chats } => {
+            d.made += 1
+            d.lists.push(wb_model.List { id: "list-${d.made}", name: name.clone(), chats: chats.clone() })
+            (serial, wb_model.Why.Nothing)
+        }
+        .RenameList { serial, list, name } => {
+            let at = d.own_list(list)
+            if at is .Some(i) { d.lists[i].name = name.clone() }
+            (serial, if at is .Some(_) { wb_model.Why.Nothing } else { wb_model.Why.Other })
+        }
+        .DropList { serial, list } => {
+            let at = d.own_list(list)
+            if at is .Some(i) { let _ = try d.lists.remove(i) }
+            (serial, if at is .Some(_) { wb_model.Why.Nothing } else { wb_model.Why.Other })
+        }
+        .PutInList { serial, list, chat, on } => {
+            let at = d.lists.find_index({ l => l.id == list })
+            if at is .Some(i) {
+                d.lists[i].chats.retain({ x => x != chat })
+                if on { d.lists[i].chats.push(chat.clone()) }
+            }
+            (serial, if at is .Some(_) { wb_model.Why.Nothing } else { wb_model.Why.Other })
+        }
+        _ => return
+    }
+    out.push(.Lists { lists: d.lists.clone() })
+    out.push(.Done { serial, why })
+}
+
+/// The favourites are nobody's own.
+priv fn Demo.own_list(d: Demo, list: str) -> Option<u64> { if list == wb_model.FAVOURITES { .None } else { d.lists.find_index({ l => l.id == list }) } }

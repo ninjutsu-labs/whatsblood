@@ -87,7 +87,7 @@ pub enum PrefsMsg {
 pub fn State.prefs_update(mut s: State, m: PrefsMsg) {
     let old = s.prefs
     match m {
-        .Open => { if s.over is .None { s.over = .Prefs; s.storage.asked = false; s.asks.push(.AtLogin { wish: .None }); s.asks.push(.Weigh { sweep: false }) } else if s.over is .Prefs { s.over = .None } }
+        .Open => { if s.over is .None || s.over is .Main { s.over = .Prefs; s.storage.asked = false; s.asks.push(.AtLogin { wish: .None }); s.asks.push(.Weigh { sweep: false }) } else if s.over is .Prefs { s.over = .None } }
         .Turn { tab } => { s.prefs_tab = tab; s.storage.asked = false }
         .Size { percent } => { for size in SIZES { if size == percent { s.prefs.size = size } } }
         .SizeBy { by } => {
@@ -216,6 +216,9 @@ pub fn prefs_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                             choice(mut v, "c0", words.ON, s.prefs.receipts, true, t, .Prefs { it: .Receipts { on: true } })
                             choice(mut v, "c1", words.OFF, !s.prefs.receipts, true, t, .Prefs { it: .Receipts { on: false } })
                         }
+                    }
+                    setting(mut v, "blocked", words.BLOCKED, if s.model.blocked.is_empty() { words.NOBODY_BLOCKED } else { "" }, t) { mut v =>
+                        if !s.model.blocked.is_empty() { word_button(mut v, "show", words.show_blocked(s.model.blocked.len()), false, t, .Show { over: .Blocked }) }
                     }
                     // A client that only reads never offers it.
                     if s.can_be_seen {

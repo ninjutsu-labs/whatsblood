@@ -8,12 +8,13 @@ pub fn Action.only_reads(a: Action) -> bool { a is .OpenLink | .Copy | .Save | .
 /// Whether this changes something that others, or my phone, could notice.
 pub fn writes(m: Msg) -> bool {
     match m {
-        .Reply { .. } | .React { .. } | .ChatMenu { .. } | .ChatDo { .. } | .Poll { .. } | .Voice { .. } | .Stickers { .. } | .DeleteNow { .. }
+        .Reply { .. } | .React { .. } | .Lists { .. } | .Unblock { .. } | .Poll { .. } | .Voice { .. } | .Stickers { .. } | .DeleteNow { .. }
         | .PassTo { .. } | .PassEnter | .PassOn | .Cancel { .. } | .CancelGroup { .. } | .Retry { .. } | .Attach | .Paste | .Send => true
         .Act { what, .. } | .ActChosen { what } | .ActAll { what } => !what.only_reads()
+        .ChatDo { what, .. } => what.changes()
         .Crowd { it } => !(it is .Member { .. } | .Write)
         .Page { it } => it is .Vanish { .. }
-        .Show { over } => over is .Emoji | .EmojiFor { .. } | .React { .. } | .Add | .Poll | .Forward { .. } | .Delete { .. } | .Chat { .. }
+        .Show { over } => over is .Emoji | .EmojiFor { .. } | .React { .. } | .Add | .Poll | .Forward { .. } | .Delete { .. }
         _ => false
     }
 }

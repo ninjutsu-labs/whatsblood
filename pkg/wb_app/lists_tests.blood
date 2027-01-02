@@ -1,0 +1,151 @@
+/// Filters, favourites and lists, by real clicks.
+namespace wb_app
+
+priv fn in_filters(name: str) -> ui.Id { ui.key("window").child("parts").child("side").child("filters").child(name) }
+priv fn listed_ids(b: Bench) -> Vec<str> { [b.d.a.state.model.chats[i].id.clone() for i in b.d.a.state.passing_chats] }
+priv fn row_of_menu(b: Bench, label: str) -> ui.Id {
+    let .Some(k) = filter_rows(b.d.a.state).find_index({ r => r.label == label || r.label.starts_with("$label ") }) else { return ui.key("not offered") }
+    over_panel().index(k)
+}
+pub fn Bench.pick_filter(mut b: Bench, label: str) needs { std.sys.Fs, ui.WindowHost } {
+    b.click(in_filters("more"))
+    b.click(row_of_menu(b, label))
+}
+priv fn list_named(b: Bench, name: str) -> Option<wb_model.List> {
+    for l in b.d.a.state.model.lists { if l.name == name { return .Some(l.clone()) } }
+    .None
+}
+priv fn three() -> State {
+    let s = State.new(.Blood, false)
+    s.take(.Able { can: wb_model.CAN_ALL })
+    s.take(.Chats { chats: [
+        wb_model.Chat { id: "g", name: "Group", group: true, last_at: 9, unread: 7 }, wb_model.Chat { id: "a", name: "A", unread: 2, last_at: 8, muted: wb_model.FOREVER }
+        wb_model.Chat { id: "b", name: "B", last_at: 7, marked: true }, wb_model.Chat { id: "z", name: "Archived", unread: 4, last_at: 6, archived: true }, wb_model.Chat { id: "q", name: "Q", last_at: 5 }
+    ] })
+    s.take(.Lists { lists: [wb_model.List { id: wb_model.FAVOURITES.clone(), chats: ["q", "a"] }, wb_model.List { id: "1", name: "Work", chats: ["z", "q", "not here"] }, wb_model.List { id: "2", name: "  ", chats: ["a", "b", "g"] }] })
+    s
+}
+
+test "the numbers count chats and not messages, muted ones too, and none of the archive" {
+    let s = three()
+    let all = [x.text() for x in s.sieves()]
+    assert all == ["All", "Unread 3", "Favourites 1", "Groups 1", "Work", "No name 3"]
+    s.take(.Unread { chat: "a", count: 0 })
+    s.take(.Unread { chat: "g", count: 0 })
+    assert [x.text() for x in s.sieves()] == ["All", "Unread 1", "Favourites", "Groups", "Work", "No name 1"]
+}
+
+test "a list shows its chats as they stand in the list of all, and one that is deleted leads back to all" {
+    let s = three()
+    s.update(.Filter { to: .Favourites, list: "" })
+    assert [s.model.chats[i].id.clone() for i in s.passing_chats] == ["a", "q"]
+    s.update(.Filter { to: .List, list: "2" })
+    assert [s.model.chats[i].id.clone() for i in s.passing_chats] == ["g", "a", "b"]
+    s.take(.Joined { chat: "b2", was: "b" })
+    assert [s.model.chats[i].id.clone() for i in s.passing_chats] == ["g", "a", "b2"]
+    s.take(.Cleared { chat: "a", until: 99, stars: false })
+    s.take(.ChatGone { chat: "a" })
+    assert [s.model.chats[i].id.clone() for i in s.passing_chats] == ["g", "b2"]
+    s.take(.Lists { lists: [] })
+    assert s.filter == .All && s.listed() == 3
+}
+
+test "the row above the chats holds what fits, and always the chosen one" {
+    assert in_row([10.0, 10.0, 10.0], 0, 30.0) == [0u64, 1, 2]
+    assert in_row([10.0, 10.0, 10.0], 0, 29.0) == [0u64, 1]
+    assert in_row([10.0, 10.0, 10.0, 15.0], 3, 30.0) == [0u64, 3]
+    assert in_row([50.0, 10.0], 0, 20.0) == [0u64] && in_row([50.0], 0, 20.0) == [0u64]
+}
+
+test "the filters stay inside the side, and what has no room is chosen in the menu" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let edge = RAIL_W + SIDE_W - 9.0
+        let last = b.d.scene.rect_of(in_filters("more")) ?? ui.Rect { x: 0.0, y: 0.0, w: 9999.0, h: 0.0 }
+        assert last.x + last.w <= edge
+        for x in b.d.a.state.sieves() {
+            let inside = match b.d.scene.rect_of(in_filters(x.key)) { .Some(r) => r.x + r.w <= last.x, .None => x.to == .Groups || x.to == .List }
+            assert inside
+        }
+        b.pick_filter("Groups")
+        assert b.d.a.state.filter == .Groups && b.d.scene.rect_of(in_filters("groups")) is .Some(r) && r.x + r.w <= edge
+        b.pick_filter("Favourites")
+        assert listed_ids(b).len() == 2 && listed_ids(b).contains("grandma") && listed_ids(b).contains("owls")
+        b.pick_filter("Family")
+        assert b.d.a.state.over is .None && b.d.a.state.filter == .List && listed_ids(b).len() == 2 && listed_ids(b).contains("aunt")
+        // It stands above the chats as long as it is chosen.
+        assert b.d.scene.rect_of(in_filters("list list-family")) is .Some(r) && r.x + r.w <= RAIL_W + SIDE_W - 9.0
+        b.click(in_filters("all"))
+        assert b.d.scene.rect_of(in_filters("list list-family")) is .None
+    }
+}
+
+test "the menu of the filters is used by keyboard too" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.click(in_filters("more"))
+        for _ in 0..3 { b.put(.Key { key: .Down }) }
+        b.put(.Key { key: .Enter })
+        assert b.d.a.state.over is .None && b.d.a.state.filter == .Favourites
+        b.click(in_filters("more"))
+        b.put(.Key { key: .Escape })
+        assert b.d.a.state.over is .None && b.d.a.state.filter == .Favourites
+    }
+}
+
+test "a new list gets a name and its chats, and can be changed and deleted" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.pick_filter(words.NEW_LIST)
+        b.put(.Commit { text: "  Snacks  " })
+        b.click(over_panel().child("foot").child("go"))
+        // Nobody is in it yet, so it cannot be made.
+        assert b.d.scene.rect_of(over_panel().child("foot").child("go")) is .None
+        b.put(.Commit { text: "blood bank" })
+        b.put(.Key { key: .Enter })
+        b.click(over_panel().child("chats").index(0))
+        b.click(over_panel().child("foot").child("go"))
+        assert b.d.a.state.over is .None
+        let made = (list_named(b, "Snacks") ?? wb_model.List { id: "" }).chats
+        assert made.len() == 2 && made[0] == "bank"
+        let at = b.d.a.state.model.lists.len() - 1
+        let tools = over_panel().child("lists").index(at)
+        b.pick_filter(words.EDIT_LISTS)
+        b.click(tools.child("name it"))
+        b.put(.Commit { text: " at night" })
+        b.put(.Key { key: .Enter })
+        assert list_named(b, "Snacks at night") is .Some(_)
+        b.pick_filter(words.EDIT_LISTS)
+        b.click(tools.child("chats"))
+        b.click(over_panel().child("chats").index(0))
+        let first = b.d.a.state.model.chats[0].id.clone()
+        b.click(over_panel().child("foot").child("go"))
+        assert list_named(b, "Snacks at night") is .Some(now) && now.chats.contains(first) != made.contains(first)
+        b.pick_filter(words.EDIT_LISTS)
+        b.click(tools.child("drop"))
+        b.click(over_panel().child("foot").child("keep"))
+        assert list_named(b, "Snacks at night") is .Some(_)
+        b.pick_filter(words.EDIT_LISTS)
+        b.click(tools.child("drop"))
+        b.click(over_panel().child("foot").child("go"))
+        assert list_named(b, "Snacks at night") is .None && b.d.a.state.doing.is_empty()
+    }
+}
+
+test "whoever only reads sees the lists and changes none, and twenty are enough" {
+    let s = three()
+    s.reads = true
+    assert filter_rows(s).len() == 6
+    s.update(.Lists { it: .Start { step: .Name, list: "" } })
+    assert s.over is .None
+    s.reads = false
+    s.take(.Able { can: wb_model.Can {} })
+    assert filter_rows(s).len() == 6
+    s.update(.Lists { it: .Start { step: .Name, list: "" } })
+    assert s.over is .None
+    s.take(.Able { can: wb_model.CAN_ALL })
+    assert filter_rows(s).len() == 8
+    s.take(.Lists { lists: [wb_model.List { id: "$k", name: "List $k" } for k in 0..wb_model.LISTS_MOST] })
+    s.update(.Lists { it: .Start { step: .Name, list: "" } })
+    assert s.over is .None && s.notice == words.LISTS_FULL
+}

@@ -117,6 +117,12 @@ pub fn State.crowd_may(s: State, step: CrowdStep) -> bool {
     }
 }
 
+/// A step for the open group, also when its page is not open.
+pub fn State.crowd_here(mut s: State, step: CrowdStep) {
+    if s.page.chat != s.model.current || s.page.info is .None { s.page = Page { chat: s.model.current.clone(), info: s.room.clone() } }
+    s.start_crowd(step)
+}
+
 priv fn State.start_crowd(mut s: State, step: CrowdStep) {
     if !s.crowd_may(step) { return }
     // Names of the last time are kept until the new ones come.
@@ -278,6 +284,7 @@ priv fn State.crowd_failed(mut s: State, why: wb_model.Why, here: bool) {
 /// Instead of the message field.
 pub fn State.closed_words(s: State) -> str {
     if s.reads { return words.ONLY_READS }
+    if s.blocked_here() { return words.you_blocked(s.blocked_name(s.model.current)) }
     if s.room is .Some(i) && !i.members.is_empty() && i.members.find_index({ m => m.me }) is .None { words.NOT_IN_GROUP } else { words.ONLY_ADMINS }
 }
 

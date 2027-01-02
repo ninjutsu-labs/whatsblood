@@ -50,6 +50,10 @@ pub struct Model {
     pub trouble: str = ""
     /// The window has the keyboard, so what arrives in the open chat counts as read.
     pub focused: bool = true
+    pub can: Can = Can {}
+    pub lists: Vec<List> = []
+    /// The ids of their chats.
+    pub blocked: Vec<str> = []
     pub hits: Vec<Hit> = []
     pub hits_for: u64 = 0
     /// The ids behind `messages`, to drop doubles without a search.
@@ -497,6 +501,12 @@ pub fn Message.absorb(mut m: Message, other: Message) {
 }
 
 /// `.All` means that the open chat has to be asked for again.
+/// `was` is called `chat` now, and stays in its place. Nobody is in it twice.
+priv fn same_in(mut all: Vec<str>, chat: str, was: str) {
+    let .Some(i) = all.find_index({ x => x == was }) else { return }
+    if all.contains(chat) { let _ = try all.remove(i) } else { all[i] = chat.clone() }
+}
+
 priv fn Model.joined(mut m: Model, chat: str, was: str) -> Changed {
     if chat == was || chat.is_empty() || was.is_empty() { return .Nothing }
     for x in mut m.messages {
@@ -507,6 +517,8 @@ priv fn Model.joined(mut m: Model, chat: str, was: str) -> Changed {
         x.reactions = one_each(x.reactions.clone())
         x.body = with_voter(std.mem.replace(mut x.body, .Deleted), was, chat)
     }
+    for l in mut m.lists { same_in(mut l.chats, chat, was) }
+    same_in(mut m.blocked, chat, was)
     let .Some(old) = m.chat_at(was) else { return .Nothing }
     let both = false
     if m.chat_at(chat) is .Some(i) {
@@ -586,7 +598,10 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             .Results
         }
         // The window keeps these itself.
-        .FoundIn { .. } | .ShelfPage { .. } | .StarredPage { .. } | .Info { .. } | .Receipts { .. } | .Seen { .. } | .People { .. } | .Opened { .. } | .Done { .. } | .Sorry { .. } | .Refused { .. } | .Halted { .. } => .Nothing
+        .FoundIn { .. } | .ShelfPage { .. } | .StarredPage { .. } | .Info { .. } | .Receipts { .. } | .Seen { .. } | .People { .. } | .Opened { .. } | .Done { .. } | .Sorry { .. } | .Refused { .. } | .Halted { .. } | .ExportPage { .. } => .Nothing
+        .Able { can } => { m.can = can; .Chats }
+        .Blocked { people } => { m.blocked = move people; .Chats }
+        .Lists { lists } => { m.lists = move lists; .Chats }
         .Renamed { chat, name } => {
             let .Some(i) = m.chat_at(chat) else { return .Nothing }
             m.chats[i].name = move name
@@ -613,6 +628,7 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
         }
         .ChatGone { chat } => {
             m.chats.retain({ c => c.id != chat })
+            for l in mut m.lists { l.chats.retain({ c => c != chat }) }
             if chat != m.current { return .Chats }
             m.open("")
             .All

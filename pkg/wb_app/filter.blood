@@ -1,8 +1,27 @@
-/// Which chats the list shows: all, those with something unread, the groups, or the archive. The others leave the archive out.
+/// Which chats the list shows: all, those with something unread, the favourites, the groups, a list of one's own, or the archive. The
+/// others leave the archive out.
 namespace wb_app
 
 @derive(Copy, Eq, Show)
-pub enum Filter { All, Unread, Groups, Archive }
+pub enum Filter {
+    All
+    Unread
+    Favourites
+    Groups
+    /// The list `State.list`.
+    List
+    Archive
+}
+
+/// How many chats have something unread. Muted ones count, archived ones do not.
+pub struct Counts {
+    pub all: u64 = 0
+    pub groups: u64 = 0
+    /// For each of `Model.lists`.
+    pub lists: Vec<u64> = []
+}
+
+priv fn is_new(c: wb_model.Chat) -> bool { !c.archived && (c.unread > 0 || c.marked) }
 
 priv fn State.passes(s: State, c: wb_model.Chat) -> bool {
     if c.archived != (s.filter == .Archive) { return false }
@@ -11,6 +30,7 @@ priv fn State.passes(s: State, c: wb_model.Chat) -> bool {
         // The one that was opened from this list is read now, but does not vanish under the mouse.
         .Unread => c.unread > 0 || c.marked || c.id == s.chat_now(s.kept)
         .Groups => c.group
+        .Favourites | .List => s.in_list.contains(c.id)
     }
 }
 
@@ -35,12 +55,29 @@ pub fn State.keep(mut s: State, id: str) {
     s.kept = if s.model.chat_at(id) is .Some(i) && (s.model.chats[i].unread > 0 || s.model.chats[i].marked) { id.clone() } else { "" }
 }
 
+pub fn State.list_at(s: State, id: str) -> Option<u64> { s.model.lists.find_index({ l => l.id == id }) }
+
 /// Goes through the chats again, after any of them changed.
 pub fn State.sift(mut s: State) {
     s.archived = 0
-    for i in 0..s.model.chats.len() { if s.model.chats[i].archived { s.archived += 1 } }
+    s.counts.all = 0
+    s.counts.groups = 0
+    for i in 0..s.model.chats.len() {
+        let c = s.model.chats[i]
+        if c.archived { s.archived += 1 }
+        if is_new(c) { s.counts.all += 1; if c.group { s.counts.groups += 1 } }
+    }
+    s.count_lists()
     // The last one has left it.
     if s.archived == 0 && s.filter == .Archive { s.filter = .All }
+    let chosen = if s.filter == .Favourites { wb_model.FAVOURITES.clone() } else { s.list.clone() }
+    let at = s.list_at(chosen)
+    // Somebody has deleted it, perhaps on the phone.
+    if s.filter == .List && at is .None { s.filter = .All }
+    if s.filter == .Favourites || s.filter == .List {
+        s.in_list = Set.new<str>()
+        if at is .Some(k) { for c in s.model.lists[k].chats { let _ = s.in_list.insert(c.clone()) } }
+    }
     // This runs for every event, so the list keeps its memory.
     let out = std.mem.replace(mut s.passing_chats, [])
     out.clear()
@@ -48,8 +85,26 @@ pub fn State.sift(mut s: State) {
     s.passing_chats = out
 }
 
-pub fn State.set_filter(mut s: State, f: Filter) {
+priv fn State.count_lists(mut s: State) {
+    let out = std.mem.replace(mut s.counts.lists, [])
+    out.clear()
+    if !s.model.lists.is_empty() {
+        let fresh = Set.new<str>()
+        if s.counts.all > 0 { for c in s.model.chats { if is_new(c) { let _ = fresh.insert(c.id.clone()) } } }
+        for l in s.model.lists {
+            let n: u64 = 0
+            if fresh.len() > 0 { for c in l.chats { if fresh.contains(c) { n += 1 } } }
+            out.push(n)
+        }
+    }
+    s.counts.lists = out
+}
+
+/// `list` is only for `.List`.
+pub fn State.set_filter(mut s: State, f: Filter, list: str) {
     s.filter = f
+    s.list = list.clone()
+    if s.over is .Filters { s.over = .None }
     s.keep(s.model.current)
     s.rebuild_chats()
     let _ = s.chats.scroll_to(0)
@@ -57,13 +112,100 @@ pub fn State.set_filter(mut s: State, f: Filter) {
     s.stood = s.standing()
 }
 
-pub fn filters(s: State, t: Theme, mut v: ui.View<Msg>) {
+/// One way to look at the chats, and how many of them have something unread.
+pub struct Sieve { pub key: str, pub label: str, pub to: Filter, pub list: str, pub count: u64 }
+
+/// All of them in their order: the menu has them all, and the row above the chats those that fit.
+pub fn State.sieves(s: State) -> Vec<Sieve> {
+    let stars: u64 = match s.list_at(wb_model.FAVOURITES) { .Some(i) => if i < s.counts.lists.len() { s.counts.lists[i] } else { 0 }, .None => 0 }
+    let out = [
+        Sieve { key: "all", label: words.ALL_CHATS.clone(), to: .All, list: "", count: 0 }
+        Sieve { key: "unread", label: words.UNREAD.clone(), to: .Unread, list: "", count: s.counts.all }
+        Sieve { key: "favourites", label: words.FAVOURITES.clone(), to: .Favourites, list: "", count: stars }
+        Sieve { key: "groups", label: words.GROUPS.clone(), to: .Groups, list: "", count: s.counts.groups }
+    ].to_vec()
+    for i in 0..s.model.lists.len() {
+        let l = s.model.lists[i]
+        if l.id == wb_model.FAVOURITES { continue }
+        out.push(Sieve { key: "list ${l.id}", label: list_name(l), to: .List, list: l.id.clone(), count: if i < s.counts.lists.len() { s.counts.lists[i] } else { 0 } })
+    }
+    out
+}
+
+/// The name comes from the phone and can be anything.
+pub fn list_name(l: wb_model.List) -> str {
+    if l.id == wb_model.FAVOURITES { return words.FAVOURITES.clone() }
+    let name = cut_signs(wb_model.one_line(l.name), wb_model.LIST_NAME_MOST)
+    if name.trim().is_empty() { words.NO_NAME.clone() } else { name }
+}
+
+pub fn Sieve.text(x: Sieve) -> str { if x.count == 0 { x.label.clone() } else { "${x.label} ${x.count}" } }
+
+priv fn State.is_on(s: State, x: Sieve) -> bool { s.filter == x.to && (x.to != .List || x.list == s.list) }
+
+/// Which of them stand above the chats: as many as there is room for, and always the chosen one.
+pub fn in_row(wide: [f32], on: u64, room: f32) -> Vec<u64> {
+    let all: Vec<u64> = [k for k in 0..wide.len]
+    let sum: f32 = 0.0
+    for w in wide { sum += w }
+    let k = all.len()
+    while k > 0 && sum > room && all.len() > 1 {
+        k -= 1
+        if all[k] == on { continue }
+        sum -= wide[all[k]]
+        let _ = try all.remove(k)
+    }
+    all
+}
+
+priv const CHIP_PAD: f32 = 9.0
+priv const CHIP_GAP: f32 = 2.0
+priv const CHIP_MORE: f32 = 26.0
+/// A long name of a list is cut above the chats, and whole in the menu.
+priv const CHIP_MOST: f32 = 130.0
+
+pub fn filters(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
     if s.filter == .Archive { return }
-    v.row("filters", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
-        for (key, label, f) in [("all", words.ALL_CHATS, Filter.All), ("unread", words.UNREAD, Filter.Unread), ("groups", words.GROUPS, Filter.Groups)] {
-            choice(mut v, key, label, s.filter == f, true, t, .Filter { to: f })
+    let all = s.sieves()
+    let wide: Vec<f32> = []
+    let on: u64 = 0
+    for k in 0..all.len() {
+        let chosen = s.is_on(all[k])
+        if chosen { on = k }
+        let w = v.measure_text(all[k].text(), font(13.0, if chosen { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }))
+        wide.push(std.num.min<f32>(w, CHIP_MOST) + 1.0 + 2.0 * CHIP_PAD + CHIP_GAP)
+    }
+    let shown = in_row(wide, on, SIDE_W - 20.0 - CHIP_MORE)
+    v.row("filters", ui.Box { w: .Fill, h: .Hug, gap: CHIP_GAP, align: .Center }, |mut v| {
+        for k in shown {
+            let x = all[k]
+            let chosen = k == on
+            let st = v.style(ui.Style { bg: if chosen { Option<ui.Color>.Some(t.hover) } else { .None }, hover_bg: .Some(t.hover), radius: 15.0, pad: ui.Insets.xy(CHIP_PAD, 0.0) })
+            v.row(x.key, ui.Box { style: st, w: .Hug, h: .Fixed(30.0), align: .Center }, |mut v| {
+                let room = wide[k] - 2.0 * CHIP_PAD - CHIP_GAP
+                words_line(a, mut v, "t", x.text(), .Fixed(room), room, 18.0, 13.0, if chosen { t.accent_text } else { t.text }, chosen)
+            })
+            v.on_click(.Filter { to: x.to, list: x.list.clone() })
+            v.describe_label(x.text())
         }
+        icon_button(mut v, "more", words.MORE_FILTERS, .Down, CHIP_MORE, t, t.muted, .Show { over: .Filters })
     })
 }
 
-pub fn nothing_passes(f: Filter) -> str { match f { .All | .Archive => words.NO_CHATS, .Unread => words.NO_UNREAD, .Groups => words.NO_GROUPS } }
+/// Every filter and every list, and how to make more of them.
+pub fn filter_rows(s: State) -> Vec<MenuRow> {
+    let out: Vec<MenuRow> = []
+    for x in s.sieves() {
+        let which: Icon = match x.to { .All => .Chats, .Unread => .Bell, .Favourites => .Star, .Groups => .People, _ => .Select }
+        out.push(MenuRow { icon: which, label: x.text(), msg: .Filter { to: x.to, list: x.list.clone() }, on: s.is_on(x) })
+    }
+    if s.reads || !s.model.can.lists { return out }
+    out.push(MenuRow { icon: .Plus, label: words.NEW_LIST.clone(), msg: .Lists { it: .Start { step: .Name, list: "" } }, rule: true })
+    if s.model.lists.find_index({ l => l.id != wb_model.FAVOURITES }) is .Some(_) { out.push(MenuRow { icon: .Edit, label: words.EDIT_LISTS.clone(), msg: .Lists { it: .Start { step: .Edit, list: "" } } }) }
+    out
+}
+
+pub fn nothing_passes(f: Filter) -> str {
+    match f { .All | .Archive => words.NO_CHATS, .Unread => words.NO_UNREAD, .Groups => words.NO_GROUPS, .Favourites => words.NO_FAVOURITES, .List => words.NOT_IN_LIST }
+}

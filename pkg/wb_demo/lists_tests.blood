@@ -1,0 +1,31 @@
+namespace wb_demo
+
+test "the demo makes, renames and deletes lists, and the favourites can only be filled" {
+    let out: Vec<wb_model.Event> = []
+    let d = Demo.quiet(1_700_000_000_000, mut out)
+    assert out.contains(.Able { can: wb_model.CAN_ALL }) && out.contains(.Lists { lists: first_lists() })
+    let ask = [
+        wb_model.Command.NewList { serial: 1, name: "Work", chats: ["helsing"] }, .PutInList { serial: 2, list: wb_model.FAVOURITES.clone(), chat: "helsing", on: true }
+        .PutInList { serial: 3, list: wb_model.FAVOURITES.clone(), chat: "helsing", on: true }, .PutInList { serial: 4, list: "list-family", chat: "aunt", on: false }
+        .RenameList { serial: 5, list: "list-family", name: "My family" }, .DropList { serial: 6, list: "list-night" }
+    ]
+    for c in ask { out.clear(); d.command(c, 1_700_000_000_000, mut out) }
+    assert out.len() == 2 && out[1] == .Done { serial: 6, why: .Nothing } && out[0] == .Lists { lists: d.lists.clone() }
+    let lists = d.lists.clone()
+    assert lists.len() == 3 && lists[0].chats == ["grandma", "owls", "helsing"] && lists[1].name == "My family" && lists[1].chats == ["grandma"] && lists[2].name == "Work"
+    for c in [wb_model.Command.DropList { serial: 7, list: wb_model.FAVOURITES.clone() }, .RenameList { serial: 7, list: wb_model.FAVOURITES.clone(), name: "x" }, .PutInList { serial: 7, list: "gone", chat: "aunt", on: true }] {
+        out.clear()
+        d.command(c, 1_700_000_000_000, mut out)
+        assert out[out.len() - 1] == .Done { serial: 7, why: .Other } && d.lists.len() == 3
+    }
+}
+
+test "the demo blocks somebody once, and lets them in again" {
+    let out: Vec<wb_model.Event> = []
+    let d = Demo.quiet(1_700_000_000_000, mut out)
+    for (on, left) in [(true, 1u64), (true, 1), (false, 0), (false, 0)] {
+        out.clear()
+        d.command(.Block { serial: 9, person: "helsing", on }, 1_700_000_000_000, mut out)
+        assert out.len() == 2 && out[0] is .Blocked { people } && people.len() == left && out[1] == .Done { serial: 9, why: .Nothing }
+    }
+}

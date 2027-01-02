@@ -1,0 +1,65 @@
+/// Blocking somebody, by real clicks, and that nothing goes out to them any more.
+namespace wb_app
+
+priv fn Bench.block(mut b: Bench, id: str) needs { std.sys.Fs, ui.WindowHost } {
+    b.click(chat_row_id(id))
+    b.click(main_part().child("head").child("menu"))
+    let .Some(k) = b.d.a.state.chat_acts(id).find_index({ x => x == .Ask { step: .Block } }) else { assert false; return }
+    b.click(over_panel().index(k))
+    b.click(over_panel().child("answers").child("block"))
+}
+priv fn sent_any(s: State) -> u64 {
+    let n: u64 = 0
+    for c in s.out { if c is .SendText { .. } | .SendFiles { .. } | .SendPoll { .. } | .Forward { .. } | .React { .. } { n += 1 } }
+    n
+}
+
+test "nobody is blocked without a yes, and then nothing can be sent in any way" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.click(chat_row_id("dentist"))
+        b.write("a draft")
+        b.d.a.state.update(.ChatDo { id: "dentist", what: .Ask { step: .Block } })
+        b.d.scene.invalidate()
+        b.settle()
+        b.click(over_panel().child("answers").child("keep"))
+        assert !b.d.a.state.is_blocked("dentist")
+        b.block("dentist")
+        let s = b.d.a.state
+        assert s.is_blocked("dentist") && s.may_write() == .Some(false) && s.closed_words() == "You blocked Dentist."
+        // The field is gone, and the draft stays.
+        assert b.d.scene.rect_of(editor_id()) is .None && s.draft == "a draft"
+        b.d.a.state.out.clear()
+        let first = b.d.a.state.model.messages[0].id.clone()
+        b.d.a.state.update(.Send)
+        b.d.a.state.update(.React { id: first, emoji: "🦇" })
+        b.d.a.state.update(.Chosen { paths: ["/a.pdf"] })
+        b.d.a.state.update(.Send)
+        assert sent_any(b.d.a.state) == 0 && b.d.a.state.tray.files.is_empty()
+        // Nothing is passed on to them from another chat either.
+        b.d.a.state.update(.OpenChat { id: "owls" })
+        let .Some(at) = b.d.a.state.model.chat_at("dentist") else { assert false; return }
+        assert !b.d.a.state.pass_rows().contains(at)
+    }
+}
+
+test "the button in the chat and the one in the settings let somebody in again" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.block("dentist")
+        b.click(main_part().child("compose").child("closed").child("free"))
+        assert !b.d.a.state.is_blocked("dentist") && b.d.scene.rect_of(editor_id()) is .Some(_)
+        b.block("dentist")
+        b.block("grandma")
+        b.main_menu(words.SETTINGS)
+        assert b.d.a.state.over is .Prefs
+        b.click(over_panel().child("tabs").child("c2"))
+        assert b.d.scene.rect_of(over_panel().child("list").child("blocked")) is .Some(_)
+        b.click(over_panel().child("list").child("blocked").child("choices").child("show"))
+        assert b.d.a.state.over is .Blocked && b.d.a.state.blocked_names() == ["Dentist", "Grandma"]
+        b.click(over_panel().child("people").index(0).child("free"))
+        assert b.d.a.state.model.blocked == ["grandma"]
+        b.click(over_panel().child("foot").child("keep"))
+        assert b.d.a.state.over is .None
+    }
+}
