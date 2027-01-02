@@ -319,7 +319,7 @@ priv fn line(mut v: ui.View<Msg>, key: str, t: Theme, upright: bool) {
 
 /// The whole window.
 pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
-    let t = a.state.look.theme()
+    let t = a.state.colors()
     let st = fill(mut v, t.bg, 0.0, ui.Insets.zero())
     if !(a.state.linking.page is .None) {
         v.stack("window", ui.Box { style: st, w: .Fill, h: .Fill }, |mut v| { link_page(a, t, mut v) })
@@ -358,6 +358,7 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
             if holds { keys(a.state, mut v) }
         })
         if a.state.hanging { hanging(a, t, mut v) }
+        drop_of_blood(a, t, mut v)
     })
     if a.state.asks_first() { return }
     keys(a.state, mut v)

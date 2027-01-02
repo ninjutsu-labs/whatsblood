@@ -272,3 +272,47 @@ test "a photo grows out of its bubble and goes back, and the next one is simply 
         assert !b.d.scene.wants_frame() && b.picture() == before
     }
 }
+
+test "the colours blend, also from the middle of another change, and end exactly where they belong" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = lively()?
+        let (blood, light) = (Look.Blood.theme().bg.r, Look.Light.theme().bg.r)
+        b.d.a.state.update(.SetLook { look: .Light })
+        b.d.scene.invalidate()
+        // The setting itself counts at once.
+        assert b.d.a.state.look == .Light && b.d.a.state.colors().bg.r == blood
+        let _ = b.pass(6)
+        let half = b.d.a.state.colors().bg.r
+        assert half > blood && half < light
+        b.d.a.state.update(.SetLook { look: .Blood })
+        b.d.scene.invalidate()
+        assert std.f32.abs(b.d.a.state.colors().bg.r - half) < 0.01
+        let _ = b.pass(50)
+        assert b.d.a.state.colors().bg.r == blood && b.d.a.state.blend is .None && !b.d.scene.wants_frame()
+        b.d.a.state.prefs.moves = .Off
+        b.d.a.state.update(.SetLook { look: .Light })
+        assert b.d.a.state.colors().bg.r == light
+    }
+}
+
+test "after linking one drop falls, takes no click, and is gone within a second" {
+    provide { std.sys.Host, ui.WindowHost } {
+        for (moves, falls) in [(Moves.Full, true), (.Reduced, false), (.Off, false)] {
+            let b = screen("link", false)?
+            b.d.a.state.prefs.moves = moves
+            b.d.a.state.update(.Link { it: .Pretend })
+            b.d.scene.invalidate()
+            let _ = b.pass(20)
+            let drop = ui.key("window").child("drop").child("d")
+            assert (b.d.a.state.drop is .Some(_)) == falls && (b.d.scene.rect_of(drop) is .Some(_)) == falls
+            if b.d.scene.rect_of(drop) is .Some(r) {
+                assert r.y > 20.0 && r.y < 400.0
+                // What lies under it is reached.
+                b.click(ui.key("window").child("parts").child("rail").child("prefs"))
+                assert b.d.a.state.over is .Prefs
+            }
+            let _ = b.pass(40)
+            assert b.d.a.state.drop is .None && b.d.scene.rect_of(drop) is .None
+        }
+    }
+}

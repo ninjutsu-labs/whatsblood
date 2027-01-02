@@ -236,6 +236,9 @@ pub struct State {
     pub clock: u64 = 0
     pub glide: Option<Glide> = .None
     pub pops: Vec<Pop> = []
+    pub blend: Option<Blend> = .None
+    /// When the drop of blood began to fall, see `State.drip`.
+    pub drop: Option<u64> = .None
     /// The photo that grew out of its bubble, and goes back there.
     pub grown: str = ""
     /// The chats on screen in their order, and until when they slide to another one.
@@ -991,6 +994,6 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.asks.push(.Copy { text: LICENSES[s.reader.page - 1].text.clone() })
         }
         .Website => s.asks.push(.OpenWebsite)
-        .SetLook { look } => { s.look = look; s.asks.push(.SaveLook { look }) }
+        .SetLook { look } => { s.wear(look); s.asks.push(.SaveLook { look }) }
     }
 }

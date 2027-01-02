@@ -237,7 +237,7 @@ pub fn Desk.step(mut d: Desk, mut sh: ui.Window) -> ui.engine.FrameKind needs { 
     // One more frame after the last step, for the place where it ends.
     let on_its_way = d.a.state.glide is .Some(_)
     if d.a.state.glide_on(d.scene.now_ns) || on_its_way { d.scene.invalidate() }
-    if d.a.state.pop_on(d.scene.now_ns) { d.scene.invalidate() }
+    if d.a.state.move_on(d.scene.now_ns) { d.scene.invalidate() }
     d.find_spot()
     let kind = d.scene.step_host_with(d.a, mut sh, draw)
     for _ in 0..4 {

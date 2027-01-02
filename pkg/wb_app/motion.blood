@@ -25,10 +25,25 @@ priv const ARRIVED: f32 = 0.4
 
 /// A reaction begins so much smaller than it is.
 priv const POP: f32 = 0.5
-/// Longer than the spring needs.
+/// Longer than these springs need.
 priv const POP_NS: u64 = 600_000_000
 /// More at once come without a show.
 priv const POPS_MOST: u64 = 6
+
+/// The one drop of blood falls so long, in seconds, and then it is gone in so many.
+priv const FALL: f32 = 0.55
+priv const DRY: f32 = 0.25
+priv const DROP: f32 = 44.0
+/// So far down the window it falls.
+priv const FALL_TO: f32 = 0.4
+
+/// The colours before the last change of the look.
+@derive(Copy)
+pub struct Blend {
+    from: Theme
+    /// In nanoseconds. 0 until the first frame.
+    began: u64 = 0
+}
 
 /// A reaction that was just given.
 pub struct Pop {
@@ -138,10 +153,46 @@ pub fn State.pop(mut s: State, id: str, emoji: str) {
     s.pops.push(Pop { id: id.clone(), emoji: emoji.clone() })
 }
 
-/// True while a reaction is popping up.
-pub fn State.pop_on(mut s: State, clock: u64) -> bool {
-    if s.pops.is_empty() { return false }
+/// Changes the look. The colours go there softly, also from the middle of another change.
+pub fn State.wear(mut s: State, look: Look) {
+    let now = s.colors()
+    if look != s.look && !(s.level() is .Instant) { s.blend = .Some(Blend { from: now }) }
+    s.look = look
+}
+
+pub fn State.colors(s: State) -> Theme {
+    let to = s.look.theme()
+    let .Some(b) = s.blend else { return to }
+    if s.level() is .Instant { return to }
+    between_looks(b.from, to, 1.0 - motion.pose(motion.segment(SOFT_SPRING.enter, 1.0, 0.0, 0.0), since(b.began, s.clock)).x)
+}
+
+/// A phone was linked. That happens once, so it may be seen.
+pub fn State.drip(mut s: State) { if s.level() is .Full { s.drop = .Some(0) } }
+
+/// In seconds. 0 before the first frame.
+priv fn since(began: u64, clock: u64) -> f32 { if began == 0 || clock <= began { 0.0 } else { ((clock - began).to_f64() / 1_000_000_000.0).to_f32() } }
+
+/// One small drop of blood falls into the window and is gone.
+pub fn drop_of_blood(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let .Some(began) = a.state.drop else { return }
+    let at = since(began, a.state.clock)
+    let fallen = std.num.min<f32>(at / FALL, 1.0)
+    let dry = std.num.clamp<f32>((at - FALL) / DRY, 0.0, 1.0)
+    let room = v.vp()
+    let top = (room.h * FALL_TO + DROP) * fallen * fallen
+    let st = v.style(ui.Style { opacity: 1.0 - dry, scale: 1.0 - 0.5 * dry })
+    v.col("drop", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: (room.w - DROP) / 2.0, top, right: 0.0, bottom: 0.0 } }, |mut v| {
+        v.col("d", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| { icon(mut v, "i", .Theme, DROP, t.accent) })
+    })
+}
+
+/// Goes on with what moves by the clock. True while something does.
+pub fn State.move_on(mut s: State, clock: u64) -> bool {
+    if s.pops.is_empty() && s.blend is .None && s.drop is .None { return false }
     s.clock = clock
+    if s.blend is .Some(b) { s.blend = if b.began == 0 { .Some(Blend { from: b.from, began: clock }) } else if clock - b.began < POP_NS { .Some(b) } else { .None } }
+    if s.drop is .Some(began) { s.drop = if began == 0 { .Some(clock) } else if since(began, clock) < FALL + DRY { .Some(began) } else { .None } }
     for i in 0..s.pops.len() { if s.pops[i].began == 0 { s.pops[i].began = clock } }
     s.pops.retain(|p| clock - p.began < POP_NS)
     true
@@ -151,8 +202,7 @@ pub fn State.pop_on(mut s: State, clock: u64) -> bool {
 pub fn State.pop_size(s: State, id: str, emoji: str) -> f32 {
     for p in s.pops {
         if p.id != id || p.emoji != emoji { continue }
-        let since = if p.began == 0 { 0.0 } else { (s.clock - p.began).to_f64() / 1_000_000_000.0 }
-        return 1.0 - motion.pose(motion.segment(BOUNCY_SPRING.enter, POP, 0.0, 0.0), since.to_f32()).x
+        return 1.0 - motion.pose(motion.segment(BOUNCY_SPRING.enter, POP, 0.0, 0.0), since(p.began, s.clock)).x
     }
     1.0
 }
