@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	waBinary "go.mau.fi/whatsmeow/binary"
 )
@@ -142,5 +143,72 @@ func TestOurClientKnowsItsGroups(t *testing.T) {
 	}
 	if told := s.State().GroupsTold; told != 1 {
 		t.Errorf("the client has asked %d times about its groups", told)
+	}
+}
+
+// What the window asks for: who is in the group, who is in the address book, and
+// who has read a message. All of it comes from the disk. What a client that only
+// reads may not do gets a no at once.
+func TestOurClientAnswersTheWindow(t *testing.T) {
+	s := startServer(t, NoFault)
+	if err := s.StartGroup(3); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "keep.db")
+	x := stateOf{t, s, linkProbe(t, s, file, "--read-only")}
+	waitFor(t, s, "the question about groups", func(st State) bool { return st.GroupsTold == 1 })
+	x.do(s.ChangeState(people, time.Now(), false, contactEntry(minaPN, minaLID, "Mina Harker")))
+	x.do(s.ShareStateKeys())
+	waitFor(t, s, "the state", func(st State) bool { return st.StateAsked >= 5 })
+	x.do(s.SendToGroup(0, false, "hello", false))
+	line := strings.Fields(x.p.wait("message " + groupJID.String()))
+	id := line[3]
+	chat := groupJID.String()
+
+	x.p.say("info " + chat)
+	if line := x.p.wait("info " + chat); !strings.Contains(line, "~Member 0") || !strings.Contains(line, "You") {
+		t.Errorf("the page about the group: %q", line)
+	}
+	// Somebody goes, and the page comes again by itself.
+	x.do(s.ChangeGroup(waBinary.Node{Tag: "remove", Content: []waBinary.Node{{Tag: "participant", Attrs: waBinary.Attrs{"jid": memberLID(2)}}}}))
+	if line := x.p.wait("info " + chat); strings.Count(line, ",") != 2 {
+		t.Errorf("the page after that: %q", line)
+	}
+	x.p.say("people")
+	if line := x.p.wait("people 7"); line != "people 7 "+minaLID.String()+" Mina Harker +"+minaPN.User {
+		t.Errorf("the address book: %q", line)
+	}
+	x.p.say("leave " + chat)
+	x.p.wait("done 8 Why.NotAllowed")
+
+	// The message becomes one of mine.
+	x.crash()
+	rw, err := sql.Open("sqlite", "file:"+file)
+	x.do(err)
+	_, err = rw.Exec("UPDATE msg SET sender = 'me' WHERE id = ?", id)
+	x.do(err)
+	x.do(rw.Close())
+	x.p = startProbe(t, s, file, "--read-only")
+	x.p.wait("link Link.Connected")
+	x.p.say("receipts " + chat + " " + id)
+	if line := x.p.wait("receipts " + id); !strings.HasPrefix(line, "receipts "+id+" read  got  unknown ") || strings.Count(line, ",") != 1 {
+		t.Errorf("nobody has it yet: %q", line)
+	}
+	x.do(s.SendGroupReceipt(0, "", id))
+	if line := x.p.wait("receipts " + id); !strings.Contains(line, " got ~Member 0 unknown ") {
+		t.Errorf("one has it: %q", line)
+	}
+	// The question counts on the next connection too.
+	x.do(s.Restart())
+	x.p.wait("link Link.Connected")
+	x.do(s.SendGroupReceipt(1, "read", id))
+	if line := x.p.wait("receipts " + id); strings.Contains(line, " read  got ") || !strings.HasSuffix(line, " unknown ") {
+		t.Errorf("one has it, and one has read it: %q", line)
+	}
+	x.do(s.SendGroupReceipt(0, "read", id))
+	x.p.wait("ticked " + id + " Ticks.Read")
+	x.p.say("receipts " + chat + " " + id)
+	for line := ""; !strings.HasSuffix(line, " got  unknown "); {
+		line = x.p.wait("receipts " + id)
 	}
 }

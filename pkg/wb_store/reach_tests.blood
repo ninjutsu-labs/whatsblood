@@ -1,0 +1,50 @@
+namespace wb_store
+
+priv fn mine(id: str, chat: str) -> wb_model.Message { wb_model.Message { id: id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: 5, body: .Text { text: "hello" }, ticks: .Sent } }
+
+priv fn by(id: str, who: str, at: i64, read: bool) -> Reached { Reached { chat: "g", id: id.clone(), who: who.clone(), at, read } }
+
+priv fn Store.readers(mut s: Store, id: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    std.text.join(["${x.who} ${if x.read { "read" } else { "got" }} ${x.at}" for x in s.reached("g", id)?], ", ")
+}
+
+test "who has a message and who has read it is kept, also when the message changes" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        let result = try {
+            // The receipt comes in one step with the message.
+            let _ = s.commit_all([], [.Arrived { message: mine("1", "g") }, .Arrived { message: wb_model.Message { from: "x", ..mine("2", "g") } }], [by("1", "ada", 20, false), by("1", "ben", 10, false), by("2", "ada", 1, true), by("9", "ada", 1, true)])?
+            assert s.readers("1")? == "ben got 10, ada got 20" && s.readers("2")? == "" && s.readers("9")? == ""
+            let _ = s.commit_all([], [], [by("1", "ada", 15, true), by("1", "ada", 40, true), by("1", "ada", 41, false), by("1", "cleo", 0, true)])?
+            assert s.readers("1")? == "cleo read 0, ben got 10, ada read 15"
+            assert s.counted("g", "1")? == ReachCount { all: 3, read: 2, ticks: .Sent } && s.counted("g", "9")? == ReachCount {} && s.counted("g", "2")?.all == 0
+            // A tick, a star and an edit write the message anew.
+            let _ = s.commit([], [.Ticked { chat: "g", id: "1", ticks: .Read }, .Starred { chat: "g", id: "1", on: true }, .Edited { chat: "g", id: "1", text: "other", mentions: [] }])?
+            assert s.readers("1")? == "cleo read 0, ben got 10, ada read 15"
+            // Ben is the same person as Ada.
+            let _ = s.commit([], [.Joined { chat: "ada", was: "ben" }])?
+            assert s.readers("1")? == "cleo read 0, ada read 15"
+            let _ = s.commit([], [.Deleted { chat: "g", id: "1" }])?
+            assert count(s.db.query_params("SELECT count(*) FROM reach", [])?, 0, 0) == 0
+        }
+        s.close()
+        result?
+    }
+}
+
+test "receipts go with a message, and along when two chats become one" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        let result = try {
+            let _ = s.commit_all([], [.Arrived { message: mine("1", "old") }, .Arrived { message: mine("2", "old") }, .Arrived { message: mine("1", "g") }], [
+                Reached { chat: "old", id: "1", who: "ada", at: 7, read: true }, Reached { chat: "old", id: "2", who: "ada", at: 8 }
+            ])?
+            let _ = s.commit([], [.Joined { chat: "g", was: "old" }])?
+            assert s.readers("1")? == "ada read 7" && s.readers("2")? == "ada got 8"
+            let _ = s.commit([], [.Gone { chat: "g", id: "1" }, .Cleared { chat: "g", until: 50, stars: false }])?
+            assert count(s.db.query_params("SELECT count(*) FROM reach", [])?, 0, 0) == 0
+        }
+        s.close()
+        result?
+    }
+}

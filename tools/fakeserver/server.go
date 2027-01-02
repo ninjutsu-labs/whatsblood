@@ -80,6 +80,7 @@ type State struct {
 	GroupsTold int      `json:"groups_told"` // answers about who is in a group
 	KeysAsked  []string `json:"keys_asked"`  // keys that the phone was asked for
 	StateAsked int      `json:"state_asked"` // questions for the state of the chats
+	Dials      int      `json:"dials"`       // connections of any kind, also those that said nothing
 	LastError  string   `json:"last_error"`
 }
 
@@ -105,6 +106,7 @@ type Server struct {
 	pairing *pairing // the client that shows a QR code now
 	linked  *linkedDevice
 	online  *noiseConn
+	pile    []*contact      // who has written in PileUp
 	waiting []waBinary.Node // what the client has not confirmed, the oldest first
 	open    map[string]bool // the ids in waiting that are still to be confirmed
 	lastID  int
@@ -179,7 +181,11 @@ func NewServer(opts Options) (*Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ws/chat", s.serveChat)
 	mux.HandleFunc("GET /v/file/", s.serveFile)
-	s.http = &http.Server{Handler: mux, ReadHeaderTimeout: stepTimeout}
+	s.http = &http.Server{Handler: mux, ReadHeaderTimeout: stepTimeout, ConnState: func(_ net.Conn, now http.ConnState) {
+		if now == http.StateNew {
+			s.update(func(st *State) { st.Dials++ })
+		}
+	}}
 	go func() { _ = s.http.Serve(s.listen) }()
 	return s, nil
 }
@@ -728,6 +734,18 @@ func (s *Server) Unlink() error {
 	})
 }
 
+// Restart asks the client to come again on a new connection.
+func (s *Server) Restart() error {
+	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
+	defer cancel()
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.online == nil {
+		return errors.New("no client is there")
+	}
+	return s.online.WriteNode(ctx, waBinary.Node{Tag: "stream:error", Attrs: waBinary.Attrs{"code": "515"}})
+}
+
 // UsePreKeys plays many strangers who each take a one-time key, until only
 // left remain, and tells the client.
 func (s *Server) UsePreKeys(left int) error {
@@ -917,6 +935,23 @@ func (s *Server) sendWith(from *contact, message *waE2E.Message, more waBinary.A
 // SendReceipt has Mina tell that our messages have arrived (kind "") or were
 // read. With ofMine the person has read Mina's messages on the phone.
 func (s *Server) SendReceipt(kind string, ofMine bool, ids ...string) error {
+	if ofMine {
+		return s.receipt(waBinary.Attrs{"from": s.me.lid, "recipient": minaLID}, kind, ids)
+	}
+	return s.receipt(waBinary.Attrs{"from": minaLID}, kind, ids)
+}
+
+// SendGroupReceipt has a member of the group tell the same.
+func (s *Server) SendGroupReceipt(person int, kind string, ids ...string) error {
+	return s.receipt(waBinary.Attrs{"from": groupJID, "participant": memberLID(person)}, kind, ids)
+}
+
+// SendCrowdReceipt has a member of the first group of AddCrowds tell the same.
+func (s *Server) SendCrowdReceipt(person int, kind string, ids ...string) error {
+	return s.receipt(waBinary.Attrs{"from": crowdJID(0), "participant": crowdMember(person)}, kind, ids)
+}
+
+func (s *Server) receipt(attrs waBinary.Attrs, kind string, ids []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
 	defer cancel()
 	s.lock.Lock()
@@ -924,10 +959,7 @@ func (s *Server) SendReceipt(kind string, ofMine bool, ids ...string) error {
 	if s.online == nil || s.state.Phase != "ready" {
 		return fmt.Errorf("no client is ready (phase %s)", s.state.Phase)
 	}
-	attrs := waBinary.Attrs{"from": minaLID, "id": ids[0], "t": time.Now().Unix()}
-	if ofMine {
-		attrs["from"], attrs["recipient"] = s.me.lid, minaLID
-	}
+	attrs["id"], attrs["t"] = ids[0], time.Now().Unix()
 	if kind != "" {
 		attrs["type"] = kind
 	}

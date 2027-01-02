@@ -1,0 +1,169 @@
+/// What the window asks for and nobody has to be asked for: the page about a chat, the address book. And an honest no to
+/// what this client cannot do or may not do.
+namespace wb_live
+
+/// The answer to a command that does not happen. `.None` for those that say nothing in any case, and for a message of
+/// mine, which comes back as not sent. Without `_`, so that nobody forgets a new command.
+fn no_to(c: wb_model.Command, why: wb_model.Why) -> Option<wb_model.Event> {
+    match c {
+        .NewChat { serial, .. } | .NewGroup { serial, .. } => .Some(.Opened { serial, chat: "", why }),
+        .AddMembers { serial, .. } | .RemoveMember { serial, .. } | .SetAdmin { serial, .. } | .Rename { serial, .. } | .SetAbout { serial, .. } | .Leave { serial, .. }
+        | .Pin { serial, .. } | .Mute { serial, .. } | .Archive { serial, .. } | .Mark { serial, .. } | .ClearChat { serial, .. } | .DropChat { serial, .. } => .Some(.Done { serial, why }),
+        .Fetch { chat, id } => .Some(.FileChanged { chat: chat.clone(), id: id.clone(), path: "", state: .Failed }),
+        .AskPeople { serial } => .Some(.People { serial, people: [] }),
+        .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Edit { .. } | .Delete { .. } | .Star { .. } | .SendPoll { .. } | .Vote { .. } | .SetVanish { .. } | .Forward { .. } => .Some(.Sorry { why }),
+        // The store answers these.
+        .AskShelf { .. } | .AskStarred { .. } | .Open { .. } | .LoadOlder { .. } | .LoadNewer { .. } | .OpenAt { .. } | .Search { .. } | .SearchIn { .. } | .MarkRead { .. } => .None,
+        // Nobody waits for an answer.
+        .AskInfo { .. } | .AskReceipts { .. } | .SendText { .. } | .Here { .. } | .Typing { .. } | .Receipts { .. } | .Visible { .. } | .Trust { .. } => .None,
+    }
+}
+
+priv fn phone_of(j: wb_protocol.Jid) -> str { if j.server == wb_protocol.USER_SERVER { "+${j.user}" } else { "" } }
+
+/// The phone number of somebody, as people read it. Empty when nobody knows it.
+priv fn Live.phone(l: Live, who: wb_protocol.Jid) -> str needs { Keep } fails { wb_protocol.VaultError } {
+    if who.server == wb_protocol.USER_SERVER { return phone_of(who) }
+    match provide { KeepVault } { l.client.number_of(who)? } { .Some(number) => phone_of(number), .None => "" }
+}
+
+/// What is known about a chat on this computer. Nobody is asked, so it works without a network too.
+fn Live.info(mut l: Live, chat: str) -> Option<wb_model.Info> needs { Keep } fails { wb_protocol.VaultError } {
+    let j = wb_protocol.Jid.from_chat(chat) ?? return .None
+    let writes = !l.client.read_only
+    if j.server != wb_protocol.GROUP_SERVER { return .Some(wb_model.Info { chat: chat.clone(), phone: l.phone(j)?, may_write: writes }) }
+    let g = provide { KeepVault } { l.client.group(j)? } ?? return .None
+    let members: Vec<wb_model.Member> = []
+    let (inside, leads) = (false, false)
+    for m in g.members {
+        let (me, admin) = (l.client.is_me(m.jid), m.role != .Member)
+        if me { inside = true; leads = admin }
+        let name = if me { "You" } else { l.member(m)? }
+        members.push(wb_model.Member { id: if me { wb_model.ME.clone() } else { m.jid.chat() }, name, admin, me })
+    }
+    let may = writes && inside
+    .Some(wb_model.Info {
+        chat: chat.clone(), about: g.about.clone(), members
+        may_change: may && (leads || !g.only_admins_change), may_add: may && (leads || g.members_add), may_manage: may && leads, may_write: may && (leads || !g.only_admins_write)
+    })
+}
+
+/// Everybody in the address book of the phone, by name.
+fn Live.people_known(mut l: Live) -> Vec<wb_model.Person> needs { Keep } fails { wb_protocol.VaultError } {
+    let out: Vec<wb_model.Person> = []
+    for c in provide { KeepVault } { l.client.contacts()? } {
+        let who = c.who.clone()
+        if l.client.is_me(who) { continue }
+        let name = neat(c.name)
+        let phone = match c.number { .Some(j) => phone_of(j), .None => "" }
+        // Nothing that anybody could recognize.
+        if name.is_empty() && phone.is_empty() { continue }
+        out.push(wb_model.Person { id: who.chat(), name: if name.is_empty() { phone.clone() } else { name }, phone })
+    }
+    out.sort_by({ a, b => a.name.lower().cmp(b.name.lower()) })
+    out
+}
+
+/// Whether the page about this chat is no longer what the last step has left.
+fn about_chat(e: wb_protocol.Event, chat: str) -> bool {
+    match e {
+        .Groups(all) => all.find_index({ g => g.jid.chat() == chat }) is .Some(_),
+        .GroupNews { chat: j, .. } => j.chat() == chat,
+        // Names, or a number for somebody in it.
+        .State(_) | .Names(_) | .Person { .. } => true,
+        _ => false,
+    }
+}
+
+fn Watch.follow(mut x: Watch, c: wb_model.Command) {
+    if c is .AskInfo { chat } { x.page = chat.clone() }
+    if c is .AskReceipts { chat, id } { x.chat = chat.clone(); x.id = id.clone() }
+}
+
+/// This step may have changed what the window has asked for.
+fn Live.tell_watcher(mut l: Live, w: Wire, step: wb_protocol.Step, reached: [wb_store.Reached]) needs { Keep, std.sys.Clock } fails { wb_protocol.VaultError } {
+    let x = l.watch.clone()
+    if !x.page.is_empty() && step.events.find_index({ e => about_chat(e, x.page) }) is .Some(_) { l.watch.new_page = true }
+    if !x.id.is_empty() && reached.find_index({ r => r.id == x.id && r.chat == x.chat }) is .Some(_) { l.watch.new_reach = true }
+    l.tell_watched(w)?
+}
+
+fn Watch.waits(x: Watch) -> bool { x.new_page || x.new_reach }
+
+/// Tells it once more. Then it rests twenty times as long as that took: in a big group receipts come faster than anybody
+/// can read them.
+fn Live.tell_watched(mut l: Live, w: Wire) needs { Keep, std.sys.Clock } fails { wb_protocol.VaultError } {
+    let now = std.sys.Clock.now()
+    if !l.watch.waits() || now < l.watch.rest { return }
+    let x = l.watch.clone()
+    // First, because what cannot be read now must not end the next connection too.
+    l.watch.new_page = false
+    l.watch.new_reach = false
+    if x.new_page && l.info(x.page)? is .Some(info) { w.tell(.Info { info }) }
+    if x.new_reach { w.tell(.Receipts { reach: l.reach(x.chat, x.id)? }) }
+    let after = std.sys.Clock.now()
+    l.watch.rest = after + (after - now) * 20
+}
+
+/// Everybody who should have a message in this chat, without me.
+priv fn Live.others_in(l: Live, chat: wb_protocol.Jid) -> Vec<wb_protocol.GroupMember> needs { Keep } fails { wb_protocol.VaultError } {
+    if chat.server != wb_protocol.GROUP_SERVER { return [wb_protocol.GroupMember { jid: chat.clone() }] }
+    let g = provide { KeepVault } { l.client.group(chat)? } ?? return []
+    [m.clone() for m in g.members if !l.client.is_me(m.jid)]
+}
+
+/// Where each of them is in this list, under both addresses.
+priv fn places(all: [wb_protocol.GroupMember]) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new<str, u64>()
+    for i in 0..all.len() {
+        let _ = out.insert(all[i].jid.chat(), i)
+        if all[i].number is .Some(j) { let _ = out.insert(j.chat(), i) }
+    }
+    out
+}
+
+/// The ticks of a message of mine in a group, when everybody has it, or has read it, and it does not show that yet.
+/// Who came into the group later never gets it, so then there are no more ticks: rather too few than a false one.
+fn Live.ticks_of(mut l: Live, them: Crowd) -> Option<wb_model.Ticks> needs { Keep } fails { wb_protocol.VaultError } {
+    let place = them.chat.chat()
+    let before = Keep.counted(place, them.id)?
+    if before.ticks is .Read { return .None }
+    let others = l.others_in(them.chat)?
+    // In a big group this is the answer nearly always, and it costs little.
+    let most = if before.ticks is .Delivered { before.read } else { before.all }
+    if others.is_empty() || most + them.fresh.len() < others.len() { return .None }
+    let at = places(others)
+    // 1 has it, 2 has read it.
+    let how: Vec<u8> = [0u8 for _ in others]
+    for x in Keep.reached(place, them.id)? { if (try at.get(x.who)) is .Ok(i) { how[i] = std.num.max(how[i], if x.read { 2 } else { 1 }) } }
+    for x in them.fresh { if (try at.get(x.0)) is .Ok(i) { how[i] = std.num.max(how[i], if x.1 { 2 } else { 1 }) } }
+    let least: u8 = 2
+    for h in how { least = std.num.min(least, h) }
+    match least { 0 => .None, 1 => if before.ticks is .Delivered { .None } else { .Some(.Delivered) }, _ => .Some(.Read) }
+}
+
+/// How far a message of mine came.
+fn Live.reach(mut l: Live, chat: str, id: str) -> wb_model.Reach needs { Keep } fails { wb_protocol.VaultError } {
+    let out = wb_model.Reach { chat: chat.clone(), id: id.clone() }
+    let j = wb_protocol.Jid.from_chat(chat) ?? return out
+    if Keep.author(chat, id)? != .Some(wb_model.ME.clone()) { return out }
+    let others = l.others_in(j)?
+    let at = places(others)
+    let heard: Vec<bool> = [false for _ in others]
+    let all = Keep.reached(chat, id)?
+    // Who has read it comes first: of somebody who is there under both addresses that is what counts.
+    for read in [true, false] { for x in all {
+        if x.read != read { continue }
+        let who = wb_protocol.GroupMember { jid: wb_protocol.Jid.from_chat(x.who) ?? continue }
+        if (try at.get(x.who)) is .Ok(i) {
+            // Under both addresses, when nobody knew yet that they are one person.
+            if heard[i] { continue }
+            heard[i] = true
+            who = others[i].clone()
+        }
+        let one = wb_model.Receipt { person: x.who.clone(), name: l.member(who)?, at: x.at }
+        if x.read { out.read.push(one) } else { out.got.push(one) }
+    } }
+    for i in 0..others.len() { if !heard[i] { out.unknown.push(l.member(others[i])?) } }
+    out
+}

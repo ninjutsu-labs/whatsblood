@@ -193,6 +193,8 @@ fn state_events(all: [wb_protocol.StateChange], same: [SamePerson]) -> Vec<wb_mo
 
 /// What we call this person now: as in the address book, or as they call themselves.
 fn Live.calls(mut l: Live, who: wb_protocol.Jid, own: str) -> str needs { Keep } fails { wb_protocol.VaultError } {
+    // They have changed it, so it is looked up again when somebody asks.
+    if (try l.names.get(who.chat())) is .Ok(old) && old != self_named(own) { let _ = l.names.remove(who.chat()) }
     if l.contact(who)? is .Some(name) { name } else { self_named(own) }
 }
 
@@ -270,6 +272,7 @@ fn my_message(c: wb_model.Command) -> Option<wb_model.Message> needs { std.sys.C
 /// What the window asks for, as a step of the client and the events that belong to it.
 fn Live.order(mut l: Live, c: wb_model.Command) -> Result<(wb_protocol.Step, Vec<wb_model.Event>), wb_protocol.VaultError> needs { Keep, std.sys.Clock, std.sys.Random } {
     let nothing = wb_protocol.Step { changes: [], events: [], nodes: [] }
+    l.watch.follow(c)
     match c {
         .SendText { chat, id, text, reply, .. } => {
             let mine = my_message(c) ?? return .Ok((nothing, []))
@@ -290,13 +293,18 @@ fn Live.order(mut l: Live, c: wb_model.Command) -> Result<(wb_protocol.Step, Vec
                 .Ok((step, [.NewKey { person: person.clone(), name: l.title_of(who)?, waiting: 0, digits: "" }]))
             } catch { e => .Err(e) }
         },
-        // The store answers the others, or they are still to come.
-        _ => .Ok((nothing, [])),
+        .AskInfo { chat } => {
+            try { .Ok((nothing, if l.info(chat)? is .Some(info) { [.Info { info }] } else { [] })) } catch { e => .Err(e) }
+        },
+        .AskReceipts { chat, id } => try { .Ok((nothing, [.Receipts { reach: l.reach(chat, id)? }])) } catch { e => .Err(e) },
+        .AskPeople { serial } => try { .Ok((nothing, [.People { serial, people: l.people_known()? }])) } catch { e => .Err(e) },
+        // These are still to come.
+        _ => .Ok((nothing, if no_to(c, .Other) is .Some(no) { [no] } else { [] })),
     }
 }
 
 /// May a client that only reads do this? It stays on this computer, so nobody can see it.
-fn is_quiet(c: wb_model.Command) -> bool { c is .Trust { .. } }
+fn is_quiet(c: wb_model.Command) -> bool { c is .Trust { .. } || c is .AskInfo { .. } || c is .AskPeople { .. } || c is .AskReceipts { .. } }
 
 fn Live.waits_for(l: Live, person: str) -> Option<u64> needs { Keep } fails { wb_protocol.VaultError } {
     for (who, n) in provide { KeepVault } { l.client.waiting_for_trust()? } { if who.chat() == person { return .Some(n) } }
@@ -348,7 +356,7 @@ priv fn Live.people(mut l: Live, all: [wb_protocol.GroupMember]) -> str needs { 
 }
 
 /// A member as a person knows them. A hidden number helps nobody, so then it is "somebody".
-priv fn Live.member(mut l: Live, m: wb_protocol.GroupMember) -> str needs { Keep } fails { wb_protocol.VaultError } {
+fn Live.member(mut l: Live, m: wb_protocol.GroupMember) -> str needs { Keep } fails { wb_protocol.VaultError } {
     if l.client.is_me(m.jid) { return "you" }
     let both: Vec<wb_protocol.Jid> = [m.jid.clone()]
     if m.number is .Some(number) { both.push(number.clone()) }
@@ -381,6 +389,7 @@ fn Live.sentence(mut l: Live, by: Option<wb_protocol.Jid>, name: str, what: wb_p
         .About(text) => if text.is_empty() { "$who removed the description" } else { "$who changed the description" },
         .OnlyAdminsWrite(on) => if on { "Only admins can write now" } else { "Everybody can write now" },
         .OnlyAdminsChange(on) => if on { "Only admins can change the group now" } else { "Everybody can change the group now" },
+        .OnlyAdminsAdd(on) => if on { "Only admins can add people now" } else { "Everybody can add people now" },
         .Expires(seconds) => if seconds == 0 { "New messages stay" } else { "New messages disappear after ${span_of(seconds)}" },
         .Picture(on) => if on { "$who changed the picture" } else { "$who removed the picture" },
     }

@@ -103,6 +103,47 @@ test "what was said about a number counts for its person, and ends there too" {
     }
 }
 
+test "a name or an address that cannot be read does not stop the address book" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let _ = a.told([called(PERSON, "Anna")])?
+        let _ = a.disk.insert("contact/nobody", std.bytes.of_str("x").clone())
+        let _ = a.disk.insert("contact/$PERSON", [0xFFu8, 0xFE])
+        // It is read from the disk, as after a new start.
+        a.c.saving = Map.new()
+        let known = provide { Disk(a.disk) } { a.c.names("contact/")? }
+        let other = "100000000000008@lid"
+        provide { Disk(a.disk) } {
+            assert a.c.contact_name(Jid.from_chat(PERSON) ?? fail VaultError.Damaged)? is .None
+            a.c.drop_contacts(known, [called(other, "Ben")])?
+            assert a.c.contacts()?.find_index({ x => x.who.chat() == "nobody" }) is .None
+        }
+    }
+}
+
+test "somebody whom the phone saves under a number and a LID is in the list once" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let both = called(NUMBER, "Anna")
+        if both.action.contactAction is .Some(x) { let now = x.clone(); now.lidJID = .Some(PERSON); both.action.contactAction = .Some(now) }
+        let _ = a.told([both.clone(), called("100000000000008@lid", "Ben")])?
+        let listed = provide { Disk(a.disk) } { a.c.contacts()? }
+        assert listed.len() == 2
+        let .Some(i) = listed.find_index({ x => x.who.chat() == PERSON }) else { fail VaultError.Damaged }
+        assert listed[i].name == "Anna" && listed[i].number is .Some(n) && n.chat() == NUMBER
+        // It is no proof, so nothing else goes by it.
+        provide { Disk(a.disk) } { assert a.c.canonical(Jid.from_chat(NUMBER) ?? fail VaultError.Damaged)?.chat() == NUMBER }
+        // The phone takes the LID away again, and the name stays.
+        let _ = a.told([called(NUMBER, "Anna")])?
+        assert a.count("twin/") == 0
+        let _ = a.told([both])?
+        assert a.count("twin/") == 1
+        let _ = a.told([Entry { on: false, ..called(NUMBER, "") }])?
+        let _ = a.told([Entry { on: false, ..called(PERSON, "") }])?
+        assert a.count("twin/") == 0 && a.count("contact/") == 1
+    }
+}
+
 test "who is missing in a whole address book loses the name" {
     provide { std.sys.Host } {
         let a = new_app()?
@@ -205,5 +246,22 @@ test "a question sees what the last step has changed, before it is saved" {
             a.c.put("x/3", .None)
             assert a.c.names("x/")? == ["x/2"]
         }
+    }
+}
+
+test "what people call themselves is kept, and my own name is not" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let from = Jid.from_chat(PERSON) ?? fail VaultError.Damaged
+        for (mine, name, want) in [(true, "Me", ""), (false, "", ""), (false, "Anna", "Anna"), (false, "Ann", "Ann")] {
+            provide { Disk(a.disk) } {
+                a.c.keep_name(Source { chat: from.clone(), from: from.clone(), mine }, name)?
+                assert (a.c.name_of(from)? ?? "") == want
+            }
+        }
+        // Nothing new is not written again.
+        let _ = a.c.finish()
+        provide { Disk(a.disk) } { a.c.keep_name(Source { chat: from.clone(), from: from.clone(), mine: false }, "Ann")? }
+        assert a.c.finish().changes.is_empty()
     }
 }

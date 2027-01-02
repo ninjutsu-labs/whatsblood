@@ -48,7 +48,7 @@ func (s *Server) PileUp(count, chats int, start int64) ([]types.JID, error) {
 			return nil, err
 		}
 	}
-	s.state.PreKeys = len(device.once)
+	s.state.PreKeys, s.pile = len(device.once), people
 	random := rand.New(rand.NewPCG(1, 2))
 	in := make([]types.JID, count)
 	nodes := make([]waBinary.Node, 0, count+count/10)
@@ -83,4 +83,29 @@ func (s *Server) Waiting() int {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 	return len(s.open)
+}
+
+// SendLate has the first person of the pile write once more, in a message that
+// says it was written at this second. It waits when the client is away.
+func (s *Server) SendLate(text string, at int64) error {
+	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
+	defer cancel()
+	id := s.newID()
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if len(s.pile) == 0 {
+		return errors.New("nobody has written")
+	}
+	from := s.pile[0]
+	body, kind, err := from.encrypt(ctx, deviceLID.SignalAddress(), &waE2E.Message{Conversation: &text})
+	if err != nil {
+		return err
+	}
+	node := waBinary.Node{Tag: "message", Attrs: waBinary.Attrs{"from": from.lid, "sender_pn": from.pn, "id": id, "type": "text", "t": at, "notify": from.name},
+		Content: []waBinary.Node{{Tag: "enc", Attrs: waBinary.Attrs{"v": "2", "type": kind}, Content: body}}}
+	s.wait(node)
+	if s.online == nil || s.state.Phase != "ready" {
+		return nil
+	}
+	return s.online.WriteNode(ctx, node)
 }

@@ -78,6 +78,7 @@ fn Fact.end(e: End) -> Fact {
             .Replaced => "replaced by another connection",
             .Outdated => "our version is too old",
             .Stopped => "refused for good",
+            .Unasked => "not linked, and nobody has said yes to it",
             .Unlinked(known) => "unlinked by the person, ${if known { "confirmed" } else { "not confirmed" }}",
             .Disk(.Unreadable) => "the database gave an error",
             .Disk(.Damaged) => "a saved entry is damaged",

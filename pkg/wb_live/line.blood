@@ -8,10 +8,27 @@ pub struct Target {
     /// Reads and writes nothing: no messages, no "read", not online. Only what the encryption and the server
     /// need goes out.
     pub read_only: bool
+    /// The person has read what can happen, and has said yes to linking. Without it nothing connects, unless this
+    /// computer is linked already. A yes is good for one `run_sealed`.
+    pub agreed: bool
 }
 
+/// What the window may offer with this client.
+@derive(Copy, std.Eq, std.Show)
+pub struct Abilities {
+    pub can_unlink: bool
+    /// It can tell others that I have read something, or leave it out.
+    pub can_receipt: bool
+    /// It can tell others that I am here.
+    pub can_be_seen: bool
+}
+
+/// The link can always be ended, also by a client that only reads. The other two are still to come, and a client that
+/// only reads will never do them.
+pub fn Target.abilities(_t: Target) -> Abilities { Abilities { can_unlink: true, can_receipt: false, can_be_seen: false } }
+
 /// The real server. No test may use it. We only read there, until all of this was tried with a real account.
-pub fn Target.whatsapp() -> Target { Target { url: "wss://web.whatsapp.com/ws/chat", root: wb_protocol.WHATSAPP_ROOT_KEY, read_only: true } }
+pub fn Target.whatsapp(agreed: bool) -> Target { Target { url: "wss://web.whatsapp.com/ws/chat", root: wb_protocol.WHATSAPP_ROOT_KEY, read_only: true, agreed } }
 
 /// A server of a test, on this computer. Only there it goes without TLS.
 fn Target.is_local(t: Target) -> bool { t.url.starts_with("ws://127.0.0.1:") }

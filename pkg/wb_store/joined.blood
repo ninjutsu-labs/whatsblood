@@ -46,6 +46,7 @@ priv fn join(mut db: bsqlite.Database, chat: str, was: str) needs { std.sys.Fs }
             let kept = message_at(mut db, there)?
             kept.absorb(m)
             put(mut db, kept, int(new, 0, 0), .Some(there))?
+            let _ = db.exec_params("UPDATE OR IGNORE reach SET msg = ? WHERE msg = ?", [.Int(there), .Int(row)])?
             erase(mut db, [row])?
             if m.from != wb_model.ME { twice += 1 }
         } else { put(mut db, m, int(new, 0, 0), .Some(row))? }
