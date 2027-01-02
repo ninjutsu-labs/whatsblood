@@ -17,8 +17,6 @@ priv const LONGEST_GAP: i64 = 600
 priv const MAX_SILENT: u64 = 3
 /// A connection that held for so long sets everything back.
 const HELD: u64 = 60 * SECOND
-/// And after so long the next one comes at once.
-const STEADY: u64 = 600 * SECOND
 /// When the server names a time to wait, we keep to it, up to a day.
 priv const LONGEST_WAIT: u64 = 24 * 3600
 /// A person ends a pause at once, but no more often than this, in seconds.
@@ -62,8 +60,11 @@ struct Patience {
 /// `held` is how long we were logged in, in nanoseconds. `answered` is whether the server has said anything after the
 /// handshake. `open` is the message that had no answer when the connection broke.
 fn Patience.count(mut p: Patience, held: u64, went: Went, answered: bool, open: Option<str>, now: i64) {
-    p.tries = if held >= STEADY { 0 } else { p.tries + 1 }
-    if held >= HELD { p.set_back() } else {
+    if held >= HELD {
+        p.tries = 0
+        p.set_back()
+    } else {
+        p.tries += 1
         match went {
             .Refused => p.refused += 1,
             .Unclear => p.unclear += 1,

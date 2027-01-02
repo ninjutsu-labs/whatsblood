@@ -514,9 +514,11 @@ priv fn Wire.connect(w: Wire, t: Target, clicked: bool, dir: str, loads: Loads, 
         // Without a link there is nothing to keep: each start needs a person.
         if linked { w.remember(p, mut counted) }
         if !stopped { if p.stops() is .Some(why) { w.halt(why); stopped = true } }
-        if !stopped { w.note(Fact.pause(p.pause())) }
+        // At least a second: a server that lets everybody go at once does not get all of them back in the same moment.
+        let pause = std.num.max(p.pause(), 1)
+        if !stopped { w.note(Fact.pause(pause)) }
         w.write_down(dir)
-        if w.rest(if stopped { .None } else { .Some(p.pause()) }, t, mut f, mut watch, mut p, mut counted, mut click, mut d, loads) is .Some(over) { return over }
+        if w.rest(if stopped { .None } else { .Some(pause) }, t, mut f, mut watch, mut p, mut counted, mut click, mut d, loads) is .Some(over) { return over }
     }
 }
 
