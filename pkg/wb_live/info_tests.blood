@@ -107,14 +107,14 @@ test "what this client cannot do or may not do gets a no at once" {
             (.Mark { serial: 12, chat: "7@g.us", on: true }, "12 done Other, "), (.ClearChat { serial: 13, chat: "7@g.us", stars: true }, "13 done Other, "), (.DropChat { serial: 14, chat: "7@g.us" }, "14 done Other, ")
             (.React { chat: "7@g.us", id: "A", emoji: "x" }, "sorry Other, "), (.Edit { chat: "7@g.us", id: "A", text: "x", mentions: [] }, "sorry Other, "), (.Delete { chat: "7@g.us", id: "A", for_all: true }, "sorry Other, "), (.Star { chat: "7@g.us", id: "A", on: true }, "sorry Other, ")
             (.Forward { chat: "7@g.us", id: "A", to: "7@g.us", new_id: "B" }, "sorry Other, "), (.Vote { chat: "7@g.us", id: "A", chosen: [] }, "sorry Other, "), (.SetVanish { chat: "7@g.us", seconds: 1 }, "sorry Other, "), (.Retry { chat: "7@g.us", id: "A" }, "sorry Other, "), (.Cancel { chat: "7@g.us", id: "A" }, "sorry Other, ")
-            (.SendFiles { chat: "7@g.us", files: [], reply: .None }, "sorry Other, "), (.Typing { chat: "7@g.us", on: true }, ""), (.Here { on: true }, ""), (.MarkRead { chat: "7@g.us" }, "")
+            (.SendFiles { chat: "7@g.us", files: [], reply: .None }, "sorry Other, "), (.Typing { chat: "7@g.us", on: true }, ""), (.Here { on: true }, ""), (.Receipts { on: true }, ""), (.MarkRead { chat: "7@g.us" }, "")
         ]
         for read_only in [true, false] {
             let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
             defer std.sync.Shared.release_mutex<Shelf>(move shared)
             provide { ShelfKeep(shared) } {
                 for (c, want) in all {
-                    w.keep_for_later(c, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only })
+                    w.keep_for_later(c, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only, agreed: true })
                     // What only the server can do is not kept for later.
                     assert heard(w) == (if read_only { want.replace("Other", "NotAllowed") } else if serial_of(c) is .Some(_) { want.replace("Other", "Offline") } else { want.clone() })
                 }
@@ -160,6 +160,22 @@ test "a message of mine in a group has its ticks when everybody has it, and no s
             l.tell_watched(w)?
             l.tell_watched(w)?
             assert heard(w) == "reach of A, " && !l.watch.waits() && l.watch.rest > 0
+            // It wakes for what waits, and only for that.
+            let (d, f) = (Digest.new("/part"), Files { dir: "/files" })
+            let far = l.wakes(d, f)
+            l.watch.rest = 5
+            assert far > 5 && l.wakes(d, f) > 5
+            l.watch.new_reach = true
+            assert l.wakes(d, f) == 5
+            // What cannot be read is tried once, and not on every connection.
+            l.watch.page = "7@g.us"
+            l.watch.new_page = true
+            let good = std.sync.Shared.with_mutex<Shelf, Option<Vec<u8>>>(shared, |mut s: Shelf| { let old = s.secrets.remove("crowd/7"); let _ = s.secrets.insert("crowd/7", [1u8, 2, 3]); old })
+            l.client.saved()
+            l.watch.rest = 0
+            assert (try l.tell_watched(w)) is .Err(_) && !l.watch.waits()
+            std.sync.Shared.with_mutex<Shelf, ()>(shared, |mut s: Shelf| { if good is .Some(v) { let _ = s.secrets.insert("crowd/7", v.clone()) } })
+            let _ = heard(w)
             // Nobody hears who has read what others wrote, or what is not there.
             let (_, told) = l.order(.AskReceipts { chat: "7@g.us", id: "B" })?
             assert told[0] is .Receipts { reach } && reach.unknown.is_empty() && reach.read.is_empty()
@@ -190,6 +206,12 @@ test "somebody with a number and a LID is one reader, and counts once for the ti
             }
             let reach = l.reach("7@g.us", "A")?
             assert reach.read.len() == 2 && reach.got.is_empty() && reach.unknown.is_empty()
+            let _ = Keep.commit([], [], [.Arrived { message: wb_model.Message { id: "B", chat: "7@g.us", from: wb_model.ME, name: "You", at: 6, body: .Text { text: "x" }, ticks: .Sent } }], [])?
+            for (who, ticks) in [("20", ""), ("30", "B Ticks.Delivered, "), ("20", "")] {
+                assert l.save(w, step([.Receipt { chat: group.clone(), who: who_is(who), ids: ["B"], how: .Delivered, at: 9 }]), mut none) is .None && heard(w) == ticks
+            }
+            let twice: Vec<wb_protocol.Event> = [.Receipt { chat: group.clone(), who: who_is(who), ids: ["B"], how: .Delivered, at: 10 } for who in ["20", "30"]]
+            assert l.save(w, step(twice), mut none) is .None && heard(w) == ""
             // It shows that already, so nobody is told again.
             assert l.save(w, step([.Receipt { chat: group.clone(), who: who_is("30"), ids: ["A"], how: .Read, at: 10 }]), mut none) is .None && heard(w) == ""
         }

@@ -454,6 +454,8 @@ pub enum Command {
     /// Takes the whole chat away in the same way. In a group only after I left. The answer is `Cleared`, `ChatGone` and then `Done`.
     DropChat { serial: u64, chat: str }
     Typing { chat: str, on: bool }
+    /// Whether `MarkRead` tells the others too, or only my own phone. It tells them until this says no. Comes again after each start.
+    Receipts { on: bool }
     Search { serial: u64, text: str }
     /// The same inside one chat.
     SearchIn { serial: u64, chat: str, text: str }

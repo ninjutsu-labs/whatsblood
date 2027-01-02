@@ -146,7 +146,7 @@ test "what comes after a clearing is not taken for a part of it, in a small chat
     for past in [false, true] { provide { std.sys.MemFs } {
         let s = Store.memory()?
         let result = try {
-            s.save(many("a", 1, 300).view_of())?
+            s.save(many("a", 1, 450).view_of())?
             let _ = s.commit([], [.Cleared { chat: "a", until: 5000, stars: false }])?
             let late = wb_model.Message { id: "late", chat: "a", from: "x", name: "X", at: 1240, body: .Text { text: "bat" } }
             let _ = s.commit([], [if past { .History { chat: "a", messages: [late], more: false } } else { .Arrived { message: late } }])?

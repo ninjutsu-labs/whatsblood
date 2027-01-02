@@ -155,7 +155,7 @@ test "without its key the client ends, and what was just written is shown as fai
             put(SafeKey.open(DIR, NOW)?, "session/a", "one")?
             std.sys.Fs.remove("$DIR/key-1")?
             w.ask(.SendText { chat: "1@lid", id: "A", text: "hello", reply: .None, mentions: [] })
-            run_sealed(w, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false }, DIR)
+            run_sealed(w, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false, agreed: true }, DIR)
         }
         assert heard(w) == "trouble, Link.LoggedOut, 1@lid A Ticks.Failed, ?, "
     } }
@@ -171,7 +171,7 @@ test "unlinking leaves no key behind, before anything else is deleted" {
             put(SafeKey.open(DIR, NOW)?, "session/a", "one")?
             std.sys.Fs.write("$DIR/part", [1])?
             w.unlink()
-            run_sealed(w, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false }, DIR)
+            run_sealed(w, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false, agreed: true }, DIR)
             assert Keep.secret_keys("")?.is_empty() && !std.sys.Fs.exists("$DIR/key-1")? && !std.sys.Fs.exists("$DIR/part")?
         }
         assert heard(w).ends_with("unlinked false, ?, ")
@@ -222,7 +222,7 @@ test "two windows cannot use the same keys" {
         defer std.sync.Shared.release_mutex<Shelf>(move shared)
         let w = Wire.new()
         defer Wire.release(move w)
-        let target = Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false }
+        let target = Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false, agreed: true }
         provide { ShelfKeep(shared) } { run_sealed(w, target, dir) }
         assert locked is .Ok(_) && heard(w) == "trouble, ?, " && std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.steps }) == 0
         // The other window is closed: then this one may.

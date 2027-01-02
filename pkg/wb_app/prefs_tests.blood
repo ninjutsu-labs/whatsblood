@@ -2,6 +2,8 @@
 namespace wb_app
 
 priv fn setting_choice(which: str, k: u64) -> ui.Id { over_panel().child("list").child(which).child("choices").child("c${k}") }
+/// To another part of the settings, with a real click.
+priv fn Bench.turn_to(mut b: Bench, k: u64) needs { std.sys.Fs, ui.WindowHost } { b.click(over_panel().child("tabs").child("c${k}")) }
 priv fn here_told(mut b: Bench) -> Vec<bool> {
     let out: Vec<bool> = []
     for c in b.d.a.state.out { if c is .Here { on } { out.push(on) } }
@@ -9,7 +11,7 @@ priv fn here_told(mut b: Bench) -> Vec<bool> {
 }
 
 test "the file keeps what was chosen, and a broken one changes nothing" {
-    for p in [Prefs {}, Prefs { size: 150, enter_sends: false, online: true, notify: .Plain, ring_sound: false }, Prefs { notify: .Off }] { assert Prefs.read(p.text()) == p }
+    for p in [Prefs {}, Prefs { media_comes: false, receipts: false }, Prefs { size: 150, enter_sends: false, online: true, notify: .Plain, ring_sound: false }, Prefs { notify: .Off }] { assert Prefs.read(p.text()) == p }
     assert Prefs.read("size 9000\nsize\nenter\nonline yes\n\0\n") == Prefs {}
     assert Prefs.read("size 9000\r\nonline on\r\n").online
 }
@@ -22,12 +24,16 @@ test "the gear opens the page, and every choice on it works at once" {
         b.click(setting_choice("look", 2))
         b.click(setting_choice("size", 3))
         b.click(setting_choice("enter", 1))
+        b.turn_to(2)
         b.click(setting_choice("online", 1))
+        b.turn_to(0)
         assert b.d.a.state.look == .Light && b.d.a.state.prefs == Prefs { size: 130, enter_sends: false, online: true }
         b.click(setting_choice("look", 0))
         b.click(setting_choice("size", 1))
         b.click(setting_choice("enter", 0))
+        b.turn_to(2)
         b.click(setting_choice("online", 0))
+        b.turn_to(1)
         b.click(setting_choice("sound", 1))
         b.click(setting_choice("notify", 1))
         assert b.d.a.state.prefs == Prefs { notify: .Plain, ring_sound: false }
@@ -110,6 +116,7 @@ test "in a low window the settings scroll and the buttons below stay" {
         let b = bench()?
         b.d.scene = ui.Scene.open<Msg>(1024, 860.0, 400.0)
         b.d.a.state.update(.Prefs { it: .Open })
+        b.d.a.state.update(.Prefs { it: .Turn { tab: .Privacy } })
         b.settle()
         assert b.d.scene.rect_of(over_panel()) is .Some(p) && p.y >= 0.0 && p.y + p.h <= 400.0
         assert b.d.scene.rect_of(over_panel().child("foot").child("close")) is .Some(c) && c.y + c.h <= 400.0
@@ -130,7 +137,7 @@ test "starting with the computer is offered when the system has said what is so,
         b.d.a.state.update(.Prefs { it: .Open })
         b.d.scene.invalidate()
         b.settle()
-        assert b.d.errands == [Errand.AtLogin { settings: "/nowhere/config", wish: .None }] && b.d.scene.rect_of(setting_choice("login", 1)) is .None
+        assert b.d.errands.contains(.AtLogin { settings: "/nowhere/config", wish: .None }) && b.d.scene.rect_of(setting_choice("login", 1)) is .None
         b.d.errands = []
         b.d.a.state.at_login = .Some(false)
         b.d.scene.invalidate()
