@@ -23,7 +23,7 @@ priv fn Store.from_shelf(mut s: Store, number: i64, what: i64, chat: str, before
     // One that is gone meanwhile gives nothing, and there may be more: whoever asks hears that it is gone, and then asks
     // from the one before it. From the newest on again would show everything twice.
     if !before.is_empty() { edge = s.row_of(chat, before)? ?? return ([], true) }
-    let hidden = not_cleared(mut s.db)?
+    let hidden = s.shown()?
     let shown = if hidden.is_empty() { "" } else { " AND EXISTS (SELECT 1 FROM msg m WHERE m.n = shelf.msg$hidden)" }
     let rows = s.db.query_params("SELECT msg FROM shelf WHERE chat = ? AND what = ? AND msg < ?$shown ORDER BY msg DESC LIMIT ?", [.Int(number), .Int(what), .Int(edge), n(limit + 1)])?
     let out: Vec<wb_model.Message> = []

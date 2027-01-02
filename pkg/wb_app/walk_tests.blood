@@ -26,9 +26,11 @@ pub const SCREENS: [str; 34] = [
     "chat", "find", "info", "people", "narrow", "stars", "crowd", "group", "rename", "leave", "member", "poll", "add", "menu", "delete", "forward", "readers", "prefs", "about", "photo", "chat menu", "mute", "clear", "drop", "link", "unlink", "unlinked", "prefs notify", "prefs privacy", "prefs phone", "before", "record", "recorded", "stickers"
 ]
 
-pub fn screen(name: str, still: bool = true) -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+pub fn screen(name: str, still: bool = true, reads: bool = false) -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
     let b = bench()?
     b.d.a.state.still = still
+    b.d.a.state.reads = reads
+    if reads { b.d.a.state.can_receipt = false; b.d.a.state.can_be_seen = false }
     if name == "narrow" { b.d.scene = ui.Scene.open<Msg>(1024, 900.0, 800.0); b.settle() }
     if name == "info" || name == "people" || name == "narrow" || name == "rename" || name == "leave" || name == "member" {
         b.d.a.state.update(.Page { it: .Open })
@@ -79,7 +81,7 @@ pub fn screen(name: str, still: bool = true) -> Bench needs { std.sys.Fs, ui.Win
         "before" => b.d.a.state.update(.Link { it: .Try })
         "link" => { b.d.a.state.update(.Link { it: .Try }); b.d.a.state.update(.Link { it: .Agree }) }
         "unlink" => b.d.a.state.update(.Link { it: .AskUnlink })
-        "unlinked" => b.d.a.state.unlinked(false)
+        "unlinked" => b.d.a.state.unlinked(false, true)
         _ => {}
     }
     b.d.scene.invalidate()
@@ -87,30 +89,48 @@ pub fn screen(name: str, still: bool = true) -> Bench needs { std.sys.Fs, ui.Win
     b
 }
 
+/// What a walk has found: buttons that do nothing, commands that a reader may not give, and how many were pressed.
+priv fn walk(reads: bool) -> (str, str, u64) needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+    let (dead, wrote) = ("", "")
+    let pressed: u64 = 0
+    for name in SCREENS {
+        let first = screen(name, true, reads)?
+        let stops = first.stops()
+        // Behind a panel that asks, Tab finds nothing.
+        if first.d.a.state.asks_first() { assert !stops.contains(editor_id()) && !stops.contains(ui.key("window").child("parts").child("rail").child("prefs")) }
+        for k in 0..stops.len() {
+            let b = screen(name, true, reads)?
+            let .Some(r) = b.d.scene.rect_of(stops[k]) else { continue }
+            let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+            // Above the edge of the window nobody can click.
+            if y < 0.0 { continue }
+            if b.d.scene.rect_of(b.d.scene.focused()) is .Some(f) && f.w < 1000.0 && x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h { continue }
+            let was = (b.told(), b.d.scene.focused())
+            b.d.a.state.out = []
+            for e in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] { b.d.scene.input_with(mut b.d.a, e, draw, on) }
+            pressed += 1
+            if was == (b.told(), b.d.scene.focused()) { dead.push("${name} ${k}: ${r.x.to_i64()},${r.y.to_i64()} ${r.w.to_i64()}x${r.h.to_i64()}\n") }
+            // That a chat was read stays here, the client is not told.
+            for c in b.d.a.state.out { if way_of(c, true) == .Nobody && !(c is .MarkRead { .. }) { wrote.push("${name} ${k}: ${c}\n") } }
+            // Only drawn and not carried out, or it would write files.
+            for _ in 0..2 { let _ = b.d.step(mut b.sh) }
+        }
+    }
+    (dead, wrote, pressed)
+}
+
 test "on every screen everything that Tab finds can be pressed and does something" {
     provide { std.sys.Host, ui.WindowHost } {
-        let dead = ""
-        let pressed: u64 = 0
-        for name in SCREENS {
-            let first = screen(name)?
-            let stops = first.stops()
-            // Behind a panel that asks, Tab finds nothing.
-            if first.d.a.state.asks_first() { assert !stops.contains(editor_id()) && !stops.contains(ui.key("window").child("parts").child("rail").child("prefs")) }
-            for k in 0..stops.len() {
-                let b = screen(name)?
-                let .Some(r) = b.d.scene.rect_of(stops[k]) else { continue }
-                let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
-                if b.d.scene.rect_of(b.d.scene.focused()) is .Some(f) && f.w < 1000.0 && x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h { continue }
-                let was = (b.told(), b.d.scene.focused())
-                for e in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] { b.d.scene.input_with(mut b.d.a, e, draw, on) }
-                pressed += 1
-                if was == (b.told(), b.d.scene.focused()) { dead.push("${name} ${k}: ${r.x.to_i64()},${r.y.to_i64()} ${r.w.to_i64()}x${r.h.to_i64()}\n") }
-                // Only drawn and not carried out, or it would write files.
-                for _ in 0..2 { let _ = b.d.step(mut b.sh) }
-            }
-        }
+        let (dead, wrote, pressed) = walk(false)?
         // A text field that has the keys already may do nothing.
-        assert dead == "" && pressed > 350
+        assert dead == "" && !wrote.is_empty() && pressed > 350
+    }
+}
+
+test "a window that only reads has no button that writes, and none that does nothing" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let (dead, wrote, pressed) = walk(true)?
+        assert dead == "" && wrote == "" && pressed > 150
     }
 }
 

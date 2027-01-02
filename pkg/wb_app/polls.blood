@@ -132,7 +132,7 @@ priv fn poll_body(a: Scenery, m: wb_model.Message, poll: wb_model.Poll, mine: bo
                     bar(counts[k], voters, POLL_W - 41.0, if mine { t.text } else { t.accent }, mut v)
                 })
             })
-            v.on_click(.Poll { it: .Choose { id: m.id.clone(), option: k.to_u32() } })
+            if !a.state.reads { v.on_click(.Poll { it: .Choose { id: m.id.clone(), option: k.to_u32() } }) }
             v.describe_label(cut_signs(poll.options[k], SIGNS_MOST))
         }
         v.row("who", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .Center }, |mut v| { v.text("t", words.votes(voters), ink(mut v, 13.5, if mine { t.text } else { t.accent_text }, true)) })

@@ -171,3 +171,10 @@ needs only random numbers, take `seed: u64` and make them yourself. It runs nati
 - **`Fs.write` takes a lock away.** It writes a new file and gives it the name of the old one, and a lock of `Fs.try_lock_path` stays with
   the old one. Who wants to leave a word in the file of a lock opens it (`.WriteOnlyNoFollow`), and uses `truncate` and `write_all`. On
   Windows that works too, because the lock lies far behind the end of the file.
+
+## Found while joining the window and the client
+
+- **Only the entry of a program may open `std.Unsafe` and `std.sys.Host`,** and no package may depend on the one with the entry. So a second program for
+  tests cannot be a package of its own that uses the app. `tools/window/build.sh` builds it from a copy of the source with another `main.blood`.
+- **A call behind a constant that is `false` is left out of the program,** and the layers it alone uses too. So the client costs the demo 0.1 MB instead
+  of 3.3. Some words of it (addresses, names of errors) stay.

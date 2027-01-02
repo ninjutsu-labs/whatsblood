@@ -189,7 +189,7 @@ test "what the start does after a look at the lock and at the folder" {
         assert next_of(.Unknown, "") == .Go { say: "" }
     }
     assert after_folder(.Ours, "/f") == .Go { say: "" }
-    for f in [Folder.Open, .Missing] { assert after_folder(f, "/f") is .Go { say } && say.contains("/f") }
+    for f in [Folder.Open, .Writable, .Missing] { assert after_folder(f, "/f") is .Go { say } && say.contains("/f") }
     for f in [Folder.Link, .Foreign] { assert after_folder(f, "/f") is .Stop { why } && why.contains("/f") && why.contains("--store") }
 }
 
@@ -216,15 +216,41 @@ test "the reason why nothing starts stands there whole, with one button" {
     }
 }
 
-test "the window says why nothing can be sent" {
-    assert words.of_link(.Replaced) == words.REPLACED && words.of_link(.LoggedOut) == words.LOGGED_OUT
-    assert words.of_link(.Connecting) == words.NO_LINK
-}
-
 test "on Windows the program asks for letters with grey edges, and elsewhere for nothing" {
     provide { std.sys.Host, WinStart } {
         let before = from_env(LETTERS, "")
         plain_letters()
         assert from_env(LETTERS, "") == (if !before.is_empty() { before } else if std.os.target() is .Windows { "0" } else { "" })
     }
+}
+
+test "the folder of an account may be a link only to a place of ours that nobody else can change" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.os.Libc, std.Unsafe, WinStart } {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let (real, link, system, nowhere) = (home.join("real")?, home.join("link")?, home.join("system")?, home.join("nowhere")?)
+        std.sys.Fs.make_dir_all(real)?
+        std.sys.Fs.symlink(real, link)?
+        for (mode, want) in [(0o700u32, Folder.Ours), (0o755, .Ours), (0o775, .Foreign), (0o757, .Foreign), (0o777, .Foreign)] {
+            let _ = WinStart.chmod(std.bytes.of_str("${real}\0").view_of(), mode)
+            assert account_folder(link) == want
+            // The place behind the link keeps its rights: it is not ours to change.
+            assert std.sys.Fs.stat(real)?.mode & 0o777 == mode
+        }
+        std.sys.Fs.symlink("/usr", system)?
+        assert account_folder(system) is .Foreign || WinStart.me() == 0
+        std.sys.Fs.symlink(home.join("gone")?, nowhere)?
+        assert account_folder(nowhere) is .Missing && account_folder(home.join("new")?) is .Ours
+    }
+}
+
+test "an account does not start without its folder, and says why" {
+    for f in [Folder.Missing, .Foreign, .Writable] { assert after_account_folder(f, "/f") is .Stop { why } && why.contains("/f") }
+    for f in [Folder.Foreign, .Writable] { assert after_account_folder(f, "/f") is .Stop { why } && why.contains("another folder") && why.contains("--store") }
+    for f in [Folder.Ours, .Open] { assert after_account_folder(f, "/f") == .Go { say: "" } }
+}
+
+test "a disk without rights is told apart by what others can do there" {
+    for (mode, want) in [(0o700u32, Folder.Ours), (0o500, .Ours), (0o755, .Open), (0o750, .Open), (0o701, .Open), (0o775, .Writable), (0o702, .Writable), (0o777, .Writable)] { assert folder_with(mode) == want }
 }

@@ -20,6 +20,11 @@ It prints one line of JSON: `ws` is the address for the client, `root_key` the k
 |---|---|
 | `POST /scan-image` | The phone scans the QR code in this PNG picture |
 | `POST /scan` | The same with the text of the QR code |
+| `POST /refuse-login` | What the next logins hear, for example `[{"reason": "405"}]`; `{}` lets the client in and ends the line |
+| `POST /clock` | So many seconds the clock of the server is ahead |
+| `POST /past` | The phone gives old messages: `{"count": 5000, "chats": 20, "parts": 5}` |
+| `POST /pile-up` | Messages that wait for a client that is away: `{"count": 300, "chats": 5}` |
+| `POST /restart` | The server asks the client to come again |
 | `POST /send` | The contact, Mina, sends this text. It waits until the client confirms it, also over a new login |
 | `POST /send-from-phone` | The person writes this text to Mina on the phone, and the linked device hears of it |
 | `POST /use-prekeys` | Strangers use up the one-time keys until this many are left, and the client is told |

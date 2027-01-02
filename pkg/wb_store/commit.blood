@@ -120,9 +120,8 @@ priv fn forget(mut db: bsqlite.Database, chat: str, id: str, row: i64) needs { s
 }
 
 /// The row of the newest message. The chat says about when that was, and looking near it saves reading the whole chat.
-priv fn newest(mut db: bsqlite.Database, chat: str) -> bsqlite.RowSet needs { std.sys.Fs } fails { bsqlite.Error } {
+fn newest(mut db: bsqlite.Database, chat: str, shown: str) -> bsqlite.RowSet needs { std.sys.Fs } fails { bsqlite.Error } {
     let about = count(db.query_params("SELECT last_at FROM chat WHERE id = ?", [t(chat)])?, 0, 0)
-    let shown = not_cleared(mut db)?
     for days in SPANS {
         let low = if days == 0 { std.i64.MIN } else { (std.num.min<u64>(about, 1_000_000_000_000).to_i64() + 1) * PER_SECOND - days * DAY }
         let rows = db.query_params("SELECT m.n FROM msg m WHERE m.chat = ? AND m.n > ?$shown ORDER BY m.n DESC LIMIT 1", [t(chat), .Int(low)])?
@@ -133,7 +132,7 @@ priv fn newest(mut db: bsqlite.Database, chat: str) -> bsqlite.RowSet needs { st
 
 /// The line of the chat in the list, after the message at `row` has gone.
 fn last_line(mut db: bsqlite.Database, chat: str, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let last = newest(mut db, chat)?
+    let last = newest(mut db, chat, not_cleared(mut db)?)?
     if last.is_empty() || int(last, 0, 0) <= row { let _ = db.exec_params("UPDATE chat SET ${blank("last")} WHERE id = ?", [t(chat)])? }
     if last.is_empty() { let _ = db.exec_params("UPDATE chat SET last = '', last_ticks = 0 WHERE id = ?", [t(chat)])?; return }
     if int(last, 0, 0) > row { return }

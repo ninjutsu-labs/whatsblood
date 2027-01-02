@@ -36,3 +36,33 @@ pub fn Store.next_over(mut s: Store) -> Option<i64> needs { std.sys.Fs } fails {
     let rows = s.db.query_params("SELECT until FROM msg INDEXED BY msg_until WHERE until > 0 ORDER BY until LIMIT 1", [])?
     if rows.is_empty() { .None } else { .Some(int(rows, 0, 0)) }
 }
+
+/// For a question about messages, which are called `m` in it: leaves out what is being cleared, and whose time is over.
+fn Store.shown(mut s: Store) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let out = not_cleared(mut s.db)?
+    if s.has_over()? { out.push(" AND (m.until = 0 OR m.until > ${s.now})") }
+    out
+}
+
+priv fn Store.has_over(mut s: Store) -> bool needs { std.sys.Fs } fails { bsqlite.Error } { s.now > 0 && s.next_over()? is .Some(at) && at <= s.now }
+
+/// So many chats are looked at. More have such messages only when the clock is wrong, and then a line too many is no harm.
+priv const OVER_CHATS: u64 = 200
+
+/// The last line of a chat shows no message whose time is over.
+fn Store.without_over(mut s: Store, mut all: Vec<wb_model.Chat>) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !s.has_over()? { return }
+    let shown = s.shown()?
+    let rows = s.db.query_params("SELECT DISTINCT chat FROM msg INDEXED BY msg_until WHERE until > 0 AND until <= ? LIMIT ?", [.Int(s.now), n(OVER_CHATS)])?
+    for r in 0..rows.len() {
+        let chat = word(rows, r, 0)
+        let .Some(i) = all.find_index({ c => c.id == chat }) else { continue }
+        let last = newest(mut s.db, chat, shown)?
+        if last.is_empty() { all[i].last = ""; all[i].last_ticks = .Incoming; continue }
+        let m = message_at(mut s.db, int(last, 0, 0))?
+        all[i].last = wb_model.chat_line(m, all[i].group)
+        all[i].last_at = m.at
+        all[i].last_ticks = m.ticks
+    }
+    all.sort_by({ a, b => b.last_at.cmp(a.last_at) })
+}

@@ -58,6 +58,7 @@ pub fn State.actions(s: State, id: str) -> Vec<Action> {
     }
     out.push(.Select)
     out.push(.Delete)
+    if s.reads { out.retain({ a => a.only_reads() }) }
     out
 }
 
@@ -451,7 +452,7 @@ priv fn pass_panel(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
 }
 
 /// Instead of the message field while messages are being chosen.
-priv fn picked_bar(all: Vec<wb_model.Message>, t: Theme, mut v: ui.View<Msg>) {
+priv fn picked_bar(all: Vec<wb_model.Message>, reads: bool, t: Theme, mut v: ui.View<Msg>) {
     let st = fill(mut v, t.hover, 23.0, ui.Insets.xy(18.0, 5.0))
     let st_text = ink(mut v, 15.0, t.text, false)
     let starred = all.find_index({ m => !m.starred }) is .None
@@ -459,6 +460,7 @@ priv fn picked_bar(all: Vec<wb_model.Message>, t: Theme, mut v: ui.View<Msg>) {
         v.row("picked", ui.Box { style: st, w: .Fill, h: .Fixed(46.0), gap: 6.0, align: .Center }, |mut v| {
             v.text_box("n", words.chosen(all.len()), .Fill, .Fixed(20.0), st_text)
             for what in [Action.Copy, if starred { .Unstar } else { .Star }, .Forward, .Delete] {
+                if reads && !what.only_reads() { continue }
                 let (which, label) = face_of(what)
                 icon_button(mut v, label, label, which, 36.0, t, t.text, .ActAll { what })
             }

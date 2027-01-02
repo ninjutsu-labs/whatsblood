@@ -289,16 +289,32 @@ Rules:
 - A client can be told to only read. Then it has a list of what it may send: answers that the encryption and the server need. Everything else
   is held back in the protocol itself, whatever the window asks for.
 
+### The account in the window
+
+- `--account` starts the window with the real client, and everything else is the demo. They share no file and no folder: the demo lies in the folder
+  for the cache, an account in `account` in the folder for data. A constant in `pkg/wb_app/account.blood` says whether this version can link at all.
+  While it is off, the program says that it is only a demo.
+- Nothing is connected before a person has read what can happen and clicked. That yes is for one start and is never saved.
+- A client that only reads has no button that writes, and the window asks it for nothing that others could notice.
+- The window and the client share one store on one thread each. The window goes first: the client gives the store back after each step.
+- Messages whose time is over are not shown, by the clock of this computer. They are deleted only by the time of the server, so a wrong clock
+  here costs nothing.
+
 ### When something goes wrong
 
-- Connection lost: reconnect with growing pauses, show a quiet line in the window, keep unsent messages queued.
+- Connection lost: reconnect with growing pauses, keep unsent messages queued. After three seconds without a connection the window says so, in the
+  list of chats and on the page with the code.
 - A message cannot be decrypted: ask the sender's phone to resend, and show "Waiting for this message".
-- Logged out from the phone: say so, keep nothing linked, and show the QR code again. Local chats are deleted only
-  after the user confirms.
+- Logged out from the phone: say so above the chats, which stay readable. The person chooses: link again, or delete everything here. Nothing is
+  deleted without the question.
+- The file with the chats is damaged: the client does not start, and the person can delete everything here and link again.
 - Started twice with the same chats: one file has one window. On Windows the second start brings the first window to the front, elsewhere it
   says that Whatsblood is open already. The system holds the lock, so a crash keeps nobody out.
 - The folder for the files of the chats (`<store>-files`) is itself a link, or belongs to another user: the program does not start and says why in
   a window, with the path. The folders above it may be links, and OneDrive may keep them. To keep the files on another disk, put the whole store there with `--store`.
+- The folder of an account holds the keys, so it is stricter: it may be a link, but the place behind it has to belong to the person and nobody else
+  may write there. If it cannot be made, or others can write in it, the program does not start and says why. If its disk knows no rights and others can read it, the page before the code says that
+  others can read the chats, and the person decides.
 - WhatsApp rejects our version: show a clear message with a link to the releases page; do not retry in a loop.
 
 ### What Blood lacks for us
@@ -351,6 +367,9 @@ macOS waits until somebody can test it. Windows and Mac downloads start unsigned
 - The fake server (above) tests `client` without WhatsApp: linking, messages, lost connections, damaged and repeated
   messages.
 - Window: demo chats rendered to pictures and compared.
+- The real window with the real client against the fake server (`tools/window`): it links by a photo of the screen, and then plays every way a
+  connection can end, is killed 50 times while it saves, is cut off while the old chats come, and deletes everything by a real click. The same
+  walk, shorter, runs on Windows with every build.
 - All speed numbers measured with the 2-million-message set after each larger batch and before every release.
 - Before a release: one manual round with a real account.
 

@@ -18,7 +18,13 @@ test "a code on screen changes with the time, is too old in the end, and goes aw
     s.now_ms += 20_000
     assert s.link_turn() && s.linking.page == .Old && s.code_now() is .None && s.model.codes.is_empty()
     s.update(.Link { it: .Again })
-    assert s.asks.contains(.LinkAgain) && s.linking.page == .Waiting
+    // The client still holds the line with the old codes. It starts again as soon as it has ended, and only once.
+    assert s.asks.is_empty() && s.linking.page == .Waiting
+    s.hear(.Stopped)
+    assert s.asks == [.Start { agreed: true }] && s.linking.page == .Waiting
+    s.hear(.Stopped)
+    assert s.asks.len() == 1 && s.linking.page == .Old
+    s.linking.page = .Waiting
     s.take(.Codes { codes: [wb_model.Code { text: "three" }] })
     assert s.linking.page == .Code
     // With a real account only the phone closes it.
@@ -56,18 +62,19 @@ test "unlinking asks first, does nothing in the demo, and says when the phone do
     s.update(.Link { it: .AskUnlink })
     assert s.over is .None
     s.can_unlink = true
+    s.listed = true
     s.update(.Link { it: .Unlink })
     assert s.asks.is_empty()
     s.update(.Link { it: .AskUnlink })
     assert s.over is .Unlink && !s.asks.contains(.Unlink)
     s.update(.Link { it: .Unlink })
-    assert s.asks.contains(.Unlink) && s.linking.page == .None
-    s.unlinked(false)
-    assert s.linking.page == .Gone { phone_knows: false }
+    assert s.asks.contains(.Unlink) && s.linking.page == .Leaving
+    s.unlinked(false, true)
+    assert s.linking.page == .Gone { phone_knows: false, all: true }
     let demo = State.new(.Blood, true)
     demo.update(.Link { it: .AskUnlink })
     demo.update(.Link { it: .Unlink })
-    assert !demo.asks.contains(.Unlink) && demo.linking.page == .Gone { phone_knows: true }
+    assert !demo.asks.contains(.Unlink) && demo.linking.page == .Gone { phone_knows: true, all: true }
 }
 
 test "in the demo every button of linking works with a real click" {
@@ -98,7 +105,7 @@ test "in the demo every button of linking works with a real click" {
         b.settle()
         b.click(link_key("code").child("foot").child("close"))
         assert b.d.a.state.linking.page == .None
-        b.d.a.state.unlinked(true)
+        b.d.a.state.unlinked(true, true)
         b.d.scene.invalidate()
         b.settle()
         b.click(link_key("gone").child("foot").child("close"))
@@ -108,19 +115,249 @@ test "in the demo every button of linking works with a real click" {
 
 test "no code is asked for or shown before the person has read what can happen and says yes" {
     let s = State.new(.Blood, false)
-    s.unlinked(true)
+    s.unlinked(true, true)
     s.update(.Link { it: .Again })
     assert s.linking.page == .Before && s.asks.is_empty()
     // Also when codes come without being asked for.
     s.take(.Codes { codes: [wb_model.Code { text: "early" }] })
     assert s.linking.page == .Before && s.code_now() is .None && s.model.codes.is_empty()
+    s.hear(.Stopped)
     s.update(.Link { it: .Agree })
-    assert s.linking.page == .Waiting && s.asks == [.LinkAgain]
+    assert s.linking.page == .Waiting && s.asks == [.Start { agreed: true }]
     s.take(.Codes { codes: [wb_model.Code { text: "one" }] })
     assert s.linking.page == .Code
     // After the link, the next one begins with the same page.
     s.take(.Codes { codes: [] })
-    s.unlinked(true)
+    s.unlinked(true, true)
     s.update(.Link { it: .Again })
     assert s.linking.page == .Before
+}
+
+priv fn with_chats() -> State {
+    let s = State.new(.Blood, false)
+    s.now_ms = 1_000_000
+    s.can_unlink = true
+    s.take(.Chats { chats: [wb_model.Chat { id: "a", name: "Anna" }] })
+    s
+}
+
+test "who is not linked and has no chats reads first, and who has chats keeps them in view" {
+    let fresh = State.new(.Blood, false)
+    fresh.hear(.ToLink)
+    fresh.hear(.Stopped)
+    assert fresh.linking.page == .Before && !fresh.link_closes() && fresh.asks.is_empty()
+    let s = with_chats()
+    s.hear(.ToLink)
+    s.hear(.Stopped)
+    assert s.linking.page == .None && s.linking.halt == .Some(.LoggedOut) && s.is_halted()
+    // It is a way, and one can turn back on it.
+    s.update(.Link { it: .Again })
+    assert s.linking.page == .Before && s.link_closes() && s.asks.is_empty()
+    s.update(.Link { it: .Close })
+    assert s.linking.page == .None && s.linking.halt == .Some(.LoggedOut) && !s.asks.contains(.Start { agreed: true })
+}
+
+test "each reason for no connection offers what helps, and only a yes links anew" {
+    for (why, agreed) in [(wb_model.Halt.Replaced, false), (.Refused, false), (.LoggedOut, true), (.KeyLost, true)] {
+        let s = with_chats()
+        s.linking.page = .Waiting
+        s.take(.Halted { why: why })
+        s.hear(.Stopped)
+        // The chats are in view again, with the reason above them.
+        assert s.linking.page == .None && s.linking.halt == .Some(why) && s.asks.is_empty()
+        if agreed {
+            s.update(.Link { it: .Again })
+            assert s.linking.page == .Before && s.asks.is_empty()
+            s.update(.Link { it: .Agree })
+        } else { s.update(.Link { it: .Retry }) }
+        assert s.asks == [.Start { agreed }] && s.linking.halt is .None
+        // A second click starts nothing more.
+        s.update(.Link { it: .Retry })
+        assert s.asks.len() == 1
+    }
+}
+
+test "a wrong clock is a hint and takes nothing away, and a connection ends every reason" {
+    let s = with_chats()
+    s.take(.Linked { link: .Connected })
+    s.take(.Halted { why: .WrongClock { server: 900 } })
+    assert s.linking.halt is .Some(_) && !s.is_halted()
+    s.take(.Halted { why: .Refused })
+    assert s.is_halted()
+    s.take(.Linked { link: .Connected })
+    assert s.linking.halt is .None
+}
+
+test "a locked account is tried again only when the time is over, and never when nobody knows it" {
+    let s = with_chats()
+    s.take(.Halted { why: .Banned { seconds: 60 } })
+    assert !s.may_retry()
+    s.now_ms += 60_000
+    assert s.may_retry()
+    s.take(.Halted { why: .Banned { seconds: 0 } })
+    s.now_ms += 1_000_000_000
+    assert !s.may_retry()
+}
+
+test "another account deletes nothing without a question, and cancel keeps the chats" {
+    let s = with_chats()
+    s.take(.Halted { why: .OtherAccount { phone_knows: false } })
+    s.hear(.Stopped)
+    s.update(.Link { it: .AskUnlink })
+    assert s.over is .Unlink && s.asks.is_empty()
+    s.update(.Back)
+    s.update(.Link { it: .KeepThis })
+    assert s.linking.halt == .Some(.LoggedOut) && !s.asks.contains(.Unlink) && s.model.chats.len() == 1
+}
+
+test "what came while the computer was off is one sign, when all of it is here" {
+    let s = with_chats()
+    s.model.focused = false
+    s.hear(.CatchingUp { done: 1, total: 3 })
+    for k in 1..4u64 { s.hear(.Event(.Arrived { message: wb_model.Message { id: "m$k", chat: "a", from: "a", name: "Anna", at: 900 + k.to_i64(), body: .Text { text: "bat $k" }, ticks: .Incoming } })) }
+    s.now_ms += 10_000
+    s.ring_turn()
+    assert s.asks.is_empty() && s.linking.coming == .Missed { done: 1, total: 3 }
+    s.take(.Linked { link: .Connected })
+    s.now_ms += 1_000
+    s.ring_turn()
+    assert s.linking.coming == .Nothing && s.asks.len() == 1 && s.asks[0] is .Notify { sign } && sign.many == 3
+}
+
+test "old chats from the phone are read from the file, and the open chat goes on above" {
+    let s = with_chats()
+    s.update(.OpenChat { id: "a" })
+    s.out = []
+    s.asks = []
+    s.hear(.Past { percent: 40 })
+    assert s.linking.coming == .Past { percent: 40 } && s.asks == [.ReadAgain] && s.out == [.Open { chat: "a" }]
+    s.hear(.Past { percent: 100 })
+    assert s.linking.coming == .Nothing
+}
+
+test "a short break of the connection is no word worth, a longer one is, and a halt says it better" {
+    let s = State.new(.Blood, false)
+    s.now_ms = 10_000
+    s.take(.Linked { link: .Connecting })
+    s.now_ms = 12_999
+    // Each new try says it again. The time goes on from the first.
+    s.take(.Linked { link: .Connecting })
+    assert !s.is_cut() && s.cut_due() == .Some(13_000)
+    s.now_ms = 13_000
+    assert s.is_cut() && s.cut_due() is .None
+    s.take(.Halted { why: .Refused })
+    // Nothing to wait for: the window would never rest.
+    assert !s.is_cut() && s.cut_due() is .None
+    s.take(.Linked { link: .Connected })
+    assert !s.is_cut() && s.lost_at == 0
+    // The clock was put back meanwhile.
+    s.take(.Linked { link: .Connecting })
+    s.now_ms = 5
+    assert s.is_cut()
+}
+
+test "with a damaged file everything can be deleted, after the question" {
+    let s = State.new(.Blood, false)
+    s.take(.Trouble { text: "broken" })
+    s.update(.Link { it: .AskUnlink })
+    assert !(s.over is .Unlink)
+    s.file_broken = true
+    s.update(.Link { it: .AskUnlink })
+    assert s.over is .Unlink && s.asks.is_empty()
+    s.update(.Link { it: .Unlink })
+    assert s.asks.contains(.Forget) && !s.asks.contains(.Unlink) && s.linking.page == .Leaving
+    s.unlinked(false, true)
+    assert s.model.trouble == "" && s.linking.page == .Gone { phone_knows: false, all: true }
+}
+
+test "a phone that has logged this computer out itself need not be told" {
+    let s = State.new(.Blood, false)
+    s.take(.Halted { why: .LoggedOut })
+    s.unlinked(false, true)
+    assert s.linking.page == .Gone { phone_knows: true, all: true }
+    let other = State.new(.Blood, false)
+    other.take(.Halted { why: .KeyLost })
+    other.unlinked(false, true)
+    assert other.linking.page == .Gone { phone_knows: false, all: true }
+}
+
+priv fn halt_id(name: str) -> ui.Id { ui.key("window").child("parts").child("side").child("halt").child(name) }
+
+/// An account whose client has stopped for this reason.
+priv fn halted(why: wb_model.Halt) -> Bench needs { std.sys.Fs, ui.WindowHost } fails { NotFound } {
+    let b = bench()?
+    b.d.a.state.demo = false
+    b.d.a.state.can_unlink = true
+    b.d.a.state.hear(.Event(.Halted { why }))
+    b.d.a.state.hear(.Stopped)
+    b.d.scene.invalidate()
+    b.settle()
+    b
+}
+
+test "real clicks on every button of the card about the connection do what it says" {
+    provide { std.sys.Host, ui.WindowHost } {
+        for why in [wb_model.Halt.Refused, .Replaced] {
+            let b = halted(why)?
+            b.click(halt_id("retry"))
+            assert b.d.a.state.linking.halt is .None && b.d.wishes.len() == 1 && b.d.wishes[0] is .Start { agreed: false }
+        }
+        for why in [wb_model.Halt.LoggedOut, .KeyLost] {
+            let b = halted(why)?
+            b.click(halt_id("link"))
+            // First it says again what can happen. Nothing starts before the yes.
+            assert b.d.a.state.linking.page is .Before && b.d.wishes.is_empty()
+        }
+        let old = halted(.Outdated)?
+        old.click(halt_id("site"))
+        assert old.d.errands.find_index({ e => e is .Web { .. } }) is .Some(_)
+        old.d.errands = []
+        old.d.account = true
+        old.click(halt_id("log"))
+        assert old.d.errands.find_index({ e => e is .Show { foreign: false, .. } }) is .Some(_)
+        let out = halted(.LoggedOut)?
+        out.click(halt_id("delete"))
+        assert out.d.a.state.over is .Unlink && out.d.wishes.is_empty()
+        out.click(front_id().child("over").child("panel").child("answers").child("go"))
+        assert out.d.a.state.linking.page is .Leaving && out.d.wishes.len() == 1 && out.d.wishes[0] is .Unlink
+        let other = halted(.OtherAccount { phone_knows: true })?
+        other.click(halt_id("keep"))
+        assert other.d.a.state.linking.halt is .Some(.LoggedOut) && other.d.wishes.is_empty()
+        // While the account is locked there is nothing to press but the log.
+        let locked = halted(.Banned { seconds: 60 })?
+        assert locked.d.scene.rect_of(halt_id("retry")) is .None && !(locked.d.scene.rect_of(halt_id("log")) is .None)
+    }
+}
+
+test "a yes from before a halt starts nothing after it" {
+    let s = with_chats()
+    s.update(.Link { it: .Retry })
+    s.linking.wants = .Some(true)
+    s.take(.Halted { why: .OtherAccount { phone_knows: true } })
+    s.asks = []
+    s.hear(.Stopped)
+    assert s.asks.is_empty()
+}
+
+test "as long as the chats could not be read there is no client to ask for the unlinking" {
+    let s = State.new(.Blood, false)
+    s.can_unlink = true
+    s.update(.Link { it: .AskUnlink })
+    s.update(.Link { it: .Unlink })
+    assert s.asks.contains(.Forget) && !s.asks.contains(.Unlink)
+}
+
+test "before the code the person reads that others can look into the folder, and decides" {
+    provide { std.sys.Host, ui.WindowHost } {
+        for shared in [false, true] {
+            let b = bench()?
+            b.d.a.state.demo = false
+            if shared { b.d.a.state.seen_by_others = "/media/stick" }
+            assert words.seen_by_others("/media/stick").contains("Other users") && words.seen_by_others("/media/stick").contains("/media/stick")
+            b.d.a.state.linking.page = .Before
+            b.d.scene.invalidate()
+            b.settle()
+            assert !(b.d.scene.rect_of(link_key("before").child("shared")) is .None) == shared && b.d.wishes.is_empty() && !(b.d.scene.rect_of(link_key("before").child("foot").child("agree")) is .None)
+        }
+    }
 }

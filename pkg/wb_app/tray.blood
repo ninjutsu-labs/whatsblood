@@ -80,7 +80,7 @@ priv fn State.show_words(mut s: State) {
 /// Takes files in, from wherever they came. What was typed so far becomes the words of the first.
 pub fn State.add_files(mut s: State, move paths: Vec<str>) {
     if s.model.current.is_empty() || paths.is_empty() { return }
-    if s.may_write() == .Some(false) { s.say(words.ONLY_ADMINS); return }
+    if s.may_write() == .Some(false) { s.say(s.closed_words()); return }
     let first = s.tray.files.is_empty()
     let left: u64 = 0
     for path in move paths {
