@@ -99,6 +99,11 @@ pub fn scenery(move state: State) -> Option<Scenery> {
     .Some(Scenery { state, doc, pane })
 }
 
+/// A window with the demo alone, for a host without threads, a database or a system: the web page.
+pub fn demo_desk(move a: Scenery, move demo: wb_demo.Demo, w: f32, h: f32, files: str) -> Desk {
+    Desk { a: move a, scene: ui.Scene.open<Msg>(1024, w, h), demo: move demo, files: files.clone() }
+}
+
 pub fn on(mut a: Scenery, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     a.state.update(move msg)
     // Typing has to reach the text before the next key does.

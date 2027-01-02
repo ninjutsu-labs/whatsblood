@@ -214,7 +214,7 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
     if shot.is_empty() { d.live(mut sh, line, heard, ear, option(args, "--move")); 0 } else { d.picture(mut sh, line, option(args, "--over"), option(args, "--move"), shot) }
 }
 
-priv fn logo(mut sh: ui.Window) -> ui.ImageId needs { ui.WindowHost } {
+pub fn logo(mut sh: ui.Window) -> ui.ImageId needs { ui.WindowHost } {
     // The test of the logo makes sure that it can be drawn.
     let .Ok(s) = (try svg.render(std.bytes.of_str(LOGO), 108, 108)) else { return ui.ImageId.none() }
     sh.upload_image(s.pixels.view_of(), s.width, s.height)
