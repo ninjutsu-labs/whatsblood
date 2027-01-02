@@ -127,24 +127,10 @@ fn Client.keep_vote(mut c: Client, chat: Jid, s: Source, id: str, name: str, u: 
         if early_vote(old) is .Some((_, before)) { if (before.senderTimestampMS ?? 0) > (u.senderTimestampMS ?? 0) { return } }
     } else {
         // First in the chat, so that nobody takes the room of the others.
-        c.make_room("vote/${chat.chat()} ", MAX_EARLY_HERE)?
-        c.make_room("vote/", MAX_EARLY)?
+        c.make_room("vote/${chat.chat()} ", 1, MAX_EARLY_HERE)?
+        c.make_room("vote/", 1, MAX_EARLY)?
     }
     c.put(key, .Some((Node { tag: "vote", attrs: [attr("id", id), attr("t", "$at"), attr("name", name)], content: .Bytes(data) }).encode()))
-}
-
-/// When there are so many votes, the older half goes. Their polls do not come any more.
-priv fn Client.make_room(mut c: Client, start: str, most: u64) needs { Vault } fails { VaultError } {
-    let all = c.names(start)?
-    if all.len() < most { return }
-    let old: Vec<(i64, str)> = []
-    for key in all {
-        // One that cannot be read goes first.
-        let at = if early_vote(c.entry(key)? ?? continue) is .Some((n, _)) { std.text.parse_i64(n.text("t") ?? "") ?? 0 } else { -1 }
-        old.push((at, key.clone()))
-    }
-    old.sort_by({ a, b => a.0.cmp(b.0) })
-    for i in 0..old.len() / 2 { c.put(old[i].1, .None) }
 }
 
 /// `.None` when it is damaged. A vote is not worth stopping for.

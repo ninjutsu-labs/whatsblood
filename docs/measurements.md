@@ -152,6 +152,22 @@ search asks the newest month first and stops when it has enough.
 
 **Price:** the file has 923 MB for 2 million messages (631 MB with the simpler text). Saving makes about 8,000 messages a second.
 
+## Hours of reading
+
+The real client, without the window and only reading, against our own server for 150 minutes. First 50,000 old messages, then 44,868 new
+ones from a person, a group of 50 and the own phone, about five in a second. The line broke 18 times.
+
+| after | memory | work of the processor so far |
+|---|---|---|
+| 1 minute | 33.4 MB | 2 s |
+| 51 minutes | 30.4 MB | 21 s |
+| 101 minutes | 25.8 MB | 40 s |
+| 150 minutes | 26.4 MB | 57 s |
+
+Memory does not grow. Every new message is in the store exactly once, none had to be asked for again, and nothing went out that is not on
+the list for reading. The log had 132 kB at the end. To run it: `WB_MINUTES=150 go test -timeout 4h -run HoursOfReading -v .` in
+`tools/fakeserver`.
+
 ## Clearing a chat
 
 With the real client against our own server, on a busy computer (a load of 37), a chat with one person:

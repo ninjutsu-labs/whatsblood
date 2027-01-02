@@ -158,6 +158,7 @@ priv fn Client.past(mut c: Client, o: Outline, messages: [PastMessage]) needs { 
         let now = std.mem.replace(mut all, [])
         if !shown(chat) { continue }
         let place = c.now_called(chat, mut known)?
+        now = c.by_now(place, now)?
         for m in now {
             if m.said is .File(f) { c.remember_file(place, m.id, if m.mine { .None } else { .Some((m.from ?? place).clone()) }, f)? }
         }

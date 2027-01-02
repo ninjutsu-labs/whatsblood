@@ -1,0 +1,132 @@
+namespace wb_live
+
+test "the pauses grow, and longer when the server does not want us" {
+    let away: Vec<u64> = [pause_after(n, 60) for n in 0..10]
+    assert away == [0, 1, 2, 4, 8, 16, 32, 60, 60, 60]
+    let refused: Vec<u64> = [pause_after(n, 900) for n in [1u64, 5, 10, 11, 60]]
+    assert refused == [1, 16, 512, 900, 900]
+}
+
+test "a message that is never confirmed is given up before the client gives up itself" {
+    let p = Patience {}
+    for i in 1u64..3 {
+        p.count(0, .Refused, true, .Some("A"), 0)
+        assert p.hopeless() is .None && p.refused == i
+        // Without a network nobody can say anything about the message, or has let us in.
+        p.count(0, .Away, false, .None, 0)
+        assert p.hopeless() is .None && p.refused == i && p.tries == 2 * i
+    }
+    p.count(0, .Refused, true, .Some("A"), 0)
+    assert p.hopeless() == .Some("A") && p.hopeless() is .None && p.refused < MAX_REFUSED
+    // Another message begins at one, and a connection that held begins all anew.
+    for _ in 0..2 { p.count(0, .Refused, true, .Some("B"), 0) }
+    p.count(0, .Refused, true, .Some("C"), 0)
+    assert p.hopeless() is .None
+    p.count(STEADY, .Cut, true, .None, 0)
+    assert p.tries == 0 && p.refused == 0 && p.pause() == 0
+    for _ in 0..2 { p.count(0, .Refused, true, .Some("C"), 0) }
+    assert p.hopeless() is .None
+}
+
+test "a server that ends each connection after a minute does not get one every minute" {
+    let p = Patience {}
+    let pauses: Vec<u64> = []
+    for _ in 0..12 {
+        p.count(HELD, .Cut, true, .None, 0)
+        pauses.push(p.pause())
+    }
+    assert pauses == [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300, 300] && p.refused == 0
+    // Refused is worse. And without a network it looks again sooner.
+    p.count(0, .Refused, true, .None, 0)
+    assert p.pause() == LONGEST_REFUSED
+    p.count(0, .Away, false, .None, 0)
+    assert p.pause() == LONGEST_PAUSE
+}
+
+test "only what the server says counts as a refusal" {
+    provide { std.sys.Host } {
+        let broken: fn(u16) -> End = { status => .Broken(.Socket(.Protocol(.BadUpgrade { status, why: "" }))) }
+        for (end, want) in [(broken(403), Went.Refused), (broken(429), .Refused), (broken(503), .Cut), (broken(200), .Unclear), (.Broken(.Socket(.Protocol(.BadAcceptKey))), .Unclear),
+            (.Broken(.Socket(.Transport(.NoAddress { host: "x" }))), .Away), (.Broken(.Socket(.Transport(.Tls { err: .Cert { fault: .UnknownIssuer, depth: 0 } }))), .Away),
+            (.Broken(.Untrusted(.BadCertificate)), .Away), (.Broken(.Untrusted(.WrongTime)), .Away), (.Broken(.NoRandom), .Away), (.Broken(.Closed), .Away)] {
+            let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+            assert l.went(end) == want
+        }
+        // The websocket was open. What ends it then is not clear, but a wrong certificate is not the server.
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?), met: true }
+        for end in [End.Broken(.Closed), .Broken(.Slow), .Broken(.Socket(.Transport(.Timeout {}))), .Broken(.Untrusted(.BadHandshake))] { assert l.went(end) == .Unclear }
+        assert l.went(.Broken(.Untrusted(.BadCertificate))) == .Away && l.went(.Disk(.Unreadable)) == .Away
+        l.busy = true
+        assert l.went(.Broken(.Closed)) == .Cut
+        l.busy = false
+        l.time = 9
+        assert l.went(.Broken(.Closed)) == .Cut && l.went(.Broken(.Slow)) == .Cut
+        l.said_no = true
+        assert l.went(.Broken(.Closed)) == .Refused
+    }
+}
+
+test "five refusals or ten unclear ends stop, and a line that is cut does not" {
+    for (went, most, want) in [(Went.Refused, 5u64, wb_model.Halt.Refused), (.Unclear, 10, .Unclear)] {
+        let p = Patience {}
+        for _ in 1..most {
+            p.count(0, went, true, .None, 5)
+            assert p.stops() is .None
+            // These change nothing about it.
+            p.count(0, .Away, false, .None, 5)
+            p.count(HELD - 1, .Cut, true, .None, 5)
+        }
+        let q = p.clone()
+        p.count(0, went, true, .None, 5)
+        assert p.stops() == .Some(want)
+        q.count(HELD, went, true, .None, 5)
+        q.count(0, went, true, .None, 5)
+        assert q.stops() is .None && q.refused + q.unclear == 1
+        p.click()
+        assert p.stops() is .None && p.pause() == 0
+    }
+    let p = Patience {}
+    for i in 0..1000i64 { p.count(0, .Cut, true, .None, i * 10); p.count(0, .Away, false, .None, i * 10) }
+    assert p.stops() is .None && p.pause() <= LONGEST_SHORT
+}
+
+test "twelve hours in which nothing holds are enough, and sleep does not count" {
+    let p = Patience {}
+    for i in 0..144i64 {
+        assert p.stops() is .None && p.cut == 300 * std.num.max(i - 1, 0).to_u64()
+        p.count(0, .Cut, true, .None, 1000 + i * 300)
+    }
+    assert p.stops() is .None
+    p.count(0, .Cut, true, .None, 1000 + 144 * 300)
+    assert p.stops() == .Some(.Unclear)
+    // A night of sleep is ten minutes, and a time without a network is nothing.
+    let q = Patience {}
+    q.count(0, .Cut, true, .None, 1000)
+    q.count(0, .Cut, true, .None, 90_000)
+    assert q.cut == 600
+    q.count(0, .Away, false, .None, 100_000)
+    q.count(0, .Cut, true, .None, 200_000)
+    // Nor is a clock that goes back.
+    q.count(0, .Cut, true, .None, 100)
+    assert q.cut == 600
+}
+
+test "the counters last over a new start, and the pause after a refusal too" {
+    let p = Patience {}
+    assert p.save() is .None
+    for _ in 0..4 { p.count(0, .Refused, true, .None, 1000) }
+    let q = Patience.load(p.save() ?? [])
+    assert q.refused == 4 && q.pause() == 8 && q.left(1000) == 8 && q.left(1003) == 5 && q.left(1008) == 0 && q.left(5000) == 0 && q.left(0) == 8
+    q.count(0, .Refused, true, .None, 1010)
+    assert Patience.load(q.save() ?? []).stops() == .Some(.Refused)
+    // After a bad network alone the person does not wait, but the hours count on.
+    let r = Patience {}
+    for i in 0..6i64 { r.count(0, .Cut, true, .None, 1000 + i * 100) }
+    let s = Patience.load(r.save() ?? [])
+    assert s.cut == 500 && s.left(1500) == 0
+    let u = Patience {}
+    for _ in 0..3 { u.count(0, .Unclear, false, .None, 1000) }
+    assert Patience.load(u.save() ?? []).left(1000) == 4 && Patience.load(u.save() ?? []).unclear == 3
+    let none: Vec<u8> = []
+    for bad in [none, [1u8, 2, 3], wb_protocol.Node { tag: "patience" }.encode()] { assert Patience.load(bad).stops() is .None && Patience.load(bad).left(5) == 0 }
+}

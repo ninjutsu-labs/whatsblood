@@ -28,6 +28,10 @@ pub struct Beside {
     pub forwarded: u32 = 0
     /// So many seconds it lives after it was sent. 0 means for ever.
     pub lives: u32 = 0
+    /// It was edited before it came, and has the new words.
+    pub edited: bool = false
+    /// It was deleted before it came. What it says is a `.Delete` of itself.
+    pub deleted: bool = false
 }
 
 /// The phone sends no more cards at once, and names no more people.

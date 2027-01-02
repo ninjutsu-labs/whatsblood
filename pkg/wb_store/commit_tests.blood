@@ -126,6 +126,26 @@ test "deleting takes the words out of the answers to it, and out of the chat lis
     }
 }
 
+test "a message that comes as deleted takes its words out of the answers that were here before it" {
+    provide { std.sys.MemFs } {
+        for old in [false, true] {
+            let s = Store.memory()?
+            defer s.close()
+            let answer = wb_model.Message { quote: .Some(wb_model.Quote { id: "1", name: "Anna", text: "my password", mine: false }), ..msg("2", 20, "delete that") }
+            s.commit([], [.Arrived { message: answer.clone() }])?
+            let gone = wb_model.Message { body: .Deleted, ..msg("1", 10, "") }
+            s.commit([], [if old { .History { chat: "a", messages: [gone], more: false } } else { .Arrived { message: gone } }])?
+            assert one(mut s, "2")?.quote is .Some(q) && q.text == wb_model.preview(.Deleted)
+            // And out of one that comes later. What is not deleted is quoted as it was.
+            let later = wb_model.Message { id: "3", at: 30, ..answer.clone() }
+            let other = wb_model.Message { id: "4", at: 40, quote: .Some(wb_model.Quote { id: "2", name: "Anna", text: "delete that", mine: false }), ..answer.clone() }
+            s.commit([], [if old { .History { chat: "a", messages: [later], more: false } } else { .Arrived { message: later } }, .Arrived { message: other }])?
+            assert one(mut s, "3")?.quote is .Some(q) && q.text == wb_model.preview(.Deleted)
+            assert one(mut s, "4")?.quote is .Some(q) && q.text == "delete that"
+        }
+    }
+}
+
 test "reactions, files, captions, unread counts and chats are saved" {
     provide { std.sys.MemFs } {
         let s = Store.memory()?

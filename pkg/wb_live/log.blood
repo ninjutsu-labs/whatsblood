@@ -54,6 +54,8 @@ fn Fact.nodes(heard: bool, kinds: [wb_protocol.Kind]) -> Option<Fact> {
     .Some(Fact { text })
 }
 
+fn Fact.went(how: Went) -> Fact { Fact { text: "that counts as ${match how { .Refused => "a refusal", .Unclear => "unclear", .Cut => "a line that was cut", .Away => "no way to the server" }}" } }
+fn Fact.still_stopped() -> Fact { Fact { text: "stopped before, and waits for a person" } }
 fn Fact.pause(seconds: u64) -> Fact { Fact { text: "pause of $seconds s" } }
 fn Fact.key(changed: bool, millis: u64) -> Fact {
     Fact { text: "the key for the keys ${if changed { "was changed" } else { "could not be changed" }}, $millis ms" }
@@ -121,6 +123,7 @@ fn Fact.event(e: wb_protocol.Event) -> Option<Fact> {
         .Impostor { .. } => "an impostor",
         .LostVote { .. } => "a vote that cannot be read",
         .Taken { .. } => TAKEN.clone(),
+        .TakenBack { .. } => "a message that was deleted before it came",
         .NoAdmin { .. } => "no admin, and wanted to delete a message of somebody else",
         .Unproven { .. } => "a device without a proof",
         .NotSigned { .. } => "a device that is not signed",

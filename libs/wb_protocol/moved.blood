@@ -20,9 +20,15 @@ fn Client.pair_up(mut c: Client, number: str, lid: str) needs { Vault } fails { 
     c.events.push(.Person { lid: who, number: now })
 }
 
+/// Whether it is named by `kept_as`.
+priv fn is_kept(key: str) -> bool {
+    for what in ["file/", "poll/", "vote/", "awaited/", "early/", "hidden/", "unjudged/"] { if key.starts_with(what) { return true } }
+    false
+}
+
 /// The name of an entry once the person in it is called by the LID. `.None` when it is about somebody else.
 priv fn renamed_entry(key: str, old: Jid, who: Jid) -> Option<str> {
-    if !key.starts_with("file/") && !key.starts_with("poll/") && !key.starts_with("vote/") && !key.starts_with("awaited/") { return renamed_place(key, old, who) }
+    if !is_kept(key) { return renamed_place(key, old, who) }
     // The chat stands first and who wrote it last, see `kept_as`.
     let at = key.rfind(" ") ?? return .None
     let (place, by) = (key[0..at].clone(), key[at + 1..].clone())
@@ -52,7 +58,7 @@ priv fn renamed_place(key: str, old: Jid, who: Jid) -> Option<str> {
 }
 
 /// Gives everything that lies under the old number to the person. What they have under the LID already is newer.
-priv fn Client.leave_number(mut c: Client, old: Jid, who: Jid) needs { Vault } fails { VaultError } {
+fn Client.leave_number(mut c: Client, old: Jid, who: Jid) needs { Vault } fails { VaultError } {
     c.put("lid/${old.user}", .None)
     for key in c.names("")? {
         let now = renamed_entry(key, old, who) ?? continue
@@ -60,6 +66,7 @@ priv fn Client.leave_number(mut c: Client, old: Jid, who: Jid) needs { Vault } f
         if !key.starts_with("twin/") {
             let data = c.entry(key)?
             if c.entry(now)? is .None { c.put(now, data) }
+            else if key.starts_with("early/") { c.put(now, .Some(stronger(c.entry(now)? ?? [], data ?? []))) }
             // Messages that wait, and both lists count.
             else if key.starts_with("held/") || key.starts_with("wanted/") {
                 let all = c.held(key)?

@@ -504,8 +504,12 @@ func (s *Server) SetClock(ahead time.Duration) error {
 	return err
 }
 
+// Silence is an answer for RefuseLogins: the line ends without a word.
+var Silence = waBinary.Attrs{"silence": "1"}
+
 // RefuseLogins gives each of the next logins one of these answers: the
-// attributes of a failure, or none to let the client in and end the line.
+// attributes of a failure, none to let the client in and end the line, or
+// Silence.
 func (s *Server) RefuseLogins(answers ...waBinary.Attrs) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
@@ -513,6 +517,9 @@ func (s *Server) RefuseLogins(answers ...waBinary.Attrs) {
 }
 
 func sayNo(ctx context.Context, conn *noiseConn, answer waBinary.Attrs, clock time.Duration) error {
+	if answer["silence"] != nil {
+		return errors.New("login without an answer, as the test wants it")
+	}
 	n := waBinary.Node{Tag: "failure", Attrs: answer}
 	if len(answer) == 0 {
 		n = waBinary.Node{Tag: "success", Attrs: waBinary.Attrs{"t": time.Now().Add(clock).Unix(), "lid": deviceLID}}
