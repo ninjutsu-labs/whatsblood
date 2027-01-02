@@ -4,14 +4,14 @@ namespace wb_live
 
 /// The answer to a command that does not happen. `.None` for those that say nothing in any case, and for a message of
 /// mine, which comes back as not sent. Without `_`, so that nobody forgets a new command.
-fn no_to(c: wb_model.Command, why: wb_model.Why, text: str) -> Option<wb_model.Event> {
+fn no_to(c: wb_model.Command, why: wb_model.Why) -> Option<wb_model.Event> {
     match c {
         .NewChat { serial, .. } | .NewGroup { serial, .. } => .Some(.Opened { serial, chat: "", why }),
         .AddMembers { serial, .. } | .RemoveMember { serial, .. } | .SetAdmin { serial, .. } | .Rename { serial, .. } | .SetAbout { serial, .. } | .Leave { serial, .. }
         | .Pin { serial, .. } | .Mute { serial, .. } | .Archive { serial, .. } | .Mark { serial, .. } | .ClearChat { serial, .. } | .DropChat { serial, .. } => .Some(.Done { serial, why }),
         .Fetch { chat, id } => .Some(.FileChanged { chat: chat.clone(), id: id.clone(), path: "", state: .Failed }),
         .AskPeople { serial } => .Some(.People { serial, people: [] }),
-        .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Edit { .. } | .Delete { .. } | .Star { .. } | .SendPoll { .. } | .Vote { .. } | .SetVanish { .. } | .Forward { .. } => .Some(.Trouble { text: text.clone() }),
+        .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Edit { .. } | .Delete { .. } | .Star { .. } | .SendPoll { .. } | .Vote { .. } | .SetVanish { .. } | .Forward { .. } => .Some(.Sorry { why }),
         // The store answers these.
         .AskShelf { .. } | .AskStarred { .. } | .Open { .. } | .LoadOlder { .. } | .LoadNewer { .. } | .OpenAt { .. } | .Search { .. } | .SearchIn { .. } | .MarkRead { .. } => .None,
         // Nobody waits for an answer.

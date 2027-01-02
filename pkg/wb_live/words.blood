@@ -299,12 +299,10 @@ fn Live.order(mut l: Live, c: wb_model.Command) -> Result<(wb_protocol.Step, Vec
         .AskReceipts { chat, id } => try { .Ok((nothing, [.Receipts { reach: l.reach(chat, id)? }])) } catch { e => .Err(e) },
         .AskPeople { serial } => try { .Ok((nothing, [.People { serial, people: l.people_known()? }])) } catch { e => .Err(e) },
         // These are still to come.
-        _ => .Ok((nothing, if no_to(c, .Other, NOT_YET) is .Some(no) { [no] } else { [] })),
+        _ => .Ok((nothing, if no_to(c, .Other) is .Some(no) { [no] } else { [] })),
     }
 }
 
-const NOT_YET: str = "Whatsblood cannot do this yet."
-const ONLY_READS: str = "This version of Whatsblood only reads. Nothing was sent or changed."
 
 /// May a client that only reads do this? It stays on this computer, so nobody can see it.
 fn is_quiet(c: wb_model.Command) -> bool { c is .Trust { .. } || c is .AskInfo { .. } || c is .AskPeople { .. } || c is .AskReceipts { .. } }

@@ -179,7 +179,7 @@ func TestOurClientAnswersTheWindow(t *testing.T) {
 		t.Errorf("the address book: %q", line)
 	}
 	x.p.say("leave " + chat)
-	x.p.wait("done 8 Why.Other")
+	x.p.wait("done 8 Why.NotAllowed")
 
 	// The message becomes one of mine.
 	x.crash()

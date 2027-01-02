@@ -441,7 +441,7 @@ priv fn Wire.abandon(w: Wire, id: str, t: Target) needs { Keep, std.sys.Clock, s
 /// Saves what was asked for without a connection, or says that it failed. It always fails in a client that only
 /// reads: nothing may go out on the day on which it may write.
 fn Wire.keep_for_later(w: Wire, c: wb_model.Command, t: Target) needs { Keep, std.sys.Clock, std.sys.Random } {
-    if t.read_only && !is_quiet(c) { w.failed(c, ONLY_READS); return }
+    if t.read_only && !is_quiet(c) { w.failed(c, .NotAllowed); return }
     let why: End = .Broken(.NoRandom)
     match start(t) {
         .Ok(client) => {
@@ -457,14 +457,12 @@ fn Wire.keep_for_later(w: Wire, c: wb_model.Command, t: Target) needs { Keep, st
         .Err(e) => why = e,
     }
     if why is .Disk(e) { w.tell(.Trouble { text: trouble(e) }) }
-    w.failed(c, if why is .Disk(e) { trouble(e) } else { FAILED })
+    w.failed(c, .Other)
 }
 
-const FAILED: str = "That did not work."
-
 /// Says no to a command. A message is shown as not sent: it could not even be saved.
-fn Wire.failed(w: Wire, c: wb_model.Command, text: str) needs { std.sys.Clock } {
-    if no_to(c, .Other, text) is .Some(no) { w.tell(no) }
+fn Wire.failed(w: Wire, c: wb_model.Command, why: wb_model.Why) needs { std.sys.Clock } {
+    if no_to(c, why) is .Some(no) { w.tell(no) }
     if my_message(c) is .Some(m) {
         m.ticks = .Failed
         w.tell(.Arrived { message: m })
@@ -507,16 +505,16 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
                 continue
             }
             if f.takes(c, w) { continue }
-            if t.read_only && !is_quiet(c) { w.failed(c, ONLY_READS); continue }
+            if t.read_only && !is_quiet(c) { w.failed(c, .NotAllowed); continue }
             if lost is .Some(_) { w.keep_for_later(c, t); continue }
             match l.order(c) {
                 .Ok((step, events)) => {
                     let shown = events.clone()
                     lost = l.perform(mut line, w, step, mut shown)
-                    if lost is .Some(.Disk(why)) { w.failed(c, trouble(why)) }
+                    if lost is .Some(.Disk(why)) { w.failed(c, .Other) }
                 },
                 .Err(why) => {
-                    w.failed(c, trouble(why))
+                    w.failed(c, .Other)
                     lost = .Some(.Disk(why))
                 },
             }

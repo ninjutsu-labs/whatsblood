@@ -153,6 +153,10 @@ With the real client against our own server, on a busy computer (a load of 37), 
 **How:** the chat hides everything up to the last cleared message at once. The messages then go 200 at a time, each step with its
 own save and a pause after it, and after a new start it goes on where it was.
 
+**The worst case:** an older message of this chat arrives in the middle of it, a star is taken away, or two chats turn out to be one
+person. Then the rest is cleared in one go first, so that nothing goes that nobody has cleared. New messages wait for that: 1.0 s with
+20,000 messages, 8.5 s with 100,000.
+
 ## The check of the file
 
 Opening reads only what is needed (0.4 to 15 ms). Blood's normal opening reads the whole file, 0.5 to 3 s. So the full check runs
