@@ -31,8 +31,6 @@ pub struct Shot { pub at_ms: i64, pub w: u32, pub h: u32, pub pixels: Vec<u8> }
 pub struct Film {
     pub w: u32 = 0
     pub h: u32 = 0
-    /// How far the pictures have to be turned to the left: 0, 90, 180 or 270.
-    pub turn: u32 = 0
     pub length_ms: i64 = 0
     /// No sound in the file, or nothing that could play it.
     pub silent: bool = true
@@ -45,6 +43,8 @@ pub struct Film {
     /// Pictures before this time are only needed to decode the later ones.
     priv from: i64 = 0
     priv speaker: u64 = 0
+    /// How the sound comes: how often in a second, for how many ears, in how many bits.
+    priv form: Vec<u64> = []
     /// Bytes in a second of sound.
     priv rate: i64 = 0
     /// Where the first piece of sound belongs that was handed over since the last jump.
@@ -138,10 +138,12 @@ priv fn Film.prepare(mut f: Film, most_w: u64, most_h: u64) needs { Win } fails 
     let native: u64 = 0
     check("kind in the file", Win.native(slot(r, 5), r, PICTURES, 0, mut native))?
     let (w, h) = size_of(native)
-    f.turn = number_of(native, id(0xc380465d, 0x2271, 0x428c, [0x9b, 0x83, 0xec, 0xea, 0x3b, 0x4a, 0x85, 0xc1])) % 360
+    // Windows turns a film that was taken sideways upright by itself, and puts it into the size asked for, with black at
+    // the sides where it does not fit. So the upright size has to be asked for.
+    let turn = number_of(native, id(0xc380465d, 0x2271, 0x428c, [0x9b, 0x83, 0xec, 0xea, 0x3b, 0x4a, 0x85, 0xc1])) % 360
     give_back(mut native)
     if !film_fits(w, h, true) { fail bad("size: ${w} x ${h}") }
-    let (a, b) = if f.turn % 180 == 90 { film_size(w, h, most_h, most_w) } else { film_size(w, h, most_w, most_h) }
+    let (a, b) = if turn % 180 == 90 { film_size(h, w, most_w, most_h) } else { film_size(w, h, most_w, most_h) }
     // Where Windows cannot make it smaller, it comes as it is.
     if f.choose(PICTURES, 0x73646976, 22, (a << 32) | b) < 0 { check("decoder", f.choose(PICTURES, 0x73646976, 22, 0))? }
     f.look()?
@@ -181,13 +183,30 @@ priv fn Film.look(mut f: Film) needs { Win } fails { Trouble } {
     f.stride = if stride == 0 { w.to_i64() * 4 } else if stride > 0x7fff_ffff { stride - 0x1_0000_0000 } else { stride }
 }
 
-priv fn Film.open_speaker(mut f: Film) needs { Win } {
+priv fn Film.sound_form(f: Film) -> Vec<u64> needs { Win } {
     let now: u64 = 0
-    if Win.at(slot(f.reader, 6), f.reader, SOUND, mut now) < 0 { return }
+    if Win.at(slot(f.reader, 6), f.reader, SOUND, mut now) < 0 { return [0, 0, 0] }
     let rate = number_of(now, id(0x5faeeae7, 0x0290, 0x4c31, [0x9e, 0x8a, 0xc5, 0x34, 0xf6, 0x8d, 0x9d, 0xba])).to_u64()
     let ways = number_of(now, id(0x37e48bf5, 0x645e, 0x4c5b, [0x89, 0xde, 0xad, 0xa9, 0xe2, 0x9b, 0x69, 0x6a])).to_u64()
     let bits = number_of(now, id(0xf2deb57f, 0x40fa, 0x4764, [0xaa, 0x33, 0xed, 0x4f, 0x2d, 0x1f, 0xf6, 0x69])).to_u64()
     give_back(mut now)
+    [rate, ways, bits]
+}
+
+/// The sound comes in another form from here on, which also happens before the first piece of some files.
+priv fn Film.sound_changed(mut f: Film) needs { Win } {
+    if f.sound_form() == f.form { return }
+    f.hush()
+    let _ = Win.speaker_close(f.speaker)
+    f.speaker = 0
+    f.silent = true
+    f.open_speaker()
+    if !f.silent && f.beat.going { let _ = Win.speaker_go(f.speaker) }
+}
+
+priv fn Film.open_speaker(mut f: Film) needs { Win } {
+    f.form = f.sound_form()
+    let (rate, ways, bits) = (f.form[0], f.form[1], f.form[2])
     if rate == 0 || rate > 200_000 || ways == 0 || ways > 8 || (bits != 8 && bits != 16) { return }
     let step = ways * bits / 8
     let form = bytes_of(1, 2)
@@ -211,7 +230,7 @@ priv fn Film.read(mut f: Film, stream: u32) -> Option<(i64, Vec<u8>)> needs { Wi
         check("read", Win.sample(slot(f.reader, 9), f.reader, stream, 0, mut which, mut flags, mut time, mut sample))?
         defer give_back(mut sample)
         if flags & 1 != 0 { fail bad("read") }
-        if flags & 0x20 != 0 && stream == PICTURES { f.look()? }
+        if flags & 0x20 != 0 { if stream == PICTURES { f.look()? } else { f.sound_changed() } }
         if sample != 0 {
             let buffer: u64 = 0
             check("buffer", Win.next(slot(sample, 41), sample, mut buffer))?
@@ -248,6 +267,7 @@ pub fn Film.feed(mut f: Film, wall: i64) needs { Win } fails { Trouble } {
     while !f.pieces.is_empty() && f.played(f.pieces[0]) { f.drop_first() }
     while !f.sound_ended && f.given * 1000 / f.rate - f.heard() < AHEAD && (f.ended || f.sound_at + f.given * 1000 / f.rate < f.seen + 2 * AHEAD) {
         let .Some((at_ms, bytes)) = f.read(SOUND)? else { f.sound_ended = true; break }
+        if f.silent { return }
         let len = bytes.len().to_i64()
         if len == 0 || at_ms + len * 1000 / f.rate <= f.from { continue }
         if f.sound_at < 0 { f.sound_at = at_ms }

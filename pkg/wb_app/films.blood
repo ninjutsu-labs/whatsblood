@@ -78,9 +78,7 @@ priv fn play_film(l: Line, serial: u64, path: str, w: u64, h: u64) -> Option<Fil
             let wb_windows.Shot { at_ms, w, h, pixels } = move s
             if at_once || f.now(now) - at_ms < LATE || now - shown > 2 * LATE {
                 shown = now
-                let way: u8 = match f.turn { 90 => 8, 180 => 3, 270 => 6, _ => 1 }
-                let p = turned(image.Image { w, h, pixels }, way)
-                let _ = l.film_shots.try_send(FilmShot { serial, at_ms, w: p.w, h: p.h, pixels: move p.pixels })
+                let _ = l.film_shots.try_send(FilmShot { serial, at_ms, w, h, pixels })
             }
             at_once = false
             next = f.shot()?

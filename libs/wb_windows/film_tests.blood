@@ -1,6 +1,6 @@
 /// The samples are made by: ffmpeg -f lavfi -i color=red:s=320x120:r=10:d=2 -f lavfi -i color=blue:s=320x120:r=10:d=2
 /// -f lavfi -i sine=440:d=2 -filter_complex "[0][1]vstack" -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 32k film.mp4,
-/// and from it turned.mp4 with: -display_rotation 90 -i film.mp4 -c copy, and turned-right.mp4 with -90
+/// and from it turned.mp4 with: -display_rotation 90 -i film.mp4 -c copy, turned-right.mp4 with -90, turned-over.mp4 with 180
 namespace wb_windows
 
 test "the beat of a film goes on, rests and goes on from there" {
@@ -49,7 +49,7 @@ test "Windows plays a film: picture after picture, jumps, and says what it canno
         if !(std.os.target() is .Windows) { assert first is .Err(_); return }
         if first is .Err(e) { assert e.text == "no Media Foundation"; return }
         let f = first?
-        assert f.w == 320 && f.h == 240 && f.turn == 0 && f.length_ms >= 1900 && f.length_ms <= 2200
+        assert f.w == 320 && f.h == 240 && f.length_ms >= 1900 && f.length_ms <= 2200
         // A server has nothing to play sound with, a computer has.
         assert f.silent == (speakers() == 0)
         let .Some(one) = f.shot()? else { assert false; return }
@@ -76,14 +76,23 @@ test "Windows plays a film: picture after picture, jumps, and says what it canno
         let .Some(s) = small.shot()? else { assert false; return }
         assert s.w == 160 && s.h == 120 && s.pixels.len() == 160 * 120 * 4
         small.close()
-        let side = open_film("${at}/turned.mp4", 1280, 720)?
-        let .Some(t) = side.shot()? else { assert false; return }
-        // Either Windows turned it or it says how far we have to.
-        assert (t.w == 320 && side.turn % 180 == 90) || (t.w == 240 && side.turn == 0)
-        side.close()
-        let other = open_film("${at}/turned-right.mp4", 1280, 720)?
-        assert other.turn == (360 - side.turn) % 360
-        other.close()
+        // Each corner has the colour that ffmpeg shows there too: the whole size is filled, and it is turned the right way.
+        // Top left, top right, bottom left, bottom right; true is red.
+        for (name, w, h, red) in [
+            ("film.mp4", 320u32, 240u32, [true, true, false, false]), ("turned.mp4", 240, 320, [true, false, true, false])
+            ("turned-right.mp4", 240, 320, [false, true, false, true]), ("turned-over.mp4", 320, 240, [false, false, true, true])
+        ] {
+            let side = open_film("${at}/${name}", 1280, 720)?
+            let .Some(t) = side.shot()? else { assert false; return }
+            assert t.w == w && t.h == h
+            let (right, down) = ((w.to_u64() - 1) * 4, (h.to_u64() - 1) * w.to_u64() * 4)
+            let corners = [0u64, right, down, down + right]
+            for k in 0..4 {
+                let (r, b) = (t.pixels[corners[k]], t.pixels[corners[k] + 2])
+                assert if red[k] { r > 200 && b < 60 } else { b > 200 && r < 60 }
+            }
+            side.close()
+        }
         for name in ["missing.mp4", "sound.mp3", "voice.ogg"] { assert (try open_film("${at}/${name}", 1280, 720)) is .Err(_) }
     }
 }

@@ -94,7 +94,7 @@ They are decoded on a thread of their own, at the size in which they are shown. 
 
 `build/bench ask` on a warm file, slowest of four, 50 results, inside one chat up to 1000, because one steps through
 them. "First" is when the window shows the first ones. The rest comes month by month from another thread, and typing on stops
-it. Inside a chat this was measured while the computer was very busy (load 50).
+it. Inside a chat "all" means up to 1000 results, for which every month is read; the load was 19 there.
 
 | Search | First | All |
 |---|---|---|
@@ -106,8 +106,8 @@ it. Inside a chat this was measured while the computer was very busy (load 50).
 | a word that is only in the oldest month | 6 ms | 5 ms |
 | two frequent words that never meet (50,000 messages each) | | 12 ms |
 | a word that does not exist | | 5 ms |
-| in the biggest chat: `b`, `the`, `pancakes`, a word that is not there | 10, 4, 1 ms | 9, 4, 105, 17 ms |
-| in a small chat: `b`, `the`, two words that never meet | 5, 2 ms | 318, 125, 12 ms |
+| in the biggest chat: `b`, `the`, `pancakes`, a word that is not there | 12, 5, 1 ms | 11, 4, 181, 18 ms |
+| in a small chat: `b`, `the`, two words that never meet | 5, 2 ms | 335, 133, 11 ms |
 
 **How:** a plain full-text index does not do it. With 2 million messages a one-letter search ends with "query exceeds resource
 limit", because bsqlite collects all hits before it gives the newest. So every word is stored with its month in front. The

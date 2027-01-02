@@ -62,13 +62,14 @@ pub fn main() -> u8 {
 
 priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, WinStart, ui.WindowHost, wb_windows.Win } {
     let stored = !option(args, "--store").is_empty()
-    let Folders { settings, cache } = folders(std.os.target() is .Windows)
+    let Folders { settings, cache, before } = folders(std.os.target() is .Windows)
     let look_file = std.path.join(settings, "look")
     let wanted = option(args, "--look")
     // A look given on the command line is for this time only.
     if wanted.is_empty() {
         // At the first start there is no such file.
         let saved: Option<str> = try std.sys.Fs.read_text(look_file)
+        if saved is .None && !before.is_empty() { saved = try std.sys.Fs.read_text(std.path.join(before, "look")) }
         if saved is .Some(word) { wanted = word.clone() }
         std.sys.Fs.make_dir_all(settings) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the settings folder; the theme will not be kept.") }
     } else { look_file = "" }
