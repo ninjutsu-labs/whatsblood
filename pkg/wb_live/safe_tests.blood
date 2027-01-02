@@ -4,11 +4,15 @@ priv const DIR: str = "/home/me/keys"
 priv const NOW: i64 = 1_800_000_000
 
 priv fn put(k: SafeKey, name: str, value: str) needs { Keep, std.sys.Random } fails { wb_protocol.VaultError } {
-    provide { SealedKeep(k) } { let _ = Keep.commit([wb_protocol.Change { key: name.clone(), value: .Some(std.bytes.of_str(value).clone()) }], [], [])? }
+    let ring = std.sync.Shared.new_mutex<KeyRing>(KeyRing.new(k))
+    defer std.sync.Shared.release_mutex<KeyRing>(move ring)
+    provide { SealedKeep(ring) } { let _ = Keep.commit([wb_protocol.Change { key: name.clone(), value: .Some(std.bytes.of_str(value).clone()) }], [], [])? }
 }
 
 priv fn got(k: SafeKey, name: str) -> str needs { Keep, std.sys.Random } {
-    let value = provide { SealedKeep(k) } { Keep.secret(name) catch { e => return "$e" } }
+    let ring = std.sync.Shared.new_mutex<KeyRing>(KeyRing.new(k))
+    defer std.sync.Shared.release_mutex<KeyRing>(move ring)
+    let value = provide { SealedKeep(ring) } { Keep.secret(name) catch { e => return "$e" } }
     if value is .Some(v) { (std.bytes.to_str(v) ?? "no text").clone() } else { "nothing" }
 }
 
@@ -42,7 +46,9 @@ test "secrets are sealed on the disk, each under its own name" {
             // Another start finds the same key.
             assert got(SafeKey.open(DIR, NOW + 100)?, "session/a") == "the key of a"
             // Nobody sees the entry of the safe itself.
-            let seen = provide { SealedKeep(k) } { Keep.secret_keys("")? }
+            let ring = std.sync.Shared.new_mutex<KeyRing>(KeyRing.new(k))
+            defer std.sync.Shared.release_mutex<KeyRing>(move ring)
+            let seen = provide { SealedKeep(ring) } { Keep.secret_keys("")? }
             assert seen == ["session/a", "session/b"]
             // Two entries that changed places are noticed.
             let _ = Keep.commit([wb_protocol.Change { key: "session/b", value: .Some(raw) }], [], [])?
@@ -169,5 +175,34 @@ test "unlinking leaves no key behind, before anything else is deleted" {
             assert Keep.secret_keys("")?.is_empty() && !std.sys.Fs.exists("$DIR/key-1")? && !std.sys.Fs.exists("$DIR/part")?
         }
         assert heard(w).ends_with("unlinked false, ?, ")
+    } }
+}
+
+test "the key is changed while the client works with it" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            let ring = std.sync.Shared.new_mutex<KeyRing>(KeyRing.new(SafeKey.open(DIR, NOW)?))
+            defer std.sync.Shared.release_mutex<KeyRing>(move ring)
+            provide { KeySmith(ring, DIR) } { provide { SealedKeep(ring) } {
+                let value: Vec<u8> = std.bytes.of_str("one").clone()
+                let _ = Keep.commit([wb_protocol.Change { key: "session/a", value: .Some(value.clone()) }], [], [])?
+                assert Locksmith.left(NOW + 10) == DAY - 10 && Locksmith.left(NOW + 3 * DAY) == -2 * DAY && Locksmith.left(NOW - 2 * DAY) == 0
+                assert Locksmith.change(NOW + DAY)? && files()? == "key-2 " && Keep.secret("session/a")? == .Some(value.clone())
+                assert Locksmith.left(NOW + DAY) == DAY
+                // No room on the disk: the old key still counts, and nobody tries it all the time.
+                let later = NOW + 2 * DAY
+                std.sync.Shared.with_mutex<Shelf, ()>(shared, |mut s: Shelf| { s.full = true })
+                assert !Locksmith.change(later)? && Keep.secret("session/a")? == .Some(value.clone())
+                assert Locksmith.left(later) == 3600 && Locksmith.left(later + 3601) < 0 && Locksmith.left(later - 9 * DAY) == 0
+                std.sync.Shared.with_mutex<Shelf, ()>(shared, |mut s: Shelf| { s.full = false })
+                assert Locksmith.change(later + 3601)? && Keep.secret("session/a")? == .Some(value.clone())
+                let _ = Keep.commit([wb_protocol.Change { key: "session/b", value: .Some(value.clone()) }], [], [])?
+            } }
+            // The next start finds it all.
+            let k = SafeKey.open(DIR, NOW + 2 * DAY + 4000)?
+            assert got(k, "session/a") == "one" && got(k, "session/b") == "one"
+        }
     } }
 }

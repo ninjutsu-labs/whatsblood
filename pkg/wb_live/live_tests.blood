@@ -203,6 +203,19 @@ test "what cannot be saved is shown as failed, and nothing else is" {
     }
 }
 
+test "a client that only reads keeps nothing for the day on which it may write" {
+    provide { std.sys.Host } {
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        provide { ShelfKeep(shared) } {
+            w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true })
+        }
+        assert heard(w) == "1@lid A Ticks.Failed, " && std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.steps }) == 0
+    }
+}
+
 test "the log has our own words only" {
     let who = wb_protocol.Jid.from_chat("15550101234@s.whatsapp.net") ?? return
     let secret = "15550101234 Mina hello"

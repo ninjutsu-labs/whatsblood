@@ -418,6 +418,82 @@ func TestOurClientOnlyReads(t *testing.T) {
 	checkPast(t, file, past)
 }
 
+// What was written and not sent before stays here, and goes out on the day on
+// which the client may write again.
+func TestOurClientStopsWriting(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	p := linkProbe(t, s, file)
+	s.LoseAnswers(1)
+	p.say("send " + minaLID.String() + " OLD from before")
+	waitFor(t, s, "the message", func(st State) bool { return len(st.Received) == 1 })
+	p.kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	p = startProbe(t, s, file, "--read-only")
+	p.wait("link Link.Connected")
+	for range 3 {
+		if err := s.SendText("hello"); err != nil {
+			t.Fatal(err)
+		}
+		p.wait("message " + minaLID.String() + " " + minaLID.String())
+	}
+	if st := s.State(); len(st.Received) != 1 || len(st.Twice) != 0 {
+		t.Errorf("the client has written: %+v", st)
+	}
+	p.kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	startProbe(t, s, file).wait("ticked OLD Ticks.Sent")
+}
+
+// People leave it open for weeks, so the key is changed while it runs.
+func TestOurClientChangesItsKeyWhileItRuns(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	linkProbe(t, s, file).kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	old := ageKey(t, file, 24*time.Hour-2*time.Second)
+	p := startProbe(t, s, file)
+	p.wait("link Link.Connected")
+	begin := time.Now()
+	gone := func() bool { _, err := os.Stat(old); return os.IsNotExist(err) }
+	// Not while messages come in.
+	for time.Since(begin) < 5*time.Second {
+		if err := s.SendText("busy"); err != nil {
+			t.Fatal(err)
+		}
+		p.wait("message")
+		if gone() {
+			t.Fatal("the key was changed in the middle of a conversation")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	for begin = time.Now(); !gone(); time.Sleep(20 * time.Millisecond) {
+		if time.Since(begin) > 10*time.Second {
+			t.Fatal("the key is still the old one")
+		}
+	}
+	changed := func() bool {
+		log, err := os.ReadFile(filepath.Join(keysOf(file), "log"))
+		return err == nil && strings.Contains(string(log), "the key for the keys was changed")
+	}
+	for begin = time.Now(); !changed(); time.Sleep(20 * time.Millisecond) {
+		if time.Since(begin) > 2*time.Second {
+			t.Fatal("the log does not say it")
+		}
+	}
+	// It goes on with the new one, now and after the next start.
+	for range 2 {
+		if err := s.SendText("after"); err != nil {
+			t.Fatal(err)
+		}
+		p.wait("message")
+		p.kill()
+		waitFor(t, s, "the client to be gone", inPhase("closed"))
+		p = startProbe(t, s, file)
+		p.wait("link Link.Connected")
+	}
+}
+
 func TestOurClientUploadsNewKeys(t *testing.T) {
 	s := startServer(t, NoFault)
 	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep"))
@@ -537,8 +613,8 @@ func TestOurClientGivesUpOneMessage(t *testing.T) {
 	p.wait("message " + minaLID.String() + " " + minaLID.String())
 }
 
-// ageKey makes the key for the keys look a month old.
-func ageKey(t *testing.T, file string) {
+// ageKey makes the key for the keys look this old, and returns its file.
+func ageKey(t *testing.T, file string, age time.Duration) string {
 	t.Helper()
 	all, err := filepath.Glob(filepath.Join(keysOf(file), "key-*"))
 	if err != nil || len(all) != 1 {
@@ -548,11 +624,12 @@ func ageKey(t *testing.T, file string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	then := time.Now().Add(-30 * 24 * time.Hour).Unix()
+	then := time.Now().Add(-age).Unix()
 	binary.LittleEndian.PutUint64(data[32:], uint64(then))
 	if err = os.WriteFile(all[0], data, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return all[0]
 }
 
 // All keys in the database are sealed. The key for them changes, and the link
@@ -567,7 +644,7 @@ func TestOurClientSealsItsKeys(t *testing.T) {
 	first.wait("message " + minaLID.String())
 	first.kill()
 
-	ageKey(t, file)
+	ageKey(t, file, 30*24*time.Hour)
 	second := startProbe(t, s, file)
 	second.wait("link Link.Connected")
 	if err := s.SendText("two"); err != nil {

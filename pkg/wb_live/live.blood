@@ -152,6 +152,8 @@ struct Live {
     local: bool = false
     /// The person ends the link. Until then the server has time to confirm it.
     leaving: u64 = 0
+    /// When the server has said something, the last time.
+    heard_at: u64 = 0
     /// Where the log is.
     dir: str = ""
     /// Names that were looked up, by address.
@@ -188,6 +190,9 @@ enum Over {
     /// The keys are still to be deleted.
     Unlinked { phone_knows: bool }
 }
+
+/// So long nothing has to come before we do something that can wait.
+priv const CALM: u64 = 3 * SECOND
 
 /// The server has so long to confirm that we are no longer linked.
 priv const FAREWELL: u64 = 8 * SECOND
@@ -248,7 +253,7 @@ priv fn trouble(e: wb_protocol.VaultError) -> str {
 
 /// `dir` is for the log, and for a file that is there only for a while.
 fn Wire.work(w: Wire, t: Target, dir: str) -> Over
-    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
+    needs { Keep, Locksmith, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
     let loads = Loads.new()
     defer Loads.release(move loads)
     let over: Over = .HungUp
@@ -265,7 +270,7 @@ fn Wire.work(w: Wire, t: Target, dir: str) -> Over
 
 /// Connects again and again.
 priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads) -> Over
-    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    needs { Keep, Locksmith, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let p = Patience {}
     let d = Digest.new(std.path.join(dir, PART))
     loop {
@@ -273,7 +278,7 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads) -> Over
         w.tell(.Linked { link: .Connecting })
         let end: End = .Broken(.NoRandom)
         let coded = false
-        match start(t) {
+        match open_saved(t) {
             .Ok(client) => {
                 let l = Live { client, local: t.is_local(), dir: dir.clone() }
                 end = provide { Wakeful(w.bell.ring) } { l.talk(w, t, mut d, loads) }
@@ -330,6 +335,11 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads) -> Over
         w.write_down(dir)
         if w.rest(p.pause(), t) is .Some(over) { return over }
     }
+}
+
+priv fn open_saved(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, Locksmith, std.sys.Clock, std.sys.Random } {
+    try { Locksmith.settle(now_seconds())? } catch { _ => return .Err(.Disk(.Unreadable)) }
+    start(t)
 }
 
 /// The client as it was saved after the last step, or a new one.
@@ -411,7 +421,7 @@ priv fn Live.leave(mut l: Live, mut line: Line, w: Wire) -> Option<End>
 
 /// One connection, from dialling to its end.
 priv fn Live.talk(mut l: Live, w: Wire, t: Target, mut d: Digest, loads: Loads) -> End
-    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    needs { Keep, Locksmith, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let line = try { Line.open(t, l.client.device)? } catch { e => return .Broken(e) }
     l.opened = std.sys.Clock.now()
     let end = l.serve(mut line, w, t, mut d, loads)
@@ -421,9 +431,8 @@ priv fn Live.talk(mut l: Live, w: Wire, t: Target, mut d: Digest, loads: Loads) 
 }
 
 priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Digest, loads: Loads) -> End
-    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    needs { Keep, Locksmith, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     loop {
-        w.write_down(l.dir)
         // First the bell, then the commands: what comes in between rings again.
         w.bell.heard()
         let asked: Vec<Ask> = []
@@ -456,7 +465,16 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
             if l.chase(mut line, w) is .Some(end) { return end }
         }
         if l.digest(mut d, mut line, w, loads) is .Some(end) { return end }
-        let heard = try { if l.digests(d) { line.glance()? ?? continue } else { line.listen(w.bell, if l.leaving > 0 { l.leaving } else { d.wakes() })? } } catch { e => return .Broken(e) }
+        let wake = d.wakes()
+        if l.leaving > 0 { wake = l.leaving } else {
+            match l.change_key(w, d) {
+                .Ok(next) => wake = std.num.min(wake, next),
+                .Err(why) => return .Disk(why),
+            }
+        }
+        // Before waiting, so that a crash loses nothing of it.
+        w.write_down(l.dir)
+        let heard = try { if l.digests(d) { line.glance()? ?? continue } else { line.listen(w.bell, wake)? } } catch { e => return .Broken(e) }
         let node = match heard {
             .Bell => continue,
             .Silence => {
@@ -468,6 +486,7 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
             .Node(n) => n,
         }
         l.answered = true
+        l.heard_at = std.sys.Clock.now()
         // Everything that is here already is saved in one step: one wait for the disk, not hundreds.
         let broken: Option<End> = .None
         let next: Option<wb_protocol.Node> = .Some(node)
@@ -487,6 +506,23 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
         if broken is .Some(end) { return end }
     }
 }
+
+/// Changes the key for the saved keys once a day, when nothing is going on. Gives the moment at which to look again.
+priv fn Live.change_key(mut l: Live, w: Wire, d: Digest) -> Result<u64, wb_protocol.VaultError> needs { Locksmith, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let left = Locksmith.left(now_seconds())
+    if left > 0 { return .Ok(now + left.to_u64() * SECOND) }
+    if left > -DAY {
+        // It rings again when a message comes, and then the waiting begins anew.
+        if !l.shown || l.digests(d) { return .Ok(now + CALM) }
+        if now < l.heard_at + CALM { return .Ok(l.heard_at + CALM) }
+    }
+    let changed = try { Locksmith.change(now_seconds())? } catch { _ => return .Err(.Unreadable) }
+    w.note(Fact.key(changed, (std.sys.Clock.now() - now) / 1_000_000))
+    .Ok(now + CALM)
+}
+
+fn now_seconds() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / SECOND.to_i64() }
 
 /// Looks after what the server should have answered long ago.
 priv fn Live.chase(mut l: Live, mut line: Line, w: Wire) -> Option<End>

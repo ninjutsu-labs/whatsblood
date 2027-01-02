@@ -592,4 +592,6 @@ test "only what is on the list gets out of a client that only reads" {
     for tag in ["message", "presence", "chatstate", "call", "notification", "something new"] { assert !is_harmless(typed(tag, "get")) }
     for space in ["encrypt", "passive", "w:m", "w:p"] { assert is_harmless(asked_in(space)) }
     for space in ["usync", "w:profile:picture", "w:sync:app:state", "w:g2", "privacy", "status", "md", "something new", ""] { assert !is_harmless(asked_in(space)) }
+    let all: Vec<Node> = [typed("presence", "available"), typed("receipt", "read"), typed("receipt", "inactive"), asked_in("usync"), typed("message", "text")]
+    assert may_go(true, all.clone()) == [typed("receipt", "inactive")] && may_go(false, all.clone()) == all
 }

@@ -55,7 +55,9 @@ fn Fact.nodes(heard: bool, kinds: [wb_protocol.Kind]) -> Option<Fact> {
 }
 
 fn Fact.pause(seconds: u64) -> Fact { Fact { text: "pause of $seconds s" } }
-fn Fact.key_changed() -> Fact { Fact { text: "the key for the keys was changed" } }
+fn Fact.key(changed: bool, millis: u64) -> Fact {
+    Fact { text: "the key for the keys ${if changed { "was changed" } else { "could not be changed" }}, $millis ms" }
+}
 
 fn Fact.part(p: wb_protocol.HistoryPart) -> Fact {
     Fact { text: "history part, kind ${p.kind}, chunk ${p.chunk}, ${if p.contents().is_empty() { "a file" } else { "in the message" }}, ${p.done} messages done before" }

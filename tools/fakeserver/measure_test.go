@@ -109,9 +109,26 @@ func TestMeasureNewKey(t *testing.T) {
 	}
 	start("all messages")
 	start("nothing new")
-	ageKey(t, file)
+	ageKey(t, file, 30*24*time.Hour)
 	start("new key")
 	start("nothing new")
+	old := ageKey(t, file, 24*time.Hour-2*time.Second)
+	p := startProbe(t, s, file)
+	p.wait("link Link.Connected")
+	for gone := false; !gone; time.Sleep(20 * time.Millisecond) {
+		_, err := os.Stat(old)
+		gone = os.IsNotExist(err)
+	}
+	time.Sleep(time.Second)
+	log, err := os.ReadFile(filepath.Join(keysOf(file), "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(log)) {
+		if strings.Contains(line, "the key for the keys") {
+			t.Logf("while it runs: %s", line)
+		}
+	}
 }
 
 // WB_MEASURE_PAST=500000 WB_PARTS=10 go test -run MeasureHistory -v . tells how

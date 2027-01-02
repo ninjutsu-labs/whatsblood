@@ -195,10 +195,14 @@ pub fn Client.finish(mut c: Client) -> Step {
     let changes: Vec<Change> = []
     for (key, value) in c.changes.entries() { changes.push(Change { key: key.clone(), value: value.clone() }) }
     c.changes = Map.new()
-    let nodes = std.mem.replace(mut c.out, [])
-    // Whatever the rest of this library does, now or later: nothing else gets out.
-    if c.read_only { nodes.retain({ n => is_harmless(n) }) }
+    let nodes = may_go(c.read_only, std.mem.replace(mut c.out, []))
     Step { changes, events: std.mem.replace(mut c.events, []), nodes }
+}
+
+/// Whatever the rest of this library does, now or later: a client that only reads sends nothing else.
+fn may_go(read_only: bool, move all: Vec<Node>) -> Vec<Node> {
+    if read_only { all.retain({ n => is_harmless(n) }) }
+    all
 }
 
 /// What a client that only reads may send. A list of what is allowed, so that something new is not.
