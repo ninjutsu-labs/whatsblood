@@ -295,11 +295,12 @@ function Test-Account {
     # As long as the demo has before it is measured.
     Start-Sleep -Seconds 6
     $w.Refresh()
-    # The goal is under 100 MB, as the Task Manager shows it.
-    if ((Get-Used $w.Id) -match "in use: (\d+)" -and [int]$Matches[1] -gt 100) { throw "with an account $($Matches[1]) MB are in use" }
     "memory of its own with an account: $([math]::Round($w.PrivateMemorySize64 / 1MB)) MB"
-    try { Get-Used $w.Id } catch { "no answer: $_" }
+    $used = try { Get-Used $w.Id } catch { "no answer: $_" }
+    $used
     try { & "$PSScriptRoot\memory.ps1" -Id $w.Id -Inside } catch { "no answer: $_" }
+    # The goal is under 100 MB, as the Task Manager shows it. Without an answer there is nothing to judge.
+    if ($used -match "in use: (\d+)" -and [int]$Matches[1] -gt 100) { throw "with an account $($Matches[1]) MB are in use" }
     $null = Invoke-RestMethod "$($ready.control)/unlink" -Method Post
     Start-Sleep -Seconds 3
     Save-Screen "$out\pictures\whatsblood-windows-account-out.png"

@@ -286,6 +286,8 @@ def wrong_clock(off):
                 db.close()
 
         s.window(off=off)
+        # Otherwise nothing was wrong, and the rest would prove nothing. The log says the one or the other.
+        s.until("the client has seen the wrong clock", lambda: "the clock here is" in s.log() or "or a wrong clock" in s.log(), 30)
         time.sleep(8)
         s.picture("wrong")
         s.say(f"with the clock {off} s off: {s.state()['phase']}, {len(here())} of 2 messages in the file")

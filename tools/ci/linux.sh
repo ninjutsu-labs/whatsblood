@@ -54,7 +54,7 @@ programs() {
 stories() {
   local code=0
   SLOWEST=40 KILLS=20 python3 -I tools/window/try.py build/window-probe build/fakeserver "$RUNNER_TEMP/stories" || code=$?
-  (cd "$RUNNER_TEMP/stories" && find . -name "*.png" -o -name "*.err" -size +0 -o -name log) | tar -C "$RUNNER_TEMP/stories" -czf "$out/stories.tar.gz" -T -
+  (cd "$RUNNER_TEMP/stories" && find . -name "*.png" -o -name "*.err" -size +0 -o -name log) | tar -C "$RUNNER_TEMP/stories" -czf "$out/stories.tar.gz" -T - || code=$?
   return "$code"
 }
 
