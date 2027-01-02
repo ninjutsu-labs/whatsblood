@@ -183,6 +183,11 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
             let n = d.a.state.model.messages.len()
             for i in 0..n { if d.a.state.model.messages[i].body is .Poll { .. } { d.a.state.over = .Votes { id: d.a.state.model.messages[i].id.clone() } } }
         }
+        "readers" => {
+            let id = ""
+            for m in d.a.state.model.messages { if m.from == wb_model.ME { id = m.id.clone() } }
+            d.a.state.act(id, .Readers)
+        }
         "info" => d.a.state.update(.Page { it: .Open })
         "stars" => d.a.state.update(.Page { it: .Stars })
         "add" => d.a.state.update(.Show { over: .Add })

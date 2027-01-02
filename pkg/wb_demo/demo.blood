@@ -23,6 +23,9 @@ pub struct Demo {
     priv made: u64 = 0
     /// Paths of files that are not there any more. Sending them fails.
     pub missing: Set<str> = Set.new<str>()
+    /// The message that somebody wants to know the readers of, and its chat.
+    priv watched: str = ""
+    priv watched_chat: str = ""
 }
 
 priv fn person(people: [str], ix: u64) -> (str, str) {
@@ -275,7 +278,9 @@ pub fn Demo.find(d: Demo, chat: str, id: str) -> Option<(u64, u64)> {
 priv fn Demo.emit(mut d: Demo, move e: wb_model.Event, mut out: Vec<wb_model.Event>) {
     let now = d.timed(move e)
     d.remember(now)
+    let ticked = match now { .Ticked { chat, id, .. } => chat == d.watched_chat && id == d.watched, _ => false }
     out.push(move now)
+    if ticked { d.receipts(mut out) }
 }
 
 /// In a chat whose messages go by themselves a new one gets its end, and the demo takes it away then.
@@ -342,6 +347,23 @@ priv fn Demo.unsent(d: Demo, chat: str, id: str, failed: bool) -> Option<(u64, u
     if d.chatters[c].messages[m].from != wb_model.ME { return .None }
     let f = wb_model.file_of(d.chatters[c].messages[m].body)?
     if f.state is .Failed || (f.state is .Loading && !failed) { .Some((c, m)) } else { .None }
+}
+
+/// Who has read the message that is watched. In a group the last one is always late.
+priv fn Demo.receipts(mut d: Demo, mut out: Vec<wb_model.Event>) {
+    let (chat, id) = (d.watched_chat.clone(), d.watched.clone())
+    let .Some((c, m)) = d.find(chat, id) else { return }
+    let (ticks, at) = (d.chatters[c].messages[m].ticks, d.chatters[c].messages[m].at)
+    let reach = wb_model.Reach { chat, id }
+    let people = d.chatters[c].room.people.clone()
+    for k in 0..people.len() {
+        let (who, name) = person(people.view_of(), k)
+        let one = wb_model.Receipt { person: who, name: name.clone(), at: at + 2 + k.to_i64() * 40 }
+        if ticks is .Read && (k == 0 || k + 1 < people.len()) { reach.read.push(move one) }
+        else if ticks is .Read || ticks is .Delivered { reach.got.push(move one) }
+        else { reach.unknown.push(name) }
+    }
+    out.push(.Receipts { reach })
 }
 
 /// In a group the first one of the list is the admin.
@@ -459,6 +481,7 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
             let .Some(i) = d.at(chat) else { return }
             out.push(.Info { info: info_of(d.chatters[i].room) })
         }
+        .AskReceipts { chat, id } => { d.watched_chat = chat.clone(); d.watched = id.clone(); d.receipts(mut out) }
         // The host answers these: it has the disk and the search index.
         .Fetch { .. } | .Search { .. } | .SearchIn { .. } | .AskShelf { .. } | .AskStarred { .. } => {}
         .Typing { .. } => {}

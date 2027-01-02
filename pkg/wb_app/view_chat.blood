@@ -431,6 +431,7 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         .Info => info_page(a, t, mut v)
         .Stars => stars_page(a, t, mut v)
         .Votes { id } => votes_panel(a, id, t, mut v)
+        .Readers { .. } => readers_panel(a, t, mut v)
         .Link { address } => link_question(address, t, mut v)
         .Keys => {
             let st_key = ink(mut v, 14.0, t.accent_text, true)

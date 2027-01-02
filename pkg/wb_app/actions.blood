@@ -2,7 +2,7 @@
 namespace wb_app
 
 @derive(Copy, Eq, Show)
-pub enum Action { OpenLink, Reply, Copy, Edit, Forward, Star, Unstar, Select, Save, Folder, Cancel, Delete }
+pub enum Action { OpenLink, Reply, Copy, Edit, Forward, Star, Unstar, Select, Save, Folder, Cancel, Readers, Delete }
 
 /// A message of mine whose words are being changed in the message field.
 @derive(Eq, Show)
@@ -52,6 +52,7 @@ pub fn State.actions(s: State, id: str) -> Vec<Action> {
         if m.may_forward() { out.push(.Forward) }
         out.push(if m.starred { .Unstar } else { .Star })
         if has_file(m) { out.push(.Save); out.push(.Folder) }
+        if m.from == wb_model.ME { out.push(.Readers) }
     }
     out.push(.Select)
     out.push(.Delete)
@@ -69,6 +70,7 @@ pub fn State.act(mut s: State, id: str, what: Action) {
         .Forward => s.start_passing([id.clone()])
         .Star | .Unstar => s.out.push(.Star { chat: m.chat.clone(), id: id.clone(), on: what is .Star })
         .Select => s.pick(id)
+        .Readers => s.ask_readers(m)
         .Save => s.update(.SaveFile { id: id.clone() })
         .Folder => s.update(.ShowFile { id: id.clone() })
         .Cancel => s.update(.Cancel { id: id.clone() })
@@ -312,6 +314,7 @@ priv fn face_of(what: Action) -> (Icon, str) {
         .Unstar => (.Star, words.UNSTAR)
         .Select => (.Select, words.SELECT)
         .Save => (.Save, words.SAVE_AS)
+        .Readers => (.Ticks, words.WHO_READ)
         .Folder => (.Folder, words.SHOW_IN_FOLDER)
         .Cancel => (.Close, words.CANCEL)
         .Delete => (.Trash, words.DELETE)

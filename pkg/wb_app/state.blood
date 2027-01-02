@@ -23,6 +23,8 @@ pub enum Over {
     Poll
     /// Who chose what in this poll.
     Votes { id: str }
+    /// Who has read this message.
+    Readers { id: str }
     /// About the open chat.
     Info
     /// All messages with a star.
@@ -209,6 +211,8 @@ pub struct State {
     pub passing: Passing = Passing {}
     pub habit: EmojiHabit = EmojiHabit {}
     pub page: Page = Page {}
+    /// How far the message of `Over.Readers` came, as soon as the client said it.
+    pub reach: Option<wb_model.Reach> = .None
     /// About the open group, as soon as the client said it.
     pub room: Option<wb_model.Info> = .None
     /// Of the last question for a list of the page.
@@ -370,6 +374,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     let mine = match e { .Arrived { message } => message.from == wb_model.ME, _ => false }
     let joined = false
     if s.over is .Info || s.over is .Stars { s.page_hears(e) }
+    if e is .Receipts { reach } { s.hear_reach(reach) }
     if e is .Info { info } && s.chat_now(info.chat) == s.model.current { s.room = .Some(info.clone()) }
     if e is .Arrived { message } && message.body is .Poll { .. } && message.from == wb_model.ME { s.poll_arrived(message) }
     if e is .Gone { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
