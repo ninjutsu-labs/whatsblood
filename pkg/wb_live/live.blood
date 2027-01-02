@@ -162,6 +162,8 @@ struct Live {
     names: Map<str, str> = Map.new()
     /// The groups that are in the list of chats.
     groups: Option<Map<str, bool>> = .None
+    /// Somebody has a new key, and the window has asked about it.
+    doubts: bool = false
 }
 
 /// The longest pause in seconds while the server cannot be reached at all, and when it answers but does
@@ -285,6 +287,8 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads) -> Over
         match open_saved(t) {
             .Ok(client) => {
                 let l = Live { client, local: t.is_local(), dir: dir.clone() }
+                // A question without an answer comes again after each start. If the disk fails, `talk` says so.
+                if p.tries == 0 { l.tell_new_keys(w) ?? () }
                 end = provide { Wakeful(w.bell.ring) } { l.talk(w, t, mut d, loads) }
                 coded = l.coded && !l.linked
                 let held = if l.ready { std.sys.Clock.now() - l.since } else { 0 }
@@ -386,7 +390,7 @@ priv fn Wire.abandon(w: Wire, id: str, t: Target) needs { Keep, std.sys.Clock, s
 /// Saves what was asked for without a connection, or says that it failed. It always fails in a client that only
 /// reads: nothing may go out on the day on which it may write.
 fn Wire.keep_for_later(w: Wire, c: wb_model.Command, t: Target) needs { Keep, std.sys.Clock, std.sys.Random } {
-    if t.read_only { w.failed(c); return }
+    if t.read_only && !is_quiet(c) { w.failed(c); return }
     let why: End = .Broken(.NoRandom)
     match start(t) {
         .Ok(client) => {
@@ -448,7 +452,7 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
                 if l.leaving == 0 { lost = l.leave(mut line, w) }
                 continue
             }
-            if t.read_only { w.failed(c); continue }
+            if t.read_only && !is_quiet(c) { w.failed(c); continue }
             if lost is .Some(_) { w.keep_for_later(c, t); continue }
             match l.order(c) {
                 .Ok((step, events)) => {
@@ -584,6 +588,7 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
     let complete = false
     // The window hears of what comes from the history with `News.Past`.
     let past = false
+    let asks = false
     let same: Vec<SamePerson> = []
     // First of all who is who: an earlier message of this step may still name the number.
     for e in step.events { if e is .Person { lid, number } { same.push(SamePerson { lid: lid.chat(), number: number.chat() }) } }
@@ -608,7 +613,9 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
             .LoggedOut => end = .Some(.LoggedOut),
             .Replaced => end = .Some(.Replaced),
             .Outdated => end = .Some(.Outdated),
-            .Person { .. } => (),
+            // The question may be about somebody whom we know under another address now.
+            .Person { .. } => asks = asks || l.doubts,
+            .Untrusted { .. } => asks = true,
             .History => l.more_past = true,
             .MediaHosts(all) => l.hosts = all.clone(),
             .PastChats(all) => {
@@ -660,5 +667,6 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
     }
     if !l.shown && l.behind > 0 && l.done > 0 { let _ = w.news.try_send(.CatchingUp { done: std.num.min(l.done, l.behind), total: l.behind }) }
     if complete { l.caught_up(w) }
+    if asks { try { l.tell_new_keys(w)? } catch { why => return .Some(.Disk(why)) } }
     end
 }

@@ -225,6 +225,13 @@ fn listed(upload: Node) -> Vec<Node> {
 
 /// Logs in with `left` one-time keys on the server and gives what was uploaded.
 fn App.log_in(mut a: App, left: u64) -> Vec<Node> needs { std.sys.Random } fails { VaultError } {
+    let (keys, last) = a.logs_in(left)?
+    assert last.events.len() == 1 && last.events[0] is .Ready
+    keys
+}
+
+/// The same, and the last step of it.
+fn App.logs_in(mut a: App, left: u64) -> (Vec<Node>, Step) needs { std.sys.Random } fails { VaultError } {
     let question = a.on(Node { tag: "success" })?.nodes[0].clone()
     assert question.child("count") is .Some(_)
     let next = a.on(answer(question.text("id") ?? "", [count_node(left)]))?.nodes[0].clone()
@@ -232,8 +239,7 @@ fn App.log_in(mut a: App, left: u64) -> Vec<Node> needs { std.sys.Random } fails
     if keys.len() > 0 { next = a.on(answer(next.text("id") ?? "", []))?.nodes[0].clone() }
     assert next.child("active") is .Some(_)
     let last = a.on(answer(next.text("id") ?? "", []))?
-    assert last.events.len() == 1 && last.events[0] is .Ready
-    keys
+    (keys, last)
 }
 
 fn few_left(left: u64) -> Node {

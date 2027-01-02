@@ -143,18 +143,35 @@ func (s *Server) toGroup(ctx context.Context, id string, from *contact, parts []
 	return s.online.WriteNode(ctx, node)
 }
 
-// writeAgain has a member answer a client that could not read a message: the
-// message and the key for the group, for this client alone, in a new session.
+// writeAgain has a sender answer a client that could not read a message: in a
+// new session, and for this client alone.
 func (s *Server) writeAgain(ctx context.Context, receipt *waBinary.Node) error {
 	id, _ := receipt.Attrs["id"].(string)
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	if s.group == nil || receipt.Attrs["to"] != groupJID {
+	if s.group != nil && receipt.Attrs["to"] == groupJID {
+		return s.groupAgain(ctx, id, receipt.Attrs["participant"])
+	}
+	message, ok := s.again[id]
+	if !ok || receipt.Attrs["to"] != minaLID {
 		return nil
 	}
+	s.mina.forget(deviceLID.SignalAddress())
+	parts, err := s.direct(ctx, s.mina, message)
+	if err != nil {
+		return err
+	}
+	node := waBinary.Node{Tag: "message", Content: parts, Attrs: waBinary.Attrs{"from": minaLID, "sender_pn": minaPN, "id": id,
+		"type": "text", "t": time.Now().Unix(), "notify": "Mina"}}
+	s.wait(node)
+	return s.online.WriteNode(ctx, node)
+}
+
+// groupAgain sends a message of a group once more, with the key for the group.
+func (s *Server) groupAgain(ctx context.Context, id string, who any) error {
 	m, ok := s.group.written[id]
-	if !ok || receipt.Attrs["participant"] != m.from.lid {
-		return fmt.Errorf("the client asks %v for %s, which is not from there", receipt.Attrs["participant"], id)
+	if !ok || who != m.from.lid {
+		return fmt.Errorf("the client asks %v for %s, which is not from there", who, id)
 	}
 	m.from.forget(deviceLID.SignalAddress())
 	_, message, err := m.from.shareKey(ctx)

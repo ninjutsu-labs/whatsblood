@@ -367,7 +367,7 @@ fn Live.past_of(mut l: Live, chat: wb_protocol.Jid, m: wb_protocol.PastMessage) 
 }
 
 /// The name of somebody, or else the number.
-priv fn Live.called(mut l: Live, who: wb_protocol.Jid) -> str needs { Keep } fails { wb_protocol.VaultError } {
+fn Live.called(mut l: Live, who: wb_protocol.Jid) -> str needs { Keep } fails { wb_protocol.VaultError } {
     if (try l.names.get(who.chat())) is .Ok(name) { return name.clone() }
     let name = match provide { KeepVault } { l.client.name_of(who)? } { .Some(own) => self_named(own), .None => who.user.clone() }
     if l.names.len() > 10_000 { l.names = Map.new() }

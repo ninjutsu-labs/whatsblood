@@ -82,8 +82,37 @@ pub fn Client.trust(mut c: Client, from: Jid) -> Step needs { Vault, std.sys.Ran
     c.finish()
 }
 
+/// Who has a new key without a yes of the person in front of the screen, and how many messages wait for that, theirs
+/// and ours. It stays like this over a new start.
+pub fn Client.waiting_for_trust(c: Client) -> Vec<(Jid, u64)> needs { Vault } fails { VaultError } {
+    let out: Vec<(Jid, u64)> = []
+    for key in c.names("held/")? {
+        let who = Jid.from_chat(key[5..key.len()]) ?? fail VaultError.Damaged
+        add_to(mut out, c.canonical(without_device(who))?, c.held(key)?.len())
+    }
+    for e in c.desk.errands { if e.stage is .Held { add_to(mut out, c.canonical(without_device(person(e.to)))?, 1) } }
+    out
+}
+
+priv fn add_to(mut all: Vec<(Jid, u64)>, who: Jid, n: u64) {
+    for a in mut all { if a.0 == who { a.1 += n; return } }
+    all.push((who.clone(), n))
+}
+
 priv fn Client.accept_account(mut c: Client, from: Jid) needs { Vault, std.sys.Random } fails { VaultError } {
     let who = without_device(person(from))
+    // What came before the LID was known lies under the number.
+    if who.server == LID_SERVER {
+        if c.entry("number/${who.user}")? is .Some(data) {
+            c.accept(Jid { user: (std.bytes.to_str(data) ?? fail VaultError.Damaged).clone(), server: USER_SERVER })?
+        }
+    }
+    c.accept(who)?
+    c.release(who)?
+    c.pump()?
+}
+
+priv fn Client.accept(mut c: Client, who: Jid) needs { Vault, std.sys.Random } fails { VaultError } {
     for key in c.names("session/${who.user}:")? { if key.ends_with("@${who.server}") { c.put(key, .None) } }
     for key in c.names("unproven/${who.user}:")? { if key.ends_with("@${who.server}") { c.put(key, .None) } }
     c.forget_group_keys(who)?
@@ -91,13 +120,68 @@ priv fn Client.accept_account(mut c: Client, from: Jid) needs { Vault, std.sys.R
     c.put(stale_key(person_name(who)), .None)
     for key in c.names("held/${who.user}:")? {
         if !key.ends_with("@${who.server}") { continue }
-        for n in c.held(key)? {
-            // It was no fault of the connection, so it starts with all its tries.
-            let _ = c.retries.remove(n.text("id") ?? "")
-            let _ = c.ask_again(n, false)?
-        }
+        let name = key[5..key.len()].clone()
+        let held = c.held(key)?
+        // Some may still be on the list from an earlier yes.
+        let all = c.held(wanted_key(name))?
+        all.retain({ w => !held.any({ h => h.text("id") == w.text("id") }) })
+        all.append_cloned(held)
+        c.ask_for(name, all)?
         c.put(key, .None)
     }
-    c.release(who)?
-    c.pump()?
+}
+
+/// Messages that were confirmed long ago, so nobody sends them again by themselves. They stay on this list until they are
+/// here, or else a connection that breaks now would lose them.
+priv fn wanted_key(name: str) -> str { "wanted/$name" }
+priv const TRIES: str = "tries"
+
+priv fn Client.ask_for(mut c: Client, name: str, all: Vec<Node>) needs { Vault, std.sys.Random } fails { VaultError } {
+    let open: Vec<Node> = []
+    for n in all {
+        let tries = std.text.parse_u64(n.text(TRIES) ?? "") ?? 0
+        let attrs = [a.clone() for a in n.attrs if a.key != TRIES]
+        let plain = Node { tag: "message", attrs }
+        if tries >= MAX_RETRIES {
+            // Nobody will send it any more. At least the chat shows that there was something.
+            let s = c.source(plain)?
+            c.events.push(.Unreadable {
+                id: plain.text("id") ?? "", chat: s.chat, from: without_device(s.from), mine: s.mine, name: ""
+                at: std.text.parse_i64(plain.text("t") ?? "") ?? 0, why: .NewIdentity, more: false
+            })
+            continue
+        }
+        // It was no fault of the connection, so it starts with all its tries.
+        let _ = c.retries.remove(plain.text("id") ?? "")
+        let _ = c.ask_again(plain, false)?
+        plain.attrs.push(attr(TRIES, "${tries + 1}"))
+        open.push(plain)
+    }
+    if !open.is_empty() { c.wanting = true }
+    c.keep_wanted(name, open)
+}
+
+priv fn Client.keep_wanted(mut c: Client, name: str, all: Vec<Node>) {
+    c.put(wanted_key(name), if all.is_empty() { .None } else { .Some((Node { tag: "wanted", content: .Nodes(all.clone()) }).encode()) })
+}
+
+/// After each login: asks for what has not come since.
+fn Client.ask_wanted(mut c: Client) needs { Vault, std.sys.Random } fails { VaultError } {
+    let names = c.names("wanted/")?
+    c.wanting = !names.is_empty()
+    for key in names { c.ask_for(key[7..key.len()].clone(), c.held(key)?)? }
+}
+
+/// This message is here now.
+fn Client.has_come(mut c: Client, s: Source, id: str) needs { Vault } fails { VaultError } {
+    if !c.wanting { return }
+    for key in c.names("wanted/")? {
+        // The list may lie under the number, and the message comes from the LID.
+        let who = c.canonical(Jid.from_chat(key[7..key.len()]) ?? fail VaultError.Damaged)?
+        if who != s.from { continue }
+        let all = c.held(key)?
+        let left = all.clone()
+        left.retain({ n => n.text("id") != .Some(id.clone()) })
+        if left.len() < all.len() { c.keep_wanted(key[7..key.len()].clone(), left) }
+    }
 }

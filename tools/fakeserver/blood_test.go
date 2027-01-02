@@ -494,6 +494,48 @@ func TestOurClientChangesItsKeyWhileItRuns(t *testing.T) {
 	}
 }
 
+// Mina has a new phone. What she writes waits for a yes, over a new start too,
+// and then it comes. The client may do this also when it only reads.
+func TestOurClientReadsANewPhoneAfterAYes(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	p := linkProbe(t, s, file, "--read-only")
+	say := func(text string) {
+		t.Helper()
+		if err := s.SendText(text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	say("from my old phone")
+	p.wait("message")
+	if err := s.NewMinaPhone(); err != nil {
+		t.Fatal(err)
+	}
+	who := minaLID.String()
+	say("one")
+	p.wait("new key " + who + " ~Mina 1")
+	say("two")
+	p.wait("new key " + who + " ~Mina 2")
+	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
+	p.kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	p = startProbe(t, s, file, "--read-only")
+	p.wait("new key " + who + " ~Mina 2")
+	p.wait("link Link.Connected")
+	p.say("trust 300000000000009@lid") // nobody has asked about this one
+	p.say("trust " + who)
+	p.wait("new key " + who + " ~Mina 0")
+	for _, text := range []string{"one", "two"} {
+		if line := p.wait("message"); !strings.HasSuffix(line, text) {
+			t.Errorf("%q, want %q", line, text)
+		}
+	}
+	say("three")
+	if line := p.wait("message"); !strings.HasSuffix(line, "three") {
+		t.Errorf("%q", line)
+	}
+}
+
 // Ticks, and what was read on the phone, with the real store.
 func TestOurClientHearsReceipts(t *testing.T) {
 	s := startServer(t, NoFault)

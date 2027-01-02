@@ -51,10 +51,11 @@ Files: `libs/wb_signal/group.blood`; `receive.blood`, `vault.blood`; fake server
 
 Before anybody tries the client: without it, what comes from a contact with a new phone is missing, in groups too.
 
-- [ ] `NewKey` names the person and how many messages wait. It comes when it happens, and after each start as long as nobody has answered.
-- [ ] `Trust` accepts the key, and the messages that waited are asked for again. The yes stays on this computer: nobody can see it, and a
+- [x] `NewKey` names the person and how many messages wait. It comes when it happens, and after each start as long as nobody has answered.
+- [x] `Trust` accepts the key, and the messages that waited are asked for again. The yes stays on this computer: nobody can see it, and a
       client that only reads may do it too. Asking again is a technical answer, as for any message that could not be read.
-- [ ] Without an answer everything stays as it is. Nothing is ever accepted by itself.
+- [x] Without an answer everything stays as it is. Nothing is ever accepted by itself.
+- [x] The messages stay on a list until they are here. So a connection that breaks right after the yes loses none of them.
 
 ### 2. Who is in a group
 

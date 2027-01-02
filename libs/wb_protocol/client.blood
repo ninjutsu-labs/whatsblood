@@ -129,6 +129,8 @@ pub struct Client {
     /// The one-time key that goes out with a request to send again. It is used until somebody has used
     /// it up, or else every message that cannot be read would leave a key on the disk.
     priv spare: Option<u32>
+    /// Something may be on the list of `ask_wanted`.
+    priv wanting: bool = true
     priv desk: Desk
     priv events: Vec<Event>
     priv out: Vec<Node>
@@ -430,6 +432,7 @@ priv fn Client.on_result(mut c: Client, n: Node) needs { Vault, std.sys.Random }
             c.ready = true
             c.events.push(.Ready)
             if c.low { c.upload_prekeys() }
+            c.ask_wanted()?
             c.pump()?
         },
         .Leaving => c.forget()?,

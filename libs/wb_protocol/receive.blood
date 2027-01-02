@@ -75,6 +75,7 @@ fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random } fai
         c.events.push(.Repeated(l.id.clone()))
         c.confirm_part(l.id)?
     }
+    c.has_come(s, l.id)?
     // Also when it came before. Perhaps we ended before the first receipt went out, and the sender still waits for it.
     c.receipt(n, s.mine)
 }

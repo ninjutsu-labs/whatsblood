@@ -113,6 +113,7 @@ type Server struct {
 	refuse      int                     // the error for the next message
 	loseAnswers int
 	group       *group
+	again       map[string]*waE2E.Message // what Mina's new phone sends once more, by id
 }
 
 type scan struct {
@@ -869,6 +870,9 @@ func (s *Server) sendWith(from *contact, message *waE2E.Message, more waBinary.A
 			parts = append(parts, proof)
 		}
 		node := waBinary.Node{Tag: "message", Attrs: attrs, Content: parts}
+		if s.again != nil && from == s.mina {
+			s.again[id] = message
+		}
 		s.wait(node)
 		s.state.Sent = append(s.state.Sent, id)
 		if s.online == nil || s.state.Phase != "ready" {

@@ -41,7 +41,8 @@ fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson], before: [wb_
         .Unreadable { id, chat, from, mine, name, at, more: false, .. } => .Some(.Arrived { message: wb_model.Message {
             id: id.clone(), chat: name_now(chat, same), from: if mine { wb_model.ME.clone() } else { name_now(from, same) }, name: if mine { "You" } else { self_named(name) }, at, body: .Unsupported
         } }),
-        .Untrusted { from, .. } => .Some(.Trouble { text: "${from.user} has a new security key, so messages from and to this contact wait. Is it a new phone?" }),
+        // `tell_new_keys` says it, once the message is saved.
+        .Untrusted { .. } => .None,
         .Impostor { from, .. } => .Some(.Trouble {
             text: if l.client.is_me(from) { "Somebody tried to write in your name. Look at the linked devices on your phone." } else { "A message in the name of ${from.user} came from a device that is not theirs. It is not shown." }
         }),
@@ -162,7 +163,38 @@ fn Live.order(mut l: Live, c: wb_model.Command) -> Result<(wb_protocol.Step, Vec
                 .Ok((step, [.Arrived { message: mine }]))
             } catch { e => .Err(e) }
         },
+        .Trust { person } => {
+            let who = wb_protocol.Jid.from_chat(person) ?? return .Ok((nothing, []))
+            try {
+                // Only what somebody was asked about: a yes to anything else would only end a good session.
+                if l.waits_for(person)? is .None { return .Ok((nothing, [])) }
+                let step = provide { KeepVault } { l.client.trust(who)? }
+                .Ok((step, [.NewKey { person: person.clone(), name: l.title_of(who)?, waiting: 0 }]))
+            } catch { e => .Err(e) }
+        },
         // The store answers the others, or they are still to come.
         _ => .Ok((nothing, [])),
     }
+}
+
+/// May a client that only reads do this? It stays on this computer, so nobody can see it.
+fn is_quiet(c: wb_model.Command) -> bool { c is .Trust { .. } }
+
+fn Live.waits_for(l: Live, person: str) -> Option<u64> needs { Keep } fails { wb_protocol.VaultError } {
+    for (who, n) in provide { KeepVault } { l.client.waiting_for_trust()? } { if who.chat() == person { return .Some(n) } }
+    .None
+}
+
+/// What the list of chats calls this person, or what they call themselves, or the number.
+fn Live.title_of(mut l: Live, who: wb_protocol.Jid) -> str needs { Keep } fails { wb_protocol.VaultError } {
+    let id = who.chat()
+    for c in Keep.chats()? { if c.id == id && c.name != id && !c.name.is_empty() { return c.name.clone() } }
+    l.called(who)?
+}
+
+/// Asks about all new keys that nobody has said yes to.
+fn Live.tell_new_keys(mut l: Live, w: Wire) needs { Keep } fails { wb_protocol.VaultError } {
+    let all = provide { KeepVault } { l.client.waiting_for_trust()? }
+    l.doubts = !all.is_empty()
+    for (who, waiting) in all { w.tell(.NewKey { person: who.chat(), name: l.title_of(who)?, waiting }) }
 }
