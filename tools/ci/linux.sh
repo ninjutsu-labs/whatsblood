@@ -12,7 +12,8 @@ setup() {
   # Blood's window library needs Clang 19 or newer.
   sudo apt-get install -yq --no-install-recommends clang-20 lld-20 patchelf xvfb mesa-vulkan-drivers \
     fonts-dejavu-core fonts-noto-color-emoji libwayland-dev libxcb1-dev libxcb-randr0-dev libxcb-render0-dev \
-    libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev libpng-dev zlib1g-dev
+    libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev libpng-dev zlib1g-dev \
+    dbus-daemon dbus python3-dbus python3-gi
   echo "Blood"
   local sums file
   sums="$PWD/tools/ci/blood-0.0.30.sha256"
@@ -29,6 +30,7 @@ setup() {
 
 build() {
   make build
+  make try-desktop
   local version top
   version="$(build/whatsblood --version | cut -d " " -f 2)"
   top="$RUNNER_TEMP/whatsblood-$version"

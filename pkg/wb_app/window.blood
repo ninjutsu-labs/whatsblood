@@ -15,6 +15,10 @@ pub struct Desk {
     /// The demo's messages were handed to the database, which happens at the first search.
     priv indexed: bool = false
     pub errands: Vec<Errand> = []
+    /// Notifications on their way to the system.
+    pub signs: Vec<Sign> = []
+    /// The folder where all programs of this person keep their settings. Empty when a test or a picture must not change it.
+    pub config: str = ""
     /// Errands that are not back yet.
     pub away: u64 = 0
     /// Text on its way to the clipboard.
@@ -336,8 +340,14 @@ pub fn Desk.photos(mut d: Desk, mut sh: ui.Window) needs { std.sys.Fs, ui.Window
 }
 
 /// Sends errands out and takes in what they brought.
-pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost } {
+pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost, wb_windows.Win } {
     let errands = std.mem.replace(mut d.errands, [])
+    let signs = std.mem.replace(mut d.signs, [])
+    for x in signs {
+        // Windows can show it on the locked screen too, where anybody reads it.
+        let y = if wb_windows.is_locked() { x.covered_up() } else { x.clone() }
+        let _ = l.signs.try_send(wb_desktop.Note { title: y.title.clone(), body: y.body.clone(), loud: y.loud })
+    }
     for e in move errands { if l.errands.try_send(move e) is .Ok(_) { d.away += 1 } }
     if !d.copy.is_empty() {
         let text = std.mem.replace(mut d.copy, "")
@@ -351,6 +361,7 @@ pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost 
             .Files { paths } => d.a.state.update(.Chosen { paths })
             .Text => if sh.clipboard_read() is .Some(text) { d.write(text, false); d.a.state.update(.Typed) }
             .Saved => d.a.state.say(words.SAVED)
+            .AtLogin { on } => d.a.state.at_login = .Some(on)
             .Sorry { text } => d.a.state.say(text)
         }
         d.scene.invalidate()
@@ -381,6 +392,8 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .OpenFile { path, foreign } => d.errands.push(.Open { path: path.clone(), foreign: foreign || d.came_in(path) })
             .SaveHabit { text } => { if !d.habit_file.is_empty() { let _ = try std.sys.Fs.write(d.habit_file, std.bytes.of_str(text)) } }
             .SavePrefs { text } => { if !d.prefs_file.is_empty() { std.sys.Fs.write(d.prefs_file, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_PREFS) } } }
+            .Notify { sign } => d.signs.push(sign.clone())
+            .AtLogin { wish } => if !d.config.is_empty() { d.errands.push(.AtLogin { settings: d.config.clone(), wish }) }
             .SaveLook { look } => {
                 if !d.look_file.is_empty() {
                     std.sys.Fs.write(d.look_file, std.bytes.of_str(look.word())) catch { std.sys.IoError { .. } => d.a.state.say(words.NO_LOOK) }
@@ -430,6 +443,7 @@ priv fn Desk.dragged(mut d: Desk) needs { wb_windows.Win } {
 pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
     d.a.state.now_ms = std.time.wall_ns() / 1_000_000
     d.dragged()
+    d.a.state.ring_turn()
     d.serve()
     d.errands_(sh, l)
     d.exchange_looks(mut sh, l)

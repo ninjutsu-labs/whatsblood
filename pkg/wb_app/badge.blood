@@ -1,0 +1,55 @@
+/// The picture that stands beside our name on a notification. The system wants a file for it, and we are one file only, so it is
+/// written when it is needed.
+namespace wb_app
+
+/// The 64 x 64 picture of `assets/icon.ico`.
+pub fn badge_png() -> Vec<u8> {
+    let text: Vec<str> = [line.clone() for line in BADGE]
+    std.enc.base64_decode_vec(std.bytes.of_str(std.text.join(text, "")).view_of(), .Standard) catch { std.Malformed { .. } => [] }
+}
+
+priv const BADGE: [str; 35] = [
+    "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"
+]
+
+/// Where it lies now, empty when it could not be written.
+pub fn badge_file(folder: str) -> str needs { std.sys.Fs } {
+    let path = std.path.join(folder, "badge.png")
+    std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { .. } => return "" }
+    std.sys.Fs.write(path, badge_png()) catch { std.sys.IoError { .. } => return "" }
+    path
+}

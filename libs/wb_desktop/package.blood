@@ -3,6 +3,6 @@
 Package {
     name: "wb_desktop"
     version: "0.1.0"
-    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     test_deps: [Dep { name: "verify", source: .Blood }]
 }

@@ -2,6 +2,6 @@
 Package {
     name: "wb_desktop.demo"
     entry: "wb_desktop.demo.main"
-    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio]
-    deps: [Dep { name: "wb_desktop", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio] }]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [Dep { name: "wb_desktop", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }]
 }

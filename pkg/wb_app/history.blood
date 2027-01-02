@@ -30,13 +30,16 @@ pub struct Line {
     films: std.sync.Channel<FilmAsk>
     film_news: std.sync.Channel<(u64, FilmNews)>
     film_shots: std.sync.Channel<FilmShot>
+    signs: std.sync.Channel<wb_desktop.Note>
+    clicks: std.sync.Channel<bool>
 }
 
 pub fn Line.new() -> Line {
     Line { asks: std.sync.Channel.new<Job>(0), answers: std.sync.Channel.new<Answer>(0), doubts: std.sync.Channel.new<i64>(0)
         errands: std.sync.Channel.new<Errand>(0), brought: std.sync.Channel.new<Brought>(0)
         glances: std.sync.Channel.new<Glance>(0), sights: std.sync.Channel.new<Sight>(0)
-        films: std.sync.Channel.new<FilmAsk>(0), film_news: std.sync.Channel.new<(u64, FilmNews)>(0), film_shots: std.sync.Channel.new<FilmShot>(SHOTS) }
+        films: std.sync.Channel.new<FilmAsk>(0), film_news: std.sync.Channel.new<(u64, FilmNews)>(0), film_shots: std.sync.Channel.new<FilmShot>(SHOTS)
+        signs: std.sync.Channel.new<wb_desktop.Note>(0), clicks: std.sync.Channel.new<bool>(0) }
 }
 
 /// Ends the threads after the job they are at.
@@ -44,12 +47,15 @@ pub fn Line.hang_up(l: Line) {
     std.sync.Channel.close(l.asks)
     std.sync.Channel.close(l.doubts)
     std.sync.Channel.close(l.errands)
+    std.sync.Channel.close(l.signs)
     std.sync.Channel.close(l.glances)
     std.sync.Channel.close(l.films)
 }
 
 pub fn Line.release(move l: Line) {
-    let Line { asks, answers, doubts, errands, brought, glances, sights, films, film_news, film_shots } = move l
+    let Line { asks, answers, doubts, errands, brought, glances, sights, films, film_news, film_shots, signs, clicks } = move l
+    std.sync.Channel.release(move signs)
+    std.sync.Channel.release(move clicks)
     std.sync.Channel.release(move asks)
     std.sync.Channel.release(move answers)
     std.sync.Channel.release(move doubts)

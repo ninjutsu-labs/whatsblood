@@ -1,0 +1,63 @@
+namespace wb_windows
+
+priv shareable extern service Other {
+    @target(os: "windows")
+    fn thread(safety: u64, stack: u64, f: u64, x: u64, how: u32, id: u64) -> u64 = "CreateThread"
+    @target(os: "windows")
+    fn wait(thread: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    @target(os: "windows")
+    fn close(thread: u64) -> i32 = "CloseHandle"
+    @target(os: "windows")
+    @indirect fn ask(f: u64, me: u64, @ptr face: [u8], mut out: u64) -> i32
+}
+
+test "the words of others stay words in the notification" {
+    let t = Toast { title: "<b>&\"'", body: "a\u{1}\u{ffff}\nb 🦇" }
+    assert toast_xml(t) == "<toast><visual><binding template=\"ToastGeneric\"><text>&lt;b&gt;&amp;&quot;&apos;</text><text>a\nb 🦇</text></binding></visual><audio silent=\"true\"/></toast>"
+    assert toast_xml(Toast { title: "x", loud: true }).contains("Notification.IM")
+}
+
+priv fn hears() needs { Win, Other } {
+    let .Some(e) = Ear.new() else { assert false; return }
+    assert !e.clicked()
+    let end: [u8; 8] = [0xc0, 0, 0, 0, 0, 0, 0, 0x46]
+    for name in click_names() {
+        let got: u64 = 1
+        assert Other.ask(slot(e.object, 0), e.object, name.view_of(), mut got) == 0 && got == e.object
+    }
+    let got: u64 = 1
+    assert Other.ask(slot(e.object, 0), e.object, id(3, 0, 0, end).view_of(), mut got) == NO_INTERFACE && got == 0
+    // As Windows does it: from a thread that is none of ours.
+    for _ in 0..50 {
+        let t = Other.thread(0, 0, slot(e.object, 3), e.object, 0, 0)
+        assert t != 0 && Other.wait(t, 5_000) == 0 && Other.close(t) != 0
+        assert e.clicked() && !e.clicked()
+    }
+}
+
+priv fn shows() needs { Win } fails { Trouble } {
+    let s = Toasts.new("wb_windows test", "")?
+    let .Some(e) = Ear.new() else { s.close(); return }
+    for loud in [false, true] {
+        match (try s.show(Toast { title: "Mina", body: "<hi> & 🦇\nsecond line", loud }, e)) {
+            .Ok(_) => { assert s.shown != 0 }
+            .Err(t) => { s.close(); fail t }
+        }
+    }
+    s.show(Toast {}, e)?
+    assert s.shown == 0 && !e.clicked()
+    s.close()
+}
+
+/// Shows one, or says why not.
+priv fn tried() -> str needs { Win, Other } {
+    if std.os.target() is .Windows { hears() } else { assert Ear.new() is .None }
+    let done = try { shows()? }
+    match done { .Ok(_) => "", .Err(t) => t.text.clone() }
+}
+
+test "Windows shows a notification and hears a click from another thread, and elsewhere the library says that it cannot" {
+    provide { std.Unsafe, Win, Other } {
+        assert tried() == (if std.os.target() is .Windows { "" } else { "Only Windows has these notifications." })
+    }
+}

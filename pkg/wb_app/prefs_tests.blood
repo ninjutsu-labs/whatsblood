@@ -1,7 +1,7 @@
 /// The settings, by real clicks and keys.
 namespace wb_app
 
-priv fn setting_choice(which: str, k: u64) -> ui.Id { over_panel().child(which).child("choices").child("c${k}") }
+priv fn setting_choice(which: str, k: u64) -> ui.Id { over_panel().child("list").child(which).child("choices").child("c${k}") }
 priv fn here_told(mut b: Bench) -> Vec<bool> {
     let out: Vec<bool> = []
     for c in b.d.a.state.out { if c is .Here { on } { out.push(on) } }
@@ -9,7 +9,7 @@ priv fn here_told(mut b: Bench) -> Vec<bool> {
 }
 
 test "the file keeps what was chosen, and a broken one changes nothing" {
-    for p in [Prefs {}, Prefs { size: 150, enter_sends: false, online: true }] { assert Prefs.read(p.text()) == p }
+    for p in [Prefs {}, Prefs { size: 150, enter_sends: false, online: true, notify: .Plain, ring_sound: false }, Prefs { notify: .Off }] { assert Prefs.read(p.text()) == p }
     assert Prefs.read("size 9000\nsize\nenter\nonline yes\n\0\n") == Prefs {}
     assert Prefs.read("size 9000\r\nonline on\r\n").online
 }
@@ -28,6 +28,14 @@ test "the gear opens the page, and every choice on it works at once" {
         b.click(setting_choice("size", 1))
         b.click(setting_choice("enter", 0))
         b.click(setting_choice("online", 0))
+        b.click(setting_choice("sound", 1))
+        b.click(setting_choice("notify", 1))
+        assert b.d.a.state.prefs == Prefs { notify: .Plain, ring_sound: false }
+        b.click(setting_choice("sound", 0))
+        b.click(setting_choice("notify", 2))
+        // Without notifications there is no sound to choose.
+        assert b.d.a.state.prefs == Prefs { notify: .Off } && b.d.scene.rect_of(setting_choice("sound", 0)) is .None
+        b.click(setting_choice("notify", 0))
         assert b.d.a.state.look == .Blood && b.d.a.state.prefs == Prefs {}
         b.click(over_panel().child("foot").child("close"))
         assert b.d.a.state.over is .None
@@ -95,4 +103,39 @@ test "nobody is told that I am here unless I want it, and a client that only rea
     s.prefs_update(.Focus { on: true })
     s.prefs_update(.Online { on: true })
     assert !(s.out.contains(.Here { on: true }))
+}
+
+test "in a low window the settings scroll and the buttons below stay" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.scene = ui.Scene.open<Msg>(1024, 860.0, 400.0)
+        b.d.a.state.update(.Prefs { it: .Open })
+        b.settle()
+        assert b.d.scene.rect_of(over_panel()) is .Some(p) && p.y >= 0.0 && p.y + p.h <= 400.0
+        assert b.d.scene.rect_of(over_panel().child("foot").child("close")) is .Some(c) && c.y + c.h <= 400.0
+        let .Some(was) = b.d.scene.rect_of(setting_choice("online", 1)) else { assert false; return }
+        b.put(.Move { x: 430.0, y: 200.0 })
+        b.put(.Wheel { x: 430.0, y: 200.0, dx: 0.0, dy: 400.0 })
+        let .Some(now) = b.d.scene.rect_of(setting_choice("online", 1)) else { assert false; return }
+        assert now.y < was.y
+        b.click(setting_choice("online", 1))
+        assert b.d.a.state.prefs.online
+    }
+}
+
+test "starting with the computer is offered when the system has said what is so, and shows what the system says" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.config = "/nowhere/config"
+        b.d.a.state.update(.Prefs { it: .Open })
+        b.d.scene.invalidate()
+        b.settle()
+        assert b.d.errands == [Errand.AtLogin { settings: "/nowhere/config", wish: .None }] && b.d.scene.rect_of(setting_choice("login", 1)) is .None
+        b.d.errands = []
+        b.d.a.state.at_login = .Some(false)
+        b.d.scene.invalidate()
+        b.settle()
+        b.click(setting_choice("login", 1))
+        assert b.d.errands == [Errand.AtLogin { settings: "/nowhere/config", wish: .Some(true) }] && b.d.a.state.at_login == .Some(false)
+    }
 }

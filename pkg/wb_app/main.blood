@@ -36,7 +36,12 @@ pub fn main() -> u8 {
         }
         let line = Line.new()
         defer Line.release(move line)
+        // Other threads write a byte into the one end, and the window wakes up at the other. Windows has messages for that.
+        let (bell, heard) = bell_pair()
+        defer hang_bell(move bell, move heard)
+        let ear = wb_windows.Ear.new()
         let session = wb_desktop.Session.here()
+        let cache = folders(std.os.target() is .Windows).cache
         scope {
             let now = std.time.wall_ns() / 1_000_000_000
             if !option(args, "--store").is_empty() { make_private(option(args, "--store")) }
@@ -45,11 +50,15 @@ pub fn main() -> u8 {
             let errands = fork { run_errands(line, session) }
             let looks = fork { run_glances(line) }
             let films = fork { run_films(line) }
+            let signs = fork { run_signs(session, cache, line, bell, ear) }
             let busy = fork { if args.contains("--grow") { keep_busy(line, now) } }
-            let code = run(args, line)
+            let code = run(args, line, heard, ear)
             line.hang_up()
             // It may still wait for a person in front of a dialog.
             std.tasks.Task.cancel(move errands)
+            // What is shown outside the window goes with it. A service that does not answer gets no more time than this.
+            while line.clicks.recv_timeout(500_000_000) is .Ok(_) {}
+            std.tasks.Task.cancel(move signs)
             let _ = std.tasks.Task.join(move history)
             let _ = std.tasks.Task.join(move health)
             let _ = std.tasks.Task.join(move looks)
@@ -60,7 +69,39 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, WinStart, ui.WindowHost, wb_windows.Win } {
+priv fn bell_pair() -> (Option<std.os.Fd>, Option<std.os.Fd>) needs { std.sys.Unix } {
+    if std.os.target() is .Windows { return (.None, .None) }
+    let (a, b) = std.sys.Unix.pair_nonblocking() catch { std.sys.IoError { .. } => return (.None, .None) }
+    (.Some(move a), .Some(move b))
+}
+
+priv fn hang_bell(move a: Option<std.os.Fd>, move b: Option<std.os.Fd>) needs { std.sys.Net } {
+    if move a is .Some(fd) { std.sys.Net.close_quiet(move fd) }
+    if move b is .Some(fd) { std.sys.Net.close_quiet(move fd) }
+}
+
+/// Shows notifications until the window hangs up.
+priv fn run_signs(s: wb_desktop.Session, cache: str, l: Line, bell: Option<std.os.Fd>, ear: Option<wb_windows.Ear>) needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.tasks.Tasks, wb_windows.Win } {
+    if ear is .Some(e) { on_windows_signs(cache, l, e) }
+    if bell is .Some(b) { wb_desktop.show_notes(s, words.APP, badge_file(cache), l.signs, l.clicks, b) }
+    std.sync.Channel.close(l.clicks)
+}
+
+priv fn on_windows_signs(cache: str, l: Line, ear: wb_windows.Ear) needs { std.sys.Fs, wb_windows.Win } {
+    loop {
+        let note = l.signs.recv() catch { std.sync.ChannelClosed => return }
+        if note.title.is_empty() { continue }
+        // A Windows that shows none is no reason to trouble anybody.
+        let toasts = wb_windows.Toasts.new(words.APP, badge_file(cache)) catch { wb_windows.Trouble { .. } => continue }
+        let next = note.clone()
+        loop {
+            let _ = try toasts.show(wb_windows.Toast { title: next.title.clone(), body: next.body.clone(), loud: next.loud }, ear)
+            next = l.signs.recv() catch { std.sync.ChannelClosed => { toasts.close(); return } }
+        }
+    }
+}
+
+priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb_windows.Ear>) -> u8 needs { std.sys.Net,  std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, WinStart, ui.WindowHost, wb_windows.Win } {
     let stored = !option(args, "--store").is_empty()
     let Folders { settings, cache, before } = folders(std.os.target() is .Windows)
     let look_file = std.path.join(settings, "look")
@@ -114,7 +155,7 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     }
     defer sh.close()
     resize(mut sh, size_now, 100, width, HEIGHT)
-    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, width, HEIGHT), demo: move demo, files, look_file, habit_file, prefs_file, stored, owed: if stored { 1 } else { 0 } }
+    let d = Desk { a: move a, scene: ui.Scene.open<Msg>(1024, width, HEIGHT), demo: move demo, files, look_file, habit_file, prefs_file, config: if shot.is_empty() { std.path.parent(settings) ?? "" } else { "" }, stored, owed: if stored { 1 } else { 0 } }
     if stored { d.first_chat(chat, line) }
     d.a.logo = logo(mut sh)
     d.a.glyphs.on = std.os.target() is .Windows
@@ -122,7 +163,7 @@ priv fn run(args: Vec<str>, line: Line) -> u8 needs { std.sys.Fs, std.sys.Env, s
     let start: Option<i64> = try std.num.parse_i64(option(args, "--pace"))
     if start is .Some(at) { d.pace(mut sh, line, at); return 0 }
     if shot.is_empty() { d.target = wb_windows.Target.new(wb_windows.window_called(words.APP)) }
-    if shot.is_empty() { d.live(mut sh, line); 0 } else { d.picture(mut sh, line, option(args, "--over"), shot) }
+    if shot.is_empty() { d.live(mut sh, line, heard, ear); 0 } else { d.picture(mut sh, line, option(args, "--over"), shot) }
 }
 
 priv fn logo(mut sh: ui.Window) -> ui.ImageId needs { ui.WindowHost } {
@@ -156,11 +197,15 @@ priv fn Desk.rest(d: Desk) -> u64 {
     let wake = now - now % 60_000 + 60_000
     if !d.a.state.notice.is_empty() && d.a.state.notice_until < wake { wake = d.a.state.notice_until }
     if !d.stored && d.demo.next_due() is .Some(at) && at < wake { wake = at }
+    if d.a.state.ringing.due != 0 && d.a.state.ringing.due < wake { wake = d.a.state.ringing.due }
     if d.painter is .Some(_) && d.painted_at + PAINTER_STAYS < wake { wake = d.painted_at + PAINTER_STAYS }
     if wake <= now { 1 } else { (wake - now).to_u64() }
 }
 
-priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line) needs { std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
+priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.os.Fd>, ear: Option<wb_windows.Ear>) needs { std.sys.Net, std.sys.Fs, std.sys.Clock, ui.WindowHost, wb_windows.Win } {
+    let ring: Option<ui.FdWake> = if heard is .Some(fd) { sh.watch_fd(fd.borrow().raw_fd()) } else { .None }
+    // The system says when it has the keys.
+    d.a.state.update(.Prefs { it: .Focus { on: false } })
     let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let text = ui.OutlineText {}
     let look = d.a.state.look
@@ -183,12 +228,24 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line) needs { std.sys.Fs
             let into = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
             sh.poll_inputs_with(wait, mut into, mut d.scene, mut d.a, text, draw, on)
         }
+        // The byte first and then the word, or one could be missed.
+        if heard is .Some(fd) && ring is .Some(w) {
+            let bytes = std.bytes.Bytes.new()
+            if (try std.sys.Net.recv(fd, mut bytes)) is .Ok(_) { let _ = w.rearm() }
+        }
+        let clicked = ear is .Some(e) && e.clicked()
+        while line.clicks.try_recv() is .Ok(_) { clicked = true }
+        if clicked { d.a.state.ring_clicked(); sh.set_visible(true); d.scene.invalidate() }
         // The library keeps to itself that the window got the keys or lost them, so it is read from what came in.
         for i in 0..ev.len() {
-            if ev[i].kind == ui.engine.EV_FOCUS || ev[i].kind == ui.engine.EV_BLUR { d.a.state.update(.Prefs { it: .Focus { on: ev[i].kind == ui.engine.EV_FOCUS } }) }
+            let kind = ev[i].kind
+            if kind == ui.engine.EV_BLUR { d.a.state.update(.Prefs { it: .Focus { on: false } }) }
+            // Who types or clicks here is here, should the system have said nothing.
+            else if !d.a.state.focused && (kind == ui.engine.EV_FOCUS || kind == ui.engine.EV_KEY || kind == ui.engine.EV_DOWN) { d.a.state.update(.Prefs { it: .Focus { on: true } }) }
             ev[i].kind = 0
         }
     }
+    if ring is .Some(w) { w.close() }
     // Nobody is here any more.
     d.a.state.update(.Prefs { it: .Focus { on: false } })
     d.serve()

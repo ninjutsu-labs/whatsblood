@@ -43,7 +43,7 @@ With your real WhatsApp: nothing, ha ha. But the demo mode already does a lot.
 | Send photos, videos and files | ✅ | 🚧 |
 | Link your phone by QR code | – | 🚧 |
 | End-to-end encryption | – | 🚧 |
-| Notifications | 🔜 | 🔜 |
+| Notifications, start with the computer | ✅ | 🚧 |
 | Windows and macOS | 🔜 | 🔜 |
 | Voice notes, stickers, status | later | later |
 | Calls | not planned yet | not planned yet |

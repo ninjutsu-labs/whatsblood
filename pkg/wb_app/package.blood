@@ -11,7 +11,7 @@ Package {
         Dep { name: "image", source: .Blood }
         Dep { name: "svg", source: .Blood }
         Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
-        Dep { name: "wb_desktop", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio] }
+        Dep { name: "wb_desktop", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "wb_windows", allow_ffi: true }
         Dep { name: "wb_model" }
         Dep { name: "wb_store", caps: [.Clock, .Fs, .Random, .Stdio] }

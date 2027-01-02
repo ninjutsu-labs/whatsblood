@@ -13,6 +13,8 @@ pub enum Errand {
     Show { path: str, foreign: bool }
     /// Shows a page in the browser.
     Web { address: str }
+    /// Starts with the computer, or no longer. Without a wish it only looks. `settings` is the folder of all programs.
+    AtLogin { settings: str, wish: Option<bool> }
 }
 
 pub enum Brought {
@@ -21,6 +23,8 @@ pub enum Brought {
     /// The clipboard had no files, so its text is meant.
     Text
     Saved
+    /// Whether it starts with the computer now.
+    AtLogin { on: bool }
     /// Something did not work; for a person.
     Sorry { text: str }
 }
@@ -72,6 +76,10 @@ priv fn on_windows(e: Errand) -> Brought needs { std.sys.Fs, wb_windows.Win } {
             match (try wb_windows.show_file(path)) { .Ok(_) => .Nothing, .Err(t) => sorry(t) }
         }
         .Web { address } => match (try wb_windows.open_web(address)) { .Ok(_) => .Nothing, .Err(t) => sorry(t) }
+        .AtLogin { wish, .. } => {
+            if wish is .Some(on) && (try wb_windows.start_at_login(words.APP, on)) is .Err(t) { return sorry(t) }
+            .AtLogin { on: wb_windows.starts_at_login(words.APP) }
+        }
         .Paste { into, stamp } => match wb_windows.copied() {
             .Nothing => .Text
             .Files { paths } => .Files { paths }
@@ -100,6 +108,10 @@ priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { std.sys.
         }
         .Show { path, .. } => { wb_desktop.show_file(path)?; .Nothing }
         .Web { address } => { wb_desktop.open_web(address)?; .Nothing }
+        .AtLogin { settings, wish } => {
+            if wish is .Some(on) { wb_desktop.start_at_login(settings, words.APP_ID, words.APP, on)? }
+            .AtLogin { on: wb_desktop.starts_at_login(settings, words.APP_ID) }
+        }
         .Paste { into, stamp } => match wb_desktop.paste(s) {
             .Nothing => .Text
             .Files { paths } => .Files { paths }

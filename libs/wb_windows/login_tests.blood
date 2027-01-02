@@ -1,0 +1,14 @@
+namespace wb_windows
+
+test "Windows starts the program at login when it is told to, and not otherwise" {
+    provide { std.sys.Host, std.Unsafe, Win } {
+        let name = "wb_windows login test"
+        assert !starts_at_login(name)
+        // Or Windows would start the tests at every login when one of them fails.
+        defer { let _ = try start_at_login(name, false) }
+        let done = try { start_at_login(name, true)? }
+        assert (done is .Ok(_)) == (std.os.target() is .Windows) && starts_at_login(name) == (std.os.target() is .Windows)
+        let gone = try { start_at_login(name, false)? }
+        assert (gone is .Ok(_)) == (std.os.target() is .Windows) && !starts_at_login(name)
+    }
+}
