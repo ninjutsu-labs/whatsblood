@@ -50,7 +50,7 @@ priv fn file_tile(which: Icon, file: wb_model.File, sub: str, mine: bool, t: The
         })
         v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
             v.text_box("name", shown(wb_model.safe_name(file.name)), .Fill, .Fixed(19.0), st_name)
-            v.text("sub", if file.state is .Loading { words.LOADING } else { sub.clone() }, st_sub)
+            v.text("sub", if file.state is .Loading && !mine { words.LOADING } else { sub.clone() }, st_sub)
         })
     })
 }
@@ -59,7 +59,7 @@ priv fn photo_tile(a: Scenery, id: str, file: wb_model.File, mine: bool, t: Them
     let box = fit(file.width.to_f32(), file.height.to_f32(), TILE_W, TILE_H)
     let ground = v.style(ui.Style { bg: .Some(if mine { ui.Color.from_rgb(0x000000, 0.22) } else { t.quote }), radius: 8.0 })
     let st_text = ink(mut v, 13.0, if mine { t.mine_muted } else { t.muted }, false)
-    let broken = file.state is .Failed
+    let broken = file.state is .Failed && !mine
     if a.photo(id) is .Some(p) {
         if !p.image.is_none() {
             let st = v.style(ui.Style { radius: 8.0 })
@@ -108,8 +108,8 @@ priv fn body(a: Scenery, m: wb_model.Message, mine: bool, t: Theme, mut v: ui.Vi
     }
     let cut = caption.len() > LONG && !a.state.expanded.contains(m.id)
     let visible = if cut { start_of(caption, LONG) } else { caption.clone() }
-    if std.os.target_os() == 0u8 && has_rtl(visible) {
-        visible = reorder(visible, TEXT_W - 2.0) { line => v.measure_text(line, font(15.0, ui.FACE_REGULAR)) }
+    if has_rtl(visible) {
+        visible = reorder(visible, layout_here(), TEXT_W - 2.0) { line => v.measure_text(line, font(15.0, ui.FACE_REGULAR)) }
     }
     if runs_left(caption) { st_text = v.style(ui.Style { font: ui.Font { align: .Right, ..font(15.0, ui.FACE_REGULAR) }, color: .Some(t.text) }) }
     if !words_box(a, mut v, "textbox", visible, TEXT_W - 4.0, 15.0, t.text) {
@@ -140,7 +140,8 @@ priv fn reactions(a: Scenery, m: wb_model.Message, t: Theme, mut v: ui.View<Msg>
     })
 }
 
-priv fn bubble(a: Scenery, m: wb_model.Message, group: bool, t: Theme, mut v: ui.View<Msg>) {
+/// `photos` is how many photos this bubble shows, and `i` the place of the first.
+priv fn bubble(a: Scenery, i: u64, photos: u64, m: wb_model.Message, group: bool, t: Theme, mut v: ui.View<Msg>) {
     let mine = m.from == wb_model.ME
     let tail = ui.CornerRadii { tl: 12.0, tr: 12.0, br: if mine { 3.0 } else { 12.0 }, bl: if mine { 12.0 } else { 3.0 } }
     let st = v.style(ui.Style { bg: .Some(if mine { t.mine } else { t.theirs }), radii: .Some(tail), pad: ui.Insets.xy(12.0, 8.0) })
@@ -149,14 +150,41 @@ priv fn bubble(a: Scenery, m: wb_model.Message, group: bool, t: Theme, mut v: ui
     v.col("bubble", ui.Box { style: st, w: .Hug, h: .Hug, gap: 4.0 }, |mut v| {
         if group && !mine { words_line(a, mut v, "name", wb_model.one_line(m.name), .Hug, TEXT_W, 18.0, 13.0, t.accent_text, true) }
         if m.quote is .Some(q) { quoted(a, q, mine, t, mut v) }
-        body(a, m, mine, t, mut v)
+        if photos > 1 { photo_group(a, i, photos, t, mut v) } else { body(a, m, mine, t, mut v) }
+        if photos == 1 && m.unsent() { on_its_way(m, t, mut v) }
         v.row("foot", ui.Box { w: .Fill, h: .Fixed(15.0), gap: 4.0, align: .Center, justify: .End }, |mut v| {
             if m.edited { v.text("edited", words.EDITED, st_time) }
-            v.text("time", wb_model.clock(m.at, a.state.zone), st_time)
-            tick(mut v, m.ticks, quiet, t)
+            let last = a.state.model.messages[i + photos - 1]
+            v.text("time", wb_model.clock(last.at, a.state.zone), st_time)
+            tick(mut v, last.ticks, quiet, t)
         })
     })
-    if wb_model.file_of(m.body) is .Some(_) { v.on_click(.Press { id: m.id.clone() }) }
+    if photos == 1 && wb_model.file_of(m.body) is .Some(_) { v.on_click(.Press { id: m.id.clone() }) }
+}
+
+priv const WAY_W: f32 = 290.0
+
+priv fn bar(done: u64, all: u64, w: f32, color: ui.Color, mut v: ui.View<Msg>) {
+    let part = if all == 0 { 0.0f32 } else { std.num.min<f32>(done.to_f32() / all.to_f32(), 1.0) }
+    let st_all = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.3)), radius: 2.0 })
+    let st_part = v.style(ui.Style { bg: .Some(color), radius: 2.0 })
+    v.row("bar", ui.Box { style: st_all, w: .Fixed(w), h: .Fixed(4.0) }, |mut v| {
+        if part > 0.0 { v.rect("part", ui.Box { style: st_part, w: .Fixed(w * part), h: .Fixed(4.0) }) }
+    })
+}
+
+/// How far my file is, and how to stop it. When it failed, how to send it once more.
+priv fn on_its_way(m: wb_model.Message, t: Theme, mut v: ui.View<Msg>) {
+    let .Some(f) = wb_model.file_of(m.body) else { return }
+    let failed = f.state is .Failed
+    let st_text = ink(mut v, 12.5, t.mine_muted, false)
+    let wide = if m.body is .Photo { .. } { std.num.max<f32>(fit(f.width.to_f32(), f.height.to_f32(), TILE_W, TILE_H).w, 200.0) } else { WAY_W }
+    if !failed { bar(f.done, f.bytes, wide, t.text, mut v) }
+    v.row("way", ui.Box { w: .Fixed(wide), h: .Fixed(32.0), gap: 4.0, align: .Center }, |mut v| {
+        v.text_box("t", if failed { words.NOT_SENT } else { words.through(wb_model.size_label(f.done), wb_model.size_label(f.bytes)) }, .Fill, .Fixed(18.0), st_text)
+        if failed { icon_button(mut v, "again", words.TRY_AGAIN, .Again, 30.0, t, t.text, .Retry { id: m.id.clone() }) }
+        icon_button(mut v, "stop", words.CANCEL, .Close, 30.0, t, t.text, .Cancel { id: m.id.clone() })
+    })
 }
 
 /// The day above the first message of that day.
@@ -173,15 +201,20 @@ priv fn day(s: State, i: u64, t: Theme, mut v: ui.View<Msg>) {
 priv fn message(a: Scenery, i: u64, group: bool, t: Theme, mut v: ui.View<Msg>) {
     let m = a.state.model.messages[i]
     let mine = m.from == wb_model.ME
+    if a.state.joins(i) {
+        v.col_ix(i, ui.Box { w: .Fill, h: .Fixed(0.0) }, |mut v| { let _ = v.vp() })
+        return
+    }
+    let (_, photos) = a.state.group(i)
     let near = v.hover_within(rows_id().index(i)) || a.state.over == .React { id: m.id.clone() }
     v.col_ix(i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 38.0, top: 0.0, right: 38.0, bottom: 9.0 }, gap: 3.0, align: if mine { .End } else { .Start } }, |mut v| {
         day(a.state, i, t, mut v)
         v.row("line", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
             if mine { tools(m, near, t, mut v) }
-            bubble(a, m, group, t, mut v)
+            bubble(a, i, photos, m, group, t, mut v)
             if !mine { tools(m, near, t, mut v) }
         })
-        if !m.reactions.is_empty() { reactions(a, m, t, mut v) }
+        if photos == 1 && !m.reactions.is_empty() { reactions(a, m, t, mut v) }
     })
     if m.body is .Deleted { return }
     v.on_right_click(.Show { over: .React { id: m.id.clone() } })
@@ -196,10 +229,14 @@ priv fn tools(m: wb_model.Message, near: bool, t: Theme, mut v: ui.View<Msg>) {
     if m.body is .Deleted { return }
     let st = v.style(ui.Style { opacity: if near { 1.0 } else { 0.0 } })
     v.row("tools", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| {
+        if has_file(m) { icon_button(mut v, "save", words.SAVE_AS, .Save, 32.0, t, t.text, .SaveFile { id: m.id.clone() }) }
         icon_button(mut v, "reply", words.REPLY, .Reply, 32.0, t, t.text, .Reply { id: m.id.clone() })
         icon_button(mut v, "react", words.REACT, .Smile, 32.0, t, t.text, .Show { over: .React { id: m.id.clone() } })
     })
 }
+
+/// A file that lies on this computer.
+pub fn has_file(m: wb_model.Message) -> bool { m.unsent() || (wb_model.file_of(m.body) is .Some(f) && f.state is .Ready) }
 
 priv fn conversation(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     let s = a.state
@@ -253,30 +290,17 @@ priv fn composer(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             let st_say = ink(mut v, 13.0, t.on_warn, false)
             v.row("notice", ui.Box { style: st_warn, w: .Hug, h: .Hug }, |mut v| { v.text("text", s.notice, st_say) })
         }
-        if !s.files.is_empty() {
-            let st_chip = fill(mut v, t.hover, 10.0, ui.Insets { left: 12.0, top: 3.0, right: 4.0, bottom: 3.0 })
-            let st_name = ink(mut v, 13.5, t.text, false)
-            v.scroll("files", ui.Box { w: .Fill, h: .Hug, max_h: 132.0, gap: 4.0 }, |mut v| {
-                for i in 0..s.files.len() {
-                    v.row_ix(i, ui.Box { style: st_chip, w: .Hug, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-                        icon(mut v, "file", .File, 16.0, t.accent_text)
-                        v.text("name", shown(start_of(wb_model.safe_name(s.files[i]), 60)), st_name)
-                        icon_button(mut v, "drop", words.DROP_FILE, .Close, 26.0, t, t.muted, .DropFile { index: i })
-                    })
-                }
-            })
-        }
         v.row("bar", ui.Box { style: st, w: .Fill, h: .Hug, gap: 4.0, align: .End }, |mut v| {
             icon_button(mut v, "attach", words.ATTACH, .Plus, 36.0, t, t.muted, .Attach)
             icon_button(mut v, "emoji", words.EMOJI, .Smile, 36.0, t, t.muted, .Show { over: .Emoji })
             v.stack("write", ui.Box { w: .Fill, h: .Hug, min_h: 36.0, max_h: 160.0 }, |mut v| {
-                v.editor("text", words.TYPE_HERE, a.doc, a.pane, ui.EditorSpec { style: st_text }) { move change => .Edit { change } }
+                v.editor("text", if s.tray.files.is_empty() { words.TYPE_HERE } else { words.WORDS_HERE }, a.doc, a.pane, ui.EditorSpec { style: st_text }) { move change => .Edit { change } }
                 v.on_key(.Enter, ui.Mods {}, .Send)
                 // With words in it, this key goes to the end of the text as everywhere.
                 if s.draft.is_empty() { v.on_key(.End, ui.Mods { cmd: true }, .Newest) }
                 v.on_key(letter('v'), ui.Mods { cmd: true }, .Paste)
             })
-            icon_button(mut v, "send", words.SEND, .Send, 36.0, t, if s.draft.is_empty() && s.files.is_empty() { t.muted } else { t.accent_text }, .Send)
+            icon_button(mut v, "send", words.SEND, .Send, 36.0, t, if s.draft.is_empty() && s.tray.files.is_empty() { t.muted } else { t.accent_text }, .Send)
         })
     })
 }
@@ -296,9 +320,10 @@ priv fn panel(mut v: ui.View<Msg>, t: Theme, w: f32, low: bool, inside: |mut ui.
     })
 }
 
-priv const SHORTCUTS: [(str, str); 10] = [
+priv const SHORTCUTS: [(str, str); 12] = [
     ("Ctrl+K", "Search"), ("Ctrl+Up / Down", "Previous or next chat"), ("Ctrl+1 / 2 / 3", "Blood, Dark or Light")
     ("Ctrl+E", "Emoji"), ("Ctrl+O", "Attach files"), ("Ctrl+V", "Paste text, files or a picture"), ("Enter", "Send"), ("Shift+Enter", "New line")
+    ("Page up / down", "With files: the one before or after"), ("Shift+Page up / down", "With files: change the order")
     ("Ctrl+End", "Newest message"), ("Esc", "Close or cancel")
 ]
 
@@ -350,15 +375,44 @@ priv fn overlay(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                 }
             }
         }
-        .Photo { .. } => {
+        .About => about(a, t, mut v)
+        .Discard => {
+            let st = ink(mut v, 16.0, t.text, true)
+            let st_veil = fill(mut v, t.veil, 0.0, ui.Insets.zero())
+            v.rect("veil", ui.Box { style: st_veil, w: .Fill, h: .Fill })
+            v.on_click(.Back)
+            panel(mut v, t, 320.0, false) { mut v =>
+                v.text("ask", words.throw_all(a.state.tray.files.len()), st)
+                v.row("answers", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+                    word_button(mut v, "keep", words.KEEP_FILES, false, t, .Back)
+                    word_button(mut v, "throw", words.THROW_AWAY, true, t, .Discard)
+                })
+            }
+        }
+        .Photo { id } => {
             let st = fill(mut v, t.veil, 0.0, ui.Insets.all(24.0))
             let st_text = ink(mut v, 15.0, ui.Color.from_rgb(0xffffff, 1.0), false)
             let room = v.vp()
+            let st_bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 12.0) })
+            v.stack("photo", ui.Box { w: .Fill, h: .Fill }, |mut v| {
             v.col("viewer", ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
                 if a.full is .Some(p) && !p.image.is_none() { v.image("full", fit(p.w, p.h, room.w - 48.0, room.h - 48.0), p.image) }
                 else { v.text("t", if a.full is .Some(_) { words.BROKEN_PHOTO } else { words.LOADING }, st_text) }
             })
             v.on_click(.Back)
+            let white = ui.Color.from_rgb(0xffffff, 1.0)
+            v.row("bar", ui.Box { style: st_bar, w: .Fill, h: .Hug, gap: 8.0, justify: .End }, |mut v| {
+                icon_button(mut v, "folder", words.SHOW_IN_FOLDER, .Folder, 40.0, t, white, .ShowFile { id: id.clone() })
+                icon_button(mut v, "save", words.SAVE_AS, .Save, 40.0, t, white, .SaveFile { id: id.clone() })
+                icon_button(mut v, "close", words.CLOSE, .Close, 40.0, t, white, .Back)
+            })
+            for (key, by, label, which) in [("left", -1i64, words.PHOTO_BEFORE, Icon.Left), ("right", 1, words.PHOTO_AFTER, Icon.Right)] {
+                if a.state.next_photo(id, by) is .None { continue }
+                v.col("${key} side", ui.Box { style: st_bar, w: .Fill, h: .Fill, justify: .Center, align: if by < 0 { .Start } else { .End } }, |mut v| {
+                    icon_button(mut v, key, label, which, 48.0, t, white, .StepPhoto { by })
+                })
+            }
+            })
         }
     }
 }

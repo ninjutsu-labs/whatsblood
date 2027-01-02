@@ -32,12 +32,21 @@ seconds. The folder needs no Blood on the other side: in the "x64 Native Tools" 
 **Not tried:** the link on Windows. It cannot be done here, because it needs Microsoft's SDK.
 Do not publish the folder: its `MANIFEST.txt` holds paths of the computer that made it.
 
+## What the download holds
+
+Two files, each complete: `whatsblood-windows-x64-setup.exe` installs for one person, `whatsblood-windows-x64-portable.exe` is the
+program itself and runs from any folder under any name. Both keep their data in the same folders of the user. The licences are in
+the program: the page "About", or `--licenses`. `tools/release/licenses.py` puts them there.
+
+Choosing, pasting, dragging in and opening files, and copying the Print key's picture, go through Windows' own functions in
+`libs/wb_windows`.
+
 ## What the app itself still lacks on Windows
 
 | Part | On Windows today |
 |---|---|
-| Emoji in colour | Blood draws text in one colour there. Direct2D paints each emoji into a picture (`libs/wb_emoji`), and we put it between the words (`pkg/wb_app/emoji.blood`). Still in one colour: while typing in the message field, and in lines with right-to-left letters. Windows has no pictures of flags and shows two letters |
-| File picker, paste files, open a file, notifications | Say that they do not work; `libs/wb_desktop` is for Linux so far |
+| Emoji in colour | Blood draws text in one colour there. Direct2D paints each emoji into a picture (`libs/wb_windows`), and we put it between the words (`pkg/wb_app/emoji.blood`). Still in one colour: while typing in the message field, and in lines with right-to-left letters. Windows has no pictures of flags and shows two letters |
+| Notifications | Say that they do not work; `libs/wb_desktop` does them on Linux only |
 | Right-to-left lines | The repair in `bidi.blood` is for Linux only. Windows lays them out itself; look at the "Cousins" chat |
 | Check for a damaged file | Does not run while the app has the file open, because Windows lets nobody else in |
 

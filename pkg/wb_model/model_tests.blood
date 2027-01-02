@@ -26,6 +26,16 @@ priv fn opened() -> Model {
     m
 }
 
+test "a message that goes away in the middle of a chat does not change the chat's last line" {
+    let m = two_chats()
+    m.open("owls")
+    let _ = m.apply(.Around { chat: "owls", messages: [text_message("owls", "a", "mina", 90, "one"), text_message("owls", "b", "mina", 100, "two")], more: false, newer: true })
+    assert m.apply(.Gone { chat: "owls", id: "b" }) is .Removed { .. }
+    assert m.chats[0].id == "owls" && m.chats[0].last == "hi" && m.chats[0].last_at == 200
+    assert m.apply(.Gone { chat: "owls", id: "a" }) is .Removed { .. }
+    assert m.chats[0].last == "hi"
+}
+
 test "chats are sorted by their last message, newest first" {
     let m = two_chats()
     assert m.chats[0].id == "owls" && m.chats[1].id == "bank"
@@ -277,4 +287,37 @@ test "after a join there is one reaction for each person, and hits show the name
     let _ = m.apply(.Joined { chat: "new", was: "owls" })
     assert m.messages[0].reactions == [Reaction { from: "new", emoji: "👍" }]
     assert m.hits[0].chat == "new" && m.hits[0].chat_name == "Night Owls"
+}
+
+test "progress goes forward only, ends with the file, and a cancelled message leaves no trace" {
+    let m = opened()
+    let file = File { name: "a.pdf", mime: "application/pdf", bytes: 100, path: "/a.pdf", state: .Loading }
+    let _ = m.apply(.Arrived { message: Message { body: .Document { file, caption: "" }, ticks: .Waiting, ..text_message("owls", "f", ME, 300, "") } })
+    assert m.chats[0].last.contains("a.pdf")
+    assert m.apply(.Progress { chat: "owls", id: "f", done: 40 }) == .Row { index: 2 }
+    assert m.apply(.Progress { chat: "owls", id: "f", done: 30 }) is .Nothing && m.apply(.Progress { chat: "bank", id: "f", done: 50 }) is .Nothing
+    assert m.apply(.Progress { chat: "owls", id: "f", done: 400 }) == .Row { index: 2 }
+    assert file_of(m.messages[2].body) is .Some(f) && f.done == 100
+    let _ = m.apply(.FileChanged { chat: "owls", id: "f", path: "/a.pdf", state: .Failed })
+    assert file_of(m.messages[2].body) is .Some(f) && f.done == 0 && f.path == "/a.pdf"
+    assert m.apply(.Progress { chat: "owls", id: "f", done: 50 }) is .Nothing
+    assert m.apply(.Gone { chat: "owls", id: "f" }) == .Removed { index: 2 }
+    assert m.messages.len() == 2 && m.message_at("f") is .None && m.chats[0].last_at == 200 && !m.chats[0].last.contains("a.pdf")
+    assert m.apply(.Gone { chat: "owls", id: "f" }) is .Nothing
+}
+
+test "a chat whose only message was cancelled shows no last line" {
+    let m = opened()
+    for x in m.messages.clone() { assert m.apply(.Gone { chat: "owls", id: x.id.clone() }) is .Removed { .. } }
+    assert m.messages.is_empty() && m.chats[0].last == "" && m.chats[0].last_ticks is .Incoming
+}
+
+test "a file that I sent from my phone is not one that waits to be sent here" {
+    for state in [FileState.Loading, FileState.Failed] {
+        let file = File { name: "a.pdf", mime: "application/pdf", state }
+        let m = Message { body: .Document { file, caption: "" }, ticks: .Read, ..text_message("owls", "f", ME, 300, "") }
+        assert !m.unsent()
+        m.ticks = .Waiting
+        assert m.unsent()
+    }
 }

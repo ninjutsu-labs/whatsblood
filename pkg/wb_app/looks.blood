@@ -1,0 +1,137 @@
+/// Looks at files before they are sent, on a thread of its own: a photo of a camera takes longer to
+/// decode than a frame may last.
+namespace wb_app
+
+pub enum Glance {
+    /// Can it be sent, and what is it?
+    Check { id: u64, path: str }
+    /// A picture that fits `w` by `h` pixels.
+    Picture { id: u64, path: str, w: f32, h: f32, big: bool }
+}
+
+pub enum Sight {
+    Facts { id: u64, facts: Facts }
+    /// Without pixels the file could not be read as a picture.
+    Picture { id: u64, big: bool, w: u32, h: u32, pixels: Vec<u8> }
+}
+
+pub fn run_glances(l: Line) needs { std.sys.Fs } {
+    loop {
+        let g = l.glances.recv() catch { std.sync.ChannelClosed => return }
+        let _ = l.sights.try_send(glance(g))
+    }
+}
+
+pub fn glance(g: Glance) -> Sight needs { std.sys.Fs } {
+    match g {
+        .Check { id, path } => .Facts { id, facts: check_file(path) }
+        .Picture { id, path, w, h, big } => match small_photo(path, w, h) {
+            .Some(p) => .Picture { id, big, w: p.w, h: p.h, pixels: p.pixels.clone() }
+            .None => .Picture { id, big, w: 0, h: 0, pixels: [] }
+        }
+    }
+}
+
+priv fn bad(why: str) -> Facts { Facts { check: .Bad { why: why.clone() } } }
+
+/// What a person has to know before sending, not after.
+pub fn check_file(path: str) -> Facts needs { std.sys.Fs } {
+    let first = std.sys.Fs.stat(path) catch { std.sys.IoError { kind, .. } => return bad(if kind is .NotFound { words.IS_GONE } else { words.IS_CLOSED }) }
+    if first.kind is .Dir { return bad(words.IS_FOLDER) }
+    // A pipe would wait for its other end, so nothing here may wait.
+    let fd = std.sys.Fs.open(path, .ReadNonBlock) catch { std.sys.IoError { .. } => return bad(words.IS_CLOSED) }
+    let facts = facts_of(fd, path)
+    let _ = try std.sys.Fs.close(move fd)
+    facts
+}
+
+priv fn facts_of(fd: std.os.Fd, path: str) -> Facts needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat_fd(fd) catch { std.sys.IoError { .. } => return bad(words.IS_CLOSED) }
+    if s.kind is .Dir { return bad(words.IS_FOLDER) }
+    if !(s.kind is .File) { return bad(words.IS_ODD) }
+    if s.len == 0 { return bad(words.IS_EMPTY) }
+    if s.len > LARGEST { return bad(words.IS_LARGE) }
+    let head = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, 0, 1_000_000, mut head) catch { std.sys.IoError { .. } => return bad(words.IS_CLOSED) }
+    let kind = wb_model.kind_of(path)
+    if !(kind is .Photo) { return Facts { check: .Good, kind, bytes: s.len } }
+    // What only has the name of a photo goes as a file.
+    let .Some(p) = image.probe(head.view_of(), CAPS) else { return Facts { check: .Good, kind: .Document, bytes: s.len } }
+    Facts { check: .Good, kind: .Photo, bytes: s.len, width: p.w, height: p.h }
+}
+
+pub const CAPS: image.Caps = image.Caps { max_pixels: 60_000_000 }
+
+/// Reads a photo and makes it fit `w` by `h` pixels. `.None` for a broken one.
+pub fn small_photo(path: str, w: f32, h: f32) -> Option<image.Image> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, 64 * 1024 * 1024) catch { std.sys.IoError { .. } => return .None }
+    let .Ok(photo) = (try image.decode(bytes.view_of(), CAPS)) else { return .None }
+    let size = fit(photo.w.to_f32(), photo.h.to_f32(), w, h)
+    let (pw, ph) = (size.w.to_u32(), size.h.to_u32())
+    if pw == photo.w && ph == photo.h { return .Some(photo) }
+    (try image.resize(photo, pw, ph)).ok()
+}
+
+/// The middle part of a photo that fills `w` by `h` pixels.
+pub fn cut_photo(path: str, w: u32, h: u32) -> Option<image.Image> needs { std.sys.Fs } {
+    let whole = small_photo(path, 4096.0, 4096.0)?
+    let (x, y, cw, ch) = middle(whole.w.to_u64(), whole.h.to_u64(), w.to_u64(), h.to_u64())
+    let .Ok(part) = (try image.crop(whole, image.Rect { x: x.to_u32(), y: y.to_u32(), w: cw.to_u32(), h: ch.to_u32() })) else { return .None }
+    (try image.resize(part, w, h)).ok()
+}
+
+/// The largest part in the middle of `pw` by `ph` that has the shape of `w` by `h`: left, top, width, height.
+pub fn middle(pw: u64, ph: u64, w: u64, h: u64) -> (u64, u64, u64, u64) {
+    let (cw, ch) = if pw * h > ph * w { (std.num.max<u64>(ph * w / h, 1), ph) } else { (pw, std.num.max<u64>(pw * h / w, 1)) }
+    ((pw - cw) / 2, (ph - ch) / 2, cw, ch)
+}
+
+priv const THUMB: f32 = 128.0
+
+/// Takes in what the thread found out.
+pub fn Desk.saw(mut d: Desk, move s: Sight, mut sh: ui.Window) needs { ui.WindowHost } {
+    d.scene.invalidate()
+    match move s {
+        .Facts { id, facts } => d.a.state.looked(id, facts)
+        .Picture { id, big, w, h, pixels } => {
+            if d.a.state.tray.place_of(id) is .None {
+                // Its chat is not open now. It is asked for again there.
+                if big { if d.asked_big == id { d.asked_big = 0 } } else { let _ = d.asked.remove(id) }
+                return
+            }
+            let p = if w == 0 { Picture { image: ui.ImageId.none(), w: 0.0, h: 0.0 } }
+                else { Picture { image: sh.upload_image(pixels.view_of(), w.to_u64(), h.to_u64()), w: w.to_f32() / 2.0, h: h.to_f32() / 2.0 } }
+            if big { d.drop_big(mut sh); d.a.big = .Some((id, p)) }
+            else { let_go(mut sh, d.a.thumbs.remove(id)); d.a.thumbs.insert(id, p) }
+        }
+    }
+}
+
+priv fn let_go(mut sh: ui.Window, p: Option<Picture>) needs { ui.WindowHost } {
+    if p is .Some(x) { if !x.image.is_none() { sh.release_image(x.image) } }
+}
+
+priv fn Desk.drop_big(mut d: Desk, mut sh: ui.Window) needs { ui.WindowHost } {
+    if d.a.big is .Some((_, p)) { let_go(mut sh, .Some(p)) }
+    d.a.big = .None
+}
+
+/// Asks for the pictures of the files that wait, and lets go of those that are not needed any more. Only
+/// the chosen one is there in full size: thirty of them would need more memory than the rest of the app.
+pub fn Desk.tray_pictures(mut d: Desk, mut sh: ui.Window) needs { ui.WindowHost } {
+    for (id, _) in d.a.thumbs.entries() { if d.a.state.tray.place_of(id) is .None { let_go(mut sh, d.a.thumbs.remove(id)); let _ = d.asked.remove(id) } }
+    let t = d.a.state.tray
+    if t.files.is_empty() {
+        if !d.asked.is_empty() || d.asked_big != 0 { d.asked = Set.new<u64>(); d.asked_big = 0; d.drop_big(mut sh) }
+        return
+    }
+    for i in 0..t.files.len() {
+        let f = t.files[i]
+        if !(f.kind is .Photo) || !(f.check is .Good) { continue }
+        if d.asked.insert(f.id) { d.glances.push(.Picture { id: f.id, path: f.path.clone(), w: THUMB, h: THUMB, big: false }) }
+        if i == t.at && d.asked_big != f.id {
+            d.asked_big = f.id
+            d.glances.push(.Picture { id: f.id, path: f.path.clone(), w: 1400.0, h: 1000.0, big: true })
+        }
+    }
+}

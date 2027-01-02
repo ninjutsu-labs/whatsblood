@@ -1,0 +1,92 @@
+namespace wb_windows
+
+/// What only the test needs: a window, and a list of files on the clipboard, which Windows hands out as
+/// the same object that a dragging program gives.
+priv shareable extern service Try {
+    @target(os: "windows")
+    fn sleep(ms: u32) = "Sleep"
+    @target(os: "windows")
+    fn child(parent: u64, after: u64, @ptr class: [u16], @ptr title: Option<[u16]>) -> u64 = "FindWindowExW"
+    @target(os: "windows")
+    fn send(window: u64, message: u32, a: u64, @ptr text: [u16]) -> i64 = "SendMessageW"
+    @target(os: "windows")
+    fn window(more: u32, @ptr class: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, program: u64, extra: u64) -> u64 = "CreateWindowExW"
+    @target(os: "windows")
+    fn destroy(window: u64) -> i32 = "DestroyWindow"
+    @target(os: "windows")
+    fn global(how: u32, len: u64) -> u64 = "GlobalAlloc"
+    @target(os: "windows")
+    fn empty() -> i32 = "EmptyClipboard"
+    @target(os: "windows")
+    fn put(format: u32, memory: u64) -> u64 = "SetClipboardData"
+    @target(os: "windows")
+    fn clipboard(mut out: u64) -> i32 = "OleGetClipboard"
+    @target(os: "windows")
+    @indirect fn enter(f: u64, me: u64, data: u64, keys: u32, place: u64, mut effect: u32) -> i32
+    @target(os: "windows")
+    @indirect fn ask(f: u64, me: u64, @ptr face: [u8], mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect fn over(f: u64, me: u64, keys: u32, place: u64, mut effect: u32) -> i32
+    @target(os: "windows")
+    @indirect fn leave(f: u64, me: u64) -> i32
+}
+
+/// A list of files as Windows keeps it (`DROPFILES`): where the names start, a place, and "the names have
+/// 16 bits for each letter".
+priv fn file_list(names: [str]) -> Vec<u8> {
+    let bytes = bytes_of(20, 4)
+    for x in [0u64, 0, 0, 1] { bytes.append_move(bytes_of(x, 4)) }
+    for name in names { for c in wide(name) { bytes.append_move(bytes_of(c.to_u64(), 2)) } }
+    bytes.append_move([0, 0])
+    bytes
+}
+
+priv fn drag() needs { Win, Try } {
+    let class = wide("STATIC")
+    let title = wide("wb_windows test")
+    let window = Try.window(0, class.view_of(), title.view_of(), 0, 0, 0, 200, 100, 0, 0, 0, 0)
+    assert window != 0 && window_called("wb_windows test") == window && window_called("no such window of ours") == 0
+    let .Some(t) = Target.new(window) else { assert false; return }
+    assert t.hover() is .Nothing && t.take().is_empty()
+
+    let names = ["C:\\a\\bat.pdf", "C:\\שלום 🦇.txt"]
+    let bytes = file_list(names)
+    let memory = Try.global(2, bytes.len())
+    let _ = Win.write(Win.lock_memory(memory), bytes.view_of(), bytes.len())
+    let _ = Win.unlock_memory(memory)
+    assert Win.open_clipboard(window) != 0 && Try.empty() != 0 && Try.put(15, memory) != 0 && Win.close_clipboard() != 0
+    let data: u64 = 0
+    assert Try.clipboard(mut data) == 0 && data != 0
+
+    // Now the calls that Windows makes while somebody drags.
+    let end: [u8; 8] = [0xc0, 0, 0, 0, 0, 0, 0, 0x46]
+    for (first, yes) in [(0u32, true), (0x122, true), (3, false), (0x121, false)] {
+        let got: u64 = 1
+        let how = Try.ask(word(word(t.object)), t.object, id(first, 0, 0, end).view_of(), mut got)
+        assert (how == 0) == yes && got == (if yes { t.object } else { 0 })
+    }
+    let effect: u32 = 7
+    assert Try.enter(word(word(t.object) + 24), t.object, data, 1, 10, mut effect) == 0 && effect == 1
+    assert t.hover() is .Files { .. }
+    effect = 7
+    assert Try.over(word(word(t.object) + 32), t.object, 1, 20, mut effect) == 0 && effect == 1
+    assert Try.leave(word(word(t.object) + 40), t.object) == 0 && t.hover() is .Nothing
+    let _ = Try.enter(word(word(t.object) + 24), t.object, data, 1, 10, mut effect)
+    assert Try.enter(word(word(t.object) + 48), t.object, data, 1, 30, mut effect) == 0 && effect == 1
+    assert t.hover() is .Dropped { .. }
+    assert t.take() == names && t.hover() is .Nothing && t.take().is_empty()
+    assert Win.revoke(window) == 0
+    let _ = Try.destroy(window)
+}
+
+test "a window takes files that are dragged onto it" {
+    provide { std.Unsafe, Win, Try } {
+        if !(std.os.target() is .Windows) { assert Target.new(1) is .None && window_called("x") == 0; return }
+        drag()
+    }
+}
+
+test "the description of a list of files has the layout that Windows wants" {
+    let f = files_format()
+    assert f.len() == 32 && f[0] == 15 && f[16] == 1 && f[20] == 255 && f[23] == 255 && f[24] == 1
+}

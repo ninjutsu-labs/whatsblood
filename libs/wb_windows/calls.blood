@@ -1,0 +1,197 @@
+/// The functions of Windows that this library calls. Its interfaces are tables of functions: the numbers
+/// in the other files are the places in those tables, from the headers of the Windows SDK.
+namespace wb_windows
+
+/// Provide it beside `std.Unsafe` where the program starts. Each object is used on one thread only;
+/// the functions themselves may be called from any.
+pub shareable extern service Win {
+    @target(os: "windows")
+    fn read(@ptr mut out: [u8], place: u64, len: u64) -> u64 = "memcpy"
+    @target(os: "windows")
+    fn write(place: u64, @ptr bytes: [u8], len: u64) -> u64 = "memcpy"
+    @target(os: "windows")
+    fn alloc(len: u64) -> u64 = "CoTaskMemAlloc"
+    @target(os: "windows")
+    fn free(place: u64) = "CoTaskMemFree"
+    @target(os: "windows")
+    fn start(reserved: u64, how: u32) -> i32 = "CoInitializeEx"
+    @target(os: "windows")
+    fn create(@ptr class: [u8], outer: u64, place: u32, @ptr face: [u8], mut out: u64) -> i32 = "CoCreateInstance"
+    @target(os: "windows")
+    fn library(@ptr name: [u16]) -> u64 = "LoadLibraryW"
+    @target(os: "windows")
+    fn function(library: u64, @ptr name: [u8]) -> u64 = "GetProcAddress"
+    @target(os: "windows")
+    fn d2d(threads: u32, @ptr face: [u8], options: u64, mut out: u64) -> i32 = "D2D1CreateFactory"
+    @target(os: "windows")
+    fn dwrite(shared: u32, @ptr face: [u8], mut out: u64) -> i32 = "DWriteCreateFactory"
+    @target(os: "windows")
+    fn ole(reserved: u64) -> i32 = "OleInitialize"
+    @target(os: "windows")
+    fn register(window: u64, object: u64) -> i32 = "RegisterDragDrop"
+    @target(os: "windows")
+    fn revoke(window: u64) -> i32 = "RevokeDragDrop"
+    @target(os: "windows")
+    fn file(files: u64, index: u32, @ptr mut out: [u16], len: u32) -> u32 = "DragQueryFileW"
+    @target(os: "windows")
+    fn release(medium: u64) = "ReleaseStgMedium"
+    @target(os: "windows")
+    fn post(window: u64, message: u32, a: u64, b: u64) -> i32 = "PostMessageW"
+    @target(os: "windows")
+    fn to_window(window: u64, place: u64) -> i32 = "ScreenToClient"
+    @target(os: "windows")
+    fn next_window(parent: u64, after: u64, @ptr class: Option<[u16]>, @ptr title: [u16]) -> u64 = "FindWindowExW"
+    @target(os: "windows")
+    fn owner(window: u64, mut process: u32) -> u32 = "GetWindowThreadProcessId"
+    @target(os: "windows")
+    fn process() -> u32 = "GetCurrentProcessId"
+    @target(os: "windows")
+    fn open_clipboard(window: u64) -> i32 = "OpenClipboard"
+    @target(os: "windows")
+    fn close_clipboard() -> i32 = "CloseClipboard"
+    @target(os: "windows")
+    fn clipboard(format: u32) -> u64 = "GetClipboardData"
+    @target(os: "windows")
+    fn format_named(@ptr name: [u16]) -> u32 = "RegisterClipboardFormatW"
+    @target(os: "windows")
+    fn lock_memory(memory: u64) -> u64 = "GlobalLock"
+    @target(os: "windows")
+    fn unlock_memory(memory: u64) -> i32 = "GlobalUnlock"
+    @target(os: "windows")
+    fn size_of_memory(memory: u64) -> u64 = "GlobalSize"
+    @target(os: "windows")
+    fn execute(window: u64, @ptr verb: [u16], @ptr file: [u16], @ptr words: Option<[u16]>, folder: u64, show: i32) -> u64 = "ShellExecuteW"
+    @target(os: "windows")
+    fn full(@ptr path: [u16], len: u32, @ptr mut out: [u16], file: u64) -> u32 = "GetFullPathNameW"
+    @target(os: "windows")
+    fn speakers() -> u32 = "waveOutGetNumDevs"
+    @target(os: "windows")
+    fn sleep(ms: u32) = "Sleep"
+
+    @target(os: "windows")
+    @indirect fn plain(f: u64, me: u64) -> u32
+    @target(os: "windows")
+    @indirect fn set(f: u64, me: u64, value: u32) -> i32
+    @target(os: "windows")
+    @indirect fn get(f: u64, me: u64, mut out: u32) -> i32
+    @target(os: "windows")
+    @indirect fn next(f: u64, me: u64, mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect fn at(f: u64, me: u64, index: u32, mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect fn say(f: u64, me: u64, @ptr text: [u16]) -> i32
+    @target(os: "windows")
+    @indirect fn show(f: u64, me: u64, window: u64) -> i32
+    @target(os: "windows")
+    @indirect fn bitmap(f: u64, me: u64, w: u32, h: u32, @ptr format: [u8], keep: u32, mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect fn target(f: u64, me: u64, bitmap: u64, @ptr how: [u32], mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect fn format(f: u64, me: u64, @ptr font: [u16], fonts: u64, weight: u32, style: u32, stretch: u32, size: f32, @ptr language: [u16], mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect fn brush(f: u64, me: u64, @ptr color: [f32], how: u64, mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect fn clear(f: u64, me: u64, color: u64)
+    @target(os: "windows")
+    @indirect fn text(f: u64, me: u64, @ptr text: [u16], len: u32, format: u64, @ptr place: [f32], brush: u64, options: u32, measuring: u32)
+    @target(os: "windows")
+    @indirect fn finish(f: u64, me: u64, tag1: u64, tag2: u64) -> i32
+    @target(os: "windows")
+    @indirect fn pixels(f: u64, me: u64, part: u64, stride: u32, len: u32, @ptr mut out: [u8]) -> i32
+    @target(os: "windows")
+    @indirect fn data(f: u64, me: u64, @ptr format: [u8], medium: u64) -> i32
+    @target(os: "windows")
+    @indirect fn ask(f: u64, me: u64, @ptr format: [u8]) -> i32
+    @target(os: "windows")
+    @indirect fn startup(f: u64, version: u32, how: u32) -> i32
+    @target(os: "windows")
+    @indirect fn attributes(f: u64, mut out: u64, count: u32) -> i32
+    @target(os: "windows")
+    @indirect fn kind(f: u64, mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect fn open(f: u64, @ptr path: [u16], attributes: u64, mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect fn set_number(f: u64, me: u64, @ptr key: [u8], x: u32) -> i32
+    @target(os: "windows")
+    @indirect fn set_id(f: u64, me: u64, @ptr key: [u8], @ptr x: [u8]) -> i32
+    @target(os: "windows")
+    @indirect fn get_long(f: u64, me: u64, @ptr key: [u8], mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect fn select(f: u64, me: u64, stream: u32, on: i32) -> i32
+    @target(os: "windows")
+    @indirect fn set_kind(f: u64, me: u64, stream: u32, reserved: u64, kind: u64) -> i32
+    @target(os: "windows")
+    @indirect fn sample(f: u64, me: u64, stream: u32, control: u32, mut which: u32, mut flags: u32, mut time: i64, mut out: u64) -> i32
+    @target(os: "windows")
+    @indirect fn lock(f: u64, me: u64, mut place: u64, most: u64, mut len: u32) -> i32
+
+    @target(os: "windows")
+    @c_symbol("wb_drop_query") fn query_at() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("wb_drop_count") fn count_at() -> std.ffi.CFn<fn(u64) -> u32>
+    @target(os: "windows")
+    @c_symbol("wb_drop_enter") fn enter_at() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("wb_drop_over") fn over_at() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("wb_drop_leave") fn leave_at() -> std.ffi.CFn<fn(u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("wb_drop_drop") fn drop_at() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> i32>
+}
+
+/// The name of an interface as the sixteen bytes that Windows wants.
+fn id(a: u32, b: u32, c: u32, d: [u8; 8]) -> Vec<u8> {
+    let out = bytes_of(a.to_u64(), 4)
+    out.append_move(bytes_of(b.to_u64(), 2))
+    out.append_move(bytes_of(c.to_u64(), 2))
+    for x in d { out.push(x) }
+    out
+}
+
+/// The lowest `len` bytes of `x`, the lowest first.
+fn bytes_of(x: u64, len: u64) -> Vec<u8> { [(x >> (i * 8).to_u32() & 0xff).to_u8() for i in 0..len] }
+
+/// The number in the `len` bytes of `b` from `at` on, 0 where there are none.
+fn number(b: [u8], at: u64, len: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..len { if at + i < b.len { out = out | (b[at + i].to_u64() << (i * 8).to_u32()) } }
+    out
+}
+
+/// The eight bytes in memory at `place`.
+fn word(place: u64) -> u64 needs { Win } {
+    let b: Vec<u8> = [0 for _ in 0..8]
+    let _ = Win.read(mut b[..], place, 8)
+    number(b.view_of(), 0, 8)
+}
+
+/// Function number `k` of an object of Windows.
+fn slot(object: u64, k: u64) -> u64 needs { Win } { word(word(object) + k * 8) }
+
+fn wide(text: str) -> Vec<u16> { std.sys.utf8_to_utf16_nul(text) }
+
+/// A text of Windows at `place`, which ends with a zero. `.None` when it is no proper text.
+fn text_at(place: u64) -> Option<str> needs { Win } {
+    let units: Vec<u16> = []
+    loop {
+        let two: Vec<u8> = [0, 0]
+        let _ = Win.read(mut two[..], place + units.len() * 2, 2)
+        let c = number(two.view_of(), 0, 2).to_u16()
+        if c == 0 || units.len() > 32_768 { break }
+        units.push(c)
+    }
+    if (try std.sys.utf16_to_utf8(units)) is .Ok(text) { .Some(text) } else { .None }
+}
+
+/// The names in a list of files of Windows.
+fn names_in(files: u64) -> Vec<str> needs { Win } {
+    let out: Vec<str> = []
+    let none: Vec<u16> = [0]
+    for i in 0..Win.file(files, 0xffff_ffff, mut none[..], 0) {
+        let name: Vec<u16> = [0 for _ in 0..32_768]
+        name.truncate(Win.file(files, i, mut name[..], 32_768).to_u64())
+        // A name that is no proper text cannot be opened by us anyway.
+        if (try std.sys.utf16_to_utf8(name)) is .Ok(path) { out.push(path) }
+    }
+    out
+}

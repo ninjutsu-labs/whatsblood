@@ -109,18 +109,23 @@ test "commands for unknown chats and messages do nothing" {
     assert out.is_empty()
 }
 
-test "sent files take their kind from the name" {
+test "each sent file is a message of its own, in order, with its words" {
     let out: Vec<wb_model.Event> = []
     let d = Demo.quiet(NOW, mut out)
     out.clear()
-    d.command(.SendFiles { chat: "helsing", paths: ["/a/b.JPG", "/a/c.mp4", "/a/d.ogg", "/a/e.xyz"], caption: "look" }, NOW, mut out)
-    let kinds = ""
-    for e in out {
-        if e is .Arrived { message } {
-            kinds.push(match message.body { .Photo { .. } => "p", .Video { .. } => "v", .Audio { .. } => "a", .Document { .. } => "d", _ => "?" })
-        }
-    }
-    assert kinds == "pvad"
+    let quote = wb_model.Quote { id: "q", name: "Mina", text: "send it" }
+    d.command(.SendFiles { chat: "helsing", reply: .Some(quote.clone()), files: [
+        wb_model.Outgoing { id: "1", path: "/a/b.JPG", name: "b.JPG", kind: .Photo, bytes: 7, width: 3, height: 2, caption: "look" }
+        wb_model.Outgoing { id: "2", path: "/a/c.jpg", name: "c.jpg", kind: .Document, caption: "the whole one" }
+        wb_model.Outgoing { id: "3", path: "/a/d.ogg", name: "d.ogg", kind: .Audio }
+    ] }, NOW, mut out)
+    let sent: Vec<wb_model.Message> = []
+    for e in out { if e is .Arrived { message } { sent.push(message.clone()) } }
+    assert sent.len() == 3 && sent[0].id == "1" && sent[1].id == "2" && sent[2].id == "3"
+    assert sent[0].body is .Photo { file, caption } && caption == "look" && file.bytes == 7 && file.width == 3 && file.path == "/a/b.JPG"
+    assert sent[1].body is .Document { caption, .. } && caption == "the whole one"
+    assert sent[2].body is .Audio { .. }
+    assert sent[0].quote == .Some(quote) && sent[1].quote is .None
 }
 
 test "every made-up file can be built, and the photos decode" {
@@ -148,4 +153,39 @@ test "the big sets are always the same, and have the chats they promise" {
         assert biggest > 240 && biggest < 360
         assert chats.len() > b.chats / 3
     }
+}
+
+/// Files on their way in Van Helsing's chat, and the demo that sends them.
+priv fn sending(count: u64) -> Demo {
+    let out: Vec<wb_model.Event> = []
+    let d = Demo.quiet(NOW, mut out)
+    let files = [wb_model.Outgoing { id: "f${i}", path: "/${i}.pdf", name: "${i}.pdf", bytes: 1_000_000 } for i in 0..count]
+    d.command(.SendFiles { chat: "helsing", files, reply: .None }, NOW, mut out)
+    d
+}
+
+priv fn state_of(d: Demo, id: str) -> str {
+    let .Some((c, m)) = d.find("helsing", id) else { return "gone" }
+    match wb_model.file_of(d.chatters[c].messages[m].body) { .Some(f) => "${f.state} ${f.done > 0} ${d.chatters[c].messages[m].ticks}", .None => "no file" }
+}
+
+test "an upload shows how far it is, one fails, and can be tried again or cancelled" {
+    let d = sending(5)
+    let out: Vec<wb_model.Event> = []
+    assert state_of(d, "f0") == "FileState.Loading false Ticks.Waiting"
+    d.tick(NOW + 300, mut out)
+    assert state_of(d, "f0") == "FileState.Loading true Ticks.Waiting" && state_of(d, "f4") == "FileState.Loading false Ticks.Waiting"
+    d.command(.Cancel { chat: "helsing", id: "f1" }, NOW + 300, mut out)
+    d.command(.Retry { chat: "helsing", id: "f0" }, NOW + 300, mut out)
+    d.tick(NOW + 60_000, mut out)
+    assert state_of(d, "f0") == "FileState.Ready false Ticks.Read" && state_of(d, "f1") == "gone" && state_of(d, "f3") == "FileState.Failed false Ticks.Waiting" && state_of(d, "f4") == "FileState.Ready false Ticks.Read"
+    // What is through cannot be cancelled any more.
+    out.clear()
+    d.command(.Cancel { chat: "helsing", id: "f0" }, NOW + 60_000, mut out)
+    d.command(.Cancel { chat: "helsing", id: "none" }, NOW + 60_000, mut out)
+    assert out.is_empty()
+    d.command(.Retry { chat: "helsing", id: "f3" }, NOW + 60_000, mut out)
+    assert state_of(d, "f3") == "FileState.Loading false Ticks.Waiting"
+    d.tick(NOW + 120_000, mut out)
+    assert state_of(d, "f3") == "FileState.Ready false Ticks.Read"
 }

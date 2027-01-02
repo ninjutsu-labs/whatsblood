@@ -1,0 +1,21 @@
+/// What the app asks of Windows itself: emoji in colour, dragged files, dialogs, the clipboard, opening
+/// files, and decoding media. All in Blood, through Windows' own functions. Everywhere else each part says
+/// that it cannot do it. MIT licence, see LICENSE.
+Package {
+    name: "wb_windows"
+    version: "0.1.0"
+    test_caps: [.Env, .Fs]
+    ffi: Ffi {
+        symbols: [
+            "@indirect", "memcpy", "wb_drop_*"
+            "CoInitializeEx", "CoCreateInstance", "CoTaskMemAlloc", "CoTaskMemFree", "LoadLibraryW", "GetProcAddress"
+            "D2D1CreateFactory", "DWriteCreateFactory"
+            "OleInitialize", "RegisterDragDrop", "RevokeDragDrop", "ReleaseStgMedium", "DragQueryFileW", "PostMessageW", "ScreenToClient"
+            "FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId"
+            "OpenClipboard", "CloseClipboard", "GetClipboardData", "RegisterClipboardFormatW", "GlobalLock", "GlobalUnlock", "GlobalSize", "ShellExecuteW"
+            "GetFullPathNameW", "waveOutGetNumDevs"
+            "CreateWindowExW", "DestroyWindow", "OleGetClipboard", "EmptyClipboard", "SetClipboardData", "GlobalAlloc", "Sleep", "SendMessageW"
+        ]
+        windows: Link { libs: ["ole32", "d2d1", "dwrite", "shell32", "user32", "kernel32", "winmm"] }
+    }
+}

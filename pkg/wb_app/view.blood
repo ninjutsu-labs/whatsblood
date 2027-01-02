@@ -16,6 +16,9 @@ pub struct Scenery {
     pub spot: Option<ui.Rect> = .None
     /// The photo of `Over.Photo`, decoded in full.
     pub full: Option<Picture> = .None
+    /// Small pictures of the files that wait to be sent, and the chosen one in large.
+    pub thumbs: Map<u64, Picture> = Map.new<u64, Picture>()
+    pub big: Option<(u64, Picture)> = .None
 }
 
 /// A photo on the graphics card. Without an image the file was broken.
@@ -24,11 +27,18 @@ pub struct Picture {
     pub image: ui.ImageId
     pub w: f32
     pub h: f32
+    /// Only the middle part, for a tile of a group.
+    pub cut: bool = false
 }
 
 /// The picture of message `id`, when it was decoded.
 pub fn Scenery.photo(a: Scenery, id: str) -> Option<Picture> {
     let p = a.photos.get(id) catch { NotFound {} => return .None }
+    .Some(p)
+}
+
+pub fn Scenery.thumb(a: Scenery, id: u64) -> Option<Picture> {
+    let p = a.thumbs.get(id) catch { NotFound {} => return .None }
     .Some(p)
 }
 
@@ -79,6 +89,7 @@ priv fn rail(s: State, logo: ui.ImageId, t: Theme, mut v: ui.View<Msg>) {
         icon_button(mut v, "chats", words.CHATS, .Chats, 40.0, t, t.accent_text, .Newest)
         icon_button(mut v, "theme", words.THEME, .Theme, 40.0, t, t.muted, .SetLook { look: s.look.next() })
         icon_button(mut v, "keys", words.KEYS, .Keys, 40.0, t, t.muted, .Show { over: .Keys })
+        icon_button(mut v, "about", words.ABOUT, .Info, 40.0, t, t.muted, .ReadPage { page: 0 })
     })
 }
 
@@ -86,7 +97,7 @@ priv fn avatar(mut v: ui.View<Msg>, id: str, name: str, size: f32) {
     let st = v.style(ui.Style { bg: .Some(round_color(id)), radius: size / 2.0 })
     let st_text = ink(mut v, size * 0.35, ui.Color.from_rgb(0xffffff, 1.0), true)
     v.row("avatar", ui.Box { style: st, w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center }, |mut v| {
-        v.text("initials", wb_model.initials(name), st_text)
+        v.text("initials", shown(wb_model.initials(name)), st_text)
     })
     v.decorative()
 }
@@ -235,14 +246,15 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
                 if a.state.model.chat_at(a.state.model.current) is .Some(i) {
                     head(a, a.state.model.chats[i], t, mut v)
                     line(mut v, "l3", t, false)
-                    conversation(a, t, mut v)
+                    if a.state.tray.files.is_empty() { conversation(a, t, mut v) } else { tray(a, a.state.model.chats[i].name, t, mut v) }
                     composer(a, t, mut v)
                 } else { nothing_open(t, mut v) }
             })
         })
         overlay(a, t, mut v)
+        if a.state.hanging { hanging(a, t, mut v) }
     })
-    keys(mut v)
+    keys(mut v, a.state.over is .About, !a.state.tray.files.is_empty(), a.state.over is .Photo { .. })
 }
 
 priv fn nothing_open(t: Theme, mut v: ui.View<Msg>) {
@@ -257,15 +269,29 @@ priv fn nothing_open(t: Theme, mut v: ui.View<Msg>) {
 
 priv fn letter(ch: u8) -> ui.KeyIn { .Char { ch: ch.to_u32() } }
 
-priv fn keys(mut v: ui.View<Msg>) {
+priv fn keys(mut v: ui.View<Msg>, reading: bool, files: bool, photo: bool) {
     let cmd = ui.Mods { cmd: true }
     v.key(.Escape, ui.Mods {}, .Back)
     v.key(.Up, cmd, .Step { by: -1 })
     v.key(.Down, cmd, .Step { by: 1 })
     v.key(.Tab, cmd, .Step { by: 1 })
     v.key(.Tab, ui.Mods { cmd: true, shift: true }, .Step { by: -1 })
-    v.key(.PageUp, ui.Mods {}, .Scroll { dy: -500.0 })
-    v.key(.PageDown, ui.Mods {}, .Scroll { dy: 500.0 })
+    if photo {
+        v.key(.Left, ui.Mods {}, .StepPhoto { by: -1 })
+        v.key(.Right, ui.Mods {}, .StepPhoto { by: 1 })
+    }
+    if reading {
+        v.key(.PageUp, ui.Mods {}, .ScrollText { by: -25 })
+        v.key(.PageDown, ui.Mods {}, .ScrollText { by: 25 })
+    } else if files {
+        v.key(.PageUp, ui.Mods {}, .StepFile { by: -1 })
+        v.key(.PageDown, ui.Mods {}, .StepFile { by: 1 })
+        v.key(.PageUp, ui.Mods { shift: true }, .MoveFile { by: -1 })
+        v.key(.PageDown, ui.Mods { shift: true }, .MoveFile { by: 1 })
+    } else {
+        v.key(.PageUp, ui.Mods {}, .Scroll { dy: -500.0 })
+        v.key(.PageDown, ui.Mods {}, .Scroll { dy: 500.0 })
+    }
     v.key(.End, cmd, .Newest)
     v.key(letter('1'), cmd, .SetLook { look: .Blood })
     v.key(letter('2'), cmd, .SetLook { look: .Dark })

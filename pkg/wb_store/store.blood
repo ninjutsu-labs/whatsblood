@@ -16,7 +16,12 @@ pub struct Store {
 /// order of time, and "newest first" needs no sorting even for a word that is in every message.
 priv const PER_SECOND: i64 = 1024
 
-priv const SCHEMA: str = "
+/// How a file goes from one version to the next: step 1 makes version 1, and so on. A step that was ever
+/// released is never changed; something new gets a new step at the end. The number is the file's
+/// `user_version`. Files from before there were numbers have 0 and already hold what step 1 makes.
+priv const STEPS: [str; 1] = [STEP_1]
+
+priv const STEP_1: str = "
     CREATE TABLE IF NOT EXISTS msg (
         n INTEGER PRIMARY KEY, chat TEXT NOT NULL, id TEXT NOT NULL, sender TEXT NOT NULL, name TEXT NOT NULL,
         at INTEGER NOT NULL, kind INTEGER NOT NULL, text TEXT NOT NULL, ticks INTEGER NOT NULL, edited INTEGER NOT NULL,
@@ -39,9 +44,20 @@ priv const SCHEMA: str = "
     CREATE TABLE IF NOT EXISTS secret (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
 "
 
-priv fn ready(move db: bsqlite.Database, script: str) -> Store needs { std.sys.Fs } fails { bsqlite.Error } {
+/// Brings a file up to the newest version, each step wholly or not at all. `settings` is set every time.
+/// A file of a newer program is refused with `Unsupported`, before anything is written.
+pub fn raise(mut db: bsqlite.Database, settings: str, steps: [str]) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let at = count(db.query_params("PRAGMA user_version", [])?, 0, 0)
+    if at > steps.len { fail bsqlite.Error.Unsupported }
+    if !settings.is_empty() { let _ = db.exec(settings)? }
+    for i in at..steps.len {
+        let _ = db.exec("BEGIN;${steps[i]};PRAGMA user_version=${i + 1};COMMIT")?
+    }
+}
+
+priv fn ready(move db: bsqlite.Database, settings: str) -> Store needs { std.sys.Fs } fails { bsqlite.Error } {
     let unsure = try {
-        let _ = db.exec(script)?
+        raise(mut db, settings, STEPS)?
         let was = db.query_params("SELECT value FROM note WHERE what = 'open'", [])?
         !was.is_empty() && int(was, 0, 0) != 0
     }
@@ -59,7 +75,7 @@ priv fn ready(move db: bsqlite.Database, script: str) -> Store needs { std.sys.F
 pub fn Store.open(path: str) -> Store needs { std.sys.Fs } fails { bsqlite.Error } {
     make_private(path)
     // FULL: what was saved is there after a power cut too.
-    let s = ready(move bsqlite.Database.open_rw_trusted(path)?, "PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;${SCHEMA}")?
+    let s = ready(move bsqlite.Database.open_rw_trusted(path)?, "PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL")?
     s.path = path.clone()
     s
 }
@@ -105,7 +121,7 @@ priv fn claim(mut db: bsqlite.Database, marked: bool) needs { std.sys.Fs } fails
 
 /// A store that is gone when it closes, for the demo and for tests.
 pub fn Store.memory() -> Store needs { std.sys.Fs } fails { bsqlite.Error } {
-    ready(move bsqlite.Database.open_memory_rw()?, SCHEMA)?
+    ready(move bsqlite.Database.open_memory_rw()?, "")?
 }
 
 pub fn Store.close(move s: Store) needs { std.sys.Fs } {
@@ -378,7 +394,7 @@ pub fn Store.answer(mut s: Store, c: wb_model.Command) -> Option<wb_model.Event>
             s.set_unread(chat, 0)?
             .Some(.Unread { chat: chat.clone(), count: 0 })
         }
-        .SendText { .. } | .SendFiles { .. } | .React { .. } | .Typing { .. } | .Fetch { .. } => .None
+        .SendText { .. } | .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Typing { .. } | .Fetch { .. } => .None
     }
 }
 

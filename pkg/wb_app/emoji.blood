@@ -174,7 +174,12 @@ priv fn words_box(a: Scenery, mut v: ui.View<Msg>, key: str, text: str, width: f
 
 /// One line of text in a box of this height, with emoji in colour. `room` is how wide it can be at most.
 priv fn words_line(a: Scenery, mut v: ui.View<Msg>, key: str, text: str, w: ui.Sizing, room: f32, h: f32, size: f32, color: ui.Color, bold: bool) {
-    if !a.glyphs.wanted(text) { v.text_box(key, shown(text), w, .Fixed(h), ink(mut v, size, color, bold)); return }
+    if !a.glyphs.wanted(text) {
+        let face = font(size, if bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+        let text = fitting(text, room) { part => v.measure_text(part, face) }
+        v.text_box(key, shown(text), w, .Fixed(h), ink(mut v, size, color, bold))
+        return
+    }
     let line = wrap(text, 1.0e9, 0.0, 0.0) { _ => 0.0 }
     v.row(key, ui.Box { w, h: .Fixed(h), align: .Center }, |mut v| { if !line.is_empty() { draw_line(a, mut v, line[0].view_of(), room, size, color, bold) } })
     v.describe_label(text)
@@ -252,7 +257,7 @@ pub fn Desk.keep_emoji(mut d: Desk, mut sh: ui.Window, move glyphs: Vec<Glyph>, 
 
 /// Lets Windows paint the emoji that will be on screen and have no picture yet. Each size has its own
 /// painter. True when there is something new to draw.
-pub fn Desk.paint_emoji(mut d: Desk, mut sh: ui.Window) -> bool needs { ui.WindowHost, wb_emoji.Win } {
+pub fn Desk.paint_emoji(mut d: Desk, mut sh: ui.Window) -> bool needs { ui.WindowHost, wb_windows.Win } {
     if !d.a.glyphs.on { return false }
     if d.scene.rect_of(ui.key("window")) is .Some(r) && r.w > 0.0 {
         d.a.glyphs.scale = sh.pixel_size().w.to_f32() / r.w
@@ -264,9 +269,9 @@ pub fn Desk.paint_emoji(mut d: Desk, mut sh: ui.Window) -> bool needs { ui.Windo
     for g in missing {
         if !d.painters.contains(g.side) && !d.no_painter {
             // What does not work once is not tried for every emoji again.
-            if wb_emoji.Painter.new(g.side) is .Some(p) { let _ = d.painters.insert(g.side, p) } else { d.no_painter = true }
+            if wb_windows.Painter.new(g.side) is .Some(p) { let _ = d.painters.insert(g.side, p) } else { d.no_painter = true }
         }
-        let got: Option<wb_emoji.Painter> = try d.painters.get(g.side)
+        let got: Option<wb_windows.Painter> = try d.painters.get(g.side)
         painted.push(if got is .Some(p) { p.draw(g.text) } else { .None })
     }
     d.keep_emoji(mut sh, move missing, painted)
