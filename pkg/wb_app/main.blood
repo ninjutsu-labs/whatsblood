@@ -226,6 +226,7 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.
     d.a.state.still = false
     // The system says when it has the keys.
     d.a.state.update(.Prefs { it: .Focus { on: false } })
+    d.errands.push(.Calm)
     let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let text = ui.OutlineText {}
     let look = d.a.state.look
@@ -261,7 +262,11 @@ priv fn Desk.live(mut d: Desk, mut sh: ui.Window, line: Line, heard: Option<std.
             let kind = ev[i].kind
             if kind == ui.engine.EV_BLUR { d.a.state.update(.Prefs { it: .Focus { on: false } }) }
             // Who types or clicks here is here, should the system have said nothing.
-            else if !d.a.state.focused && (kind == ui.engine.EV_FOCUS || kind == ui.engine.EV_KEY || kind == ui.engine.EV_DOWN) { d.a.state.update(.Prefs { it: .Focus { on: true } }) }
+            else if !d.a.state.focused && (kind == ui.engine.EV_FOCUS || kind == ui.engine.EV_KEY || kind == ui.engine.EV_DOWN) {
+                d.a.state.update(.Prefs { it: .Focus { on: true } })
+                // Who changed it in the settings of the system comes back from there.
+                d.errands.push(.Calm)
+            }
             ev[i].kind = 0
         }
     }

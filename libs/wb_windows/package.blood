@@ -13,7 +13,7 @@ Package {
             "OleInitialize", "RegisterDragDrop", "RevokeDragDrop", "ReleaseStgMedium", "DragQueryFileW", "PostMessageW", "ScreenToClient"
             "FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId"
             "OpenClipboard", "CloseClipboard", "GetClipboardData", "RegisterClipboardFormatW", "GlobalLock", "GlobalUnlock", "GlobalSize", "ShellExecuteW"
-            "GetFullPathNameW", "waveOutGetNumDevs"
+            "GetFullPathNameW", "SystemParametersInfoW", "waveOutGetNumDevs"
             "waveOutOpen", "waveOutClose", "waveOutRestart", "waveOutPause", "waveOutReset", "waveOutGetPosition", "waveOutPrepareHeader", "waveOutWrite", "waveOutUnprepareHeader"
             "waveInGetNumDevs", "waveInOpen", "waveInClose", "waveInStart", "waveInReset", "waveInPrepareHeader", "waveInAddBuffer", "waveInUnprepareHeader"
             "CreateWindowExW", "DestroyWindow", "OleGetClipboard", "EmptyClipboard", "SetClipboardData", "GlobalAlloc", "Sleep", "SendMessageW", "GetCurrentProcess", "CreateThread", "WaitForSingleObject", "CloseHandle", "K32GetProcessMemoryInfo"

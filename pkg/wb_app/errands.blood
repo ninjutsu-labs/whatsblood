@@ -21,6 +21,8 @@ pub enum Errand {
     Sweep { store: str, files: str, keep: Vec<str> }
     /// Lets the person choose a picture, and makes a sticker of it.
     MakeSticker { into: str, stamp: i64 }
+    /// Asks the system whether the person wants fewer things to move.
+    Calm
     /// Removes a file that we made.
     Drop { path: str }
 }
@@ -34,6 +36,7 @@ pub enum Brought {
     Sticker { it: Sticker }
     /// Whether it starts with the computer now.
     AtLogin { on: bool }
+    Calm { on: bool }
     /// `whole` is false when some files could not be removed.
     Weighed { room: Room, swept: bool, whole: bool }
     /// Something did not work; for a person.
@@ -70,6 +73,7 @@ priv fn sorry(t: wb_windows.Trouble) -> Brought { .Sorry { text: t.text.clone() 
 priv fn on_windows(e: Errand) -> Brought needs { std.sys.Fs, wb_windows.Win } {
     match e {
         .Weigh { .. } | .Sweep { .. } | .Drop { .. } => .Nothing
+        .Calm => .Calm { on: wb_windows.wants_calm() }
         .MakeSticker { into, stamp } => match (try wb_windows.pick_files(wb_windows.window_called(words.APP), words.PICK_PICTURE)) { .Ok(paths) => if paths.is_empty() { .Nothing } else { make_sticker(paths[0], into, stamp) }, .Err(t) => sorry(t) }
         .Pick => match (try wb_windows.pick_files(wb_windows.window_called(words.APP), words.PICK)) { .Ok(paths) => .Files { paths }, .Err(t) => sorry(t) }
         .Open { path, foreign } => {
@@ -124,6 +128,12 @@ priv fn one_errand(e: Errand, s: wb_desktop.Session) -> Brought needs { std.sys.
     if std.os.target() is .Windows { return on_windows(e) }
     match e {
         .Weigh { .. } | .Sweep { .. } | .Drop { .. } => .Nothing
+        .Calm => {
+            // A desktop without this setting is no trouble for a person.
+            let .Ok(b) = (try wb_desktop.Bus.of(s)) else { return .Nothing }
+            defer b.close()
+            match (try b.wants_calm()) { .Ok(on) => .Calm { on }, .Err(_) => .Nothing }
+        }
         .MakeSticker { into, stamp } => {
             let b = wb_desktop.Bus.of(s)?
             defer b.close()

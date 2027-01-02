@@ -31,6 +31,14 @@ class Request(dbus.service.Object):
 
 class Portal(dbus.service.Object):
     count = 0
+    animations = True
+
+    @dbus.service.method("org.freedesktop.portal.Settings", in_signature="ss", out_signature="v")
+    def Read(self, space, key):
+        assert (space, key) == ("org.gnome.desktop.interface", "enable-animations")
+        if Portal.animations is None:
+            raise dbus.DBusException("unknown", name="org.freedesktop.portal.Error.NotFound")
+        return dbus.Boolean(Portal.animations, variant_level=1)
 
     @dbus.service.method("org.freedesktop.portal.FileChooser", in_signature="ssa{sv}", out_signature="o", sender_keyword="asker")
     def OpenFile(self, parent, title, options, asker=None):
@@ -138,6 +146,20 @@ def steps():
 
     def second(code, text):
         check("files are picked when the person takes their time", chosen(code, text), text)
+        run("calm", then=lively)
+
+    def lively(code, text):
+        check("a desktop with animations is not calm", code == 0 and text.splitlines()[1:] == ["false"], text)
+        Portal.animations = False
+        run("calm", then=calm)
+
+    def calm(code, text):
+        check("a desktop without animations is calm", code == 0 and text.splitlines()[1:] == ["true"], text)
+        Portal.animations = None
+        run("calm", then=silent)
+
+    def silent(code, text):
+        check("a desktop without this setting says so", code == 1 and "NOT OK" in text, text)
         run("notify", "Anna", "<b>hi</b> & 🦇", then=last)
 
     def last(code, text):

@@ -1,0 +1,10 @@
+/// Whether the person wants fewer things to move.
+namespace wb_windows
+
+/// True when "Animation effects" is off in the settings of Windows. When Windows does not say, it is on.
+pub fn wants_calm() -> bool needs { Win } {
+    if !(std.os.target() is .Windows) { return false }
+    let moves = 1u32
+    // SPI_GETCLIENTAREAANIMATION
+    Win.system_says(0x1042, 0, mut moves, 0) != 0 && moves == 0
+}

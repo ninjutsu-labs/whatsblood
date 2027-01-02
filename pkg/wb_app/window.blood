@@ -419,6 +419,7 @@ pub fn Desk.errands_(mut d: Desk, sh: ui.Window, l: Line) needs { ui.WindowHost,
             .Saved => d.a.state.say(words.SAVED)
             .Sticker { it } => d.a.state.got_sticker(it, true)
             .AtLogin { on } => d.a.state.at_login = .Some(on)
+            .Calm { on } => d.a.state.update(.Move { it: .System { calm: on } })
             .Weighed { room, swept, whole } => d.weighed(room, swept, whole)
             .Sorry { text } => d.a.state.say(text)
         }

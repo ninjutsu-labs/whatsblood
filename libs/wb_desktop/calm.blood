@@ -1,0 +1,19 @@
+/// Whether the person wants fewer things to move.
+namespace wb_desktop
+
+/// True when the desktop's setting for animations is off. A desktop that does not know it says so with an error.
+pub fn Bus.wants_calm(mut b: Bus) -> bool needs { std.sys.Net } fails { Trouble } {
+    says_calm(b.call(PORTAL, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings", "Read", [
+        .Text { x: "org.gnome.desktop.interface" }, .Text { x: "enable-animations" }
+    ])?)
+}
+
+/// The answer is wrapped once or twice, depending on the age of the service.
+pub fn says_calm(answer: Vec<Value>) -> bool {
+    if answer.is_empty() { return false }
+    match answer[0] {
+        .Bool { x } => !x
+        .Any { items } => says_calm(items.clone())
+        _ => false
+    }
+}
