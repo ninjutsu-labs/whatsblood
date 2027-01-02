@@ -128,6 +128,7 @@ function Test-Motion([string]$exe) {
 "@
   $on = -1
   $null = [Try.Calm]::Get(0x1042, 0, [ref]$on, 0)
+  $was = $on
   "the animations of Windows were: $on"
   foreach ($want in 0, 1) {
     if (-not [Try.Calm]::Set(0x1043, 0, [IntPtr]$want, 0)) { throw "the animations of Windows cannot be set" }
@@ -146,6 +147,36 @@ function Test-Motion([string]$exe) {
       if (-not ("$said" -match ": (\d+) pictures.*motion $level") -or [int]$Matches[1] -lt 3) { throw "nothing moves in the window, or not as Windows wishes: $name, $level" }
     }
   }
+  $null = [Try.Calm]::Set(0x1043, 0, [IntPtr]$was, 0)
+}
+
+# Who starts the program a second time gets the window that is open already. A window that was killed keeps nobody out.
+function Test-Second([string]$exe) {
+  Add-Type -Namespace Try -Name Front -MemberDefinition @"
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
+"@
+  $first = Start-Process $exe -PassThru
+  Start-Sleep -Seconds 3
+  $first.Refresh()
+  $window = $first.MainWindowHandle
+  $null = [Try.Front]::ShowWindow($window, 6) # Small, in the bar at the bottom.
+  Start-Sleep -Seconds 1
+  "the first window is small: $([Try.Front]::IsIconic($window))"
+  $second = Start-Process $exe -PassThru
+  $null = $second.Handle
+  $ended = $second.WaitForExit(10000)
+  "the second program ended: $ended, the first window is small: $([Try.Front]::IsIconic($window)), has the keys: $([Try.Front]::GetForegroundWindow() -eq $window)"
+  if (-not $ended) { $second.Kill(); $first.Kill(); throw "the second program stayed" }
+  if ($second.ExitCode -ne 0 -or [Try.Front]::IsIconic($window)) { $first.Kill(); throw "the second program did not bring the first window back: $($second.ExitCode)" }
+  $first.Kill()
+  $first.WaitForExit()
+  $third = Start-Process $exe -PassThru
+  $null = $third.Handle
+  if ($third.WaitForExit(4000)) { throw "a window that was killed keeps others out: $($third.ExitCode)" }
+  $third.Kill()
+  $third.WaitForExit()
 }
 
 function Wait-Until([string]$what, [scriptblock]$done) {
@@ -196,6 +227,9 @@ function Invoke-Try {
   $p.Kill()
   # It was 92 MB on 2 January 2027, and 142 with coloured edges of letters.
   if ($mb -gt 120) { throw "the program takes $mb MB, more than the 120 it may" }
+
+  "a second start"
+  Test-Second $exe
 
   "a notification"
   # It only tells what it sees: whether Windows shows one depends on the computer, and a person looks at the pictures.

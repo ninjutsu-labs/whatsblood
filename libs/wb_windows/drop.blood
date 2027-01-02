@@ -121,7 +121,24 @@ pub fn window_called(title: str) -> u64 needs { Win } {
     find(title)
 }
 
-fn find(title: str) -> u64 needs { Win } {
+fn find(title: str) -> u64 needs { Win } { find_of(title, Win.process()) }
+
+/// Brings the window with this title that belongs to another program to the front. Windows allows it to a program that a person has just
+/// started. False when there is no such window.
+pub fn fetch_window(title: str, process: u32) -> bool needs { Win } {
+    if !(std.os.target() is .Windows) || process == 0 { return false }
+    fetch(title, process)
+}
+
+fn fetch(title: str, process: u32) -> bool needs { Win } {
+    let window = find_of(title, process)
+    if window == 0 { return false }
+    // 9: as it was before it was made small.
+    if Win.is_small(window) != 0 { let _ = Win.show_window(window, 9) }
+    Win.to_front(window) != 0
+}
+
+fn find_of(title: str, of: u32) -> u64 needs { Win } {
     let name = wide(title)
     let at: u64 = 0
     loop {
@@ -129,7 +146,7 @@ fn find(title: str) -> u64 needs { Win } {
         if at == 0 { return 0 }
         let process: u32 = 0
         let _ = Win.owner(at, mut process)
-        if process == Win.process() { return at }
+        if process == of { return at }
     }
 }
 
