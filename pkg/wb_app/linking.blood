@@ -110,7 +110,7 @@ fn State.link_hears(mut s: State, codes: bool) {
     if !(s.linking.page is .Code) { s.linking.since = s.now_ms }
     s.linking.page = if s.model.codes.is_empty() { .None } else { .Code }
     // Linked. Whoever links again reads it again.
-    if s.model.codes.is_empty() { s.linking.agreed = false }
+    if s.model.codes.is_empty() { s.linking.agreed = false; s.model.trouble = "" }
 }
 
 /// What the time brings: another code, or none any more.
@@ -260,7 +260,7 @@ pub fn State.link_update(mut s: State, m: LinkMsg) {
             s.pause_until = 0
             s.asks.push(.Start { agreed: false })
         }
-        .KeepThis => { if s.linking.halt is .Some(.OtherAccount { .. }) { s.halts(.LoggedOut) } }
+        .KeepThis => { if s.linking.halt is .Some(.OtherAccount { .. } | .NeedsPasskey) { s.halts(.LoggedOut) } }
         .ShowLog => s.asks.push(.ShowLog)
         .Quit => { if s.linking.page is .Gone { .. } { s.quits = true } }
     }
@@ -417,9 +417,14 @@ pub fn halt_card(s: State, t: Theme, mut v: ui.View<Msg>) {
     v.col("halt", ui.Box { style: st, w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
         v.text_box("title", words.halt_title(why), .Fill, .Hug, ink(mut v, 14.5, t.accent_text, true))
         v.text_box("more", words.halt_more(why, s.now_ms / 1000, s.linking.halt_at / 1000, s.zone), .Fill, .Hug, ink(mut v, 13.5, t.text, false))
-        let (log, once_more) = (!(why is .WrongClock { .. } | .LoggedOut | .Replaced | .OtherAccount { .. }), s.may_retry())
+        let (log, once_more) = (!(why is .WrongClock { .. } | .LoggedOut | .Replaced | .OtherAccount { .. } | .NeedsPasskey), s.may_retry())
         if why is .LoggedOut || why is .KeyLost { word_button(mut v, "link", words.LINK_ANEW, true, t, .Link { it: .Again }) }
         if once_more { word_button(mut v, "retry", if why is .Replaced { words.USE_HERE } else { words.TRY_AGAIN }, true, t, .Link { it: .Retry }) }
+        if why is .NeedsPasskey {
+            // Nothing is linked, so it begins with the yes again.
+            word_button(mut v, "again", words.TRY_AGAIN, true, t, .Link { it: .Again })
+            if !s.model.chats.is_empty() { word_button(mut v, "close", words.CLOSE, false, t, .Link { it: .KeepThis }) }
+        }
         if why is .Outdated { word_button(mut v, "site", words.GET_NEWEST, true, t, .Website) }
         if why is .OtherAccount { .. } { word_button(mut v, "keep", words.CANCEL, true, t, .Link { it: .KeepThis }) }
         if why is .LoggedOut || why is .OtherAccount { .. } { word_button(mut v, "delete", words.DELETE_HERE, false, t, .Link { it: .AskUnlink }) }

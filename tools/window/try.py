@@ -200,6 +200,45 @@ def refused(reason, **more):
     return story
 
 
+def passkey(s):
+    """WhatsApp asks for a passkey. Nothing is linked, and there is no other try without a yes."""
+    s.window("--agreed")
+    s.must("/ask-passkey")
+    s.until("the phone has read the code", lambda: s.control("/scan-image", s.picture("code").read_bytes()) == "ok")
+    time.sleep(2)
+    s.picture("card")
+    dials = s.state()["dials"]
+    s.rest("stopped")
+    if s.state()["dials"] != dials or s.state()["phase"] == "ready":
+        s.wrong("it has linked, or tried again by itself")
+    s.click(AGAIN[0], AGAIN[1] + 18)  # the title has two lines
+    s.picture("yes-again")
+    if s.state()["dials"] != dials:
+        s.wrong("it tries again without a yes")
+    s.click(*AGREE)
+    s.until("another phone has read the code", lambda: s.control("/scan-image", s.picture("code-again").read_bytes()) == "ok")
+    s.until("linked", lambda: s.state()["phase"] == "ready")
+    time.sleep(1)
+    s.picture("linked")
+
+
+def old_phone(s):
+    """A phone that cannot link. The codes go on, also with a new secret, and another phone links."""
+    s.window("--agreed")
+    s.must("/phone-cannot-link")
+    s.until("the phone has read the code", lambda: s.control("/scan-image", s.picture("code").read_bytes()) == "ok")
+    time.sleep(2)
+    first = s.picture("sentence").read_bytes()
+    s.must("/new-codes")
+    time.sleep(1)
+    if s.picture("new-codes").read_bytes() == first:
+        s.wrong("the code is still the old one")
+    s.until("another phone has read the code", lambda: s.control("/scan-image", s.picture("code-again").read_bytes()) == "ok")
+    s.until("linked", lambda: s.state()["phase"] == "ready")
+    time.sleep(1)
+    s.picture("linked")
+
+
 def unclear(s):
     """Each line ends before the login, without a word. After ten times it stops and says that it does not know why.
     The pauses grow to minutes and a click would set the count back, so this takes about 12 minutes and is played by name only."""
@@ -358,6 +397,8 @@ SLOWEST = int(os.environ.get("SLOWEST", "16"))
 KILLS = int(os.environ.get("KILLS", "50"))
 CUTS = 100 if os.environ.get("LONG") else 10
 AGAIN = (131, 153)
+# "Link a phone" on the page that says what can happen.
+AGREE = (752, 555)
 # "Try now", under two lines of words.
 NOW = (131, 123)
 
@@ -629,7 +670,7 @@ def hours(s):
 
 
 STORIES = {
-    "nobody-asked": nobody_asked, "reads": reads, "locked": refused("402", expire="7200"), "too-old": refused("405"), "logged-out": refused("403"), "five-times": five_times, "unclear": unclear, "clock": clock, "year-ahead": wrong_clock(31_536_000), "year-back": wrong_clock(-31_536_000), "hour-ahead": wrong_clock(3600), "hour-back": wrong_clock(-3600), "missed": missed, "past": past, "load": load, "no-server": no_server,
+    "nobody-asked": nobody_asked, "reads": reads, "locked": refused("402", expire="7200"), "too-old": refused("405"), "logged-out": refused("403"), "five-times": five_times, "passkey": passkey, "old-phone": old_phone, "unclear": unclear, "clock": clock, "year-ahead": wrong_clock(31_536_000), "year-back": wrong_clock(-31_536_000), "hour-ahead": wrong_clock(3600), "hour-back": wrong_clock(-3600), "missed": missed, "past": past, "load": load, "no-server": no_server,
     "lost-key": lost_key, "damaged": damaged, "delete": delete, "delete-damaged": delete_damaged, "apart": apart, "second": second, "folders": folders, "kills": kills, "cuts": cuts, "hours": hours,
 }
 
