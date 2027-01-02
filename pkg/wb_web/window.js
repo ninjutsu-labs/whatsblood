@@ -34,15 +34,17 @@ export async function loadDemo(address) {
   return program(plain.body)
 }
 
-/** Starts the demo in `place`, an empty element with a size. `leave` is called when Escape has nothing more to close. */
-export async function openDemo(place, module, { calm = false, leave = () => {} } = {}) {
+/** Starts the demo in `place`, an empty element with a size. `leave` is called when Escape has nothing more to close,
+ *  `broke` when it stopped by itself. */
+export async function openDemo(place, module, { calm = false, leave = () => {}, broke = () => {} } = {}) {
   const canvas = place.appendChild(document.createElement('canvas'))
   const field = place.appendChild(document.createElement('textarea'))
   const tree = place.appendChild(document.createElement('div'))
   const ctx = canvas.getContext('2d')
   place.tabIndex = 0
   canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;touch-action:none'
-  tree.style.cssText = 'position:absolute;inset:0;overflow:hidden;opacity:0;pointer-events:none'
+  // With a transform, what is in it is placed from its corner and not from that of the page.
+  tree.style.cssText = 'position:absolute;inset:0;overflow:hidden;opacity:0;pointer-events:none;transform:translate(0)'
   // Only a keyboard: what is written is drawn by the demo. 16 px keep a phone from zooming in.
   field.style.cssText = 'position:absolute;border:0;padding:0;margin:0;opacity:0;resize:none;overflow:hidden;pointer-events:none;font-size:16px'
   field.setAttribute('autocapitalize', 'sentences')
@@ -271,7 +273,12 @@ export async function openDemo(place, module, { calm = false, leave = () => {} }
       if (!el) {
         el = document.createElement('div')
         el.id = `${place.id || 'demo'}-${id}`
-        el.onclick = ev => { ev.stopPropagation(); press(el.where) }
+        el.onclick = ev => {
+          // From a screen reader.
+          ev.stopPropagation()
+          const a = el.getBoundingClientRect(), b = place.getBoundingClientRect()
+          press([a.x - b.x + a.width / 2, a.y - b.y + a.height / 2])
+        }
         nodes.set(id, el)
       }
       const [x, y, w, t] = [16, 20, 24, 28].map(k => v.getFloat32(p + k, true))
@@ -369,7 +376,7 @@ export async function openDemo(place, module, { calm = false, leave = () => {} }
     try {
       do { events.unshift([EV.tick, 0, 0, 0]); wait = e.turn_demo(demo, Date.now()) } while (events.length)
       follow()
-    } catch (x) { close(); throw x }
+    } catch (x) { close(); broke(); throw x }
     if (seen && !document.hidden) {
       if (wait <= 16) frame = requestAnimationFrame(turn); else timer = setTimeout(turn, wait)
     }

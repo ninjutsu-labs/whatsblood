@@ -20,6 +20,8 @@ pub fn open_demo(width: f32, height: f32, now_ms: f64, calm: bool) -> u64 needs 
     state.still = calm
     state.in_page = true
     for e in move first { state.take(move e) }
+    // With room for two columns the second one is not empty.
+    if !wb_app.slim(width) && !state.model.chats.is_empty() { let id = state.model.chats[0].id.clone(); state.update(.OpenChat { id }) }
     let .Some(a) = wb_app.scenery(move state) else { return 0 }
     a.glyphs.width = width
     let sh = ui.Window.open(width, height, "Whatsblood", .Dark, ui.SurfaceMode.Standard {})

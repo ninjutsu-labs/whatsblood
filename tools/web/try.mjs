@@ -1,36 +1,25 @@
 #!/usr/bin/env node
-// The demo in a real browser that nobody sees: opens a chat, writes, takes letters back, sends, changes the theme, looks for a message and
-// leaves, once as a computer and once as a phone. About 10 s. Needs Chrome or Chromium (CHROME says where) and nothing else.
+// The web page in a real browser that nobody sees. Starts the demo in it, opens a chat, writes, takes letters back, sends, changes the
+// theme, looks for a message and leaves, as a computer and as a phone, and once without the program. About 10 s. Needs Chrome or Chromium (CHROME says where) and nothing else.
 //
 //   tools/web/build.sh && node tools/web/try.mjs [FOLDER FOR PICTURES]
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, extname, join } from 'node:path'
+import { extname, join, normalize } from 'node:path'
 
-const built = new URL('../../build/web/', import.meta.url).pathname
+const site = new URL('../../build/site/', import.meta.url).pathname
 const pictures = process.argv[2]
 if (pictures) mkdirSync(pictures, { recursive: true })
 const sleep = ms => new Promise(go => setTimeout(go, ms))
 
-const PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Demo</title>
-<style>body{margin:0}#demo{position:relative;height:640px}</style><div id="demo" role="application" aria-label="Demo"></div><button id="after">After</button>
-<div style="height:2000px"></div><script type="module">
-import { loadDemo, openDemo } from './window.js'
-try {
-  const began = performance.now()
-  window.demo = await openDemo(document.getElementById('demo'), await loadDemo('demo.wasm'), { leave: () => document.getElementById('after').focus() })
-  window.took = performance.now() - began
-} catch (x) { window.failed = String(x.stack || x) }
-</script></html>`
-const KINDS = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.gz': 'application/gzip' }
+const KINDS = { '.html': 'text/html', '.png': 'image/png', '.js': 'text/javascript', '.wasm': 'application/wasm', '.gz': 'application/gzip' }
 const asked = []
 const server = createServer((q, r) => {
-  asked.push(q.url)
-  if (q.url === '/') return r.writeHead(200, { 'content-type': 'text/html' }).end(PAGE)
-  const file = join(built, basename(q.url))
-  if (!existsSync(file)) return r.writeHead(404).end()
+  const [, mode, rest] = /^\/(\w+)\/(.*)$/.exec(q.url) ?? [], file = join(site, normalize('/' + (rest || 'index.html')))
+  asked.push(`${mode} ${rest}`)
+  if (!mode || !existsSync(file) || mode === 'without' && rest.startsWith('demo/demo')) return r.writeHead(404).end()
   r.writeHead(200, { 'content-type': KINDS[extname(file)] ?? 'text/plain' }).end(readFileSync(file))
 }).listen(0, '127.0.0.1')
 await new Promise(go => server.on('listening', go))
@@ -49,6 +38,7 @@ browser.stdio[4].on('data', part => {
   rest = all.pop()
   for (const m of all.map(JSON.parse)) {
     if (m.id) { const { go, no } = open.get(m.id); open.delete(m.id); m.error ? no(Error(m.error.message)) : go(m.result) }
+    if (m.method === 'Network.requestWillBeSent' && !/^(http:\/\/127\.0\.0\.1|data:|blob:)/.test(m.params.request.url)) wrong.push(`asked another server: ${m.params.request.url}`)
     if (m.method === 'Runtime.exceptionThrown') wrong.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text)
     if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') wrong.push(m.params.args.map(a => a.value ?? a.description).join(' '))
   }
@@ -59,19 +49,18 @@ async function page(width, height, phone, story) {
   const { targetId } = await call('Target.createTarget', { url: 'about:blank' })
   const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true })
   const say = (method, params) => call(method, params, sessionId)
-  await say('Runtime.enable'); await say('Page.enable')
+  await say('Runtime.enable'); await say('Network.enable'); await say('Page.enable')
   await say('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: phone ? 2 : 1, mobile: phone })
   await say('Emulation.setTouchEmulationEnabled', { enabled: phone })
-  await say('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` })
+  await say('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/${story.name}/` })
   const ask = async expression => (await say('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value
   /** Waits until this is true in the page. */
   const until = async (what, expression) => {
     for (let i = 0; i < 100; i++) { if (await ask(expression)) return; await sleep(50) }
     throw Error(`${what} (waited 5 s for ${expression})`)
   }
-  await until('the demo starts', 'window.took || window.failed')
-  const failed = await ask('window.failed')
-  if (failed) throw Error(failed)
+  await until('the page', `document.readyState === 'complete' && !document.querySelector('.try').hidden`)
+  if (asked.some(x => x.startsWith(`${story.name} demo/`))) throw Error('the page fetched the demo before anybody asked for it')
   const mouse = (type, x, y) => say('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 })
   const tools = {
     ask, until,
@@ -93,7 +82,10 @@ async function page(width, height, phone, story) {
     place: async name => { const at = await ask(`(() => { const x = [...document.querySelectorAll('#demo [role]')].find(x => x.ariaLabel?.includes(${JSON.stringify(name)})); if (!x) return null; const r = x.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`); if (!at) throw Error(`nothing is called ${name}`); return at },
     shot: async name => { if (pictures) writeFileSync(join(pictures, `${name}.png`), Buffer.from((await say('Page.captureScreenshot')).data, 'base64')) },
   }
-  try { await story(tools) } catch (x) { await tools.shot(`wrong-${story.name}`); throw x }
+  try {
+    await ask(`document.querySelector('.try').click()`)
+    await story(tools)
+  } catch (x) { await tools.shot(`wrong-${story.name}`); throw x }
   await call('Target.closeTarget', { targetId })
   return tools
 }
@@ -102,7 +94,14 @@ const FIELD = `document.querySelector('#demo textarea').value`
 const shows = text => `[...document.querySelectorAll('#demo div')].some(x => (x.ariaLabel ?? x.textContent).includes(${JSON.stringify(text)}))`
 const same = (what, got, wanted) => { if (got !== wanted) throw Error(`${what}: got ${JSON.stringify(got)}, not ${JSON.stringify(wanted)}`) }
 
+const starts = async ({ ask, until }) => {
+  await until('the demo starts', `!!document.querySelector('#demo canvas') && document.querySelector('#shot').hidden`)
+  await ask(TOP)
+}
+const TOP = `document.querySelector('#demo').scrollIntoView()`
+
 async function computer({ ask, until, click, key, write, compose, place, shot }) {
+  await starts({ ask, until })
   await until('the list of chats', shows('Night Owls'))
   await click(...await place('Night Owls'))
   await until('the message field', `document.activeElement.tagName === 'TEXTAREA' && !!document.activeElement.ariaLabel`)
@@ -131,16 +130,26 @@ async function computer({ ask, until, click, key, write, compose, place, shot })
   await until('the search finds a message', shows('snacks'))
   await shot('search')
   await key('Escape', 27); await key('Escape', 27); await key('Escape', 27)
-  await until('Escape leads out', `document.activeElement.id === 'after'`)
+  await until('Escape leads out', `document.activeElement.textContent === 'Close the demo'`)
+  await ask('document.activeElement.click()')
+  await until('the picture is back', `!document.querySelector('#shot').hidden && !document.querySelector('#demo canvas')`)
+}
+
+/** The program is not there. */
+async function without({ ask, until }) {
+  await until('the page says so', `document.querySelector('.try').textContent.startsWith('That did not work')`)
+  if (await ask(`document.querySelector('#shot').hidden || !document.querySelector('#demo').hidden`)) throw Error('the picture is gone')
 }
 
 async function phone({ ask, until, tap, drag, write, key, place, shot }) {
+  await starts({ ask, until })
   await until('the list of chats', shows('Night Owls'))
+  const top = await ask('scrollY')
   await drag(250, 500, 150); await drag(250, 500, 150); await drag(250, 500, 150); await drag(250, 500, 150)
-  await until('the page goes on where the list ends', 'scrollY > 50')
-  await ask('scrollTo(0, 0)')
+  await until('the page goes on where the list ends', `scrollY > ${top + 50}`)
+  await ask(TOP)
   for (let i = 0; i < 4; i++) await drag(250, 200, 550)
-  await ask('scrollTo(0, 0)')
+  await ask(TOP)
   await shot('phone-list')
   await tap(...await place('Night Owls'))
   await until('the chat alone', `!${shows('All filters and lists')} && ${shows('Night Owls')}`)
@@ -152,7 +161,8 @@ async function phone({ ask, until, tap, drag, write, key, place, shot }) {
   await key('Enter', 13)
   await until('the message in the chat', shows('Boo'))
   await shot('phone-sent')
-  await tap(...await place('Back'))
+  // As a screen reader does it.
+  await ask(`[...document.querySelectorAll('#demo [role=button]')].find(x => x.ariaLabel === 'Back').click()`)
   await until('the list again', shows('All filters and lists'))
   await tap(...await place('Settings'))
   await until('the settings', shows('Enter key'))
@@ -162,10 +172,8 @@ async function phone({ ask, until, tap, drag, write, key, place, shot }) {
 
 let code = 0
 try {
-  await Promise.all([page(1100, 800, false, computer), page(390, 760, true, phone)])
+  await Promise.all([page(1100, 800, false, computer), page(390, 760, true, phone), page(800, 600, false, without)])
   if (wrong.length) throw Error(`the page complained: ${wrong.join('; ')}`)
-  const foreign = asked.filter(x => !['/', '/window.js', '/demo.wasm.gz', '/favicon.ico'].includes(x))
-  if (foreign.length) throw Error(`the page asked for ${foreign.join(', ')}`)
   console.log('OK: the demo runs in the page, on a computer and on a phone, next: look at the pictures')
 } catch (x) {
   console.log(`NOT OK: ${x.message}${wrong.length ? `\n${wrong.slice(0, 3).join('\n')}` : ''}, fix: run it with a folder and look at the pictures`)
