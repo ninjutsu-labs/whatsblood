@@ -405,3 +405,22 @@ test "somebody with a new key is asked about, however many others wait" {
         assert a.waits()?.find_index({ w => w.0 == mina() }) is .None
     }
 }
+
+test "no question stays when nothing waits and the known key is still in use" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let (old, one, two) = (member(a, mina())?, member(a, mina())?, member(a, mina())?)
+        let _ = a.on(old.writes(CREW, "1", "hello", true)?)?
+        // So many others wait that her message is not remembered, only the question.
+        for i in 0..MAX_HOLDERS { let _ = a.disk.insert("held/${i}:0@lid", (Node { tag: "held", content: .Nodes([message("$i", jid("$i", "lid", 0), .Later([1]))]) }).encode()) }
+        let _ = a.on(one.writes(CREW, "2", "my new phone", true)?)?
+        assert a.count("doubted/") == 1
+        let _ = a.on(old.writes(CREW, "3", "still me", true)?)?
+        assert a.count("doubted/") == 0
+        // But a message that waits is a reason to ask.
+        let _ = a.disk.remove("held/0:0@lid")
+        let _ = a.on(two.writes(CREW, "4", "my new phone", true)?)?
+        let _ = a.on(old.writes(CREW, "5", "still me", true)?)?
+        assert a.count("doubted/") == 1
+    }
+}

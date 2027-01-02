@@ -64,6 +64,9 @@ fn Client.remember_account(mut c: Client, device: Jid, account: [u8; 32]) needs 
     if c.is_me(device) { return }
     let key = account_key(person_name(device))
     if c.entry(key)? is .None { c.put(key, .Some(account.to_vec())) }
+    // The key that we know is still in use. When no message waits for another one, there is nothing to ask.
+    let doubted = doubted_key(person_name(device))
+    if c.entry(doubted)? is .Some(_) { if c.names("held/${device.user}:")?.is_empty() { c.put(doubted, .None) } }
 }
 
 /// A device that has written to us, and its account has not vouched for it.
