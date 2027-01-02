@@ -124,6 +124,8 @@ needs only random numbers, take `seed: u64` and make them yourself. It runs nati
 ## Language
 
 - A closure that captures something cannot be kept in a variable. Write a function.
+- **A function of our own cannot pass a block on to `Shared.with_mutex`** when the block uses a service or may fail, also with
+  `@inline` ("block_expand"). So share the mutex itself, and keep what belongs around it in a pair of calls with `defer`.
 - `xs.remove(i)` and `map.get(k)` fail with `NotFound` instead of giving an `Option`. `map.get(k) ?? other` reads well.
 - `///` is only for declarations. In front of a parameter it is an error, use `//`.
 

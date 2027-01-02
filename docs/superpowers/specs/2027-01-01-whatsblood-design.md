@@ -73,6 +73,8 @@ large blocks on Linux.
 | First time, after linking | The phone sends its history in parts. The newest chats can be used at once, the rest is saved beside that. A quiet line says how far it is. Stopped at any point, it goes on |
 | The app was closed or offline | At the next start everything that waited at the server comes in, in the right order, before "connected" is shown. Also thousands of messages, and the window stays quick. One summary instead of a hundred notifications |
 | The connection breaks | It connects again by itself: at once, then with growing pauses. What was written meanwhile goes out once, with the same id |
+| WhatsApp refuses us | Logged out, locked, used elsewhere or too old: it stops at once and says why. Ended soon after the login five times in a row: the same. Only a person starts it again, and a new link needs a new yes |
+| The clock of the computer is wrong | It says so, and goes on by itself when the clock is right. Messages with an end go by the server's time only, and by none at all when that time has jumped |
 | Changed on the phone | Read, pinned, muted, archived, deleted and the names of contacts follow here, and the other way round |
 | Older than what the phone sent | Asked for when somebody scrolls there, 50 at a time |
 | A message cannot be read | It is asked for again. Until it comes, its place in the chat says so. Nothing is dropped in silence |
