@@ -33,6 +33,7 @@ cannot change it yet) · ⬜ not yet · ❌ not planned
 | **Chats** | Windows | Linux | macOS | Real WhatsApp |
 |---|:---:|:---:|:---:|:---:|
 | Direct chats and groups | ✅ | ✅ | ⬜ | 🧪 |
+| Start a new chat, with a contact or a phone number | ✅ | ✅ | ⬜ | 🧪 |
 | Filters for unread and groups | ✅ | ✅ | ⬜ | 🧪 |
 | Pin, mute, archive, mark as unread | ✅ | ✅ | ⬜ | 🧪 reads |
 | Clear and delete a chat | ✅ | ✅ | ⬜ | 🧪 reads |
@@ -50,7 +51,7 @@ cannot change it yet) · ⬜ not yet · ❌ not planned
 | Add and remove members, make admins | ✅ | ✅ | ⬜ | 🧪 |
 | Change the picture of a group | ⬜ | ⬜ | ⬜ | ⬜ |
 | See who joined or left, and search the members | ⬜ | ⬜ | ⬜ | ⬜ |
-| Invite by link | ⬜ | ⬜ | ⬜ | ⬜ |
+| Invite to a group and join one by link | ⬜ | ⬜ | ⬜ | ⬜ |
 
 | **Messages** | Windows | Linux | macOS | Real WhatsApp |
 |---|:---:|:---:|:---:|:---:|
