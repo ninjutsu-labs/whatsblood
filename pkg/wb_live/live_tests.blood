@@ -449,3 +449,22 @@ test "a group has its name from the first moment, and a new name changes nothing
         }
     }
 }
+
+test "there is a client only for whoever is linked or has said yes" {
+    provide { std.sys.Host } {
+        for (saved, linked, agreed, want) in [(false, false, false, false), (true, false, false, false), (true, true, false, true), (false, false, true, true), (true, false, true, true)] {
+            let secrets: Map<str, Vec<u8>> = Map.new()
+            let device = wb_protocol.Device.create("Test")?
+            if linked { device.jid = .Some(wb_protocol.Jid { user: "1", server: "s.whatsapp.net" }) }
+            if saved { let _ = secrets.insert("device", device.save()) }
+            let shared = std.sync.Shared.new_mutex<Shelf>(Shelf { secrets })
+            defer std.sync.Shared.release_mutex<Shelf>(move shared)
+            provide { ShelfKeep(shared) } {
+                let got = start(Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: true, agreed })
+                assert (got is .Ok(_)) == want && (got is .Err(.Unasked)) == !want
+            }
+        }
+        // The window offers only what really works.
+        assert Target.whatsapp(false).abilities() == Abilities { can_unlink: true, can_receipt: false, can_be_seen: false }
+    }
+}

@@ -423,7 +423,7 @@ priv fn open_saved(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, L
 
 /// The client as it was saved after the last step, or a new one. Nothing connects without it, so this is the one place
 /// that asks for the yes.
-priv fn start(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, std.sys.Random } {
+fn start(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, std.sys.Random } {
     let saved = try { provide { KeepVault } { wb_protocol.Client.open()? } } catch { e => return .Err(.Disk(e)) }
     let linked = match saved { .Some(c) => c.device.jid is .Some(_), .None => false }
     if !linked && !t.agreed { return .Err(.Unasked) }

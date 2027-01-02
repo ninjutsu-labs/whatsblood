@@ -209,6 +209,8 @@ test "somebody with a number and a LID is one reader, and counts once for the ti
             for (who, ticks) in [("20", ""), ("30", "B Ticks.Delivered, "), ("20", "")] {
                 assert l.save(w, step([.Receipt { chat: group.clone(), who: who_is(who), ids: ["B"], how: .Delivered, at: 9 }]), mut none) is .None && heard(w) == ticks
             }
+            let twice: Vec<wb_protocol.Event> = [.Receipt { chat: group.clone(), who: who_is(who), ids: ["B"], how: .Delivered, at: 10 } for who in ["20", "30"]]
+            assert l.save(w, step(twice), mut none) is .None && heard(w) == ""
             // It shows that already, so nobody is told again.
             assert l.save(w, step([.Receipt { chat: group.clone(), who: who_is("30"), ids: ["A"], how: .Read, at: 10 }]), mut none) is .None && heard(w) == ""
         }
