@@ -134,7 +134,7 @@ fn Live.with_names(mut l: Live, text: str, named: [wb_protocol.Named]) -> (str, 
             if !names.contains(number) { let _ = names.insert(number.clone(), if l.client.is_me(j) { "You" } else { l.member(wb_protocol.GroupMember { jid: j.clone(), number: l.number(j)? })? }) }
             out.push(text[done..i])
             let start = out.len()
-            out.push("@${names.get(number) catch { _ => "" }}")
+            out.push("@${names.get(number) ?? number}")
             mentions.push(wb_model.Mention { start, end: out.len(), person: if l.client.is_me(j) { wb_model.ME.clone() } else { j.chat() } })
             done = end
         }
@@ -179,8 +179,7 @@ fn Live.means(l: Live, by: wb_protocol.Writer, who: str, chat: str, id: str, sam
     }
     let writer = writer_of(chat, id, same, before)? ?? return true
     if named == writer { return true }
-    // Somebody is not me, whatever they are called.
-    if named == wb_model.ME || writer == wb_model.ME { return false }
+    // I have no address here, so nobody else can be me.
     let (a, b) = (wb_protocol.Jid.from_chat(named) ?? return false, wb_protocol.Jid.from_chat(writer) ?? return false)
     // What this step has told us is not saved yet.
     for s in same { if s.lid == named || s.lid == writer { return false } }

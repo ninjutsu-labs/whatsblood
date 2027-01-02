@@ -16,7 +16,7 @@ priv fn seen(m: schema.Message) -> str { if meaning(m, "") is .Said(s) { "${said
 fn ballot(id: str, author: str, voter: str, chosen: [str], at: i64) -> schema.Message {
     let plain = (schema.PollVoteMessage { selectedOptions: [wb_signal.sha256(std.bytes.of_str(o)).to_vec() for o in chosen] }).encode()
     let out = std.bytes.Bytes.new()
-    try { std.crypto.aes_gcm_seal(vote_key(VOTE_KEY, id, author, voter), [1; 12], std.bytes.of_str("$id\0$voter"), plain, mut out)? } catch { _ => () }
+    std.crypto.aes_gcm_seal(vote_key(VOTE_KEY, id, author, voter), [1; 12], std.bytes.of_str("$id\0$voter"), plain, mut out) ?? ()
     schema.Message { pollUpdateMessage: .Some(schema.PollUpdateMessage { pollCreationMessageKey: key_of(id, true), vote: .Some(schema.PollEncValue { encPayload: .Some(out.view_of().to_vec()), encIV: .Some([1u8; 12].to_vec()) }), senderTimestampMS: .Some(at) }) }
 }
 

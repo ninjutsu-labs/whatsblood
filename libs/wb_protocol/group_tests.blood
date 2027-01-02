@@ -172,6 +172,9 @@ test "until a message comes again, nobody else can write with its id" {
         let (m, ben) = (member(a, mina())?, member(a, jid("100000000000003", "lid", 0))?)
         let _ = a.on(m.writes(CREW, "1", "hello", false)?)?
         assert a.count("awaited/") == 1
+        // A step that has not happened makes us forget nothing.
+        provide { Disk(a.disk) } { for id in ["1", "other"] { a.c.awaits_no_more(Source { chat: jid(CREW, "g.us", 0), from: mina(), mine: false }, id)? } }
+        a.c.undo()
         // Also not after they have sent something with it that cannot be read.
         let _ = a.on(ben.writes(CREW, "1", "?", false)?)?
         let s = a.on(ben.writes(CREW, "1", "no", true)?)?

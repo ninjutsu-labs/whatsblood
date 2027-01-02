@@ -595,6 +595,8 @@ test "who names a message means the one of its writer, and not another with the 
             // Known in this step only: the number is the person.
             assert l.means(.Other(number.clone()), "30@lid", "7@g.us", "A", [SamePerson { lid: "20@lid", number: number.chat() }], [])?
             assert !l.means(.Other(number.clone()), "30@lid", "7@g.us", "A", [SamePerson { lid: "30@lid", number: number.chat() }], [])?
+            // Or the one who wrote it has another number.
+            assert !l.means(.Other(number.clone()), "30@lid", "7@g.us", "A", [SamePerson { lid: "20@lid", number: "999@s.whatsapp.net" }], [])?
         }
     } }
 }

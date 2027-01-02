@@ -192,7 +192,7 @@ fn Live.get_files(mut l: Live, mut f: Files, mut line: Line, w: Wire, g: Gets) -
         if f.wishes[i].asked_phone == 0 { continue }
         let place = try { l.place_of(chat, id)? } catch { e => return .Some(.Disk(e)) }
         if found && place is .Some(p) { f.wishes[i].place = p; f.wishes[i].asked_phone = 0 }
-        else if l.settle(mut f, mut line, w, i, "", .Failed) is .Some(end) { return .Some(end) }
+        else if l.settle(mut f, w, i, "", .Failed) is .Some(end) { return .Some(end) }
     }
     if !l.ready || l.leaving > 0 { return .None }
     if (try l.sort_wishes(mut f, w)) is .Err(why) { return .Some(.Disk(why)) }
@@ -256,8 +256,8 @@ priv fn Live.brought(mut l: Live, mut f: Files, mut line: Line, w: Wire, x: Fetc
         }
     }
     match x.how {
-        .Here(path) => l.settle(mut f, mut line, w, i, path, .Ready),
-        .Wrong => l.settle(mut f, mut line, w, i, "", .Failed),
+        .Here(path) => l.settle(mut f, w, i, path, .Ready),
+        .Wrong => l.settle(mut f, w, i, "", .Failed),
         // It waits for a click.
         .TooLarge => {
             if f.wishes[i].by_hand { l.give_up_on(mut f, w, i) } else {
@@ -269,7 +269,7 @@ priv fn Live.brought(mut l: Live, mut f: Files, mut line: Line, w: Wire, x: Fetc
         .Gone => {
             let chat = wb_protocol.Jid.from_chat(x.chat) ?? return .None
             // Only for a person who waits for it: our phone has to wake up for this.
-            if !f.wishes[i].by_hand || f.wishes[i].had_phone || f.pleas >= MAX_PLEAS || !l.ready { return l.settle(mut f, mut line, w, i, "", .Failed) }
+            if !f.wishes[i].by_hand || f.wishes[i].had_phone || f.pleas >= MAX_PLEAS || !l.ready { return l.settle(mut f, w, i, "", .Failed) }
             f.pleas += 1
             f.wishes[i].had_phone = true
             f.wishes[i].asked_phone = std.sys.Clock.now()
@@ -309,8 +309,8 @@ fn Live.is_of_another(l: Live, x: Wish) -> bool needs { Keep } fails { wb_protoc
 }
 
 /// This is how it stays, also after the next start.
-priv fn Live.settle(mut l: Live, mut f: Files, mut line: Line, w: Wire, i: u64, path: str, state: wb_model.FileState) -> Option<End>
-    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+fn Live.settle(mut l: Live, mut f: Files, w: Wire, i: u64, path: str, state: wb_model.FileState) -> Option<End>
+    needs { Keep, std.sys.Fs, std.sys.Clock } {
     let x = f.wishes[i].clone()
     let _ = f.wishes.remove(i) ?? return .None
     // Since then the chat may have got its other name.
@@ -321,7 +321,7 @@ priv fn Live.settle(mut l: Live, mut f: Files, mut line: Line, w: Wire, i: u64, 
         return .None
     }
     let events: Vec<wb_model.Event> = [.FileChanged { chat: x.chat.clone(), id: x.id.clone(), path: path.clone(), state }]
-    l.perform(mut line, w, wb_protocol.Step { changes: [], events: [], nodes: [] }, mut events)
+    l.save(w, wb_protocol.Step { changes: [], events: [], nodes: [] }, mut events)
 }
 
 /// It did not work now. After the next start nobody remembers that.
