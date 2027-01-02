@@ -1,0 +1,39 @@
+namespace wb_windows
+
+fn voice_sample() -> Vec<u8> needs { std.sys.Fs } {
+    let .Ok(b) = (try std.sys.Fs.read_regular_bounded("libs/wb_windows/samples/voice.ogg", 100_000)) else { return [] }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+test "a voice note is taken apart into its pieces" {
+    provide { std.sys.Host } {
+        let all = voice_sample()
+        let .Some(v) = read_voice(all.view_of()) else { assert false; return }
+        // One second and the 6.5 ms that the decoder needs first, in pieces of 20 ms.
+        assert v.ways == 1 && v.skip == 312 && v.ends.len() == 51 && v.length_ms == 1000 && v.head.len() == 19
+        for i in 0..v.ends.len() { assert piece_length(v.piece(i).view_of()) == 960 }
+    }
+}
+
+test "a voice note that is cut or changed anywhere gives less or nothing, and never a trap" {
+    provide { std.sys.Host } {
+        let all = voice_sample()
+        for n in 0..all.len() { if read_voice(all[0..n]) is .Some(v) { assert v.ends.len() <= 51 && v.length_ms <= 1020 } }
+        for n in 0..all.len() {
+            for x in [0u8, 1, 0x7f, 0xff] {
+                let other = all.clone()
+                other[n] = x
+                if read_voice(other.view_of()) is .Some(v) { for i in 0..v.ends.len() { let _ = piece_length(v.piece(i).view_of()) } }
+            }
+        }
+        assert read_voice([]) is .None && read_voice([0x4f, 0x67, 0x67, 0x53]) is .None
+    }
+}
+
+test "how long a piece is" {
+    // SILK of 10 to 60 ms, both, CELT of 2.5 to 20 ms; one, two or many frames.
+    for (head, more, length) in [(0u8, 0u8, 480u64), (0x18, 0, 2880), (0x60, 0, 480), (0x68, 0, 960), (0x80, 0, 120), (0xf8, 0, 960), (0x09, 0, 1920), (0x0b, 3, 2880), (0x1b, 3, 0), (0x0b, 0, 0)] {
+        assert piece_length([head, more]) == length
+    }
+    assert piece_length([]) == 0 && piece_length([3]) == 0
+}
