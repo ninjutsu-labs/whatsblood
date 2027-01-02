@@ -30,12 +30,12 @@ fn clear(mut db: bsqlite.Database, chat: str, until: i64, stars: bool) needs { s
         let _ = db.exec_params("UPDATE chat SET unread = ? WHERE id = ?", [n(std.num.min<u64>(unread, others)), t(chat)])?
     }
     last_line(mut db, chat, edge)?
-    let _ = clear_some(mut db)?
+    let _ = clear_some(mut db, chat)?
 }
 
-/// The next step. False when there is nothing more to clear.
-fn clear_some(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
-    let next = db.query_params("SELECT chat, stars, edge FROM clearing LIMIT 1", [])?
+/// The next step in this chat, or in any when it is empty. False when there is nothing more to clear.
+fn clear_some(mut db: bsqlite.Database, only: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let next = db.query_params("SELECT chat, stars, edge FROM clearing WHERE chat = ?1 OR ?1 = '' LIMIT 1", [t(only)])?
     if next.is_empty() { return false }
     let (chat, stars, edge) = (word(next, 0, 0), int(next, 0, 1), int(next, 0, 2))
     let rows = db.query_params("SELECT n, id FROM msg WHERE chat = ? AND n < ? AND (starred = 0 OR ? = 0) LIMIT ?", [t(chat), .Int(edge), .Int(stars), n(CLEAR_MOST)])?

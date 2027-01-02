@@ -71,7 +71,7 @@ pub fn Store.tidied(mut s: Store, done: [Gone], stuck: [Gone]) needs { std.sys.F
     s.db.transaction({ mut db =>
         for g in done { let _ = db.exec_params("DELETE FROM gone WHERE chat = ? AND id = ?", [t(g.chat), t(g.id)])? }
         for g in stuck { let _ = db.exec_params("UPDATE gone SET stuck = stuck + 1 WHERE chat = ? AND id = ?", [t(g.chat), t(g.id)])? }
-        if clear_some(mut db)? { return }
+        if clear_some(mut db, "")? { return }
         if !db.query_params("SELECT 1 FROM gone WHERE chat > '' AND stuck = 0 LIMIT 1", [])?.is_empty() { return }
         // What is free is used first. So whoever takes all free pages for zeros has written over them. What can
         // stay is a copy in the gap of a page that is in use, where a full page was divided or a line has moved: the
