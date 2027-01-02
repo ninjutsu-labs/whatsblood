@@ -25,6 +25,18 @@ pub layer StoreKeep(shared: std.sync.Shared<std.sync.Mutex<wb_store.Store>>): Ke
         let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Vec<wb_model.Chat>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.chats()? } })
         try { got? } catch { e => fail fault(e) }
     }
+    fn gone(again: bool) -> Option<Vec<wb_store.Gone>> fails { wb_protocol.VaultError } {
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Option<Vec<wb_store.Gone>>, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.gone(again)? } })
+        try { got? } catch { e => fail fault(e) }
+    }
+    fn shows(path: str) -> bool fails { wb_protocol.VaultError } {
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<bool, bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.shows(path)? } })
+        try { got? } catch { e => fail fault(e) }
+    }
+    fn tidied(done: [wb_store.Gone], stuck: [wb_store.Gone]) fails { wb_protocol.VaultError } {
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<(), bsqlite.Error>>(shared, |mut s: wb_store.Store| { try { s.revive()?; s.tidied(done, stuck)? } })
+        try { got? } catch { e => fail fault(e) }
+    }
     fn commit(secrets: [wb_protocol.Change], same: [SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let all: Vec<wb_store.Secret> = []
         for c in secrets { all.push(wb_store.Secret { key: c.key.clone(), value: c.value.clone() }) }

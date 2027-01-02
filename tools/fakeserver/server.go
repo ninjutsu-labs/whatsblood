@@ -633,6 +633,9 @@ func (s *Server) wait(node waBinary.Node) {
 	s.waiting = append(s.waiting, node)
 }
 
+// inFlight is how many nodes are sent before the client has confirmed some.
+const inFlight = 5000
+
 // startSending sends what has come in while the client was away, or what it
 // did not confirm the last time. Meanwhile the client is heard.
 func (s *Server) startSending(ctx context.Context, conn *noiseConn) error {
@@ -650,7 +653,12 @@ func (s *Server) startSending(ctx context.Context, conn *noiseConn) error {
 	s.state.Phase = "ready"
 	s.lock.Unlock()
 	s.busy.Go(func() {
-		for _, node := range nodes {
+		for i, node := range nodes {
+			// Whoever answers the client needs the same line. With everything in it at once,
+			// both sides would write and nobody would read.
+			for ctx.Err() == nil && s.Waiting()-(len(nodes)-i) > inFlight {
+				time.Sleep(time.Millisecond)
+			}
 			if conn.WriteNode(ctx, node) != nil {
 				return // the reader sees the broken line too
 			}
