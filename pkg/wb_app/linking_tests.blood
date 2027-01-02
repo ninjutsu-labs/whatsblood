@@ -231,7 +231,10 @@ test "old chats from the phone are read from the file, and the open chat goes on
     s.asks = []
     s.hear(.Past { percent: 40 })
     assert s.linking.coming == .Past { percent: 40 } && s.asks == [.ReadAgain] && s.out == [.Open { chat: "a" }]
+    s.asks.clear()
     s.hear(.Past { percent: 100 })
+    // The store lets go of them, once, and after it was read.
+    assert s.asks == [.ReadAgain, .Slim]
     assert s.linking.coming == .Nothing
 }
 

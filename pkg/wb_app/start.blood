@@ -33,12 +33,15 @@ pub fn folders(windows: bool) -> Folders needs { std.sys.Env } {
     }
 }
 
-/// On Windows the program has no console of its own, because a black window beside ours would be ugly.
-pub extern service WinStart {
+/// What the start needs of the system. On Windows the program has no console of its own, because a black window beside ours would be ugly.
+/// Each of them may be called from any thread.
+pub shareable extern service WinStart {
     @target(os = "linux", os = "macos")
     fn chmod(@ptr path: [u8], mode: u32) -> i32 = "chmod"
     @target(os = "linux", os = "macos")
     fn me() -> u32 = "geteuid"
+    @target(os: "linux")
+    fn trim(keep: u64) -> i32 = "malloc_trim"
     @target(os: "windows")
     fn message_box(window: u64, @ptr text: Option<[u16]>, @ptr title: Option<[u16]>, kind: u32) -> i32 = "MessageBoxW"
     @target(os: "windows")
@@ -46,6 +49,10 @@ pub extern service WinStart {
     @target(os: "windows")
     fn set_env(@ptr name: [u16], @ptr value: [u16]) -> i32 = "SetEnvironmentVariableW"
 }
+
+/// Gives the system back what was freed. The C library of Linux keeps it otherwise: 18 MB after a big history. Not for the thread of the
+/// window, as whoever needs memory meanwhile may wait for it.
+pub fn give_back() needs { WinStart } { if std.os.target() is .Linux { let _ = WinStart.trim(0) } }
 
 /// Takes the rights of everybody else away from a file with messages and keys, and from the files beside
 /// it. The store makes a new one like that by itself.

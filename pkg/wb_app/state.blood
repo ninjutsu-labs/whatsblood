@@ -81,6 +81,8 @@ pub enum Ask {
     Start { agreed: bool }
     /// The client has saved chats without telling them one by one.
     ReadAgain
+    /// The old chats are through, and the store may let go of them.
+    Slim
     /// Shows the log of the client in its folder.
     ShowLog
     /// Takes this computer off the phone and deletes everything. `State.unlinked` follows.

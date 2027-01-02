@@ -106,9 +106,10 @@ After 30 seconds idle at 1280x800 with a chat open and 2 million messages: **149
 - **The history costs next to nothing:** the heap is 42 MB with 2 million messages and 39 MB in a demo chat without any message.
 - The app keeps at most 860 messages of one chat in memory.
 
-**With an account** against the fake server (2 January 2027, Linux without a graphics card, several windows at once, so the libraries are shared and
-count less): 82 MB, of that 42 MB of its own. While 200,000 old messages come in it is 109 MB (64 of its own) and stays there; after the next start it
-is 83 MB. They are saved after 14 seconds, and **no picture needed 8 ms of work** meanwhile. At rest, linked or stopped: 0 ms of work in 4 seconds.
+**With an account** against the fake server (2 January 2027, Linux without a graphics card, measured alone): 110 MB, of that
+42 MB of its own. The rest are libraries, most of it the software graphics driver; beside three other windows, which share them, it is 82 MB. While
+200,000 old messages come in, 64 MB are its own. When they are through, the store lets go of what it kept and the system gets it back: 46 MB, and 43 after
+the next start. They are saved after 14 seconds, and **no picture needed 8 ms of work** meanwhile, also not while the memory goes back. At rest, linked or stopped: 0 ms of work in 4 seconds.
 To measure: `tools/window/build.sh`, then `tools/window/try.py … load reads`.
 
 **What the graphics library reserves:** on Linux, Blood draws with `wgpu-native`. Its official build, which we use, reserves

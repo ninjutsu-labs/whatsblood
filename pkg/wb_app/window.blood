@@ -14,6 +14,8 @@ pub struct Desk {
     /// The file of the newest recording.
     pub tape: str = ""
     pub owed: u64 = 0
+    /// The store was asked to let go of its memory.
+    priv slims: bool = false
     /// There is a client, and no demo.
     pub account: bool = false
     pub wishes: Vec<Wish> = []
@@ -359,6 +361,8 @@ pub fn Desk.exchange(mut d: Desk, l: Line) {
             .Err(_) => break
         }
     }
+    // Only what the store has let go of can go back to the system.
+    if d.owed == 0 && d.slims { d.slims = false; d.errands.push(.Trim) }
     // Every question has its answer now. A page that did not come does not come any more, so nothing waits for it.
     if d.owed == 0 && d.a.state.out.is_empty() && d.a.state.pages_due > 0 { d.a.state.pages_due = 0; d.a.state.seek() }
 }
@@ -511,6 +515,7 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .Unlink => d.wishes.push(.Unlink)
             .Forget => d.jobs.push(.Forget)
             .ReadAgain => d.jobs.push(.List { now: d.a.state.now_ms / 1000 })
+            .Slim => { d.jobs.push(.Slim); d.slims = true }
             .ShowLog => if d.account { d.errands.push(.Show { path: std.path.join_in(std.path.host_flavor(), keys_folder(d.store), "log"), foreign: false }) }
             .Weigh { sweep: false } => d.errands.push(.Weigh { store: d.store.clone(), files: d.files.clone() })
             // Messages wait to be sent in any chat, and here are only those of the open one.

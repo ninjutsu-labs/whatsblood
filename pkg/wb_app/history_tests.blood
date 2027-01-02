@@ -416,3 +416,22 @@ test "the check gives way to whoever asks, and the question gets its answer" {
         assert k.doubt is .None && !k.hurt && again == .Some(false)
     }
 }
+
+test "letting go of memory is answered, with a store and without one" {
+    provide { std.sys.Host } {
+        let l = Line.new()
+        defer Line.release(move l)
+        let s = wb_store.Store.memory()?
+        defer s.close()
+        let k = Keeper {}
+        let jobs: Vec<Job> = [.Slim]
+        k.step(mut s, l, [])
+        let before = l.answers.len()
+        k.step(mut s, l, move jobs)
+        // The window counts on one answer for each job.
+        assert l.answers.len() == before + 1
+        let _ = l.asks.try_send(.Slim)
+        let _ = l.asks.try_send(.Forget)
+        assert answer_without(l) && l.answers.len() == before + 2
+    }
+}
