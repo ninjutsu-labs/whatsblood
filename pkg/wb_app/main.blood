@@ -178,6 +178,11 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
             for e in ["🦇", "🧄", "🩸", "🏰", "🌙"] { d.a.state.habit.used(e) }
             d.a.state.update(.Show { over: .Emoji })
         }
+        "flags" => {
+            d.a.state.update(.Show { over: .Emoji })
+            for _ in 0..3 { let _ = d.turn(mut sh, line) }
+            d.a.state.update(.Board { it: .Group { group: GROUP_SIGNS.len - 1 } })
+        }
         "rich" | "link" => {
             let (chat, now) = (d.a.state.model.current.clone(), d.a.state.now_ms / 1000)
             let said = "*Midnight* means _midnight_, ~not noon~. 🦇 Bring *_garlic-free_* snacks and see https://example.com/castle/how_to_get_there?by=bat&from=the%20old%20mill (or www.example.org)."
