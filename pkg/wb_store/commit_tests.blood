@@ -245,3 +245,43 @@ test "a chat that gets another name keeps everything else" {
         assert s.chats()? == [wb_model.Chat { id: "g", name: "New", group: true, unread: 2, last: "hi", last_at: 7 }]
     }
 }
+
+test "an answer with a star does not go on showing what has gone" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let answer = wb_model.Message { starred: true, quote: .Some(wb_model.Quote { id: "1", name: "Anna", text: "one", mine: false }), ..msg("2", 20, "two") }
+        let _ = s.commit([], [arrive("1", 10, "one"), .Arrived { message: answer }, .Cleared { chat: "a", until: 30, stars: true }])?
+        assert one(mut s, "1")?.id == "none" && one(mut s, "2")?.quote is .Some(q) && q.text == wb_model.preview(.Deleted)
+    }
+}
+
+test "what the phone says about a chat is saved, and a chat can be cleared and go" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let mine = wb_model.Message { from: wb_model.ME, ..msg("3", 30, "three") }
+        let answer = wb_model.Message { quote: .Some(wb_model.Quote { id: "2", name: "Anna", text: "two", mine: false }), ..msg("4", 40, "four") }
+        let _ = s.commit([], [arrive("1", 10, "one"), arrive("2", 20, "two"), .Arrived { message: mine }, .Arrived { message: answer }, .Unread { chat: "a", count: 3 }])?
+        let _ = s.commit([], [.ChatState { chat: "a", pinned: 5, muted: wb_model.FOREVER, archived: true, marked: true }, .ChatState { chat: "x", pinned: 1, muted: 0, archived: false, marked: false }])?
+        let row = wb_model.Chat { id: "a", name: "Anna", unread: 3, last: "four", last_at: 40, pinned: 5, muted: wb_model.FOREVER, archived: true, marked: true }
+        assert s.chats()? == [row.clone()]
+        // Older ones go, with the words in the answers to them.
+        let heard = s.commit([], [.Cleared { chat: "a", until: 20, stars: false }])?
+        row.unread = 1
+        assert heard.len() == 2 && heard[1] == .Chats { chats: [row] }
+        assert one(mut s, "2")?.id == "none" && ids(s.search("two", 9)?) == "" && one(mut s, "3")?.id == "3"
+        assert one(mut s, "4")?.quote is .Some(q) && q.text == wb_model.preview(.Deleted)
+        // Nonsense from outside clears nothing.
+        let _ = s.commit([], [.Cleared { chat: "a", until: -9_223_372_036_854_775_807, stars: false }])?
+        assert one(mut s, "3")?.id == "3"
+        // What has a star stays, when the phone says so.
+        let _ = s.commit([], [.Starred { chat: "a", id: "3", on: true }, .Cleared { chat: "a", until: 30, stars: true }])?
+        assert one(mut s, "3")?.starred
+        // What is newer keeps the chat.
+        assert s.commit([], [.ChatGone { chat: "a" }])? == [] && s.chats()?.len() == 1
+        let _ = s.commit([], [.Cleared { chat: "a", until: 9_223_372_036_854_775_807, stars: false }])?
+        assert s.chats()?[0].last == "" && s.chats()?[0].unread == 0 && s.chats()?[0].last_at == 40
+        assert s.commit([], [.Cleared { chat: "x", until: 5, stars: false }, .ChatGone { chat: "a" }])?.len() == 2 && s.chats()? == []
+    }
+}

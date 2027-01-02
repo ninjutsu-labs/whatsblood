@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha512"
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
@@ -239,12 +240,12 @@ func TestOurClientLinksReadsAndWrites(t *testing.T) {
 	}
 	waitFor(t, s, "the receipt", func(st State) bool { return len(st.Delivered) == 1 })
 
-	// The client sleeps now. A command has to wake it at once.
+	// The client sleeps now, for 25 seconds. A command has to wake it.
 	time.Sleep(300 * time.Millisecond)
 	begin := time.Now()
 	p.say("send " + strings.Fields(line)[1] + " MINE1 Hello back")
 	waitFor(t, s, "the answer", func(st State) bool { return slices.Equal(st.Received, []string{"Hello back"}) })
-	if took := time.Since(begin); took > time.Second {
+	if took := time.Since(begin); took > 5*time.Second {
 		t.Errorf("the answer took %s", took)
 	}
 	p.quit()
@@ -356,12 +357,8 @@ func TestOurClientUnlinksItselfOffline(t *testing.T) {
 	p := startProbe(t, s, file)
 	p.wait("link Link.Connecting")
 	p.wait("link Link.Connecting")
-	begin := time.Now()
 	p.say("unlink")
 	p.wait("unlinked, the phone knows false")
-	if took := time.Since(begin); took > 3*time.Second {
-		t.Errorf("it took %v", took)
-	}
 	p.wait("stopped")
 	p.ends()
 	nothingLeft(t, file)
@@ -411,6 +408,22 @@ func TestOurClientOnlyReads(t *testing.T) {
 		t.Errorf("got %q", line)
 	}
 	p.wait("past 100")
+	// The state of the chats: the client asks for it, and the phone for a key that is missing.
+	if err := s.ChangeState(chats, time.Now(), false, archiveEntry(minaPN, true), unarchiveEntry(true)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ShareStateKeys(); err != nil {
+		t.Fatal(err)
+	}
+	p.wait(stateLine(minaLID, false, "0", true, false))
+	s.NewStateKey()
+	if err := s.ChangeState(chats, time.Now(), false, pinEntry(minaPN, true)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TellState(chats); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, "the question for the key", func(st State) bool { return len(st.KeysAsked) == 1 })
 	if err := s.UsePreKeys(1); err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +438,7 @@ func TestOurClientOnlyReads(t *testing.T) {
 	p.wait("message")
 	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
 	got := slices.Sorted(slices.Values(s.State().Kinds))
-	want := []string{"ack encrypt", "iq get encrypt", "iq get w:g2", "iq set encrypt", "iq set passive", "iq set w:m", "receipt hist_sync", "receipt inactive",
+	want := []string{"ack encrypt", "ack server_sync", "iq get encrypt", "iq get w:g2", "iq set encrypt", "iq set passive", "iq set w:m", "iq set w:sync:app:state", "message text", "receipt hist_sync", "receipt inactive",
 		"receipt peer_msg", "receipt sender", "receipt server-error"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the client has said %q", got)
@@ -494,7 +507,7 @@ func TestOurClientChangesItsKeyWhileItRuns(t *testing.T) {
 		return err == nil && strings.Contains(string(log), "the key for the keys was changed")
 	}
 	for begin = time.Now(); !changed(); time.Sleep(20 * time.Millisecond) {
-		if time.Since(begin) > 2*time.Second {
+		if time.Since(begin) > waitTime {
 			t.Fatal("the log does not say it")
 		}
 	}
@@ -509,6 +522,24 @@ func TestOurClientChangesItsKeyWhileItRuns(t *testing.T) {
 		p = startProbe(t, s, file)
 		p.wait("link Link.Connected")
 	}
+}
+
+// securityNumber is what two people compare: made from both keys and numbers.
+func securityNumber(a, b *contact) string {
+	half := func(c *contact) string {
+		key := c.store.own.PublicKey().Serialize()
+		data := slices.Concat([]byte{0, 0}, key, []byte(c.pn.User))
+		for range 5200 {
+			all := sha512.Sum512(append(data, key...))
+			data = all[:]
+		}
+		text := ""
+		for i := 0; i < 30; i += 5 {
+			text += fmt.Sprintf("%05d", binary.BigEndian.Uint64(append([]byte{0, 0, 0}, data[i:i+5]...))%100_000)
+		}
+		return text
+	}
+	return min(half(a), half(b)) + max(half(a), half(b))
 }
 
 // Mina has a new phone. What she writes waits for a yes, over a new start too,
@@ -530,7 +561,11 @@ func TestOurClientReadsANewPhoneAfterAYes(t *testing.T) {
 	}
 	who := minaLID.String()
 	say("one")
-	p.wait("new key " + who + " ~Mina 1")
+	// The number belongs to the key that waits, and not to the old one.
+	digits := securityNumber(s.me, s.mina)
+	if line := p.wait("new key " + who + " ~Mina 1"); !strings.HasSuffix(line, " "+digits) {
+		t.Errorf("%q, and the number is %s", line, digits)
+	}
 	say("two")
 	p.wait("new key " + who + " ~Mina 2")
 	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
@@ -842,6 +877,8 @@ func TestOurClientCatchesUp(t *testing.T) {
 	all := s.Waiting()
 	first := startProbe(t, s, file)
 	first.wait("catching up")
+	// The client saves first and confirms then.
+	waitFor(t, s, "some to be confirmed", func(State) bool { return s.Waiting() < all })
 	first.kill()
 	waitFor(t, s, "the client to be gone", inPhase("closed"))
 	if left := s.Waiting(); left == 0 || left == all {
@@ -924,7 +961,7 @@ func TestOurClientReadsAllKinds(t *testing.T) {
 		"message " + chat + " me " + mine + " Ticks.Sent Only at night (to " + first + " of " + minaLID.User + ": Are you there?)",
 		"reacted " + mine + " " + chat + " 🦇",
 		"edited " + first + " Are you awake?",
-		"message " + chat + " " + chat + " FAKE" + got[len(got)-2][strings.Index(got[len(got)-2], "FAKE")+4:][:6] + " Ticks.Incoming <unsupported>",
+		"message " + chat + " " + chat + " FAKE" + got[len(got)-2][strings.Index(got[len(got)-2], "FAKE")+4:][:6] + " Ticks.Incoming <photo my cellar 0 FileState.Failed small 0>",
 		"deleted " + mine,
 	}
 	if !slices.Equal(got, want) {

@@ -56,6 +56,11 @@ Before anybody tries the client: without it, what comes from a contact with a ne
       client that only reads may do it too. Asking again is a technical answer, as for any message that could not be read.
 - [x] Without an answer everything stays as it is. Nothing is ever accepted by itself.
 - [x] The messages stay on a list until they are here. So a connection that breaks right after the yes loses none of them.
+- [x] `NewKey` carries the new security number, 60 digits. The calculation is tested with the numbers of Signal's own tests.
+- [ ] Before the window shows it: compare one with a real phone (chat, contact, encryption), by hand, in the first try that only reads.
+      WhatsApp does not say which name of a person goes in, and we take the phone number. If the digits differ, try the LID for both
+      (`Client.security_number`, one line) and compare again. If they still differ, the number stays hidden: a wrong one looks like an
+      attack and is worse than none.
 
 ### 2. Who is in a group
 
@@ -74,22 +79,27 @@ Files: `libs/wb_protocol/groups.blood`; fake server: answers to `w:g2`, and the 
 
 Files: `libs/wb_protocol/files.blood` (keys, check, address); `pkg/wb_live/files.blood`; fake server: the file server of the history, with every kind.
 
-- [ ] Picture, video, GIF, sound, voice note, sticker, file: kind, size, name, caption, small picture, length. The small picture shows at once.
-- [ ] By itself only what a person sees on the screen: pictures and voice notes in the open chat, never the whole history, and nothing from
+- [x] Picture, video, GIF, sound, voice note, sticker, file: kind, size, name, caption, small picture, length. The small picture shows at once.
+- [x] By itself only what a person sees on the screen: pictures and voice notes in the open chat, never the whole history, and nothing from
       people who are not contacts. Everything else on demand. Two at a time, and the history waits for them.
-- [ ] Hash and signature are checked before the file gets its name. Until then it is `<name>.part`, and it goes on where it stopped.
-- [ ] Gone from the server: the phone is asked to upload it again (a receipt `server-error` to our own phone, which nobody else sees).
-- [ ] The name in the message never decides the path. Our own name on the disk, and the sender's name only when a person saves it.
-- [ ] Measured: 1 GB with at most 10 MB more memory.
+- [x] Hash and signature are checked before the file gets its name. Until then it is `<name>.part`, and it goes on where it stopped.
+- [x] Gone from the server: the phone is asked to upload it again (a receipt `server-error` to our own phone, which nobody else sees).
+- [x] The name in the message never decides the path. Our own name on the disk, and the sender's name only when a person saves it.
+- [x] Measured: 1 GB from this computer in 4.5 s, with 1 MB more memory.
+- [x] A file that claims to be small and is not: it stops, and waits for a click. Our phone is asked only for files that somebody has clicked.
 
 ### 4. The state of the chats, read
 
-Files: `libs/wb_protocol/state.blood` (ported from whatsmeow's `appstate`), `libs/wb_signal/sum.blood` (the sum over all entries).
+Files: `libs/wb_protocol/state.blood` (ported from whatsmeow's `appstate`); fake server: a phone that changes the state, and answers that are wrong.
 
-- [ ] Keys from the phone, sealed in the vault. The five collections, each with version and sum, and the keys for entries that are not here yet.
-- [ ] Snapshot and changes; a wrong sum or signature: take the whole collection again once, then stop and say so. Never guess.
-- [ ] Contact names, pinned, muted, archived, marked as unread, starred, deleted for me, cleared, deleted chats.
-- [ ] A new name or a pin changes the list of chats at once.
+- [x] Keys from the phone, sealed in the vault. The five collections, each with version and sum, and the keys for entries that are not here yet.
+- [x] Snapshot and changes; a wrong sum or signature: take the whole collection again once, then stop and say so. Never guess.
+- [x] A key that is missing: our own phone is asked for it, once on each connection and five times at most. Nobody else sees that.
+- [x] Contact names, pinned, muted, archived, marked as unread, deleted for me, cleared, deleted chats. A chat comes back from the archive
+      with its next message, if the person has chosen that on the phone.
+- [x] Starred, and a chat that is cleared keeps its starred messages when the phone says so.
+- [x] A new name or a pin changes the list of chats at once.
+- [x] Measured: 10,000 people in the address book in 0.4 s, 49 MB at most. One change: 4 ms. A chat of 20,000 messages is cleared in 0.4 s.
 
 **After this part: a version that only reads, to try.**
 
@@ -102,6 +112,8 @@ Part 5 of the plan before, as written there, for groups too: who got it, who has
 - [ ] Our own key for each group, given to each device that does not have it. A new one when somebody leaves or is removed.
 - [ ] The server's list of members differs from ours: ask for the group again, and give the key to those who are missing.
 - [ ] Mention, reaction, edit, delete for all, forward (once, often), poll and votes, contact, place, messages that go after a time.
+- [ ] As agreed with the window: a vote names the places of the options, with its time in milliseconds. A message that somebody keeps comes as
+      `Until` with 0, not as `Changed`. In `Chats` a `vanish` of 0 says nothing; only `Vanishing` switches it off. A live place gets no later positions.
 
 ### 7. Send files
 

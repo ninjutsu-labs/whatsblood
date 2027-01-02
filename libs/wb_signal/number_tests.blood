@@ -1,0 +1,18 @@
+namespace wb_signal
+
+priv fn public_key(hex: str) -> [u8; 32] {
+    let out: [u8; 32] = [0; 32]
+    let b = std.bytes.of_str(hex)
+    for i in 0..32 { out[i] = (std.enc.hex_nibble(b[2 * i]) ?? 0) << 4 | (std.enc.hex_nibble(b[2 * i + 1]) ?? 0) }
+    out
+}
+
+// Two public keys, two names and the number that Signal's own tests expect for them.
+test "both people see the same security number, and it is the published one" {
+    let ada = public_key("06863bc66d02b40d27b8d49ca7c09e9239236f9d7d25d6fcca5ce13c7064d868")
+    let ben = public_key("f781b6fb32fed9ba1cf2de978d4d5da28dc34046ae814402b5c0dbd96fda907b")
+    let number = security_number(ada, "+14152222222", ben, "+14153333333")
+    assert number == "300354477692869396892869876765458257569162576843440918079131"
+    assert security_number(ben, "+14153333333", ada, "+14152222222") == number
+    assert security_number(ben, "+14152222222", ada, "+14153333333") != number
+}
