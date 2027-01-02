@@ -214,8 +214,8 @@ pub struct State {
     pub passing_chats: Vec<u64> = []
     /// So many chats lie in the archive.
     pub archived: u64 = 0
-    /// What was asked of the client about a chat and has no answer yet.
-    pub doing: Vec<u64> = []
+    /// What was asked of the client about a chat and has no answer yet, and whether it was a pin.
+    pub doing: Vec<(u64, bool)> = []
     /// The menu of a chat was opened at the top of it, and not in the list.
     pub menu_at_head: bool = false
     pub serial: u64 = 0
@@ -264,7 +264,7 @@ pub struct State {
     /// Of the last question for a list of the page.
     pub page_serial: u64 = 0
     pub crowd: Crowd = Crowd {}
-    pub crowd_serial: u64 = 0
+    pub asked_serial: u64 = 0
     pub new_poll: NewPoll = NewPoll {}
     /// The chat it is for, and those of other chats.
     pub poll_chat: str = ""

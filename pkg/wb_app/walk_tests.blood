@@ -19,7 +19,7 @@ priv fn Bench.told(b: Bench) -> str {
     let s = b.d.a.state
     let film = if s.film is .Some(f) { "${f.going} ${f.serial}" } else { "" }
     let find = if s.finding is .Some(f) { f.text.clone() } else { "-" }
-    "${s.over} ${s.page_open} ${s.page.tab} ${s.page_serial} ${s.look} ${s.prefs} ${s.model.current} ${s.filter} ${s.query} ${s.chosen} ${s.draft} ${s.reply.is_none()} ${s.editing.is_none()} ${s.picked.is_none()} ${s.crowd.step} ${s.crowd.picked} ${s.crowd_serial} ${s.new_poll} ${s.passing.to} ${s.passing.query} ${find} ${film} ${s.habit.tone} ${s.reader.page} ${s.out.len()} ${s.asks.len()} ${s.expanded.len()} ${s.rows.offset()} ${s.zoom}"
+    "${s.over} ${s.page_open} ${s.page.tab} ${s.page_serial} ${s.look} ${s.prefs} ${s.model.current} ${s.filter} ${s.query} ${s.chosen} ${s.draft} ${s.reply.is_none()} ${s.editing.is_none()} ${s.picked.is_none()} ${s.crowd.step} ${s.crowd.picked} ${s.asked_serial} ${s.new_poll} ${s.passing.to} ${s.passing.query} ${find} ${film} ${s.habit.tone} ${s.reader.page} ${s.out.len()} ${s.asks.len()} ${s.expanded.len()} ${s.rows.offset()} ${s.zoom}"
 }
 
 priv const SCREENS: [str; 24] = [

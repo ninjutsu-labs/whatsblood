@@ -202,8 +202,13 @@ priv fn Desk.find_spot(mut d: Desk) {
     if d.a.state.over is .Chat { id, .. } {
         let parts = ui.key("window").child("parts")
         let s = d.a.state
-        let row: Option<u64> = if s.model.chat_at(id) is .Some(at) { s.passing_chats.find_index({ i => i == at }) } else { .None }
-        now = if s.menu_at_head { d.scene.rect_of(parts.child("main").child("head").child("menu")) } else if row is .Some(k) { d.scene.rect_of(parts.child("side").child("chats").index(k)) } else { .None }
+        now = .None
+        if s.menu_at_head { now = d.scene.rect_of(parts.child("main").child("head").child("menu")) }
+        else if s.model.chat_at(id) is .Some(at) {
+            // While somebody searches, the chats that were found stand there under their place in the model.
+            if !s.query.trim().is_empty() { now = d.scene.rect_of(parts.child("side").child("found").index(at)) }
+            else if s.passing_chats.find_index({ i => i == at }) is .Some(k) { now = d.scene.rect_of(parts.child("side").child("chats").index(k)) }
+        }
     }
     if now == d.a.spot { return }
     d.a.spot = now

@@ -111,6 +111,54 @@ test "clearing and deleting ask first, and a group is not offered for deleting w
     }
 }
 
+test "the button that keeps the starred messages keeps them" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let id = b.d.a.state.model.messages[0].id.clone()
+        b.d.a.state.act(id, .Star)
+        b.settle()
+        b.d.a.state.update(.ChatDo { id: "owls", what: .Ask { step: .Clear } })
+        b.d.scene.invalidate()
+        b.settle()
+        b.click(over_panel().child("answers").child("stars"))
+        let left = b.d.a.state.model.messages
+        assert left.find_index({ m => m.id == id }) is .Some(_) && left.find_index({ m => !m.starred }) is .None
+    }
+}
+
+test "opening a marked chat takes the mark away, and its messages are only read when they are seen" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        let .Some(i) = b.d.a.state.model.chat_at("helsing") else { assert false; return }
+        assert b.d.a.state.model.chats[i].unread > 0
+        b.d.a.state.model.chats[i].marked = true
+        b.d.a.state.model.focused = false
+        b.d.a.state.out.clear()
+        b.d.a.state.update(.OpenChat { id: "helsing" })
+        assert b.d.a.state.out.find_index({ c => c is .Mark { .. } }) is .Some(_) && b.d.a.state.out.find_index({ c => c is .MarkRead { .. } }) is .None
+    }
+}
+
+test "pins that are still on their way count too" {
+    let s = State.new(.Blood, true)
+    s.take(.Chats { chats: [wb_model.Chat { id: "c${k}", name: "C" } for k in 0..4] })
+    for k in 0..4 { s.chat_do("c${k}", .Pin { on: true }) }
+    assert s.out.filter({ c => c is .Pin { .. } }).len() == 3 && s.notice == words.PINS_FULL
+}
+
+test "in the list of a search the menu stands beside the chat that was clicked" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let b = bench()?
+        b.d.a.state.update(.Search { text: "grand" })
+        b.d.scene.invalidate()
+        b.settle()
+        let .Some(at) = b.d.a.state.model.chat_at("grandma") else { assert false; return }
+        let row = side_id().child("found").index(at)
+        b.right_click(row)
+        assert b.d.a.state.over == .Chat { id: "grandma", step: .Menu } && b.d.a.spot == b.d.scene.rect_of(row) && b.d.a.spot is .Some(_)
+    }
+}
+
 test "arrows and Enter work in the menu, and a no of the client is told" {
     provide { std.sys.Host, ui.WindowHost } {
         let b = bench()?
@@ -118,7 +166,7 @@ test "arrows and Enter work in the menu, and a no of the client is told" {
         b.put(.Key { key: .Down })
         b.put(.Key { key: .Enter })
         assert the(b, "owls").pinned > 0 && b.d.a.state.over is .None
-        b.d.a.state.doing = [99]
+        b.d.a.state.doing = [(99, false)]
         b.d.a.state.take(.Done { serial: 98, why: .Offline })
         assert b.d.a.state.notice.is_empty()
         b.d.a.state.take(.Done { serial: 99, why: .Offline })

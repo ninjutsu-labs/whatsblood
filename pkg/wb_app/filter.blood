@@ -38,10 +38,12 @@ pub fn State.keep(mut s: State, id: str) {
 /// Goes through the chats again, after any of them changed.
 pub fn State.sift(mut s: State) {
     s.archived = 0
-    for c in s.model.chats { if c.archived { s.archived += 1 } }
+    for i in 0..s.model.chats.len() { if s.model.chats[i].archived { s.archived += 1 } }
     // The last one has left it.
     if s.archived == 0 && s.filter == .Archive { s.filter = .All }
-    let out: Vec<u64> = []
+    // This runs for every event, so the list keeps its memory.
+    let out = std.mem.replace(mut s.passing_chats, [])
+    out.clear()
     for i in 0..s.model.chats.len() { if s.passes(s.model.chats[i]) { out.push(i) } }
     s.passing_chats = out
 }

@@ -33,3 +33,12 @@ test "a group can be deleted only after I left it" {
     let d = demo()
     assert heard(mut d, .DropChat { serial: 7, chat: "owls" }) == [wb_model.Event.Done { serial: 7, why: .NotAllowed }] && d.at("owls") is .Some(_)
 }
+
+test "what has a star stays when the chat is cleared and somebody wants that" {
+    let d = demo()
+    let .Some(i) = d.at("grandma") else { assert false; return }
+    let first = d.chatters[i].messages[0].id.clone()
+    d.chatters[i].messages[0].starred = true
+    let _ = heard(mut d, .ClearChat { serial: 7, chat: "grandma", stars: true })
+    assert d.chatters[i].messages.len() == 1 && d.chatters[i].messages[0].id == first
+}
