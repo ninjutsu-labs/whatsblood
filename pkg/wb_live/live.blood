@@ -692,6 +692,13 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
         let all: Vec<(str, str)> = match e {
             .Groups(groups) => [(g.jid.chat(), g.name.clone()) for g in groups],
             .GroupNews { chat, what: .Named(name), .. } => [(chat.chat(), name.clone())],
+            .NewNumber { who } => {
+                l.contacts = Map.new()
+                l.names = Map.new()
+                // Who has no name is called by the number, and that is another one now.
+                let name = try { l.contact(who)? } catch { why => return .Some(.Disk(why)) }
+                try { titles_in(l.client, [.Contact { who: who.clone(), name: name ?? "" }])? } catch { why => return .Some(.Disk(why)) }
+            },
             .State(changes) => {
                 l.contacts = Map.new()
                 l.names = Map.new()

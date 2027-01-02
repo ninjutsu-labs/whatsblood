@@ -256,7 +256,7 @@ priv fn Client.found(mut c: Client, n: Node, number: str) -> Option<Jid> needs {
         // number counts, and nobody is joined.
         let other = c.number_of(who)?
         if known != theirs || !c.may_pair(theirs, who)? || (other is .Some(_) && other != .Some(theirs.clone())) { return .Some(known) }
-        c.pair_up(theirs.user, who.user)
+        c.pair_up(theirs.user, who.user)?
         return .Some(who)
     }
     .None

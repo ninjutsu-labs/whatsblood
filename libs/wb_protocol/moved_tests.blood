@@ -1,0 +1,103 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+namespace wb_protocol
+
+priv fn new_number() -> Jid { jid("15550100077", USER_SERVER, 0) }
+
+priv fn from_mina(id: str, mut p: Peer, text: str, number: Jid) -> Node fails { wb_signal.SignalError } { with(message(id, mina(), p.writes(text, 1)?), address("sender_pn", number)) }
+
+/// Everything on the disk that still names this number, in the name of an entry or in what it holds.
+priv fn App.traces(a: App, number: Jid) -> Vec<str> {
+    let out: Vec<str> = []
+    for (key, data) in a.disk.entries() {
+        let inside = false
+        let word = std.bytes.of_str(number.user)
+        for i in 0..data.len() { if i + word.len() <= data.len() && data[i..i + word.len()].eq(word) { inside = true } }
+        if inside || key.contains(number.user) { out.push(key.clone()) }
+    }
+    out.sort()
+    out
+}
+
+test "somebody with a new number stays in their chat, and the old number leads to nobody" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let p = peer(a, true)?
+        // First only the number is known, then both.
+        assert outcome(mut a, message("1", mina_number(), p.writes("one", 1)?))? == "Mina: one | receipt:inactive"
+        assert outcome(mut a, from_mina("2", mut p, "two", mina_number()))? == "15550100002 is 100000000000002 Mina: two | receipt:inactive"
+        let s = a.on(from_mina("3", mut p, "three", new_number())?)?
+        assert s.events[0] == .NewNumber { who: mina() } && s.events[1] == .Person { lid: mina(), number: new_number() }
+        assert s.events[2] is .Message { chat, .. } && chat == mina()
+        assert a.traces(mina_number()).is_empty()
+        provide { Disk(a.disk) } {
+            assert a.c.number_of(mina())? == .Some(new_number()) && a.c.canonical(new_number())? == mina() && a.c.canonical(mina_number())? == mina_number()
+            assert a.c.name_of(mina())? == .Some("Mina")
+        }
+        // Somebody else gets the old number. They have a chat of their own, and Mina keeps hers.
+        let other = peer(a, false)?
+        let s = a.on(message("4", mina_number(), other.writes("who are you", 1)?))?
+        assert s.events[0] is .Message { chat, .. } && chat == mina_number()
+        let s = a.on(from_mina("5", mut p, "five", new_number())?)?
+        assert s.events.len() == 1 && s.events[0] is .Message { chat, .. } && chat == mina()
+        assert a.disk.contains("session/${session_name(mina())}") && a.disk.contains("session/${session_name(mina_number())}")
+        // And when their LID comes, it is another one.
+        let their = jid("100000000000009", "lid", 0)
+        let s = a.on(with(message("6", their, other.writes("me again", 1)?), address("sender_pn", mina_number())))?
+        assert s.events[0] == .Person { lid: their.clone(), number: mina_number() } && s.events[1] is .Message { chat, .. } && chat == their
+        provide { Disk(a.disk) } { assert a.c.canonical(mina_number())? == their && a.c.number_of(mina())? == .Some(new_number()) }
+    }
+}
+
+test "a server that changes a number back and forth changes no chat and loses no key" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let p = peer(a, true)?
+        let _ = a.on(from_mina("0", mut p, "first", mina_number())?)?
+        let size = a.disk.len()
+        for i in 1..9u64 {
+            let (now, old) = if i % 2 == 1 { (new_number(), mina_number()) } else { (mina_number(), new_number()) }
+            let s = a.on(from_mina("$i", mut p, "text $i", now)?)?
+            assert s.events.len() == 3 && s.events[2] is .Message { chat, .. } && chat == mina()
+            assert a.traces(old).is_empty() && a.disk.len() == size
+        }
+    }
+}
+
+test "everything under the old number goes to the person, and what is there already stays" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        provide { Disk(a.disk) } { a.c.pair_up(mina_number().user, mina().user)? }
+        a.keep(a.c.finish())
+        let waits: fn(str) -> Vec<u8> = { id => (Node { tag: "held", content: .Nodes([Node { tag: "message", attrs: [attr("id", id)] }]) }).encode() }
+        let text: fn(str) -> Vec<u8> = { s => std.bytes.of_str(s).clone() }
+        let put: Vec<(str, Vec<u8>)> = [
+            ("account/15550100002@s.whatsapp.net", text("account")), ("contact/15550100002@s.whatsapp.net", text("old")), ("contact/100000000000002@lid", text("new")),
+            ("group/77/15550100002:3@s.whatsapp.net", text("group key")), ("file/15550100002@s.whatsapp.net M1", text("file")), ("unproven/15550100002:3@s.whatsapp.net", text("x")),
+            ("twin/15550100002@s.whatsapp.net", text("guess")), ("held/15550100002:0@s.whatsapp.net", waits("A")), ("held/100000000000002:0@lid", waits("B"))
+            // These are about others: a longer number, a shorter one, a group and the id of a message.
+            ("contact/155501000021@s.whatsapp.net", text("a")), ("contact/1555010000@s.whatsapp.net", text("b")), ("crowd/15550100002", text("c")), ("file/88@g.us /15550100002@s.whatsapp.net", text("d"))
+        ]
+        for (key, data) in put { a.disk.insert(key.clone(), data.clone()) }
+        provide { Disk(a.disk) } { a.c.pair_up(new_number().user, mina().user)? }
+        a.keep(a.c.finish())
+        assert a.traces(mina_number()) == ["contact/155501000021@s.whatsapp.net", "crowd/15550100002", "file/88@g.us /15550100002@s.whatsapp.net"]
+        for (key, want) in [("account/100000000000002@lid", "account"), ("contact/100000000000002@lid", "new"), ("group/77/100000000000002:3@lid", "group key"), ("file/100000000000002@lid M1", "file"), ("unproven/100000000000002:3@lid", "x"), ("contact/1555010000@s.whatsapp.net", "b")] {
+            assert a.disk.get(key)?.eq(text(want))
+        }
+        provide { Disk(a.disk) } { assert [n.text("id") ?? "" for n in a.c.held("held/100000000000002:0@lid")?] == ["A", "B"] }
+    }
+}
+
+test "the phone's old list does not bring an old number back" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        provide { Disk(a.disk) } { a.c.pair_up(new_number().user, mina().user)? }
+        a.keep(a.c.finish())
+        let old = provide { Disk(a.disk) } { a.c.meet(Outline { people: [(mina(), mina_number())], names: [], messages: 0, chats: [] })? }
+        a.keep(old)
+        provide { Disk(a.disk) } { assert a.c.number_of(mina())? == .Some(new_number()) && a.c.canonical(mina_number())? == mina_number() }
+    }
+}
