@@ -108,6 +108,7 @@ fn Fact.event(e: wb_protocol.Event) -> Option<Fact> {
         .CaughtUp => "caught up",
         .Unreadable { why, more, .. } => "unreadable, ${signal_word(why)}, ${if more { "asked again" } else { "given up" }}",
         .Moved { .. } => "a number has moved to another person",
+        .NewNumber { .. } => "somebody has a new number",
         .Impostor { .. } => "an impostor",
         .Unproven { .. } => "a device without a proof",
         .NotSigned { .. } => "a device that is not signed",

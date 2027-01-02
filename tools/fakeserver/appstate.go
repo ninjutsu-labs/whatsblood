@@ -286,11 +286,8 @@ func (s *Server) TellState(names ...string) error {
 		inside = append(inside, waBinary.Node{Tag: "collection", Attrs: waBinary.Attrs{"name": name, "version": s.collectionOf(name).version}})
 	}
 	node.Content = inside
-	s.wait(node)
-	if s.online == nil || s.state.Phase != "ready" {
-		return nil
-	}
-	return s.online.WriteNode(ctx, node)
+	s.deliver(ctx, node)
+	return nil
 }
 
 // answerState answers a question for what is new in some collections. A patch

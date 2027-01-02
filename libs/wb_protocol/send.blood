@@ -102,6 +102,32 @@ priv fn outbox_key(id: str) -> str { "outbox/$id" }
 priv fn sent_key(id: str) -> str { "sent/$id" }
 fn stale_key(person: str) -> str { "stale/$person" }
 
+priv fn instead(j: Jid, old: Jid, who: Jid) -> Jid {
+    if without_device(j) == old { Jid { user: who.user.clone(), server: who.server.clone(), device: j.device } } else { j.clone() }
+}
+
+/// Messages to this number were for this person, whoever has the number now.
+fn Client.redirect(mut c: Client, old: Jid, who: Jid) needs { Vault } fails { VaultError } {
+    for prefix in ["outbox/", "sent/"] {
+        for key in c.names(prefix)? {
+            let saved = c.saved_message(key)? ?? continue
+            if Jid.from_chat(saved.to) != .Some(old.clone()) { continue }
+            saved.to = who.chat()
+            c.put(key, .Some(saved.encode()))
+        }
+    }
+    for i in 0..c.desk.errands.len() {
+        c.desk.errands[i].to = instead(c.desk.errands[i].to, old, who)
+        if c.desk.errands[i].again is .Some(a) { c.desk.errands[i].again = .Some(Again { device: instead(a.device, old, who), ..a.clone() }) }
+    }
+    // Who has the number now is asked anew.
+    let _ = c.desk.devices.remove(old.chat())
+    if c.desk.doubted.remove(old.chat()) ?? false { let _ = c.desk.doubted.insert(who.chat(), true) }
+    let names: Vec<str> = []
+    for (name, _) in c.desk.unsigned.entries() { if name.starts_with("${old.user}:") && name.ends_with("@${old.server}") { names.push(name.clone()) } }
+    for name in names { let _ = c.desk.unsigned.remove(name) }
+}
+
 /// Loads what was not confirmed before the last end, in the old order.
 fn Client.load_outbox(mut c: Client) needs { Vault } fails { VaultError } {
     for key in Vault.keys("outbox/")? {
@@ -364,7 +390,7 @@ priv fn Client.on_devices(mut c: Client, user: Node, people: [Jid]) needs { Vaul
     c.desk.devices.insert(who.chat(), found)
     if who.server == USER_SERVER && user.child("lid") is .Some(l) && l.address("val") is .Some(lid) {
         if c.canonical(who)? == who && lid.server == LID_SERVER {
-            if c.may_pair(who, lid)? { c.pair_up(who.user, lid.user) } else { c.events.push(.Moved { number: without_device(who), lid: without_device(lid) }) }
+            if c.may_pair(who, lid)? { c.pair_up(who.user, lid.user)? } else { c.events.push(.Moved { number: without_device(who), lid: without_device(lid) }) }
         }
     }
 }

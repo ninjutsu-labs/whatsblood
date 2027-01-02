@@ -16,12 +16,29 @@ priv fn person(mut db: bsqlite.Database, who: str) -> str needs { std.sys.Fs } f
     if rows.is_empty() { who.clone() } else { word(rows, 0, 0) }
 }
 
+/// A person has one other address at most. When another one comes, somebody else may get the one from before. So the old rows
+/// take the address that stays, although that means to look through all messages: it happens once in years.
+priv fn leave(mut db: bsqlite.Database, chat: str, was: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params("SELECT was FROM also WHERE chat = ? AND was != ?", [t(chat), t(was)])?
+    for r in 0..rows.len() {
+        let old = word(rows, r, 0)
+        for (table, who) in [("msg", "sender"), ("reaction", "who"), ("named", "who"), ("vote", "who")] { let _ = db.exec_params("UPDATE $table SET $who = ? WHERE $who = ?", [t(chat), t(old)])? }
+        // Under both addresses somebody counts once, and has read it when one of them has.
+        // The first time counts, and 0 means never.
+        let first: fn(str) -> str = { x => "$x = CASE WHEN $x = 0 OR (excluded.$x > 0 AND excluded.$x < $x) THEN excluded.$x ELSE $x END" }
+        let _ = db.exec_params("INSERT INTO reach SELECT msg, ?, got, seen FROM reach WHERE who = ? ON CONFLICT (msg, who) DO UPDATE SET ${first("got")}, ${first("seen")}", [t(chat), t(old)])?
+        let _ = db.exec_params("DELETE FROM reach WHERE who = ?", [t(old)])?
+        let _ = db.exec_params("DELETE FROM also WHERE was = ?", [t(old)])?
+    }
+}
+
 priv fn join(mut db: bsqlite.Database, chat: str, was: str) needs { std.sys.Fs } fails { bsqlite.Error } {
     if chat == was || chat.is_empty() || was.is_empty() { return }
     // What was cleared in one of them says nothing about the messages of the other. So it goes now, also when that takes a
     // moment: two chats become one only once, and hardly ever within the seconds of a clearing.
     while clear_some(mut db, chat)? {}
     while clear_some(mut db, was)? {}
+    leave(mut db, chat, was)?
     let _ = db.exec_params("UPDATE also SET chat = ? WHERE chat = ?", [t(chat), t(was)])?
     let _ = db.exec_params("DELETE FROM also WHERE was = ?", [t(chat)])?
     let _ = db.exec_params("INSERT OR REPLACE INTO also VALUES (?, ?)", [t(was), t(chat)])?
