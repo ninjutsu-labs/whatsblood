@@ -124,6 +124,7 @@ pub fn halt_title(why: wb_model.Halt) -> str {
         .Unclear => "Whatsblood has stopped trying"
         .KeyLost => "The key for your link is lost"
         .OtherAccount { .. } => "This is another account"
+        .NeedsPasskey => "WhatsApp asks for a passkey to link this account"
         .WrongClock { .. } => "The clock of this computer seems to be wrong"
     }
 }
@@ -143,6 +144,7 @@ pub fn halt_more(why: wb_model.Halt, now: i64, since: i64, zone: i64) -> str {
         .Unclear => "The connection to WhatsApp does not hold, and we do not know why."
         .KeyLost => "Please link your phone again. ${STILL_HERE}"
         .OtherAccount { phone_knows } => "The chats on this computer belong to the one before. Delete them first, or link the one before.${if phone_knows { "" } else { " ${TELL_PHONE}" }}"
+        .NeedsPasskey => "Whatsblood cannot do that yet. Nothing was linked."
         .WrongClock { server } => "It says ${moment(now, zone)}.${if server > 0 { " WhatsApp says ${moment(server, zone)}." } else { "" }} Please correct it."
     }
 }

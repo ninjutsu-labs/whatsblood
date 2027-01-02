@@ -3,6 +3,52 @@
 Gaps and surprises we met, with our way round. Found with Blood 0.0.30 unless it says otherwise. Check them at every upgrade: when one is
 gone, the way round can go too.
 
+## To report to the makers of Blood
+
+Nothing has been reported yet. We collect first, and report everything together later. Before a report: try it with the newest Blood, as it may
+be gone, and have an example of a few lines. A hole in the security never stands here: this file is public, and such a thing is reported in private.
+
+Kind: **bug** = does something wrong, **slow**, **missing** = a wish, **unclear** = works as meant, but one falls over it.
+
+| | Kind | What | More under | Small example | Reported |
+|---|---|---|---|:---:|:---:|
+| 1 | bug | Linux: a line with Hebrew or Arabic and Latin letters stands in the wrong order | Window | ✅ | ⬜ |
+| 2 | bug | Windows: every line is laid out from left to right, so Hebrew and Arabic are backwards | Window | ✅ | ⬜ |
+| 3 | bug | Arabic letters are not joined when the line begins with another script | Window | ⬜ | ⬜ |
+| 4 | bug | Browser: every letter counts as 7 points wide, so words are cut off | Browser | ⬜ | ⬜ |
+| 5 | bug | Browser: pictures reach the page but are never painted | Browser | ⬜ | ⬜ |
+| 6 | bug | Browser: a text field with several lines gets no HTML field, so Backspace does nothing | Browser | ⬜ | ⬜ |
+| 7 | bug | Browser: with WebGPU the page broke off and stayed empty (seen with a software graphics card only) | Browser | ⬜ | ⬜ |
+| 8 | bug | After one failed write a database connection is finished, also when the disk has room again | Database | ⬜ | ⬜ |
+| 9 | bug | `blood check` and the tests accept a call to a function of another system, only `blood build` refuses it | Clicks and emoji | ⬜ | ⬜ |
+| 10 | bug | `Style.rotation` of a plain box is not drawn in a picture taken without a window | Motion | ⬜ | ⬜ |
+| 11 | bug | `Window.set_ui_scale` lets the window itself grow on Linux and Windows, not on a Mac | Window | ⬜ | ⬜ |
+| 12 | slow | "The newest rows of one group" reads the whole group, 164 ms for `max(n)` in 300,000 rows | Database | ✅ | ⬜ |
+| 13 | slow | An index with a condition is used only when it is named | Database | ✅ | ⬜ |
+| 14 | slow | A full-text search with very many hits fails, although only 50 rows are wanted | Database | ✅ | ⬜ |
+| 15 | missing | Dropping files on a window on Linux | Window | – | ⬜ |
+| 16 | missing | Bringing a window on Linux to the front after a click on a notification | Window | – | ⬜ |
+| 17 | missing | Waking the window from another thread: `post_event` is described as safe, but refused | Window | ✅ | ⬜ |
+| 18 | missing | An icon in the tray | Roadmap | – | ⬜ |
+| 19 | missing | Taking a file into the program | Window | – | ⬜ |
+| 20 | missing | AES decryption, CBC, and a public AES round | Encryption | – | ⬜ |
+| 21 | missing | proto2 in `bproto` | Protocol buffers | – | ⬜ |
+| 22 | missing | A switch for the static C library on Windows | Window | – | ⬜ |
+| 23 | missing | Asking whether the system wants less motion | Motion | – | ⬜ |
+| 24 | unclear | The message of the C compiler is hidden when a C file does not compile | Good to know | ⬜ | ⬜ |
+| 25 | unclear | `std.path.parent` and `join` split at `/` alone, on Windows too | One window, one store | ✅ | ⬜ |
+
+## Browser (`ui.web`)
+
+Met on 2 January 2027, when our window first ran as WebAssembly in Chromium. Blood's source of 1 January has the same four.
+
+- **Widths of letters.** The host counts with a fixed width (`ui.OutlineText {}` in `Surface.step_with`), and one cannot pass a measure in. Way round: the page
+  measures the letters once, and a copy of `surface.blood` takes the numbers.
+- **Pictures** arrive as data with place and number, but the JavaScript does not paint them, and there is no way to upload one.
+- **A text field with several lines** gets no HTML field. So there is no Backspace; by the code there is also no paste, no input method, no keyboard on a phone and no
+  name for a screen reader.
+- **WebGPU** ended with "Graphics device lost" on the software graphics of headless Chromium. Not tried on a real card. We draw with Canvas 2D.
+
 ## Encryption
 
 **No AES instructions for packages.** `@intrinsic` is allowed only inside the standard library, and 0.0.30 has no public function for an

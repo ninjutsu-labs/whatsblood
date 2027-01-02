@@ -31,7 +31,7 @@ fn pair_success(answer: Vec<u8>) -> Node {
     let who = Node { tag: "device", attrs: [address("jid", jid("15550100001", "s.whatsapp.net", 5)), address("lid", jid("100000000000001", "lid", 5))] }
     Node {
         tag: "iq",
-        attrs: [attr("id", "7"), attr("type", "set")],
+        attrs: [address("from", server_jid()), attr("id", "7"), attr("type", "set")],
         content: .Nodes([Node { tag: "pair-success", content: .Nodes([who, Node { tag: "device-identity", content: .Bytes(answer.clone()) }]) }]),
     }
 }
@@ -182,10 +182,183 @@ test "a linked device cannot be linked to another account" {
             let s = a.on(pair_success(phone_answer(a.c.device, 0)?))?
             assert s.events.len() == 1 && s.events[0] is .Refused(_)
             let asked = Node { tag: "pair-device", content: .Nodes([Node { tag: "ref", content: .Bytes(b"2@x".to_vec()) }]) }
-            let codes = a.on(Node { tag: "iq", attrs: [attr("id", "1"), attr("type", "set")], content: .Nodes([asked]) })?
+            let codes = a.on(Node { tag: "iq", attrs: [address("from", server_jid()), attr("id", "1"), attr("type", "set")], content: .Nodes([asked]) })?
             assert codes.events.len() == 1 && codes.events[0] is .Refused(_)
             assert a.disk.get("device")?.eq(before)
         }
+    }
+}
+
+fn pair_device(from: Jid) -> Node {
+    let refs = [Node { tag: "ref", content: .Bytes(std.bytes.of_str(r).clone()) } for r in ["2@a", "2@b"]]
+    Node { tag: "iq", attrs: [address("from", from), attr("id", "1"), attr("type", "set")], content: .Nodes([Node { tag: "pair-device", content: .Nodes(refs) }]) }
+}
+
+fn while_linking(type: str, child: str, from: Jid) -> Node {
+    Node { tag: "notification", attrs: [attr("id", "k1"), attr("type", type), address("from", from)], content: .Nodes([Node { tag: child.clone() }]) }
+}
+
+test "only the server links" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        for n in [pair_device(mina()), pair_device(jid("15550100001", "s.whatsapp.net", 0))] {
+            let s = a.on(n)?
+            assert s.nodes.len() == 0 && s.events.len() == 1 && s.events[0] is .Refused(_)
+        }
+        let n = pair_success(phone_answer(a.c.device, 0)?)
+        n.attrs = [attr("id", "7"), attr("type", "set")]
+        let s = a.on(n)?
+        assert s.nodes.len() == 0 && s.events.len() == 1 && s.events[0] is .Refused(_)
+        assert a.c.device.jid is .None && a.disk.len() == 0
+        // The secret is still good.
+        assert a.on(pair_success(phone_answer(a.c.device, 0)?))?.events[0] is .Linked
+    }
+}
+
+test "a question for a passkey ends this try, and nothing is linked" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let _ = a.on(pair_device(server_jid()))?
+        // Nobody else can end it.
+        let s = a.on(while_linking("passkey_prologue_request", "passkey_request_options", mina()))?
+        assert s.events.len() == 0
+        s = a.on(while_linking("passkey_prologue_request", "passkey_request_options", server_jid()))?
+        assert s.events.len() == 1 && s.events[0] is .NeedsPasskey
+        assert s.nodes.len() == 1 && s.nodes[0].tag == "ack" && s.changes.len() == 0
+        // Whatever comes now is too late.
+        s = a.on(pair_success(phone_answer(a.c.device, 0)?))?
+        assert s.events.len() == 0 && s.nodes.len() == 0 && a.disk.len() == 0
+        // It does not end a link that is there.
+        let b = linked_app()?
+        s = b.on(while_linking("passkey_prologue_request", "passkey_request_options", server_jid()))?
+        assert s.events.len() == 0 && s.nodes.len() == 1
+        assert b.log_in(40)?.len() == 0
+    }
+}
+
+test "the codes get a new secret when the server wants it, and the old one links nothing" {
+    for child in ["companion_reg_refresh", "pair-device-rotate-qr"] {
+        provide { std.sys.Host } {
+            let a = new_app()?
+            // Before there are codes it is only remembered.
+            let first = a.c.device.link_secret
+            let s = a.on(while_linking("companion_reg_refresh", child, server_jid()))?
+            assert s.events.len() == 0 && s.nodes.len() == 1 && a.c.device.link_secret != first
+            // The list that comes last counts, alone.
+            let _ = a.on(pair_device(server_jid()))?
+            let .Codes(old) = a.on(pair_device(server_jid()))?.events[0].clone() else { assert false; return }
+            let late = pair_success(phone_answer(a.c.device, 0)?)
+            assert a.on(while_linking("companion_reg_refresh", "other", server_jid()))?.events.len() == 0
+            assert a.on(while_linking("companion_reg_refresh", child, mina()))?.events.len() == 0
+            s = a.on(while_linking("companion_reg_refresh", child, server_jid()))?
+            let .Codes(new) = s.events[0].clone() else { assert false; return }
+            assert s.events.len() == 1 && old.len() == 2 && new.len() == 2
+            for i in 0..2 {
+                let (was, now) = (old[i].split(","), new[i].split(","))
+                // The reference and the keys are the same, the secret is not.
+                assert now[0] == was[0] && now[1] == was[1] && now[2] == was[2] && now[3] != was[3] && now[4] == was[4]
+            }
+            assert a.on(late)?.events[0] is .Refused(_)
+            assert a.on(pair_success(phone_answer(a.c.device, 0)?))?.events[0] is .Linked
+            // And a linked device gets no secret any more.
+            s = a.on(while_linking("companion_reg_refresh", child, server_jid()))?
+            assert s.events.len() == 0 && a.c.device.link_secret is .None
+        }
+    }
+}
+
+test "a phone that is too old, and a notification that we do not know" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let old = Node { tag: "ib", attrs: [address("from", server_jid())], content: .Nodes([Node { tag: "downgrade_webclient" }]) }
+        let s = a.on(old)?
+        assert s.events.len() == 1 && s.events[0] is .PhoneCannotLink
+        for (type, name) in [("crsc_continuation", "crsc_continuation"), ("Mina is here", "? of 12 letters"), ("", "? of 0 letters")] {
+            s = a.on(while_linking(type, "x", server_jid()))?
+            assert s.nodes.len() == 1 && s.events.len() == 1 && s.events[0] == .Strange(name.clone())
+        }
+        // Also between the yes of the phone and the new connection, and not after it.
+        let _ = a.on(pair_success(phone_answer(a.c.device, 0)?))?
+        assert a.on(while_linking("something", "x", server_jid()))?.events.len() == 1
+        a.restart()?
+        assert a.on(while_linking("something", "x", server_jid()))?.events.len() == 0
+        assert a.on(old)?.events.len() == 0
+    }
+}
+
+/// Until the one-time keys go up. Gives their list, and the number of the question.
+fn App.sends_keys(mut a: App, left: u64) -> (Vec<Node>, str) needs { std.sys.Random } fails { VaultError } {
+    let question = a.on(Node { tag: "success" })?.nodes[0].clone()
+    let up = a.on(answer(question.text("id") ?? "", [count_node(left)]))?.nodes[0].clone()
+    (listed(up), (up.text("id") ?? "").clone())
+}
+
+test "keys that may not have arrived go up again, and none is left over" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let _ = a.on(pair_success(phone_answer(a.c.device, 0)?))?
+        let (first, _) = a.sends_keys(0)?
+        assert first.len() == FIRST_PREKEYS.to_u64()
+        // The line ends before the answer, twice. Somebody has used one of them: it had arrived after all.
+        let _ = a.disk.remove("prekey/3")
+        for i in 0..2 {
+            a.restart()?
+            let (again, id) = a.sends_keys(0)?
+            assert again.len() == first.len() - 1 && again[0] == first[0] && again[2] == first[3]
+            assert a.count("prekey/") == again.len() && a.count("upload") == 1
+            if i == 1 { let _ = a.on(answer(id, []))? }
+        }
+        assert a.count("upload") == 0
+        // Confirmed, so the next ones are new.
+        a.restart()?
+        let (more, _) = a.sends_keys(2)?
+        assert more.len() == MORE_PREKEYS.to_u64()
+        for number in key_numbers(more) { for o in key_numbers(first) { assert !o.eq(number) } }
+        // The answer is lost, and the server says that it has them.
+        a.restart()?
+        assert a.count("upload") == 1
+        assert a.log_in(50)?.len() == 0 && a.count("upload") == 0
+    }
+}
+
+test "few keys that may not have arrived go up with new ones" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let _ = a.on(pair_success(phone_answer(a.c.device, 0)?))?
+        let _ = a.sends_keys(0)?
+        // All but the last three are used.
+        for i in 1..FIRST_PREKEYS - 2 { let _ = a.disk.remove("prekey/$i") }
+        for _i in 0..2 {
+            a.restart()?
+            let (keys, _) = a.sends_keys(0)?
+            let numbers = key_numbers(keys)
+            assert keys.len() == MORE_PREKEYS.to_u64() && a.count("prekey/") == keys.len()
+            for i in 0..keys.len() { assert numbers[i].eq(big_endian(FIRST_PREKEYS - 2 + i.to_u32(), 3)) }
+        }
+    }
+}
+
+test "without new keys the client reads all the same, and sends others the next time" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let _ = a.on(pair_success(phone_answer(a.c.device, 0)?))?
+        let (first, id) = a.sends_keys(0)?
+        let no = Node { tag: "iq", attrs: [attr("id", id), attr("type", "error")] }
+        let s = a.on(no)?
+        assert s.events.len() == 1 && s.events[0] is .Refused(_)
+        assert s.nodes.len() == 1 && s.nodes[0].child("active") is .Some(_)
+        assert a.on(answer(s.nodes[0].text("id") ?? "", []))?.events[0] is .Ready
+        // Logged in already: no second time.
+        let up = a.on(few_left(2))?.nodes[1].clone()
+        assert listed(up).len() == MORE_PREKEYS.to_u64()
+        for number in key_numbers(listed(up)) { for o in key_numbers(first) { assert !o.eq(number) } }
+        assert a.on(Node { tag: "iq", attrs: [attr("id", up.text("id") ?? ""), attr("type", "error")] })?.nodes.len() == 0
+        assert a.count("upload") == 0
+        // Nor does it stop us when the server does not count them.
+        a.restart()?
+        let question = a.on(Node { tag: "success" })?.nodes[0].clone()
+        s = a.on(Node { tag: "iq", attrs: [attr("id", question.text("id") ?? ""), attr("type", "error")] })?
+        assert s.nodes.len() == 1 && s.nodes[0].child("active") is .Some(_)
     }
 }
 

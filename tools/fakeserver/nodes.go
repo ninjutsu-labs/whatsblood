@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/binary/token"
@@ -147,4 +148,27 @@ func writeNodeVectors(w io.Writer) error {
 	}
 	_, err := fmt.Fprintf(w, "    [\"%s\", \"02%x\"],\n]\n", nodeText(nodes[len(nodes)-1]), packed.Bytes())
 	return err
+}
+
+// What the real server says while linking, as whatsmeow reads it. Nobody of us
+// has seen it say so.
+
+func (s *Server) whileLinking(kind, child string, content any) waBinary.Node {
+	return waBinary.Node{
+		Tag:     "notification",
+		Attrs:   waBinary.Attrs{"from": types.ServerJID, "type": kind, "id": s.newID(), "t": time.Now().Unix()},
+		Content: []waBinary.Node{{Tag: child, Content: content}},
+	}
+}
+
+func (s *Server) passkeyRequest() waBinary.Node {
+	return s.whileLinking("passkey_prologue_request", "passkey_request_options", []byte(`{"challenge":"AAAA","rpId":"example.org"}`))
+}
+
+func (s *Server) newCodesRequest() waBinary.Node {
+	return s.whileLinking("companion_reg_refresh", "pair-device-rotate-qr", nil)
+}
+
+func phoneTooOld() waBinary.Node {
+	return waBinary.Node{Tag: "ib", Attrs: waBinary.Attrs{"from": types.ServerJID}, Content: []waBinary.Node{{Tag: "downgrade_webclient"}}}
 }

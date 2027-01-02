@@ -304,10 +304,19 @@ priv fn Node.words(n: Node) -> str {
     out
 }
 
+/// For something that we do not know at all, and want to find out about.
+fn name_or_length(s: str) -> str {
+    let word = harmless_word(s)
+    if word == "?" { "? of ${s.len()} letters" } else { word }
+}
+
 priv fn harmless_word(s: str) -> str {
     let number = s.len() > 0 && s.len() <= 4
     for b in std.bytes.of_str(s) { if b < '0' || b > '9' { number = false } }
-    let ours = match s { "md" | "pair-device" | "pair-device-sign" | "pair-success" | "ref" | "conflict" | "replaced" | "device_removed" | "ib" | "dirty" | "hist_sync" | "server-error" | "peer_msg" => true, _ => false }
+    let ours = match s { "md" | "pair-device" | "pair-device-sign" | "pair-success" | "ref" | "conflict" | "replaced" | "device_removed" | "ib" | "dirty" | "hist_sync" | "server-error" | "peer_msg"
+        // What can come while linking.
+        | "passkey_prologue_request" | "passkey_request_options" | "crsc_continuation" | "primary_ephemeral_identity" | "companion_reg_refresh"
+        | "pair-device-rotate-qr" | "link_code_companion_reg" | "downgrade_webclient" => true, _ => false }
     if number || ours || token_code(s) is .Some(_) { s.clone() } else { "?" }
 }
 

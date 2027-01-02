@@ -412,6 +412,7 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, move
         "coming" => { d.a.state.linking.coming = .Past { percent: 34 } }
         // For looking at the cards that no test server plays.
         "pause" => d.a.state.hear(.Pause { until: d.a.state.now_ms + 170_000 })
+        "passkey" => d.a.state.take(.Halted { why: .NeedsPasskey })
         "unclear" => d.a.state.take(.Halted { why: .Unclear })
         "replaced" => d.a.state.take(.Halted { why: .Replaced })
         "other" => d.a.state.take(.Halted { why: .OtherAccount { phone_knows: false } })

@@ -21,10 +21,19 @@ priv const MAX_COUNTED: u64 = 1000
 
 @derive(std.Eq, std.Show)
 pub enum Event {
-    /// Show these as a QR code, one after the other: each is good for about 20 seconds, the first for 60.
+    /// Show these as a QR code, one after the other: each is good for about 20 seconds, the first for 60. When they come again,
+    /// the server wants a new secret in them: each takes the place and the time of the one before.
     Codes(Vec<str>)
     /// The phone accepted us. The server closes the connection next.
     Linked
+    /// WhatsApp asks for a passkey to link this account, and we cannot give one. Nothing was linked, and this client is of no
+    /// more use: a new try needs a new one.
+    NeedsPasskey
+    /// The phone that has read the code is too old to link a device. The codes stay good for another one.
+    PhoneCannotLink
+    /// A notification that we do not know, before the link is complete. It has only the name, or how long the name is when it
+    /// is none of those that the protocol uses.
+    Strange(str)
     /// Connect again with the same device: at once the first time, then with growing pauses.
     Reconnect
     /// The phone or the server ended the link. All keys are deleted; to go on, link a new device. The
@@ -169,6 +178,10 @@ pub struct Client {
     priv retries: Map<str, u64>
     priv waiting: Waiting
     priv question: u64
+    /// Not linked yet, or only on this connection.
+    priv linking: bool
+    /// What the server has given us for the QR codes.
+    priv refs: Vec<str> = []
     /// Logged in, and the server sends messages.
     priv ready: bool
     /// The link has ended, and all keys are gone. Nothing may write a new one.
@@ -195,6 +208,7 @@ pub struct Client {
 /// A client for a new device. Nothing is saved before the phone has accepted it.
 pub fn Client.new(move device: Device) -> Client {
     Client {
+        linking: device.jid is .None,
         device,
         changes: Map.new(),
         retries: Map.new(),
@@ -437,6 +451,7 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
     } else if n.tag == "ib" {
         if n.child("offline_preview") is .Some(p) { c.events.push(.Behind(std.text.parse_u64(p.text("count") ?? "") ?? 0)) }
         if n.child("offline") is .Some(_) { c.events.push(.CaughtUp) }
+        if n.child("downgrade_webclient") is .Some(_) && c.device.link_secret is .Some(_) { c.events.push(.PhoneCannotLink) }
     } else if n.tag == "stream:error" {
         c.hear_wait(n)
         // 515 asks for a new connection, and always comes after linking.
@@ -465,7 +480,7 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
         }
     } else if n.tag == "notification" && n.text("type") == .Some("encrypt") {
         c.acknowledge(n)
-        if n.address("from") == .Some(server_jid()) { c.on_count(n) } else if n.child("identity") is .Some(_) { c.on_new_identity(n)? }
+        if n.address("from") == .Some(server_jid()) { c.on_count(n)? } else if n.child("identity") is .Some(_) { c.on_new_identity(n)? }
     } else if n.tag == "notification" && n.text("type") == .Some("devices") {
         c.acknowledge(n)
         c.on_device_change(n)?
@@ -488,28 +503,41 @@ priv fn Client.handle(mut c: Client, n: Node) needs { Vault, std.sys.Random } fa
         if n.text("class") == .Some("message") { c.on_ack(n)? }
     } else if n.tag == "receipt" {
         c.on_receipt(n)?
+    } else if n.tag == "notification" && n.text("type") == .Some("passkey_prologue_request") {
+        c.acknowledge(n)
+        // A linked device cannot be linked once more, whoever asks.
+        if c.device.link_secret is .Some(_) && from_server(n) {
+            c.over = true
+            c.events.push(.NeedsPasskey)
+        }
+    } else if n.tag == "notification" && n.text("type") == .Some("companion_reg_refresh") {
+        c.acknowledge(n)
+        if from_server(n) && (n.child("companion_reg_refresh") is .Some(_) || n.child("pair-device-rotate-qr") is .Some(_)) { c.new_secret() }
     } else if n.tag == "notification" || n.tag == "call" {
         c.acknowledge(n)
+        if c.linking && n.tag == "notification" { c.events.push(.Strange(name_or_length(n.text("type") ?? ""))) }
     }
 }
 
 priv fn Client.on_iq(mut c: Client, n: Node) needs { Vault, std.sys.Random } fails { VaultError } {
     let kind = n.text("type") ?? ""
-    if n.child("pair-device") is .Some(asked) {
+    if (n.child("pair-device") is .Some(_) || n.child("pair-success") is .Some(_)) && !from_server(n) {
+        c.events.push(.Refused("somebody who is not the server wants to link"))
+    } else if n.child("pair-device") is .Some(asked) {
         if c.device.link_secret is .None {
             c.events.push(.Refused("the server wants to link a device that is linked"))
             return
         }
         c.answer(n, "result", .Empty)
-        let codes: Vec<str> = []
+        c.refs = []
         if asked.content is .Nodes(all) {
             for r in all {
                 if r.tag != "ref" { continue }
                 let text = std.bytes.to_str(r.bytes()) ?? ""
-                if text.len() > 0 && c.device.qr(text) is .Some(code) { codes.push(code) }
+                if text.len() > 0 { c.refs.push(text) }
             }
         }
-        c.events.push(.Codes(codes))
+        c.events.push(.Codes(c.codes()))
     } else if n.child("pair-success") is .Some(success) {
         c.on_linked(n, success)
     } else if (n.text("id") ?? "").starts_with(MEDIA_QUESTION) {
@@ -525,11 +553,36 @@ priv fn Client.on_iq(mut c: Client, n: Node) needs { Vault, std.sys.Random } fai
     } else if kind == "result" && n.text("id") == .Some("wb-${c.question}") {
         c.on_result(n)?
     } else if kind == "error" && n.text("id") == .Some("wb-${c.question}") {
+        let was = c.waiting
         c.waiting = .Nothing
         c.events.push(.Refused("the server refused a request"))
+        // The next time others go up. These stay here: perhaps it has them already, and somebody uses one.
+        if was == .Upload { c.uploaded()? }
+        // Without new keys we can still read.
+        if (was == .Count || was == .Upload) && !c.ready { c.go_active() }
     } else if kind == "get" && (n.text("xmlns") == .Some("urn:xmpp:ping") || n.child("ping") is .Some(_)) {
         c.answer(n, "result", .Empty)
     }
+}
+
+priv fn from_server(n: Node) -> bool { n.address("from") == .Some(server_jid()) }
+
+/// The texts of the QR codes. None when the device is linked.
+priv fn Client.codes(c: Client) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in c.refs { if c.device.qr(r) is .Some(code) { out.push(code) } }
+    out
+}
+
+/// The server wants codes with another secret. Who has read an old one cannot link with it any more.
+priv fn Client.new_secret(mut c: Client) needs { std.sys.Random } {
+    if c.device.link_secret is .None { return }
+    let .Ok(bytes) = try wb_signal.random_bytes(32) else {
+        c.events.push(.Refused("the system gives no random numbers for a new secret"))
+        return
+    }
+    c.device.link_secret = wb_signal.key32(bytes)
+    if !c.refs.is_empty() { c.events.push(.Codes(c.codes())) }
 }
 
 priv fn Client.on_linked(mut c: Client, n: Node, success: Node) needs { std.sys.Random } {
@@ -570,13 +623,16 @@ priv fn Client.on_result(mut c: Client, n: Node) needs { Vault, std.sys.Random }
         .Count => {
             let count = n.child("count") ?? Node { tag: "count" }
             let value = std.text.parse_u64(count.text("value") ?? "0") ?? 0
-            if value < LOW_PREKEYS { c.upload_prekeys() } else { c.go_active() }
+            if value < LOW_PREKEYS { c.upload_prekeys()? } else { c.uploaded()?; c.go_active() }
         },
-        .Upload => if !c.ready { c.go_active() },
+        .Upload => {
+            c.uploaded()?
+            if !c.ready { c.go_active() }
+        },
         .Active => {
             c.ready = true
             c.events.push(.Ready)
-            if c.low { c.upload_prekeys() }
+            if c.low { c.upload_prekeys()? }
             c.ask_wanted()?
             c.ask_groups()?
             c.pump_state()?
@@ -587,11 +643,11 @@ priv fn Client.on_result(mut c: Client, n: Node) needs { Vault, std.sys.Random }
 }
 
 /// The server says by itself how many of our one-time keys it still has.
-priv fn Client.on_count(mut c: Client, n: Node) needs { std.sys.Random } {
+priv fn Client.on_count(mut c: Client, n: Node) needs { Vault, std.sys.Random } fails { VaultError } {
     let count = n.child("count") ?? return
     let left = std.text.parse_u64(count.text("value") ?? "") ?? return
     if left >= LOW_PREKEYS { return }
-    if c.ready && c.waiting == .Nothing { c.upload_prekeys() } else if c.waiting == .Active { c.low = true }
+    if c.ready && c.waiting == .Nothing { c.upload_prekeys()? } else if c.waiting == .Active { c.low = true }
 }
 
 priv fn Client.go_active(mut c: Client) { c.ask(.Active, "set", "passive", [Node { tag: "active" }]) }
@@ -606,18 +662,49 @@ priv fn key_node(tag: str, id: u32, public: [u8; 32]) -> Node {
     }
 }
 
-priv fn Client.upload_prekeys(mut c: Client) needs { std.sys.Random } {
-    c.low = false
-    let keys: Vec<Node> = []
-    // The first one has the number 1.
-    let count = if c.device.next_prekey == 1 { FIRST_PREKEYS } else { MORE_PREKEYS }
-    for _i in 0..count {
-        keys.push(c.new_prekey() ?? {
-            c.events.push(.Refused("the system gives no random numbers for new keys"))
-            return
-        })
+/// The keys that went up the last time, "first count" for each row of numbers, until we know that the server has them.
+priv const UPLOAD_KEY: str = "upload"
+
+/// Those of them that nobody has used.
+priv fn Client.unsure_keys(c: Client) -> Vec<Node> needs { Vault } fails { VaultError } {
+    let out: Vec<Node> = []
+    let parts = (std.bytes.to_str(c.entry(UPLOAD_KEY)? ?? []) ?? "").split(" ")
+    for k in 0..parts.len() / 2 {
+        let first = std.text.parse_u64(parts[2 * k]) ?? return out
+        let count = std.text.parse_u64(parts[2 * k + 1]) ?? return out
+        for i in 0..std.num.min(count, FIRST_PREKEYS.to_u64()) {
+            let id = ((first + i - 1) % 0xffffff + 1).to_u32()
+            if c.entry(prekey_key(id))? is .Some(private) { out.push(key_node("key", id, saved_pair(private)?.public)) }
+        }
     }
-    c.put(DEVICE_KEY, .Some(c.device.save()))
+    out
+}
+
+/// The server has the keys.
+priv fn Client.uploaded(mut c: Client) needs { Vault } fails { VaultError } {
+    if c.entry(UPLOAD_KEY)? is .Some(_) { c.put(UPLOAD_KEY, .None) }
+}
+
+priv fn Client.upload_prekeys(mut c: Client) needs { Vault, std.sys.Random } fails { VaultError } {
+    c.low = false
+    // The line may have ended before they arrived. The same ones again, so that none is left that nobody can use. If they had
+    // arrived after all, two people may get the same one. Then the second message cannot be read, and is asked for again.
+    let keys = c.unsure_keys()?
+    let first = c.device.next_prekey
+    // The first one of all has the number 1.
+    let wanted = if first == 1 { FIRST_PREKEYS } else { MORE_PREKEYS }.to_u64()
+    if keys.len() < wanted {
+        let count = wanted - keys.len()
+        let before = if keys.is_empty() { "" } else { "${std.bytes.to_str(c.entry(UPLOAD_KEY)? ?? []) ?? ""} " }
+        for _i in 0..count {
+            keys.push(c.new_prekey() ?? {
+                c.events.push(.Refused("the system gives no random numbers for new keys"))
+                return
+            })
+        }
+        c.put(UPLOAD_KEY, .Some(std.bytes.of_str("$before$first $count").clone()))
+        c.put(DEVICE_KEY, .Some(c.device.save()))
+    }
     c.ask(.Upload, "set", "encrypt", [
         Node { tag: "registration", content: .Bytes(big_endian(c.device.registration, 4)) },
         Node { tag: "type", content: .Bytes([5]) },
