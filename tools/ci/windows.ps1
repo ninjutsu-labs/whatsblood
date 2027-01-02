@@ -147,6 +147,7 @@ function Invoke-Try {
   if ($p.WaitForExit(8000)) { throw "the program closed by itself: $($p.ExitCode)" }
   $p.Refresh()
   "window: '$($p.MainWindowTitle)', memory of its own: $([math]::Round($p.PrivateMemorySize64 / 1MB)) MB"
+  try { & "$PSScriptRoot\memory.ps1" -Id $p.Id } catch { "no answer: $_" }
   $p.Kill()
 
   "a notification"
