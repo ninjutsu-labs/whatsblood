@@ -152,23 +152,36 @@ priv fn Scenery.frame(a: Scenery, id: str, room_w: f32, room_h: f32) -> Frame {
     Frame { w: size.w, h: size.h, room_w, room_h }
 }
 
+/// The picture to show large, and whether its file is broken.
+priv fn Scenery.large(a: Scenery, id: str) -> (Option<ui.ImageId>, bool) {
+    match a.full(id) {
+        .Some(p) => (Option<ui.ImageId>.Some(p.image), p.image.is_none())
+        // The small one from the conversation is there at once. The large one takes its place.
+        .None => (if a.photo(id) is .Some(p) && !p.cut && !p.image.is_none() { Option<ui.ImageId>.Some(p.image) } else { Option<ui.ImageId>.None }, false)
+    }
+}
+
+/// Marks a small photo that was just drawn. The large one takes the mark as soon as it is there, and gives it back when it closes: so the
+/// library lets one grow out of the other.
+pub fn mark_photo(a: Scenery, id: str, mut v: ui.View<Msg>) {
+    let taken = a.state.over is .Photo { .. } && a.state.grown == id && a.large(id).0 is .Some(_)
+    if !taken { v.shared("photo ${id}") }
+}
+
 priv fn viewer(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
     let white = ui.Color.from_rgb(0xffffff, 1.0)
     let soft = ui.Color.from_rgb(0xffffff, 0.75)
-    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)), clip_children: true, fade_enter: true, fade_exit: true, transition: .Curve(QUICK_SPRING.enter) })
+    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)), clip_children: true })
     let st_text = ink(mut v, 15.0, white, false)
     let room = v.vp()
     let st_bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 12.0) })
     let f = a.frame(id, room.w, room.h)
     let z = a.state.zoom.held(f)
-    v.stack("photo", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+    let st_all = v.style(ui.Style { fade_enter: true, fade_exit: true, transition: .Curve(QUICK_SPRING.enter) })
+    v.stack("photo", ui.Box { style: st_all, w: .Fill, h: .Fill }, |mut v| {
         v.col("viewer", ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
             if a.state.is_film(id) { film_view(a, id, room.w - 48.0, room.h - 2.0 * BARS, t, mut v); return }
-            let (have, broken) = match a.full(id) {
-                .Some(p) => (Option<ui.ImageId>.Some(p.image), p.image.is_none())
-                // The small one from the conversation is there at once. The large one takes its place.
-                .None => (if a.photo(id) is .Some(p) && !p.cut && !p.image.is_none() { Option<ui.ImageId>.Some(p.image) } else { Option<ui.ImageId>.None }, false)
-            }
+            let (have, broken) = a.large(id)
             if have is .Some(image) && !broken && f.w > 0.0 {
                 // The library enlarges round a point of the picture that stays where it is, so the way aside is
                 // said by choosing that point.

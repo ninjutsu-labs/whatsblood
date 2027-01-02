@@ -9,6 +9,7 @@
 ///   --look NAME       blood, dark or light
 ///   --chat ID         open this chat
 ///   --over NAME       emoji, keys, photo, files, sending, throw, hanging, names, zoom, key, rich, link, menu, edit, delete, forward, select, about, license or trouble on top
+///   --move NAME       with --shot: 60 pictures of react, send, panel, emoji, look, drop, chat or photo, a sixtieth of a second apart
 ///   --shot FILE.png   draw once without a window, write the picture, and end
 namespace wb_app
 
@@ -124,6 +125,8 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
         if saved is .Some(word) { wanted = word.clone() }
         std.sys.Fs.make_dir_all(settings) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot write to the settings folder; the theme will not be kept.") }
     } else { look_file = "" }
+    // Who only draws pictures leaves everything as it is.
+    if !option(args, "--shot").is_empty() { look_file = "" }
     let look = Look.from_word(wanted.trim())
     let shot = option(args, "--shot")
     let now = std.time.wall_ns() / 1_000_000
@@ -179,7 +182,7 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
     let start: Option<i64> = try std.num.parse_i64(option(args, "--pace"))
     if start is .Some(at) { d.pace(mut sh, line, at); return 0 }
     if shot.is_empty() { d.target = wb_windows.Target.new(wb_windows.window_called(words.APP)) }
-    if shot.is_empty() { d.live(mut sh, line, heard, ear); 0 } else { d.picture(mut sh, line, option(args, "--over"), shot) }
+    if shot.is_empty() { d.live(mut sh, line, heard, ear); 0 } else { d.picture(mut sh, line, option(args, "--over"), option(args, "--move"), shot) }
 }
 
 priv fn logo(mut sh: ui.Window) -> ui.ImageId needs { ui.WindowHost } {
@@ -289,7 +292,7 @@ priv fn resize(mut sh: ui.Window, percent: u64, old: u64, w: f32, h: f32) needs 
 }
 
 /// Draws one picture into a file, for the readme and for looking at changes without a screen.
-priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost, wb_windows.Win } {
+priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, moves: str, path: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, ui.WindowHost, wb_windows.Win } {
     for _ in 0..3 { let _ = d.turn(mut sh, line) }
     match over {
         "emoji" => {
@@ -465,5 +468,10 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
     d.scene.invalidate()
     kind = kind.join(d.turn(mut sh, line))
     let _ = sh.present_offscreen(mut d.scene, kind, false)
+    if !moves.is_empty() {
+        if d.reel(mut sh, moves, path) { return 0 }
+        std.sys.Stdio.eprintln("There is no such movement here, or the pictures could not be written.")
+        return 1
+    }
     if sh.screenshot(path) { 0 } else { std.sys.Stdio.eprintln("The picture could not be written."); 1 }
 }

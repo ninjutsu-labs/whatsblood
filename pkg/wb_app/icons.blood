@@ -2,7 +2,7 @@
 namespace wb_app
 
 @derive(Copy, Eq, Show)
-pub enum Icon { Gear, Chats, Theme, Keys, Search, Plus, Smile, Send, Close, Again, Save, Folder, Reply, File, Photo, Play, Rest, Sound, Down, Up, Left, Right, Clock, Alert, Info, Tick, Ticks, Copy, Edit, Forward, Star, Select, Trash, Link, Poll, Place, Pin, Bell, Muted, Archive, Dots, Mic, Stop }
+pub enum Icon { Gear, Chats, Theme, Keys, Search, Plus, Smile, Send, Close, Again, Save, Folder, Reply, File, Photo, Play, Rest, Sound, Down, Up, Left, Right, Clock, Alert, Info, Tick, Ticks, Copy, Edit, Forward, Star, Select, Trash, Link, Poll, Place, Pin, Bell, Muted, Archive, Dots, Mic, Stop, Drop }
 
 priv fn stroke(mut c: ui.canvas.Ctx, k: f32, ink: ui.Color, width: f32, points: [(f32, f32)]) {
     let st = ui.canvas.StrokeStyle { width, ink }
@@ -127,6 +127,11 @@ priv fn paint(mut c: ui.canvas.Ctx, icon: Icon, size: f32, ink: ui.Color) {
             stroke(mut c, k, ink, w, [(3.5, 5.0), (20.5, 5.0), (20.5, 19.0), (3.5, 19.0), (3.5, 5.0)])
             round(mut c, k, ink, w, 8.5, 9.5, 1.6, 0.0, TURN)
             stroke(mut c, k, ink, w, [(4.0, 18.0), (10.0, 13.0), (13.0, 15.5), (16.5, 11.0), (20.0, 15.0)])
+        }
+        .Drop => {
+            // A ring so thick that it has no hole, and the point above it.
+            round(mut c, k, ink, 7.0 * k, 12.0, 15.0, 3.5, 0.0, TURN)
+            c.tri_solid(ui.canvas.Pt { x: 12.0 * k, y: 2.0 * k }, ui.canvas.Pt { x: 17.9 * k, y: 11.25 * k }, ui.canvas.Pt { x: 6.1 * k, y: 11.25 * k }, ink, 0u32)
         }
         .Play => c.tri_solid(ui.canvas.Pt { x: 8.0 * k, y: 5.0 * k }, ui.canvas.Pt { x: 19.0 * k, y: 12.0 * k }, ui.canvas.Pt { x: 8.0 * k, y: 19.0 * k }, ink, 0u32)
         .Rest => { for x in [8.5f32, 15.5] { stroke(mut c, k, ink, w * 2.0, [(x, 6.0), (x, 18.0)]) } }

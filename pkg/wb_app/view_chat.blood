@@ -69,8 +69,7 @@ priv fn photo_tile(a: Scenery, id: str, file: wb_model.File, mine: bool, t: Them
         if !p.image.is_none() {
             let st = v.style(ui.Style { radius: 8.0 })
             v.image_styled("photo", fit(p.w, p.h, TILE_W, TILE_H), p.image, st)
-            // The large one takes this mark while it is open, and the library lets one grow out of the other.
-            if !(a.state.over is .Photo { .. }) || a.state.grown != id { v.shared("photo ${id}") }
+            mark_photo(a, id, mut v)
             return
         }
         broken = true

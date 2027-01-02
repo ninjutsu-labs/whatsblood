@@ -257,14 +257,16 @@ test "a photo grows out of its bubble and goes back, and the next one is simply 
         let before = b.picture()
         b.d.a.state.update(.ShowPhoto { id: id.clone() })
         b.d.scene.invalidate()
-        let wide: Vec<f32> = []
+        let (wide, dark): (Vec<f32>, Vec<f32>) = ([], [])
         let full = ui.key("window").child("front").child("photo").child("viewer").child("full")
         for _ in 0..40 {
             let _ = b.pass(1)
+            dark.push(b.alpha_of(ui.key("window").child("front").child("photo")))
             let s = b.d.scene.slab.shown
             for i in 0..s.id.len() { if s.id[i] == full { wide.push(s.presented[i].w) } }
         }
         assert wide.len() == 40 && wide[0] < wide[39] * 0.7 && wide[39] > 400.0
+        assert dark[0] < 0.5 && dark[39] == 1.0
         for k in 1..wide.len() { assert wide[k] >= wide[k - 1] - 0.1 }
         b.d.a.state.update(.Back)
         b.d.scene.invalidate()

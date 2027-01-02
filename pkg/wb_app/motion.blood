@@ -181,9 +181,9 @@ pub fn drop_of_blood(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     let dry = std.num.clamp<f32>((at - FALL) / DRY, 0.0, 1.0)
     let room = v.vp()
     let top = (room.h * FALL_TO + DROP) * fallen * fallen
-    let st = v.style(ui.Style { opacity: 1.0 - dry, scale: 1.0 - 0.5 * dry })
+    let st = v.style(ui.Style { opacity: std.num.min<f32>(at / 0.1, 1.0) * (1.0 - dry), scale: 1.0 - 0.5 * dry })
     v.col("drop", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: (room.w - DROP) / 2.0, top, right: 0.0, bottom: 0.0 } }, |mut v| {
-        v.col("d", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| { icon(mut v, "i", .Theme, DROP, t.accent) })
+        v.col("d", ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| { icon(mut v, "i", .Drop, DROP, t.accent) })
     })
 }
 
