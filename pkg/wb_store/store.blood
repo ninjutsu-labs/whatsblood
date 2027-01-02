@@ -19,7 +19,17 @@ priv const PER_SECOND: i64 = 1024
 /// How a file goes from one version to the next: step 1 makes version 1, and so on. A step that was ever
 /// released is never changed; something new gets a new step at the end. The number is the file's
 /// `user_version`. Files from before there were numbers have 0 and already hold what step 1 makes.
-priv const STEPS: [str; 3] = [STEP_1, STEP_2, STEP_3]
+priv const STEPS: [str; 4] = [STEP_1, STEP_2, STEP_3, STEP_4]
+
+/// What the page about a chat collects: 1 media, 2 files, 3 links, each under the number of its chat, and 4 stars of all
+/// chats under the number 0. So nothing has to be looked through for it.
+priv const STEP_4: str = "
+    CREATE TABLE shelf (chat INTEGER NOT NULL, what INTEGER NOT NULL, msg INTEGER NOT NULL, PRIMARY KEY (chat, what, msg)) WITHOUT ROWID;
+    CREATE INDEX shelf_msg ON shelf (msg);
+    INSERT INTO shelf SELECT c.rowid, CASE WHEN m.kind IN (1, 2) THEN 1 ELSE 2 END, m.n FROM msg m JOIN chat c ON c.id = m.chat WHERE m.kind IN (1, 2, 3, 4);
+    INSERT INTO shelf SELECT c.rowid, 3, m.n FROM msg m JOIN chat c ON c.id = m.chat WHERE m.kind = 0 AND (instr(m.text, 'https://') > 0 OR instr(m.text, 'http://') > 0);
+    INSERT INTO shelf SELECT 0, 4, n FROM msg WHERE starred = 1
+"
 
 /// Polls, and messages that go by themselves.
 priv const STEP_3: str = "
@@ -291,6 +301,8 @@ priv fn put(mut db: bsqlite.Database, m: wb_model.Message, chat: i64, old: Optio
     let _ = db.exec_params("INSERT INTO msg VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", values.view_of())?
     let _ = db.exec_params("INSERT INTO words(rowid, text) VALUES (?, ?)", [.Int(row), t(marked(sought(m.body), month_of(row), chat))])?
     let _ = db.exec_params("INSERT OR IGNORE INTO month VALUES (?)", [.Int(month_of(row))])?
+    if m.shelf() is .Some(s) { let _ = db.exec_params("INSERT OR IGNORE INTO shelf VALUES (?, ?, ?)", [.Int(chat), .Int(shelf_code(s)), .Int(row)])? }
+    if m.starred { let _ = db.exec_params("INSERT OR IGNORE INTO shelf VALUES (0, 4, ?)", [.Int(row)])? }
     for r in m.reactions {
         let _ = db.exec_params("INSERT INTO reaction VALUES (?, ?, ?)", [.Int(row), t(r.from), t(r.emoji)])?
     }
@@ -303,6 +315,7 @@ priv fn erase(mut db: bsqlite.Database, row: i64) needs { std.sys.Fs } fails { b
     let _ = db.exec_params("DELETE FROM words WHERE rowid = ?", [.Int(row)])?
     let _ = db.exec_params("DELETE FROM reaction WHERE msg = ?", [.Int(row)])?
     let _ = db.exec_params("DELETE FROM vote WHERE msg = ?", [.Int(row)])?
+    let _ = db.exec_params("DELETE FROM shelf WHERE msg = ?", [.Int(row)])?
     let _ = db.exec_params("DELETE FROM msg WHERE n = ?", [.Int(row)])?
 }
 
@@ -348,7 +361,7 @@ priv fn body_from(rows: bsqlite.RowSet, r: u64) -> wb_model.Body {
 }
 
 /// The row of a message, `.None` when it is not here.
-priv fn Store.row_of(mut s: Store, chat: str, id: str) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } { find(mut s.db, chat, id)? }
+fn Store.row_of(mut s: Store, chat: str, id: str) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } { find(mut s.db, chat, id)? }
 
 priv fn find(mut db: bsqlite.Database, chat: str, id: str) -> Option<i64> needs { std.sys.Fs } fails { bsqlite.Error } {
     let rows = db.query_params("SELECT n FROM msg WHERE chat = ? AND id = ?", [t(chat), t(id)])?
@@ -467,7 +480,15 @@ pub fn Store.answer(mut s: Store, c: wb_model.Command) -> Option<wb_model.Event>
             s.set_unread(chat, 0)?
             .Some(.Unread { chat: chat.clone(), count: 0 })
         }
-        .SendText { .. } | .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Edit { .. } | .Delete { .. } | .Star { .. } | .Forward { .. } | .Typing { .. } | .Fetch { .. } | .Trust { .. } | .SendPoll { .. } | .Vote { .. } | .SetVanish { .. } => .None
+        .AskShelf { chat, shelf, before } => {
+            let (messages, more) = s.shelf(chat, shelf, before, SHELF_PAGE)?
+            .Some(.ShelfPage { chat: chat.clone(), shelf, messages, more })
+        }
+        .AskStarred { before_chat, before } => {
+            let (messages, more) = s.starred(before_chat, before, SHELF_PAGE)?
+            .Some(.StarredPage { messages, more })
+        }
+        .AskInfo { .. } | .SendText { .. } | .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Edit { .. } | .Delete { .. } | .Star { .. } | .Forward { .. } | .Typing { .. } | .Fetch { .. } | .Trust { .. } | .SendPoll { .. } | .Vote { .. } | .SetVanish { .. } => .None
     }
 }
 

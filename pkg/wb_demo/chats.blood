@@ -19,6 +19,8 @@ pub struct Room {
     pub answers: Vec<str>
     /// So many older filler messages stand in front.
     pub older: u64 = 0
+    /// What the page about it says.
+    pub about: str = ""
     /// New messages live so many seconds here, 0 for ever.
     pub vanish: u32 = 0
 }

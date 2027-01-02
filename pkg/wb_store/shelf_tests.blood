@@ -1,0 +1,65 @@
+/// Shelves and stars, and that nothing stays on them that is gone.
+namespace wb_store
+
+priv fn piece(id: str, at: i64, move body: wb_model.Body) -> wb_model.Message { wb_model.Message { id: id.clone(), chat: "a", from: "x", name: "X", at, body: move body } }
+priv fn photo(id: str, at: i64) -> wb_model.Message { piece(id, at, .Photo { file: wb_model.File { name: "p.jpg", mime: "image/jpeg", bytes: 5 }, caption: "see https://example.com" }) }
+priv fn words(id: str, at: i64, text: str) -> wb_model.Message { piece(id, at, .Text { text: text.clone() }) }
+priv fn ids_in(messages: Vec<wb_model.Message>) -> Vec<str> { [m.id.clone() for m in messages] }
+
+test "each shelf holds its own, the newest first, page by page" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let doc = piece("doc", 3, .Document { file: wb_model.File { name: "a.pdf", mime: "application/pdf", bytes: 5 }, caption: "" })
+        s.save([photo("p1", 1), photo("p2", 2), doc, words("link", 4, "look: https://example.com"), words("plain", 5, "nothing"), photo("p3", 6), wb_model.Message { chat: "b", ..photo("other", 7) }])?
+        let (first, more) = s.shelf("a", .Media, "", 2)?
+        assert ids_in(first) == ["p3", "p2"] && more
+        let (rest, end) = s.shelf("a", .Media, "p2", 2)?
+        assert ids_in(rest) == ["p1"] && !end
+        assert ids_in(s.shelf("a", .Files, "", 9)?.0) == ["doc"] && ids_in(s.shelf("a", .Links, "", 9)?.0) == ["link"]
+        // A message that is not there any more, and a chat that never was.
+        assert s.shelf("a", .Media, "gone", 9)?.0.is_empty() && s.shelf("z", .Media, "", 9)?.0.is_empty()
+    }
+}
+
+test "what is deleted, edited, taken back or moved to another chat leaves its shelf" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        s.save([photo("p1", 1), photo("p2", 2), words("w", 3, "http://example.com"), words("v", 4, "no link")])?
+        for id in ["p1", "w", "v"] { let _ = s.commit([], [.Starred { chat: "a", id: id.clone(), on: true }])? }
+        assert ids_in(s.starred("", "", 2)?.0) == ["v", "w"] && ids_in(s.starred("a", "w", 2)?.0) == ["p1"]
+        let _ = s.commit([], [.Edited { chat: "a", id: "w", text: "no more" }, .Edited { chat: "a", id: "v", text: "now https://example.com" }])?
+        assert ids_in(s.shelf("a", .Links, "", 9)?.0) == ["v"]
+        let _ = s.commit([], [.Starred { chat: "a", id: "v", on: false }, .Gone { chat: "a", id: "p1" }, .Deleted { chat: "a", id: "p2" }])?
+        assert ids_in(s.starred("", "", 9)?.0) == ["w"] && s.shelf("a", .Media, "", 9)?.0.is_empty()
+        s.save([photo("p4", 9)])?
+        let _ = s.commit([], [.Joined { chat: "b", was: "a" }])?
+        assert ids_in(s.shelf("b", .Media, "", 9)?.0) == ["p4"] && s.shelf("a", .Media, "", 9)?.0.is_empty()
+        // Both chats are there, and one message is in both.
+        s.save([wb_model.Message { chat: "c", ..photo("p4", 9) }, wb_model.Message { chat: "c", ..photo("p5", 10) }])?
+        let _ = s.commit([], [.Joined { chat: "b", was: "c" }])?
+        assert ids_in(s.shelf("b", .Media, "", 9)?.0) == ["p5", "p4"]
+        let count = s.db.query_params("SELECT COUNT(*) FROM shelf", [])?
+        // Two photos, one link, one star.
+        assert int(count, 0, 0) == 4
+    }
+}
+
+test "a file from before the shelves gets them filled" {
+    provide { std.sys.MemFs } {
+        let db = bsqlite.Database.open_memory_rw()?
+        let done = try {
+            raise(mut db, "", [STEP_1, STEP_2, STEP_3])?
+            let _ = db.exec("INSERT INTO chat(id, name) VALUES ('a', 'A')")?
+            for (n, kind, text, star) in [(1i64, 1i64, "", 0i64), (2, 4, "", 1), (3, 0, "to https://example.com", 0), (4, 0, "words", 1), (5, 8, "https://example.com", 0)] {
+                let _ = db.exec_params("INSERT INTO msg(n, chat, id, sender, name, at, kind, text, ticks, edited, starred) VALUES (?, 'a', ?, 'x', 'X', 1, ?, ?, 0, 0, ?)", [.Int(n), .Int(n), .Int(kind), t(text), .Int(star)])?
+            }
+            raise(mut db, "", STEPS)?
+            let rows = db.query_params("SELECT what, msg FROM shelf ORDER BY what, msg", [])?
+            assert [(int(rows, r, 0), int(rows, r, 1)) for r in 0..rows.len()] == [(1i64, 1i64), (2, 2), (3, 3), (4, 2), (4, 4)]
+        }
+        bsqlite.Database.close(move db)
+        done?
+    }
+}

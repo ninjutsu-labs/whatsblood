@@ -1,0 +1,29 @@
+/// The media, files and links of a chat, and the messages with a star.
+namespace wb_store
+
+/// So many come at once.
+const SHELF_PAGE: u64 = 60
+
+fn shelf_code(s: wb_model.Shelf) -> i64 { match s { .Media => 1, .Files => 2, .Links => 3 } }
+
+/// What lies on a shelf of a chat below message `before`, the newest first, and whether there is more.
+pub fn Store.shelf(mut s: Store, chat: str, shelf: wb_model.Shelf, before: str, limit: u64) -> (Vec<wb_model.Message>, bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let number = s.db.query_params("SELECT rowid FROM chat WHERE id = ?", [t(chat)])?
+    if number.is_empty() { return ([], false) }
+    s.from_shelf(int(number, 0, 0), shelf_code(shelf), chat, before, limit)?
+}
+
+/// The messages with a star below message `before` of `before_chat`, the newest first, and whether there are more.
+pub fn Store.starred(mut s: Store, before_chat: str, before: str, limit: u64) -> (Vec<wb_model.Message>, bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+    s.from_shelf(0, 4, before_chat, before, limit)?
+}
+
+priv fn Store.from_shelf(mut s: Store, number: i64, what: i64, chat: str, before: str, limit: u64) -> (Vec<wb_model.Message>, bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let edge = std.i64.MAX
+    // One that is gone meanwhile ends the list. From the newest on again would show everything twice.
+    if !before.is_empty() { edge = s.row_of(chat, before)? ?? return ([], false) }
+    let rows = s.db.query_params("SELECT msg FROM shelf WHERE chat = ? AND what = ? AND msg < ? ORDER BY msg DESC LIMIT ?", [.Int(number), .Int(what), .Int(edge), n(limit + 1)])?
+    let out: Vec<wb_model.Message> = []
+    for r in 0..std.num.min<u64>(rows.len(), limit) { out.push(message_at(mut s.db, int(rows, r, 0))?) }
+    (out, rows.len() > limit)
+}

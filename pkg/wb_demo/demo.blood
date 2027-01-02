@@ -344,6 +344,19 @@ priv fn Demo.unsent(d: Demo, chat: str, id: str, failed: bool) -> Option<(u64, u
     if f.state is .Failed || (f.state is .Loading && !failed) { .Some((c, m)) } else { .None }
 }
 
+/// In a group the first one of the list is the admin.
+priv fn info_of(r: Room) -> wb_model.Info {
+    let members: Vec<wb_model.Member> = []
+    if r.group {
+        for p in r.people {
+            let parts = p.split(":")
+            members.push(wb_model.Member { id: parts[0].clone(), name: parts[1].clone(), admin: members.is_empty() })
+        }
+        members.push(wb_model.Member { id: wb_model.ME.clone(), name: "You", me: true })
+    }
+    wb_model.Info { chat: r.id.clone(), about: r.about.clone(), phone: if r.group { "" } else { "+00 000 ${1000 + r.id.len() * 111}" }, members }
+}
+
 /// Answers a command, at once or later through `tick`.
 pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<wb_model.Event>) {
     match c {
@@ -442,8 +455,12 @@ pub fn Demo.command(mut d: Demo, c: wb_model.Command, now_ms: i64, mut out: Vec<
             d.chatters[i].room.unread = 0
             out.push(.Unread { chat: chat.clone(), count: 0 })
         }
-        // The host answers these two: it has the disk and the search index.
-        .Fetch { .. } | .Search { .. } | .SearchIn { .. } => {}
+        .AskInfo { chat } => {
+            let .Some(i) = d.at(chat) else { return }
+            out.push(.Info { info: info_of(d.chatters[i].room) })
+        }
+        // The host answers these: it has the disk and the search index.
+        .Fetch { .. } | .Search { .. } | .SearchIn { .. } | .AskShelf { .. } | .AskStarred { .. } => {}
         .Typing { .. } => {}
         // What waited comes after the yes.
         .Trust { person } => {
