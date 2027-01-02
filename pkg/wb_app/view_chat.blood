@@ -98,7 +98,7 @@ priv fn body(a: Scenery, m: wb_model.Message, mine: bool, t: Theme, mut v: ui.Vi
             film_tile(a, m, file, mine, t, mut v)
             caption = words_below.clone()
         }
-        .Audio { file } => file_tile(.Sound, file, "${wb_model.length_label(file.seconds)} · ${wb_model.size_label(file.bytes)}", mine, t, mut v)
+        .Audio { file } => sound_tile(a, m, file, mine, t, mut v)
         .Document { file, caption: words_below } => {
             file_tile(.File, file, wb_model.size_label(file.bytes), mine, t, mut v)
             caption = words_below.clone()

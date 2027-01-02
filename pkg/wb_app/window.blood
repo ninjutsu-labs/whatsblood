@@ -425,7 +425,7 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
             .StartFilm => {
                 if d.a.state.film is .Some(f) && d.path_of(f.id) is .Some(path) {
                     let g = d.a.glyphs
-                    d.film_asks.push(.Play { serial: f.serial, path, w: (g.scale * g.width).to_u64(), h: (g.scale * g.height).to_u64() })
+                    d.film_asks.push(.Play { serial: f.serial, path, w: (g.scale * g.width).to_u64(), h: (g.scale * g.height).to_u64(), sound: f.sound })
                 }
             }
             .Film { ask } => d.film_asks.push(ask.clone())

@@ -276,6 +276,8 @@ pub struct State {
     pub hold: Option<Hold> = .None
     /// Videos play in the viewer, which needs Windows. Elsewhere another program plays them.
     pub plays: bool = false
+    /// The message whose sound or GIF plays as soon as its file is there.
+    pub due: str = ""
     pub film: Option<Playing> = .None
     /// How many films were started, so that news of an older one is known as such.
     pub films: u64 = 0
@@ -435,6 +437,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
         s.call_again_who()
     }
     if e is .Arrived { message } && message.body is .Poll { .. } && message.from == wb_model.ME { s.poll_arrived(message) }
+    if e is .FileChanged { id, state, .. } && state is .Failed && id == s.due { s.due = "" }
     if e is .Gone { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
     if e is .Deleted { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
     if e is .Joined { chat, was } && chat != was && !chat.is_empty() && !was.is_empty() {
@@ -517,6 +520,16 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     if news is .Some(m) && s.unread_in(m.chat) > was { s.ring(m) }
     s.rebuild_chats()
     s.seek()
+    s.play_due()
+}
+
+/// Plays what somebody pressed before its file was there, if nothing else came between.
+priv fn State.play_due(mut s: State) {
+    if s.due.is_empty() { return }
+    let id = s.due.clone()
+    let there = if s.model.message_at(id) is .Some(i) { if wb_model.file_of(s.model.messages[i].body) is .Some(f) && f.state is .Loading { return }; has_file(s.model.messages[i]) } else { false }
+    // Before the fetch has begun it is still far away, and after it failed somebody presses again.
+    if there { s.due = ""; if s.over is .None { s.press(id) } }
 }
 
 priv fn State.unread_in(s: State, chat: str) -> u64 { if s.model.chat_at(chat) is .Some(i) { s.model.chats[i].unread } else { 0 } }
@@ -545,6 +558,7 @@ fn State.open(mut s: State, id: str) {
     if id == s.model.current || s.model.chat_at(id) is .None { return }
     s.stop_typing()
     s.stop_edit()
+    s.due = ""
     s.chosen = ""
     s.picked = .None
     if !s.model.current.is_empty() {
@@ -687,12 +701,17 @@ fn State.press(mut s: State, id: str) {
     // My own file is here, whatever became of sending it.
     let state = if s.model.messages[i].unsent() { wb_model.FileState.Ready } else { state }
     match state {
-        .Remote | .Failed => s.out.push(.Fetch { chat: s.model.current.clone(), id: id.clone() })
+        .Remote | .Failed => {
+            // It plays as soon as it is there.
+            s.due = if s.plays && (f.form is .Gif || s.model.messages[i].body is .Audio { .. }) { id.clone() } else { "" }
+            s.out.push(.Fetch { chat: s.model.current.clone(), id: id.clone() })
+        }
         .Loading => {}
         .Ready => {
             if is_sticker(s.model.messages[i].body) { return }
             if s.model.messages[i].body is .Photo { .. } { s.show_photo(id) }
-            else if s.plays && f.form is .Gif { s.play_gif(id) }
+            else if s.plays && f.form is .Gif { s.play_inside(id, false) }
+            else if s.plays && s.model.messages[i].body is .Audio { .. } { s.play_inside(id, true) }
             else if s.plays && s.model.messages[i].body is .Video { .. } {
                 // The press on the video in the chat is the press on "play".
                 s.show_photo(id)

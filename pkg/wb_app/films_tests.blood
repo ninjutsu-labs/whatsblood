@@ -139,7 +139,7 @@ test "the thread plays a real film on Windows, and elsewhere says at once that i
             // Taken with the telephone held sideways, once to each side: upright they are higher than wide. In the first red
             // is on the left and blue on the right, as ffmpeg shows it too.
             for (serial, name, red_left) in [(7u64, "turned.mp4", true), (8, "turned-right.mp4", false)] {
-                let _ = l.films.try_send(.Play { serial, path: "libs/wb_windows/samples/${name}", w: 1280, h: 1280 })
+                let _ = l.films.try_send(.Play { serial, path: "libs/wb_windows/samples/${name}", w: 1280, h: 1280, sound: false })
                 let first = l.film_news.recv() catch { std.sync.ChannelClosed => (0u64, FilmNews.Broken) }
                 // The film before may have said once more that it ended. The window passes over that as well.
                 while first.0 != 0 && first.0 < serial { first = l.film_news.recv() catch { std.sync.ChannelClosed => (0u64, FilmNews.Broken) } }
