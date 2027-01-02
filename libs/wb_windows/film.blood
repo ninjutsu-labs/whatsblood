@@ -4,7 +4,7 @@
 namespace wb_windows
 
 priv const SOUND: u32 = 0xffff_fffd
-priv const PICTURES: u32 = 0xffff_fffc
+const PICTURES: u32 = 0xffff_fffc
 /// Larger than any real video. What says that it is larger is broken or made to do harm.
 priv const SIDE_MOST: u64 = 8192
 /// The most points of one picture as it comes to us. The largest real video has no more in the file.
@@ -157,7 +157,7 @@ priv fn Film.prepare(mut f: Film, most_w: u64, most_h: u64) needs { Win } fails 
 }
 
 /// Says in which form a stream has to come.
-priv fn Film.choose(f: Film, stream: u32, major: u32, minor: u32, size: u64) -> i32 needs { Win } {
+fn Film.choose(f: Film, stream: u32, major: u32, minor: u32, size: u64) -> i32 needs { Win } {
     let kind: u64 = 0
     let made = Win.kind(named("mfplat.dll", "MFCreateMediaType"), mut kind)
     if made < 0 { return made }
@@ -169,7 +169,7 @@ priv fn Film.choose(f: Film, stream: u32, major: u32, minor: u32, size: u64) -> 
 }
 
 /// Reads in which size the pictures come now, which can change in the middle of a film.
-priv fn Film.look(mut f: Film) needs { Win } fails { Trouble } {
+fn Film.look(mut f: Film) needs { Win } fails { Trouble } {
     let now: u64 = 0
     check("current", Win.at(slot(f.reader, 6), f.reader, PICTURES, mut now))?
     let (w, h) = size_of(now)

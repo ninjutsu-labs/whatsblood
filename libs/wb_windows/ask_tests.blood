@@ -1,0 +1,25 @@
+namespace wb_windows
+
+priv fn colour(s: Shot, x: u64, y: u64) -> str { let at = (y * s.w.to_u64() + x) * 4; "${s.pixels[at]},${s.pixels[at + 1]},${s.pixels[at + 2]}" }
+
+test "trial: how Windows turns" {
+    provide { std.Unsafe, Win } {
+        if !(std.os.target() is .Windows) { return }
+        for name in ["film.mp4", "turned.mp4", "turned-right.mp4"] {
+            for (w, h) in [(0u64, 0u64), (320, 240), (240, 320)] {
+                let f = open_film("libs/wb_windows/samples/${name}", 1280, 1280)?
+                let code: i32 = 0
+                if w > 0 { code = f.choose(PICTURES, 0x73646976, 22, (w << 32) | h); f.look()? }
+                let .Some(s) = f.shot()? else { assert false; return }
+                let (mx, my) = (s.w.to_u64() / 2, s.h.to_u64() / 2)
+                let across = ""
+                for k in 0..9 { across.push(" ${colour(s, k * (s.w.to_u64() - 1) / 8, my)}") }
+                let down = ""
+                for k in 0..9 { down.push(" ${colour(s, mx, k * (s.h.to_u64() - 1) / 8)}") }
+                let _ = dbg("TRIAL ${name} asked ${w}x${h} code ${code} turn ${f.turn} got ${s.w}x${s.h} across:${across} down:${down}")
+                f.close()
+            }
+        }
+        assert false
+    }
+}
