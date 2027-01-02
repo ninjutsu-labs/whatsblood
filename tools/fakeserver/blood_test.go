@@ -411,6 +411,22 @@ func TestOurClientOnlyReads(t *testing.T) {
 		t.Errorf("got %q", line)
 	}
 	p.wait("past 100")
+	// The state of the chats: the client asks for it, and the phone for a key that is missing.
+	if err := s.ChangeState(chats, time.Now(), false, archiveEntry(minaPN, true), unarchiveEntry(true)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ShareStateKeys(); err != nil {
+		t.Fatal(err)
+	}
+	p.wait(stateLine(minaLID, false, "0", true, false))
+	s.NewStateKey()
+	if err := s.ChangeState(chats, time.Now(), false, pinEntry(minaPN, true)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TellState(chats); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, "the question for the key", func(st State) bool { return len(st.KeysAsked) == 1 })
 	if err := s.UsePreKeys(1); err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +441,7 @@ func TestOurClientOnlyReads(t *testing.T) {
 	p.wait("message")
 	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
 	got := slices.Sorted(slices.Values(s.State().Kinds))
-	want := []string{"ack encrypt", "iq get encrypt", "iq get w:g2", "iq set encrypt", "iq set passive", "iq set w:m", "receipt hist_sync", "receipt inactive",
+	want := []string{"ack encrypt", "ack server_sync", "iq get encrypt", "iq get w:g2", "iq set encrypt", "iq set passive", "iq set w:m", "iq set w:sync:app:state", "message text", "receipt hist_sync", "receipt inactive",
 		"receipt peer_msg", "receipt sender", "receipt server-error"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the client has said %q", got)

@@ -38,6 +38,8 @@ enum Meaning {
     Said(Said)
     /// The phone has old messages for us.
     History(schema.HistorySyncNotification)
+    /// The phone has keys for the state of the chats.
+    StateKeys(schema.AppStateSyncKeyShare)
     /// WhatsApp talks to itself: settings, keys. Nobody has to see it.
     Silent
 }
@@ -92,6 +94,7 @@ priv fn unwrapped(w: schema.FutureProofMessage, kind: str, depth: u64) -> Meanin
 /// A protocol message changes another message, or is for the program only.
 priv fn order(p: schema.ProtocolMessage) -> Meaning {
     if p.historySyncNotification is .Some(h) { return .History(h.clone()) }
+    if p.appStateSyncKeyShare is .Some(k) { return .StateKeys(k.clone()) }
     let key = p.key ?? return .Silent
     let of = key.ID ?? return .Silent
     // Said from the sender's side. False means that an admin of a group deletes what others wrote.

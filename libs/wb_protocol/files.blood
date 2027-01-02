@@ -12,7 +12,11 @@
 namespace wb_protocol
 
 @derive(std.Eq, std.Show, Copy)
-pub enum FileKind { Photo, Video, Gif, Audio, Voice, Sticker, Document }
+pub enum FileKind {
+    Photo, Video, Gif, Audio, Voice, Sticker, Document
+    /// No file of a message: see `Client.state_files`.
+    State
+}
 
 /// What a message says about its file. All of it is the sender's word.
 @derive(std.Eq, std.Show)
@@ -129,7 +133,7 @@ priv fn wave(data: Option<Vec<u8>>) -> Vec<u8> {
     out
 }
 
-priv fn Place.new(kind: FileKind, path: Option<str>, key: Option<Vec<u8>>, hash: Option<Vec<u8>>, plain: Option<Vec<u8>>, size: Option<u64>) -> Option<Place> {
+fn Place.new(kind: FileKind, path: Option<str>, key: Option<Vec<u8>>, hash: Option<Vec<u8>>, plain: Option<Vec<u8>>, size: Option<u64>) -> Option<Place> {
     let path = path ?? return .None
     // It becomes a part of an address, and nobody else may choose the server.
     if !is_path(path) { return .None }
@@ -161,11 +165,12 @@ priv fn FileKind.purpose(k: FileKind) -> str {
         .Video | .Gif => "WhatsApp Video Keys",
         .Audio | .Voice => "WhatsApp Audio Keys",
         .Document => "WhatsApp Document Keys",
+        .State => "WhatsApp App State Keys",
     }
 }
 
 priv fn FileKind.word(k: FileKind) -> str {
-    match k { .Photo | .Sticker => "image", .Video | .Gif => "video", .Audio | .Voice => "audio", .Document => "document" }
+    match k { .Photo | .Sticker => "image", .Video | .Gif => "video", .Audio | .Voice => "audio", .Document => "document", .State => "md-app-state" }
 }
 
 /// Where the encrypted file lies on each of the media servers.
@@ -275,7 +280,7 @@ fn Client.remember_file(mut c: Client, chat: Jid, id: str, from: Option<Jid>, m:
     }).encode()))
 }
 
-priv fn kind_code(k: FileKind) -> u32 { match k { .Photo => 1, .Video => 2, .Gif => 3, .Audio => 4, .Voice => 5, .Sticker => 6, .Document => 7 } }
+priv fn kind_code(k: FileKind) -> u32 { match k { .Photo => 1, .Video => 2, .Gif => 3, .Audio => 4, .Voice => 5, .Sticker => 6, .Document => 7, .State => 8 } }
 
 priv fn Place.load(data: [u8]) -> Place fails { VaultError } {
     let s = try { schema.SavedFile.decode(data, proto.Options {})? } catch { _ => fail VaultError.Damaged }

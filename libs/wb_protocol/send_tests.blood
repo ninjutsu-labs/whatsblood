@@ -86,7 +86,7 @@ priv fn Gadget.reads(mut g: Gadget, enc: Node) -> str needs { std.sys.Random } f
 }
 
 priv fn text_of(m: schema.Message) -> str {
-    match meaning(m, "") { .Said(s) => said_line(s), .History(_) => "history", .Silent => "silent" }
+    match meaning(m, "") { .Said(s) => said_line(s), .History(_) => "history", .StateKeys(_) => "keys", .Silent => "silent" }
 }
 
 fn answer_to(n: Node, content: Node) -> Node {
@@ -588,6 +588,13 @@ test "a client that only reads sends nothing that a person could see" {
 priv fn typed(tag: str, kind: str) -> Node { Node { tag: tag.clone(), attrs: [attr("type", kind)] } }
 priv fn asked_in(space: str) -> Node { Node { tag: "iq", attrs: [attr("type", "set"), attr("xmlns", space)] } }
 
+priv fn about_state(collection: Node) -> Node {
+    Node { tag: "iq", attrs: [attr("type", "set"), attr("xmlns", "w:sync:app:state")], content: .Nodes([Node { tag: "sync", content: .Nodes([collection.clone()]) }]) }
+}
+priv fn written_to(to: Jid, category: str, inside: Vec<Node>) -> Node {
+    Node { tag: "message", attrs: [attr("type", "text"), attr("category", category), address("to", to)], content: .Nodes(inside.clone()) }
+}
+
 test "only what is on the list gets out of a client that only reads" {
     for kind in ["inactive", "sender", "peer_msg", "retry", "hist_sync", "server-error"] { assert is_harmless(typed("receipt", kind)) }
     // Without a type it says "delivered" to everybody.
@@ -596,8 +603,18 @@ test "only what is on the list gets out of a client that only reads" {
     for tag in ["message", "presence", "chatstate", "call", "notification", "something new"] { assert !is_harmless(typed(tag, "get")) }
     for space in ["encrypt", "passive", "w:m", "w:p"] { assert is_harmless(asked_in(space)) }
     for space in ["usync", "w:profile:picture", "w:sync:app:state", "w:g2", "privacy", "status", "md", "something new", ""] { assert !is_harmless(asked_in(space)) }
+    // What is asked about the state of the chats, and nothing with a change in it.
+    assert is_harmless(about_state(Node { tag: "collection", attrs: [attr("name", "regular")] }))
+    assert !is_harmless(about_state(Node { tag: "collection", content: .Nodes([Node { tag: "patch", content: .Bytes([1u8]) }]) }))
+    assert !is_harmless(about_state(Node { tag: "collection", content: .Bytes([1u8]) })) && !is_harmless(about_state(Node { tag: "patch" }))
+    // A question to our own phone, and to nobody else.
+    let me = Jid { user: "1", server: USER_SERVER, device: 0 }
+    let ok = written_to(me.clone(), "peer", [])
+    assert may_go(true, me, [ok.clone()]) == [ok]
+    for other in [written_to(Jid { user: "2", server: USER_SERVER, device: 0 }, "peer", []), written_to(Jid { user: "1", server: USER_SERVER, device: 3 }, "peer", []),
+        written_to(me.clone(), "", []), written_to(me.clone(), "peer", [Node { tag: "participants" }])] { assert may_go(true, me, [other.clone()]).is_empty() }
     let all: Vec<Node> = [typed("presence", "available"), typed("receipt", "read"), typed("receipt", "inactive"), asked_in("usync"), typed("message", "text")]
-    assert may_go(true, all.clone()) == [typed("receipt", "inactive")] && may_go(false, all.clone()) == all
+    assert may_go(true, server_jid(), all.clone()) == [typed("receipt", "inactive")] && may_go(false, server_jid(), all.clone()) == all
 }
 
 test "a request to send again under the LID cannot hide that the account is a new one" {

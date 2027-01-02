@@ -1,0 +1,574 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// Ported from whatsmeow, appstate/ and appstate.go at commit 64f7de68a738.
+
+/// The state of the chats: the names in the address book, what is pinned, muted, archived, starred, cleared.
+///
+/// All devices of an account share it in five collections. The server keeps them and cannot read them: the phone gives
+/// each device the keys. A collection comes once as a whole (a snapshot), and then as patches, each with the next number.
+/// Every entry is signed, and so is the sum over all of them, so the server cannot leave one out unnoticed.
+///
+/// We only read here. Nothing in this file changes the account.
+namespace wb_protocol
+
+/// In the order in which they are fetched.
+priv const COLLECTIONS: [str; 5] = ["critical_block", "critical_unblock_low", "regular_high", "regular", "regular_low"]
+const STATE_QUESTION: str = "wb-state-"
+/// Muted without an end.
+pub const FOREVER: i64 = 9_223_372_036_854_775_807
+/// `APP_STATE_SYNC_KEY_REQUEST` among the types of a `ProtocolMessage`.
+priv const KEY_REQUEST: i32 = 7
+/// So often the phone is asked for one key.
+priv const MAX_KEY_ASKED: u8 = 5
+/// A signature at the end of each entry.
+priv const SEAL: u64 = 32
+/// A whole collection, or a large patch, may have so many bytes. 10,000 contacts need about 3 million.
+pub const MAX_STATE: u64 = 64 << 20
+
+/// What has changed about a chat, a person or a message, on the phone or on another device.
+@derive(std.Eq, std.Show)
+pub enum StateChange {
+    /// What the address book calls this person. Empty when they are not in it any more.
+    Contact { who: Jid, name: str }
+    /// How the chat is now.
+    Chat { chat: Jid, now: ChatState }
+    Starred { chat: Jid, id: str, on: bool }
+    /// Deleted for us alone.
+    Gone { chat: Jid, id: str }
+    /// All messages up to this time are gone. With `stars` those with a star stay.
+    Cleared { chat: Jid, until: i64, stars: bool }
+    /// The chat is gone with all messages up to this time.
+    ChatGone { chat: Jid, until: i64 }
+}
+
+/// What we know of a chat beside its messages.
+@derive(std.Eq, std.Show, Copy)
+pub struct ChatState {
+    /// Pinned at this time, in seconds since 1970. 0 when not.
+    pub pinned: i64 = 0
+    /// Muted until this time. 0 when not.
+    pub muted: i64 = 0
+    pub archived: bool = false
+    /// Marked as unread by hand.
+    pub unread: bool = false
+}
+
+/// The answer for one collection, while its files are on their way.
+struct Brought {
+    name: str
+    version: u64
+    hash: [u8; 128]
+    /// The file with the whole collection, and what it holds.
+    whole: Option<Place> = .None
+    patches: Vec<schema.SyncdPatch> = []
+    /// For each patch where its entries are, if they do not lie in it.
+    parts: Vec<Option<Place>> = []
+    files: Map<str, Vec<u8>>
+    more: bool = false
+}
+
+/// Of one connection.
+struct Stating {
+    /// The id of the question that is open, and its collection.
+    priv open: Option<(str, str)> = .None
+    priv brought: Option<Brought> = .None
+    /// These failed on this connection. They wait for the next one.
+    priv failed: Map<str, bool>
+    /// The phone was asked for these keys.
+    priv wanted: Map<str, bool>
+}
+
+fn Stating.new() -> Stating { Stating { failed: Map.new(), wanted: Map.new() } }
+
+priv enum StateFault {
+    /// We do not have this key yet.
+    NoKey(Vec<u8>)
+    /// It does not add up, or is not signed.
+    Wrong
+    Disk(VaultError)
+}
+
+priv fn state_key(id: [u8]) -> str { "statekey/${std.enc.hex_str(id)}" }
+/// The number of the last patch, and the sum over all entries.
+priv fn collection_key(name: str) -> str { "state/$name" }
+priv fn seal_prefix(name: str) -> str { "stateseal/$name/" }
+/// The server has something new in this collection. It stays until we have it.
+priv fn news_key(name: str) -> str { "statenews/$name" }
+/// It did not add up once already.
+priv fn again_state_key(name: str) -> str { "again/state/$name" }
+priv fn contact_key(who: Jid) -> str { "contact/${who.chat()}" }
+/// There when the person wants a chat to leave the archive with its next message.
+priv const UNARCHIVE: str = "setting/unarchive"
+priv fn chat_key(chat: Jid) -> str { "chat/${chat.chat()}" }
+
+// ---- When to ask
+
+/// Our phone has sent keys. Now what we could not read before may become readable.
+fn Client.on_state_keys(mut c: Client, share: schema.AppStateSyncKeyShare) needs { Vault } fails { VaultError } {
+    for k in share.keys {
+        let id = (k.keyID ?? continue).keyID ?? continue
+        let data = (k.keyData ?? continue).keyData ?? continue
+        if id.is_empty() || id.len() > 64 || data.is_empty() || data.len() > 1024 { continue }
+        // A key that we know never changes.
+        if c.entry(state_key(id))? is .None { c.put(state_key(id), .Some(data.clone())) }
+    }
+    for name in COLLECTIONS {
+        if c.entry(collection_key(name))? is .None { c.put(news_key(name), .Some([1u8])) }
+    }
+    c.stating.failed = Map.new()
+    c.pump_state()?
+}
+
+/// Asks the phone for a key, once on each connection, and not for ever: it may not have it any more.
+priv fn Client.ask_for_key(mut c: Client, id: [u8]) -> bool needs { Vault, std.sys.Random } fails { VaultError } {
+    let name = std.enc.hex_str(id)
+    if c.stating.wanted.contains(name) { return false }
+    let _ = c.stating.wanted.insert(name.clone(), true)
+    let key = "again/statekey/$name"
+    let many = (c.entry(key)? ?? [0u8])[0]
+    if many >= MAX_KEY_ASKED { return false }
+    let ask = schema.ProtocolMessage {
+        type: .Some(KEY_REQUEST), appStateSyncKeyRequest: .Some(schema.AppStateSyncKeyRequest { keyIDs: [schema.AppStateSyncKeyId { keyID: .Some(id.to_vec()) }] })
+    }
+    if !c.write_to_phone(ask)? { return false }
+    c.put(key, .Some([many + 1]))
+    true
+}
+
+/// The server says that these collections have changed.
+fn Client.on_state_notice(mut c: Client, n: Node) needs { Vault } fails { VaultError } {
+    for x in children(.Some(n.clone())) {
+        if x.tag != "collection" { continue }
+        let name = x.text("name") ?? continue
+        if !is_collection(name) { continue }
+        c.put(news_key(name), .Some([1u8]))
+        // It may go well this time.
+        let _ = c.stating.failed.remove(name)
+    }
+    c.pump_state()?
+}
+
+priv fn is_collection(name: str) -> bool {
+    for c in COLLECTIONS { if c == name { return true } }
+    false
+}
+
+/// Asks for the next collection that has news. One at a time, and none before the phone has sent a key.
+fn Client.pump_state(mut c: Client) needs { Vault } fails { VaultError } {
+    if !c.ready || c.stating.open is .Some(_) || c.stating.brought is .Some(_) { return }
+    for name in COLLECTIONS {
+        if c.stating.failed.contains(name) || c.entry(news_key(name))? is .None { continue }
+        if c.names("statekey/")?.is_empty() { return }
+        let (version, _) = c.collection(name)?
+        c.question += 1
+        let id = "$STATE_QUESTION${c.question}"
+        c.stating.open = .Some((id.clone(), name.clone()))
+        let attrs: Vec<Attr> = [attr("name", name), attr("return_snapshot", if version == 0 { "true" } else { "false" })]
+        if version > 0 { attrs.push(attr("version", "$version")) }
+        c.out.push(Node {
+            tag: "iq", attrs: [attr("id", id), attr("xmlns", "w:sync:app:state"), attr("type", "set"), address("to", server_jid())]
+            content: .Nodes([Node { tag: "sync", content: .Nodes([Node { tag: "collection", attrs }]) }])
+        })
+        return
+    }
+}
+
+/// Does this question only read? The same question with a patch in it would change the account.
+fn only_asks_for_state(n: Node) -> bool {
+    let inside = children(.Some(n.clone()))
+    if inside.len() != 1 || inside[0].tag != "sync" { return false }
+    for x in children(.Some(inside[0].clone())) { if x.tag != "collection" || !(x.content is .Empty) { return false } }
+    true
+}
+
+priv fn Client.collection(c: Client, name: str) -> (u64, [u8; 128]) needs { Vault } fails { VaultError } {
+    let hash: [u8; 128] = [0; 128]
+    let data = c.entry(collection_key(name))? ?? return (0, hash)
+    if data.len() != 136 { fail VaultError.Damaged }
+    let version: u64 = 0
+    for i in 0..8 { version = version * 256 + data[i].to_u64() }
+    for i in 0..128 { hash[i] = data[8 + i] }
+    (version, hash)
+}
+
+// ---- What comes
+
+fn Client.on_state_answer(mut c: Client, n: Node) needs { Vault, std.sys.Random } fails { VaultError } {
+    let (id, name) = c.stating.open.clone() ?? return
+    if n.text("id") != .Some(id) { return }
+    c.stating.open = .None
+    let brought = read_answer(n, name)
+    let (version, hash) = c.collection(name)?
+    match move brought {
+        .Some(b) => {
+            // A whole collection that we did not ask for could bring back an old state.
+            if b.whole is .Some(_) && version > 0 { c.state_failed(name); return c.pump_state()? }
+            b.version = version
+            b.hash = hash
+            c.stating.brought = .Some(move b)
+            c.take_state()?
+        },
+        // Refused, or nothing that we understand.
+        .None => { c.state_failed(name); c.pump_state()? },
+    }
+}
+
+priv fn Client.state_failed(mut c: Client, name: str) { let _ = c.stating.failed.insert(name.clone(), true) }
+
+priv fn read_answer(n: Node, name: str) -> Option<Brought> {
+    if n.text("type") != .Some("result") { return .None }
+    let it = (n.child("sync") ?? return .None).child("collection") ?? return .None
+    if it.text("name") != .Some(name.clone()) || it.text("type") == .Some("error") { return .None }
+    let b = Brought { name: name.clone(), version: 0, hash: [0; 128], files: Map.new(), more: it.text("has_more_patches") == .Some("true") }
+    if it.child("snapshot") is .Some(s) {
+        let .Ok(r) = try schema.ExternalBlobReference.decode(s.bytes(), proto.Options {}) else { return .None }
+        b.whole = .Some(state_place(r) ?? return .None)
+    }
+    for x in children(it.child("patches")) {
+        if x.tag != "patch" { continue }
+        let .Ok(p) = try schema.SyncdPatch.decode(x.bytes(), proto.Options {}) else { return .None }
+        let part: Option<Place> = match p.externalMutations { .Some(r) => .Some(state_place(r) ?? return .None), .None => .None }
+        b.patches.push(p)
+        b.parts.push(part)
+    }
+    .Some(move b)
+}
+
+priv fn state_place(r: schema.ExternalBlobReference) -> Option<Place> {
+    Place.new(.State, r.directPath, r.mediaKey, r.fileEncSHA256, r.fileSHA256, r.fileSizeBytes)
+}
+
+/// The files that we need now. Fetch them like any other file, and hand each to `state_file`.
+pub fn Client.state_files(c: Client) -> Vec<Place> {
+    let out: Vec<Place> = []
+    let b = c.stating.brought ?? return out
+    if b.whole is .Some(p) { if !b.files.contains(std.enc.hex_str(p.plain)) { out.push(p.clone()) } }
+    for part in b.parts { if part is .Some(p) { if !b.files.contains(std.enc.hex_str(p.plain)) { out.push(p.clone()) } } }
+    out
+}
+
+/// What is in one of `state_files`. `.None` when it cannot be had now: the next connection tries again.
+pub fn Client.state_file(mut c: Client, p: Place, inside: Option<Vec<u8>>) -> Step needs { Vault, std.sys.Random } fails { VaultError } {
+    if std.mem.replace(mut c.stating.brought, .None) is .Some(b) {
+        if inside is .Some(data) {
+            let _ = b.files.insert(std.enc.hex_str(p.plain), data.clone())
+            c.stating.brought = .Some(b)
+        } else { c.state_failed(b.name) }
+        try { c.take_state()?; c.pump_state()? } catch { e => { c.undo(); fail e } }
+    }
+    c.finish()
+}
+
+/// Takes in what the server has brought, once all of it is here.
+priv fn Client.take_state(mut c: Client) needs { Vault, std.sys.Random } fails { VaultError } {
+    if c.stating.brought is .None || !c.state_files().is_empty() { return }
+    let b = std.mem.replace(mut c.stating.brought, .None) ?? return
+    let d = Draft { name: b.name.clone(), version: b.version, hash: b.hash, seals: Map.new(), keys: Map.new(), entries: [] }
+    let done = try c.add_up(b, mut d)
+    match done {
+        .Ok(_) => {
+            c.keep_state(d)
+            c.put(again_state_key(b.name), .None)
+            // More that is nothing new would go on for ever.
+            if !b.more || d.version == b.version { c.put(news_key(b.name), .None) }
+            c.tell_state(d.entries)?
+        },
+        .Err(.Disk(e)) => fail e,
+        // `on_state_keys` goes on with it.
+        .Err(.NoKey(id)) => {
+            c.state_failed(b.name)
+            let asked = c.ask_for_key(id)?
+            c.events.push(.StateKeyMissing { asked })
+        },
+        .Err(.Wrong) => {
+            // Once we take the whole collection anew. If that is wrong too, we leave it alone until the next news.
+            for key in c.names(seal_prefix(b.name))? { c.put(key, .None) }
+            c.put(collection_key(b.name), .None)
+            if c.entry(again_state_key(b.name))? is .Some(_) {
+                c.put(again_state_key(b.name), .None)
+                c.put(news_key(b.name), .None)
+                c.events.push(.StateWrong)
+            } else { c.put(again_state_key(b.name), .Some([1u8])) }
+        },
+    }
+    c.pump_state()?
+}
+
+// ---- Adding up
+
+priv struct StateKeys { index: Vec<u8>, cipher: [u8; 32], value: Vec<u8>, whole: Vec<u8>, patch: Vec<u8> }
+
+/// One thing that the phone has set, or with `on: false` taken back.
+struct Entry { on: bool, index: Vec<str>, action: schema.SyncActionValue }
+
+/// The collection as it will be, if everything adds up.
+priv struct Draft {
+    name: str
+    version: u64
+    hash: [u8; 128]
+    /// The signatures that have changed, by the signature of the index. `.None`: the entry is gone.
+    seals: Map<str, Option<Vec<u8>>>
+    keys: Map<str, StateKeys>
+    entries: Vec<Entry>
+}
+
+priv fn Client.keys_for(c: Client, mut d: Draft, id: Option<schema.KeyId>) -> StateKeys needs { Vault } fails { StateFault } {
+    let number = (id ?? fail StateFault.Wrong).ID ?? fail StateFault.Wrong
+    let name = std.enc.hex_str(number)
+    if (try d.keys.get(name)) is .Ok(k) { return k.clone() }
+    let data = (try { c.entry(state_key(number))? } catch { e => fail StateFault.Disk(e) }) ?? fail StateFault.NoKey(number.clone())
+    let all = wb_signal.hkdf_sha256(data, [], std.bytes.of_str("WhatsApp Mutation Keys"), 160)
+    let k = StateKeys { index: all[0..32].to_vec(), cipher: wb_signal.key32(all[32..64]) ?? [0; 32], value: all[64..96].to_vec(), whole: all[96..128].to_vec(), patch: all[128..160].to_vec() }
+    let _ = d.keys.insert(name, k.clone())
+    k
+}
+
+/// The signature of an entry that is there already.
+priv fn Client.seal_of(c: Client, d: Draft, index: str) -> Option<Vec<u8>> needs { Vault } fails { StateFault } {
+    if (try d.seals.get(index)) is .Ok(now) { return now.clone() }
+    try { c.entry("${seal_prefix(d.name)}$index")? } catch { e => fail StateFault.Disk(e) }
+}
+
+/// The sum is over 64 numbers of 16 bits, each for itself, so entries can come and go in any order.
+priv fn Draft.count(mut d: Draft, seal: [u8], add: bool) {
+    let x = wb_signal.hkdf_sha256(seal, [], std.bytes.of_str("WhatsApp Patch Integrity"), 128)
+    for i in 0..64 {
+        let (a, b) = (d.hash[2 * i].to_u32() + d.hash[2 * i + 1].to_u32() * 256, x[2 * i].to_u32() + x[2 * i + 1].to_u32() * 256)
+        let sum = (if add { a + b } else { a + 65_536 - b }) % 65_536
+        d.hash[2 * i] = (sum % 256).to_u8()
+        d.hash[2 * i + 1] = (sum / 256).to_u8()
+    }
+}
+
+priv fn eight_bytes(v: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..8 { out.push((v >> (8 * (7 - i)) & 255).to_u8()) }
+    out
+}
+
+priv fn Draft.sum_is(d: Draft, k: StateKeys, mac: Option<Vec<u8>>) -> bool {
+    let data = d.hash.to_vec()
+    data.push_bytes(eight_bytes(d.version))
+    data.push_bytes(std.bytes.of_str(d.name))
+    wb_signal.same_secret(wb_signal.hmac_sha256(k.whole, data), mac ?? [])
+}
+
+priv fn Client.add_up(c: Client, b: Brought, mut d: Draft) needs { Vault } fails { StateFault } {
+    if b.whole is .Some(p) {
+        let .Ok(s) = try schema.SyncdSnapshot.decode(b.inside(p), proto.Options {}) else { fail StateFault.Wrong }
+        d.version = (s.version ?? fail StateFault.Wrong).version ?? 0
+        if d.version == 0 { fail StateFault.Wrong }
+        let k = c.keys_for(mut d, s.keyID)?
+        let all: Vec<schema.SyncdMutation> = []
+        for r in s.records { all.push(schema.SyncdMutation { operation: .Some(0), record: .Some(r.clone()) }) }
+        c.add_entries(mut d, all)?
+        if !d.sum_is(k, s.mac) { fail StateFault.Wrong }
+    }
+    for i in 0..b.patches.len() {
+        let p = b.patches[i]
+        let mutations = p.mutations.clone()
+        if b.parts[i] is .Some(place) {
+            let .Ok(m) = try schema.SyncdMutations.decode(b.inside(place), proto.Options {}) else { fail StateFault.Wrong }
+            mutations = m.mutations.clone()
+        }
+        let was = d.version
+        let empty = d.hash == [0; 128]
+        d.version = (p.version ?? fail StateFault.Wrong).version ?? 0
+        // An old patch would bring back an old state.
+        if d.version <= was { fail StateFault.Wrong }
+        let k = c.keys_for(mut d, p.keyID)?
+        // The patch is signed with the signatures of its entries.
+        let signed = (p.snapshotMAC ?? []).clone()
+        for m in mutations { signed.push_bytes(seal_in(m)?) }
+        signed.push_bytes(eight_bytes(d.version))
+        signed.push_bytes(std.bytes.of_str(d.name))
+        if !wb_signal.same_secret(wb_signal.hmac_sha256(k.patch, signed), p.patchMAC ?? []) { fail StateFault.Wrong }
+        c.add_entries(mut d, mutations)?
+        // whatsmeow and WhatsApp's own client for browsers go on with a sum that is wrong when the patch itself is
+        // genuine and is the very next one: some devices count wrong.
+        if !d.sum_is(k, p.snapshotMAC) && (d.version != was + 1 || (empty && d.version != 1)) { fail StateFault.Wrong }
+    }
+}
+
+priv fn Brought.inside(b: Brought, p: Place) -> Vec<u8> { if (try b.files.get(std.enc.hex_str(p.plain))) is .Ok(data) { data.clone() } else { [] } }
+
+priv fn seal_in(m: schema.SyncdMutation) -> Vec<u8> fails { StateFault } {
+    let blob = ((m.record ?? fail StateFault.Wrong).value ?? fail StateFault.Wrong).blob ?? fail StateFault.Wrong
+    // At least one block, the one before it, and the signature.
+    if blob.len() < 32 + SEAL { fail StateFault.Wrong }
+    blob[blob.len() - SEAL..blob.len()].to_vec()
+}
+
+priv fn Client.add_entries(c: Client, mut d: Draft, all: [schema.SyncdMutation]) needs { Vault } fails { StateFault } {
+    for m in all {
+        let r = m.record ?? fail StateFault.Wrong
+        let on = match m.operation ?? 0 { 0 => true, 1 => false, _ => fail StateFault.Wrong }
+        let seal = seal_in(m)?
+        let k = c.keys_for(mut d, r.keyID)?
+        let blob = (r.value ?? fail StateFault.Wrong).blob ?? fail StateFault.Wrong
+        let index = (r.index ?? fail StateFault.Wrong).blob ?? fail StateFault.Wrong
+        let key = (r.keyID ?? fail StateFault.Wrong).ID ?? fail StateFault.Wrong
+        let body = blob[0..blob.len() - SEAL]
+        // What it does, with which key, and what is in it.
+        let signed: Vec<u8> = [if on { 1u8 } else { 2 }]
+        signed.push_bytes(key)
+        signed.push_bytes(body)
+        signed.push_bytes(eight_bytes(key.len() + 1))
+        if !wb_signal.same_secret(std.crypto.hmac_sha512(k.value, signed)[0..SEAL], seal) { fail StateFault.Wrong }
+        let iv: [u8; 16] = [0; 16]
+        for i in 0..16 { iv[i] = body[i] }
+        let .Ok(plain) = try wb_signal.aes_cbc_decrypt(k.cipher, iv, body[16..body.len()]) else { fail StateFault.Wrong }
+        let .Ok(a) = try schema.SyncActionData.decode(plain, proto.Options {}) else { fail StateFault.Wrong }
+        let about = (a.index ?? fail StateFault.Wrong).clone()
+        if !wb_signal.same_secret(wb_signal.hmac_sha256(k.index, about), index) { fail StateFault.Wrong }
+        let place = std.enc.hex_str(index)
+        if c.seal_of(d, place)? is .Some(old) { d.count(old, false) }
+        if on { d.count(seal, true) }
+        let _ = d.seals.insert(place, if on { .Some(seal) } else { .None })
+        // An entry that we do not understand counts in the sum, and nothing else.
+        let .Ok(words) = try std.json.decode<Vec<str>>(std.bytes.to_str(about) ?? "") else { continue }
+        d.entries.push(Entry { on, index: words, action: (a.value ?? schema.SyncActionValue {}).clone() })
+    }
+}
+
+priv fn Client.keep_state(mut c: Client, d: Draft) {
+    let data = eight_bytes(d.version)
+    data.push_bytes(d.hash)
+    c.put(collection_key(d.name), .Some(data))
+    for (index, seal) in d.seals.entries() { c.put("${seal_prefix(d.name)}$index", seal) }
+}
+
+// ---- What it means
+
+fn Client.tell_state(mut c: Client, all: [Entry]) needs { Vault } fails { VaultError } {
+    let out: Vec<StateChange> = []
+    // A whole collection that comes once more tells much that is known. Only what is other than before is news.
+    let before: Vec<(Jid, ChatState)> = []
+    for e in all {
+        if e.on && !e.index.is_empty() && e.index[0] == "setting_unarchiveChats" {
+            let wanted = (e.action.unarchiveChatsSetting ?? continue).unarchiveChats ?? false
+            c.put(UNARCHIVE, if wanted { .Some([1u8]) } else { .None })
+        }
+        if e.index.len() < 2 { continue }
+        let chat = without_device(c.canonical(person(Jid.from_chat(e.index[1]) ?? continue))?)
+        let at = (e.action.timestamp ?? 0) / 1000
+        let what = e.index[0]
+        // Somebody was taken out of the address book. Everything else is never taken out, it is set to "no".
+        if !e.on {
+            if what == "contact" { c.keep_contact(chat, "", mut out)? }
+            continue
+        }
+        match what {
+            "contact" => {
+                let a = e.action.contactAction ?? continue
+                let name = a.fullName ?? a.firstName ?? ""
+                c.keep_contact(chat, name, mut out)?
+                // The phone may know the LID before we do.
+                if chat.server == USER_SERVER { if Jid.from_chat(a.lidJID ?? "") is .Some(lid) { if lid.server == LID_SERVER { c.keep_contact(without_device(lid), name, mut out)? } } }
+            },
+            "pin_v1" => {
+                let now = c.chat_state(chat)?
+                now.pinned = if (e.action.pinAction ?? continue).pinned ?? false { std.num.max(at, 1) } else { 0 }
+                c.keep_chat(chat, now, mut before)?
+            },
+            "mute" => {
+                let a = e.action.muteAction ?? continue
+                let end = a.muteEndTimestamp ?? -1
+                let now = c.chat_state(chat)?
+                now.muted = if !(a.muted ?? false) { 0 } else if end < 0 { FOREVER } else { end / 1000 }
+                c.keep_chat(chat, now, mut before)?
+            },
+            "archive" => {
+                let now = c.chat_state(chat)?
+                now.archived = (e.action.archiveChatAction ?? continue).archived ?? false
+                c.keep_chat(chat, now, mut before)?
+            },
+            "markChatAsRead" => {
+                let now = c.chat_state(chat)?
+                now.unread = !((e.action.markChatAsReadAction ?? continue).read ?? true)
+                c.keep_chat(chat, now, mut before)?
+            },
+            "star" => if e.index.len() >= 3 { out.push(.Starred { chat, id: e.index[2].clone(), on: (e.action.starAction ?? continue).starred ?? false }) },
+            "deleteMessageForMe" => if e.index.len() >= 3 { out.push(.Gone { chat, id: e.index[2].clone() }) },
+            "clearChat" => {
+                let until = last_in((e.action.clearChatAction ?? continue).messageRange, at)
+                out.push(.Cleared { chat, until, stars: e.index.len() > 2 && e.index[2] == "0" })
+            },
+            "deleteChat" => {
+                let until = last_in((e.action.deleteChatAction ?? continue).messageRange, at)
+                out.push(.ChatGone { chat, until })
+            },
+            _ => (),
+        }
+    }
+    c.tell_chats(before, mut out)?
+    if !out.is_empty() { c.events.push(.State(out)) }
+}
+
+/// The time of the last message that is meant, in seconds.
+priv fn last_in(range: Option<schema.SyncActionMessageRange>, at: i64) -> i64 {
+    let r = range ?? return at
+    let last = std.num.max(r.lastMessageTimestamp ?? 0, r.lastSystemMessageTimestamp ?? 0)
+    if last > 0 { last } else { at }
+}
+
+/// What was saved when we knew only the number of this person. It would come back when the new entry goes.
+priv fn Client.forget_number(mut c: Client, who: Jid, key: fn(Jid) -> str) needs { Vault } fails { VaultError } {
+    if c.number_of(who)? is .Some(number) { c.put(key(number), .None) }
+}
+
+priv fn Client.keep_contact(mut c: Client, who: Jid, name: str, mut out: Vec<StateChange>) needs { Vault } fails { VaultError } {
+    if who.server != USER_SERVER && who.server != LID_SERVER { return }
+    if (c.contact_name(who)? ?? "") == name { return }
+    c.forget_number(who, contact_key)?
+    c.put(contact_key(who), if name.is_empty() { .None } else { .Some(std.bytes.of_str(name).clone()) })
+    out.push(.Contact { who: who.clone(), name: name.clone() })
+}
+
+priv fn Client.keep_chat(mut c: Client, chat: Jid, now: ChatState, mut before: Vec<(Jid, ChatState)>) needs { Vault } fails { VaultError } {
+    before.push((chat.clone(), c.chat_state(chat)?))
+    c.forget_number(chat, chat_key)?
+    let saved = schema.SavedChat { pinned: now.pinned, muted: now.muted, archived: now.archived, unread: now.unread }
+    c.put(chat_key(chat), if now == (ChatState {}) { .None } else { .Some(saved.encode()) })
+}
+
+/// Tells for each of these chats what it is now, if that is other than it was at first.
+priv fn Client.tell_chats(c: Client, before: [(Jid, ChatState)], mut out: Vec<StateChange>) needs { Vault } fails { VaultError } {
+    let seen: Map<str, bool> = Map.new()
+    for (chat, was) in before {
+        if seen.contains(chat.chat()) { continue }
+        let _ = seen.insert(chat.chat(), true)
+        let now = c.chat_state(chat)?
+        if now != was { out.push(.Chat { chat: chat.clone(), now }) }
+    }
+}
+
+/// A new message has come. Some people want it to bring the chat back from the archive.
+fn Client.wake_chat(mut c: Client, chat: Jid) needs { Vault } fails { VaultError } {
+    if c.entry(UNARCHIVE)? is .None { return }
+    let now = c.chat_state(chat)?
+    if !now.archived { return }
+    now.archived = false
+    let before: Vec<(Jid, ChatState)> = []
+    c.keep_chat(chat, now, mut before)?
+    c.events.push(.State([.Chat { chat: chat.clone(), now }]))
+}
+
+/// What we know of this chat beside its messages, also when there is no message yet.
+pub fn Client.chat_state(c: Client, chat: Jid) -> ChatState needs { Vault } fails { VaultError } {
+    let id = c.canonical(chat)?
+    let data = c.entry(chat_key(id))?
+    if data is .None { if c.number_of(id)? is .Some(number) { data = c.entry(chat_key(number))? } }
+    let s = try { schema.SavedChat.decode(data ?? return ChatState {}, proto.Options {})? } catch { _ => fail VaultError.Damaged }
+    ChatState { pinned: s.pinned, muted: s.muted, archived: s.archived, unread: s.unread }
+}
+
+/// What the address book of the phone calls this person, if they are in it.
+pub fn Client.contact_name(c: Client, who: Jid) -> Option<str> needs { Vault } fails { VaultError } {
+    let now = without_device(c.canonical(person(who))?)
+    let data = c.entry(contact_key(now))?
+    if data is .None { if c.number_of(now)? is .Some(number) { data = c.entry(contact_key(number))? } }
+    .Some((std.bytes.to_str(data ?? return .None) ?? fail VaultError.Damaged).clone())
+}

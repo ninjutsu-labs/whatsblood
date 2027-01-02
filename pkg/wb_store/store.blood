@@ -19,7 +19,7 @@ priv const PER_SECOND: i64 = 1024
 /// How a file goes from one version to the next: step 1 makes version 1, and so on. A step that was ever
 /// released is never changed; something new gets a new step at the end. The number is the file's
 /// `user_version`. Files from before there were numbers have 0 and already hold what step 1 makes.
-priv const STEPS: [str; 2] = [STEP_1, STEP_2]
+priv const STEPS: [str; 3] = [STEP_1, STEP_2, STEP_3]
 
 priv const STEP_1: str = "
     CREATE TABLE IF NOT EXISTS msg (
@@ -46,6 +46,14 @@ priv const STEP_1: str = "
 
 /// What a message with a file shows before the file is here. Only files that have anything of it are in it.
 priv const STEP_2: str = "CREATE TABLE look (msg INTEGER PRIMARY KEY, form INTEGER NOT NULL, small BLOB NOT NULL, wave BLOB NOT NULL)"
+
+/// What the phone says about a chat.
+priv const STEP_3: str = "
+    ALTER TABLE chat ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE chat ADD COLUMN muted INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE chat ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE chat ADD COLUMN marked INTEGER NOT NULL DEFAULT 0
+"
 
 /// Brings a file up to the newest version, each step wholly or not at all. `settings` is set every time.
 /// A file of a newer program is refused with `Unsupported`, before anything is written.
@@ -215,11 +223,18 @@ priv fn follow(mut db: bsqlite.Database, m: wb_model.Message) needs { std.sys.Fs
 
 /// All chats, the newest first.
 pub fn Store.chats(mut s: Store) -> Vec<wb_model.Chat> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rows = s.db.query_params("SELECT id, name, many, last, last_at, last_ticks, unread FROM chat ORDER BY last_at DESC", [])?
-    [wb_model.Chat {
+    let rows = s.db.query_params("SELECT $CHAT FROM chat ORDER BY last_at DESC", [])?
+    [chat_from(rows, r) for r in 0..rows.len()]
+}
+
+const CHAT: str = "id, name, many, last, last_at, last_ticks, unread, pinned, muted, archived, marked"
+
+fn chat_from(rows: bsqlite.RowSet, r: u64) -> wb_model.Chat {
+    wb_model.Chat {
         id: word(rows, r, 0), name: word(rows, r, 1), group: int(rows, r, 2) != 0, last: word(rows, r, 3)
         last_at: int(rows, r, 4), last_ticks: tick_from(int(rows, r, 5)), unread: count(rows, r, 6)
-    } for r in 0..rows.len()]
+        pinned: int(rows, r, 7), muted: int(rows, r, 8), archived: int(rows, r, 9) != 0, marked: int(rows, r, 10) != 0
+    }
 }
 
 pub fn Store.set_unread(mut s: Store, chat: str, count: u64) needs { std.sys.Fs } fails { bsqlite.Error } {

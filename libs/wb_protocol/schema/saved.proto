@@ -57,6 +57,14 @@ message SavedHistory {
 }
 
 // Where the file of a message is, as long as the message is not deleted.
+// What we know of a chat beside its messages.
+message SavedChat {
+  int64 pinned = 1;
+  int64 muted = 2;
+  bool archived = 3;
+  bool unread = 4;
+}
+
 message SavedFile {
   uint32 kind = 1;
   string path = 2;

@@ -40,6 +40,10 @@ pub fn Store.commit(mut s: Store, secrets: [Secret], events: [wb_model.Event]) -
         }
         for e in events {
             if take(mut db, e)? is .Some(now) { heard.push(move now) }
+            if e is .Cleared { chat, .. } {
+                let rows = db.query_params("SELECT $CHAT FROM chat WHERE id = ?", [t(chat)])?
+                if !rows.is_empty() { heard.push(.Chats { chats: [chat_from(rows, 0)] }) }
+            }
             if e is .Joined { chat, .. } {
                 // Only the file knows which messages were in both chats.
                 let rows = db.query_params("SELECT unread FROM chat WHERE id = ?", [t(chat)])?
@@ -74,6 +78,15 @@ priv fn take(mut db: bsqlite.Database, e: wb_model.Event) -> Option<wb_model.Eve
         .Progress { .. } => {}
         .Unread { chat, count } => { let _ = db.exec_params("UPDATE chat SET unread = ? WHERE id = ?", [n(count), t(chat)])? }
         .Renamed { chat, name } => { let _ = db.exec_params("UPDATE chat SET name = ? WHERE id = ?", [t(name), t(chat)])? }
+        .ChatState { chat, pinned, muted, archived, marked } => {
+            let _ = db.exec_params("UPDATE chat SET pinned = ?, muted = ?, archived = ?, marked = ? WHERE id = ?",
+                [.Int(pinned), .Int(muted), n(if archived { 1 } else { 0 }), n(if marked { 1 } else { 0 }), t(chat)])?
+        }
+        .Cleared { chat, until, .. } => clear(mut db, chat, until)?
+        .ChatGone { chat } => {
+            if !db.query_params("SELECT 1 FROM msg WHERE chat = ? LIMIT 1", [t(chat)])?.is_empty() { return .None }
+            let _ = db.exec_params("DELETE FROM chat WHERE id = ?", [t(chat)])?
+        }
         .Chats { chats } => { for c in chats { put_chat(mut db, c)? } }
         .Joined { chat, was } => join(mut db, chat, was)?
         .Around { .. } | .Later { .. } | .Typing { .. } | .Linked { .. } | .Codes { .. } | .Trouble { .. } | .NewKey { .. } | .Found { .. } => {}
@@ -85,6 +98,30 @@ priv fn take(mut db: bsqlite.Database, e: wb_model.Event) -> Option<wb_model.Eve
 priv fn forget(mut db: bsqlite.Database, chat: str, id: str, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
     unquote(mut db, chat, id)?
     erase(mut db, row)?
+    last_line(mut db, chat, row)?
+}
+
+/// Takes all messages up to this time out.
+priv fn clear(mut db: bsqlite.Database, chat: str, until: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    // Nonsense times from outside must not overflow.
+    let edge = (std.num.min(until, 1_000_000_000_000) + 1) * PER_SECOND
+    let rows = db.query_params("SELECT n, id FROM msg WHERE chat = ? AND n < ?", [t(chat), .Int(edge)])?
+    if rows.is_empty() { return }
+    let left = !db.query_params("SELECT 1 FROM msg WHERE chat = ? AND n >= ? LIMIT 1", [t(chat), .Int(edge)])?.is_empty()
+    for r in 0..rows.len() {
+        if left { unquote(mut db, chat, word(rows, r, 1))? }
+        erase(mut db, int(rows, r, 0))?
+    }
+    let unread = count(db.query_params("SELECT unread FROM chat WHERE id = ?", [t(chat)])?, 0, 0)
+    if unread > 0 {
+        let others = count(db.query_params("SELECT count(*) FROM msg WHERE chat = ? AND n >= ? AND sender <> ?", [t(chat), .Int(edge), t(wb_model.ME)])?, 0, 0)
+        let _ = db.exec_params("UPDATE chat SET unread = ? WHERE id = ?", [n(std.num.min<u64>(unread, others)), t(chat)])?
+    }
+    last_line(mut db, chat, edge)?
+}
+
+/// The line of the chat in the list, after the message at `row` has gone.
+priv fn last_line(mut db: bsqlite.Database, chat: str, row: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
     let last = db.query_params("SELECT n FROM msg WHERE chat = ? ORDER BY n DESC LIMIT 1", [t(chat)])?
     if last.is_empty() { let _ = db.exec_params("UPDATE chat SET last = '', last_ticks = 0 WHERE id = ?", [t(chat)])?; return }
     if int(last, 0, 0) > row { return }
@@ -104,7 +141,8 @@ priv fn unquote(mut db: bsqlite.Database, chat: str, id: str) needs { std.sys.Fs
 priv fn put_chat(mut db: bsqlite.Database, c: wb_model.Chat) needs { std.sys.Fs } fails { bsqlite.Error } {
     let _ = db.exec_params("INSERT OR IGNORE INTO chat(id, name) VALUES (?, ?)", [t(c.id), t(c.id)])?
     if !c.name.is_empty() { let _ = db.exec_params("UPDATE chat SET name = ? WHERE id = ?", [t(c.name), t(c.id)])? }
-    let _ = db.exec_params("UPDATE chat SET many = ?, unread = ? WHERE id = ?", [n(if c.group { 1 } else { 0 }), n(c.unread), t(c.id)])?
+    let _ = db.exec_params("UPDATE chat SET many = ?, unread = ?, pinned = ?, muted = ?, archived = ?, marked = ? WHERE id = ?",
+        [n(if c.group { 1 } else { 0 }), n(c.unread), .Int(c.pinned), .Int(c.muted), n(if c.archived { 1 } else { 0 }), n(if c.marked { 1 } else { 0 }), t(c.id)])?
     if !c.last.is_empty() {
         let _ = db.exec_params("UPDATE chat SET last = ?, last_at = ?, last_ticks = ? WHERE id = ? AND last_at <= ?",
             [t(c.last), .Int(c.last_at), n(tick_code(c.last_ticks)), t(c.id), .Int(c.last_at)])?

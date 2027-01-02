@@ -15,7 +15,7 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
             let place = name_now(chat, same)
             let who = if mine { wb_model.ME.clone() } else { name_now(from, same) }
             let m = wb_model.Message {
-                id: id.clone(), chat: place.clone(), from: who.clone(), name: if mine { "You" } else { self_named(name) }, at, body: .Unsupported
+                id: id.clone(), chat: place.clone(), from: who.clone(), name: if mine { "You" } else { l.calls(from, name)? }, at, body: .Unsupported
                 ticks: if mine { .Sent } else { .Incoming }
             }
             match said {
@@ -44,11 +44,11 @@ fn Live.event_of(mut l: Live, e: wb_protocol.Event, same: [SamePerson], before: 
         .GroupNews { id, chat, by, name, at, what } => {
             let text = l.sentence(by, name, what)?
             let from = match by { .Some(j) => if l.client.is_me(j) { wb_model.ME.clone() } else { name_now(j, same) }, .None => "" }
-            .Some(.Arrived { message: wb_model.Message { id: "notice/$id", chat: chat.chat(), from, name: if name.is_empty() { "" } else { self_named(name) }, at, body: .Notice { text } } })
+            .Some(.Arrived { message: wb_model.Message { id: "notice/$id", chat: chat.chat(), from, name: if by is .Some(j) { l.calls(j, name)? } else { self_named(name) }, at, body: .Notice { text } } })
         },
         // Something was written here, and it will not come any more.
         .Unreadable { id, chat, from, mine, name, at, more: false, .. } => .Some(.Arrived { message: wb_model.Message {
-            id: id.clone(), chat: name_now(chat, same), from: if mine { wb_model.ME.clone() } else { name_now(from, same) }, name: if mine { "You" } else { self_named(name) }, at, body: .Unsupported
+            id: id.clone(), chat: name_now(chat, same), from: if mine { wb_model.ME.clone() } else { name_now(from, same) }, name: if mine { "You" } else { l.calls(from, name)? }, at, body: .Unsupported
         } }),
         // `tell_new_keys` says it, once the message is saved.
         .Untrusted { .. } => .None,
@@ -79,6 +79,7 @@ fn body_of(f: wb_protocol.Media) -> wb_model.Body {
         .Video | .Gif => .Video { file, caption: f.caption.clone() },
         .Audio | .Voice => .Audio { file },
         .Document => .Document { file, caption: f.caption.clone() },
+        .State => .Unsupported,
     }
 }
 
@@ -107,27 +108,101 @@ fn renamed(titles: Map<str, str>) -> Vec<wb_model.Event> needs { Keep } fails { 
     out
 }
 
-/// The row in the list of chats for a group that writes to us for the first time. Without it the store would take it for
-/// a chat with the one who wrote.
+/// The row in the list of chats for a chat that is new here. Without it the store would take a group for a chat with the
+/// one who wrote. A chat with one person gets a row only when we know more than what the message says.
 /// `titles` has the names that this step has brought.
-fn Live.new_group(mut l: Live, e: wb_protocol.Event, titles: Map<str, str>) -> Option<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
-    let chat = match e { .Message { chat, .. } | .GroupNews { chat, .. } => chat.clone(), _ => return .None }
-    if chat.server != wb_protocol.GROUP_SERVER { return .None }
-    let known = match std.mem.replace(mut l.groups, .None) {
+fn Live.new_chat(mut l: Live, e: wb_protocol.Event, same: [SamePerson], titles: Map<str, str>) -> Option<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
+    let chat = match e {
+        .Message { chat, said, .. } => {
+            if chat.server != wb_protocol.GROUP_SERVER && !(said is .Text { .. } || said is .File(_) || said is .Unsupported { .. }) { return .None }
+            chat.clone()
+        },
+        .GroupNews { chat, .. } => chat.clone(),
+        _ => return .None,
+    }
+    let group = chat.server == wb_protocol.GROUP_SERVER
+    if !group && chat.server != wb_protocol.USER_SERVER && chat.server != wb_protocol.LID_SERVER { return .None }
+    let known = match std.mem.replace(mut l.chats, .None) {
         .Some(all) => all,
         .None => {
             let all: Map<str, bool> = Map.new()
-            for c in Keep.chats()? { if c.group { let _ = all.insert(c.id.clone(), true) } }
+            for c in Keep.chats()? { let _ = all.insert(c.id.clone(), true) }
             all
         },
     }
-    let id = chat.chat()
+    let id = name_now(chat, same)
     let new = !known.contains(id)
     if new { let _ = known.insert(id.clone(), true) }
-    l.groups = .Some(known)
+    l.chats = .Some(known)
     if !new { return .None }
-    let name = if (try titles.get(id)) is .Ok(now) { now.clone() } else { l.title_of_group(chat)? }
-    .Some(wb_model.Chat { id, name, group: true })
+    let out = wb_model.Chat { id: id.clone(), name: id, group }
+    l.describe(mut out, chat)?
+    if group {
+        out.name = if (try titles.get(out.id)) is .Ok(now) { now.clone() } else { l.title_of_group(chat)? }
+        return .Some(out)
+    }
+    if l.contact(chat)? is .Some(name) { out.name = name } else if out.pinned == 0 && out.muted == 0 && !out.archived && !out.marked { return .None }
+    .Some(out)
+}
+
+/// Pinned, muted and so on, as the phone has said.
+fn Live.describe(l: Live, mut c: wb_model.Chat, chat: wb_protocol.Jid) needs { Keep } fails { wb_protocol.VaultError } {
+    let s = provide { KeepVault } { l.client.chat_state(chat)? }
+    c.pinned = s.pinned
+    c.muted = s.muted
+    c.archived = s.archived
+    c.marked = s.unread
+}
+
+/// The new names of these people. Who is not in the address book any more is called as they call themselves, or by the number.
+fn titles_in(c: wb_protocol.Client, all: [wb_protocol.StateChange]) -> Vec<(str, str)> needs { Keep } fails { wb_protocol.VaultError } {
+    let out: Vec<(str, str)> = []
+    for x in all {
+        let .Contact { who, name } = x else { continue }
+        let now = neat(name)
+        if now.is_empty() {
+            now = match provide { KeepVault } { c.name_of(who)? } {
+                .Some(own) => neat(self_named(own)),
+                .None => "+${(provide { KeepVault } { c.number_of(who)? } ?? who.clone()).user}",
+            }
+        }
+        out.push((who.chat(), now))
+    }
+    out
+}
+
+/// What has changed in the state of the chats, in the words of the window.
+fn state_events(all: [wb_protocol.StateChange], same: [SamePerson]) -> Vec<wb_model.Event> {
+    let out: Vec<wb_model.Event> = []
+    for x in all {
+        match x {
+            .Chat { chat, now } => out.push(.ChatState { chat: name_now(chat, same), pinned: now.pinned, muted: now.muted, archived: now.archived, marked: now.unread }),
+            .Gone { chat, id } => out.push(.Gone { chat: name_now(chat, same), id: id.clone() }),
+            .Cleared { chat, until, stars } => out.push(.Cleared { chat: name_now(chat, same), until, stars }),
+            .ChatGone { chat, until } => {
+                out.push(.Cleared { chat: name_now(chat, same), until, stars: false })
+                out.push(.ChatGone { chat: name_now(chat, same) })
+            },
+            // The name is in `titles`. Stars come with the next part of the window.
+            .Contact { .. } | .Starred { .. } => (),
+        }
+    }
+    out
+}
+
+/// What we call this person now: as in the address book, or as they call themselves.
+fn Live.calls(mut l: Live, who: wb_protocol.Jid, own: str) -> str needs { Keep } fails { wb_protocol.VaultError } {
+    if l.contact(who)? is .Some(name) { name } else { self_named(own) }
+}
+
+/// The name in the address book of the phone.
+fn Live.contact(mut l: Live, who: wb_protocol.Jid) -> Option<str> needs { Keep } fails { wb_protocol.VaultError } {
+    let id = who.chat()
+    if (try l.contacts.get(id)) is .Ok(known) { return if known.is_empty() { .None } else { .Some(known.clone()) } }
+    let name = neat(provide { KeepVault } { l.client.contact_name(who)? } ?? "")
+    if l.contacts.len() > 10_000 { l.contacts = Map.new() }
+    let _ = l.contacts.insert(id, name.clone())
+    if name.is_empty() { .None } else { .Some(name) }
 }
 
 /// How many messages are still unread when these were read, with what this step brings. `.None` when nobody knows.

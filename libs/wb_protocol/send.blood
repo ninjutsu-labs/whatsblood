@@ -446,14 +446,7 @@ priv fn Client.encrypt(mut c: Client, at: u64, to: Jid, targets: Vec<Jid>) -> bo
     for d in targets {
         let name = session_name(person(d))
         if c.entry(unproven_key(person(d)))? is .Some(_) { continue }
-        let record = c.record(name)?
-        let plain = if c.is_me(person(d)) { copy.clone() } else { saved.message.clone() }
-        let .Ok(random) = try wb_signal.random_bytes(1) else { return c.fail_errand(at, .NoKeys) }
-        let pad = random[0] % 16 + 1
-        for _i in 0..pad { plain.push(pad) }
-        let .Ok(sealed) = try record.seal(c.device.registration, plain) else { continue }
-        c.put(session_key(name), .Some(record.save()))
-        let (kind, body) = match sealed { .First(b) => ("pkmsg", b.clone()), .Later(b) => ("msg", b.clone()) }
+        let (kind, body) = c.seal_to(name, if c.is_me(person(d)) { copy } else { saved.message })? ?? continue
         if kind == "pkmsg" { first = true }
         if !c.is_me(person(d)) || c.is_me(to) { reached = true }
         let attrs: Vec<Attr> = [attr("v", "2"), attr("type", kind)]
@@ -483,6 +476,34 @@ priv fn Client.encrypt(mut c: Client, at: u64, to: Jid, targets: Vec<Jid>) -> bo
     if first { content.push(Node { tag: "device-identity", content: .Bytes(c.device.signed_identity.clone()) }) }
     c.out.push(Node { tag: "message", attrs, content: .Nodes(content) })
     c.desk.errands[at].stage = .Flying
+    true
+}
+
+/// Encrypts for one device. `.None` when we have no session with it.
+priv fn Client.seal_to(mut c: Client, name: str, message: [u8]) -> Option<(str, Vec<u8>)> needs { Vault, std.sys.Random } fails { VaultError } {
+    let record = c.record(name)?
+    let .Ok(random) = try wb_signal.random_bytes(1) else { return .None }
+    let plain = message.to_vec()
+    let pad = random[0] % 16 + 1
+    for _i in 0..pad { plain.push(pad) }
+    let .Ok(sealed) = try record.seal(c.device.registration, plain) else { return .None }
+    c.put(session_key(name), .Some(record.save()))
+    .Some(match sealed { .First(b) => ("pkmsg", b.clone()), .Later(b) => ("msg", b.clone()) })
+}
+
+/// Writes to our own phone. Nobody sees it there: it is a question of this device. False when it cannot go out.
+fn Client.write_to_phone(mut c: Client, message: schema.ProtocolMessage) -> bool needs { Vault, std.sys.Random } fails { VaultError } {
+    let me = without_device(c.device.jid ?? return false)
+    let .Ok(id) = try new_message_id() else { return false }
+    let plain = (schema.Message { protocolMessage: .Some(std.Box.new(message.clone())) }).encode()
+    let (kind, body) = c.seal_to(session_name(person(without_device(c.device.lid ?? me))), plain)? ?? return false
+    let content: Vec<Node> = [
+        Node { tag: "meta", attrs: [attr("appdata", "default")] },
+        Node { tag: "enc", attrs: [attr("v", "2"), attr("type", kind)], content: .Bytes(body) },
+    ]
+    if kind == "pkmsg" { content.push(Node { tag: "device-identity", content: .Bytes(c.device.signed_identity.clone()) }) }
+    let attrs: Vec<Attr> = [attr("id", id), attr("type", "text"), attr("category", PEER), address("to", me), attr("push_priority", "high")]
+    c.out.push(Node { tag: "message", attrs, content: .Nodes(content) })
     true
 }
 

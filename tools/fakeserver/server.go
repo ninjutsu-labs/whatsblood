@@ -78,6 +78,8 @@ type State struct {
 	Resumed    int      `json:"resumed"`     // those among them that went on in the middle
 	Kinds      []string `json:"kinds"`       // each kind of thing that the client has ever said, once
 	GroupsTold int      `json:"groups_told"` // answers about who is in a group
+	KeysAsked  []string `json:"keys_asked"`  // keys that the phone was asked for
+	StateAsked int      `json:"state_asked"` // questions for the state of the chats
 	LastError  string   `json:"last_error"`
 }
 
@@ -118,6 +120,10 @@ type Server struct {
 	group       *group
 	crowds      []waBinary.Node           // more groups, in which nothing ever happens
 	again       map[string]*waE2E.Message // what Mina's new phone sends once more, by id
+
+	stateKeys     []*stateKey
+	chatState     map[string]*collection
+	stateTroubles []StateTrouble // for the next answers
 }
 
 type scan struct {
@@ -550,6 +556,8 @@ func (s *Server) handle(ctx context.Context, conn *noiseConn, device *linkedDevi
 				return err
 			}
 			s.update(func(st *State) { st.GroupsTold++ })
+		case space == "w:sync:app:state" && kind == "set":
+			return s.answerState(ctx, conn, id, node)
 		case space == "md" && kind == "set":
 			return s.logOut(ctx, conn, node)
 		default:

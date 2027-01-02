@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -51,6 +53,11 @@ func fetched(t *testing.T, p *probe, id string, plain []byte) string {
 	return path
 }
 
+func sum(data []byte) []byte {
+	all := sha256.Sum256(data)
+	return all[:]
+}
+
 func TestOurClientGetsFiles(t *testing.T) {
 	s := startServer(t, NoFault)
 	keep := filepath.Join(t.TempDir(), "keep.db")
@@ -79,6 +86,34 @@ func TestOurClientGetsFiles(t *testing.T) {
 	if got := s.State().Resumed; got != 1 {
 		t.Errorf("%d downloads went on where they had stopped", got)
 	}
+	// What is here of it already is spoiled, so it comes once more as a whole.
+	half := func(plain []byte) {
+		t.Helper()
+		name := hex.EncodeToString(sum(plain)) + ".part"
+		if err := os.WriteFile(filepath.Join(filepath.Dir(path), name), noise(500, 9), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := s.State().Fetched
+	plain = noise(2000, 7)
+	half(plain)
+	id = sendImage(t, s, p, plain)
+	p.say("fetch " + minaLID.String() + " " + id)
+	fetched(t, p, id, plain)
+	if got := s.State().Fetched; got != before+2 {
+		t.Errorf("%d downloads, not two", got-before)
+	}
+	// The server sends all of it although only the rest was asked for.
+	before = s.State().Fetched
+	s.SpoilFiles(FileWhole)
+	plain = noise(2000, 8)
+	half(plain)
+	id = sendImage(t, s, p, plain)
+	p.say("fetch " + minaLID.String() + " " + id)
+	fetched(t, p, id, plain)
+	if got := s.State().Fetched; got != before+1 {
+		t.Errorf("%d downloads, not one", got-before)
+	}
 	// Our phone uploads it again.
 	plain = noise(30, 3)
 	id = sendImage(t, s, p, plain)
@@ -90,11 +125,11 @@ func TestOurClientGetsFiles(t *testing.T) {
 	id = sendImage(t, s, p, noise(1000, 4))
 	p.say("fetch " + minaLID.String() + " " + id)
 	p.wait("file " + id + " FileState.Failed")
-	if left, err := os.ReadDir(filepath.Dir(path)); err != nil || len(left) != 3 {
+	if left, err := os.ReadDir(filepath.Dir(path)); err != nil || len(left) != 5 {
 		t.Errorf("a bad file stays: %v, %v", left, err)
 	}
 	// Nobody in the address book is called Mina, so nothing of hers comes by itself.
-	before := s.State().Fetched
+	before = s.State().Fetched
 	id = sendImage(t, s, p, noise(1000, 5))
 	p.say("visible " + minaLID.String() + " " + id)
 	plain = noise(1000, 6)

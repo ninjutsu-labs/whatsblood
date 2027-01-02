@@ -35,35 +35,12 @@ test "a file gets an ending that we know, and never one from the sender" {
     }
 }
 
-priv fn itself(kind: wb_protocol.FileKind, size: u64, from: str, friends: Map<str, bool>) -> bool {
-    let p = wb_protocol.Place.made_up(kind, "", size)
-    p.from = wb_protocol.Jid.from_chat(from)
-    comes_by_itself(p, friends)
-}
+priv fn itself(kind: wb_protocol.FileKind, size: u64, friend: bool) -> bool { comes_by_itself(wb_protocol.Place.made_up(kind, "", size), friend) }
 
 test "only small pictures and voice notes of friends come by themselves" {
-    let friends: Map<str, bool> = Map.new()
-    let _ = friends.insert("1@lid", true)
-    assert itself(.Photo, 5, "1@lid", friends) && itself(.Sticker, 5, "1@lid", friends) && itself(.Voice, 5, "1@lid", friends) && itself(.Photo, MAX_ITSELF, "1@lid", friends)
-    // `from` is empty when it is ours.
-    assert itself(.Photo, 5, "", friends)
-    assert !itself(.Photo, 5, "2@lid", friends) && !itself(.Photo, MAX_ITSELF + 1, "1@lid", friends)
-    assert !itself(.Video, 5, "1@lid", friends) && !itself(.Gif, 5, "1@lid", friends) && !itself(.Audio, 5, "1@lid", friends) && !itself(.Document, 5, "1@lid", friends)
-}
-
-test "a friend is somebody whom the address book knows" {
-    provide { std.sys.Host } {
-        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
-        defer std.sync.Shared.release_mutex<Shelf>(move shared)
-        provide { ShelfKeep(shared) } {
-            let _ = Keep.commit([], [], [.Chats { chats: [
-                wb_model.Chat { id: "1@lid", name: "Mina" }, wb_model.Chat { id: "2@lid", name: "~Mina" }, wb_model.Chat { id: "3@lid", name: "+155" }, wb_model.Chat { id: "4@lid", name: "4@lid" }
-                wb_model.Chat { id: "5@lid", name: "" }, wb_model.Chat { id: "6@g.us", name: "Crew", group: true }
-            ] }])?
-            let all = friends()?
-            assert all.len() == 1 && all.contains("1@lid")
-        }
-    }
+    assert itself(.Photo, 5, true) && itself(.Sticker, 5, true) && itself(.Voice, 5, true) && itself(.Photo, MAX_ITSELF, true)
+    assert !itself(.Photo, 5, false) && !itself(.Photo, MAX_ITSELF + 1, true)
+    assert !itself(.Video, 5, true) && !itself(.Gif, 5, true) && !itself(.Audio, 5, true) && !itself(.Document, 5, true)
 }
 
 test "a click comes first, two at a time, and never the same file twice at once" {

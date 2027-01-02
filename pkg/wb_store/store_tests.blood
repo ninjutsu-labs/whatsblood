@@ -362,12 +362,12 @@ test "a file without a number gets one and keeps its messages, and a file of a n
         let saved = try s.save([msg("1", 10, "old")])
         s.close()
         saved?
-        assert by_hand("/v.db", "PRAGMA user_version=0; DROP TABLE secret; DROP TABLE look")? == 0
+        assert by_hand("/v.db", "PRAGMA user_version=0; DROP TABLE secret; DROP TABLE look; ALTER TABLE chat DROP COLUMN pinned; ALTER TABLE chat DROP COLUMN muted; ALTER TABLE chat DROP COLUMN archived; ALTER TABLE chat DROP COLUMN marked")? == 0
         let again = Store.open("/v.db")?
         let page = try again.page("a", "", 50)
         again.close()
         let (back, _) = page?
-        assert back.len() == 1 && back[0].id == "1" && by_hand("/v.db", "")? == 2
+        assert back.len() == 1 && back[0].id == "1" && by_hand("/v.db", "")? == 3
 
         assert by_hand("/v.db", "PRAGMA user_version=7")? == 7
         let before = std.sys.Fs.read("/v.db")?

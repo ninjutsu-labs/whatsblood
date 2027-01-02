@@ -163,8 +163,10 @@ struct Live {
     dir: str = ""
     /// Names that were looked up, by address.
     names: Map<str, str> = Map.new()
-    /// The groups that are in the list of chats.
-    groups: Option<Map<str, bool>> = .None
+    /// Names in the address book, by address. Empty for somebody who is not in it.
+    contacts: Map<str, str> = Map.new()
+    /// What is in the list of chats.
+    chats: Option<Map<str, bool>> = .None
     /// Our phone has answered: the chat, the message, and whether its file is on the server again.
     again: Vec<(str, str, bool)> = []
     /// Files of messages are being fetched. The history waits for them.
@@ -618,6 +620,11 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
         let all: Vec<(str, str)> = match e {
             .Groups(groups) => [(g.jid.chat(), g.name.clone()) for g in groups],
             .GroupNews { chat, what: .Named(name), .. } => [(chat.chat(), name.clone())],
+            .State(changes) => {
+                l.contacts = Map.new()
+                l.names = Map.new()
+                try { titles_in(l.client, changes)? } catch { why => return .Some(.Disk(why)) }
+            },
             _ => [],
         }
         for (id, name) in all { if !name.is_empty() { let _ = titles.insert(id.clone(), neat(name)) } }
@@ -645,7 +652,15 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
             .Replaced => end = .Some(.Replaced),
             .Outdated => end = .Some(.Outdated),
             // The question may be about somebody whom we know under another address now.
-            .Person { .. } => asks = asks || l.doubts,
+            .Person { lid, .. } => {
+                asks = asks || l.doubts
+                // What the phone has said about the number counts for the person.
+                let c = wb_model.Chat { id: lid.chat(), name: "" }
+                try { l.describe(mut c, lid)? } catch { why => return .Some(.Disk(why)) }
+                if c.pinned != 0 || c.muted != 0 || c.archived || c.marked {
+                    events.push(.ChatState { chat: c.id.clone(), pinned: c.pinned, muted: c.muted, archived: c.archived, marked: c.marked })
+                }
+            },
             .Untrusted { .. } => asks = true,
             .History => l.more_past = true,
             .MediaHosts(all) => l.hosts = all.clone(),
@@ -654,7 +669,11 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
                 let chats = try { l.chats_of(all)? } catch { why => return .Some(.Disk(why)) }
                 events.push(.Chats { chats })
                 past = true
-                l.groups = .None
+                l.chats = .None
+            },
+            .State(changes) => {
+                events.append_cloned(state_events(changes, same))
+                for x in changes { if x is .ChatGone { .. } { l.chats = .None } }
             },
             .Names(all) => {
                 past = true
@@ -682,7 +701,7 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
                 if left is .Some(count) { events.push(.Unread { chat: name_now(chat, same), count }) }
             },
             _ => {
-                if try { l.new_group(e, titles)? } catch { why => return .Some(.Disk(why)) } is .Some(chat) { events.push(.Chats { chats: [chat] }) }
+                if try { l.new_chat(e, same, titles)? } catch { why => return .Some(.Disk(why)) } is .Some(chat) { events.push(.Chats { chats: [chat] }) }
                 let shown = try { l.event_of(e, same, events)? } catch { why => return .Some(.Disk(why)) }
                 if shown is .Some(it) { events.push(it) }
                 if e is .Stopped { .. } { end = .Some(.Stopped) }
@@ -690,7 +709,7 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
         }
     }
     if step.changes.len() > 0 || same.len() > 0 || events.len() > 0 {
-        events = try { Keep.commit(step.changes, same, events)? } catch { why => { l.groups = .None; return .Some(.Disk(why)) } }
+        events = try { Keep.commit(step.changes, same, events)? } catch { why => { l.chats = .None; return .Some(.Disk(why)) } }
     }
     for s in same { let _ = w.news.try_send(.Same(s.clone())) }
     for e in std.mem.replace(mut events, []) {

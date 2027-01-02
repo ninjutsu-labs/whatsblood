@@ -280,6 +280,8 @@ message ProtocolMessage {
   optional uint32 ephemeralExpiration = 4;
   optional int64 ephemeralSettingTimestamp = 5;
   optional HistorySyncNotification historySyncNotification = 6;
+  optional AppStateSyncKeyShare appStateSyncKeyShare = 7;
+  optional AppStateSyncKeyRequest appStateSyncKeyRequest = 8;
   optional Message editedMessage = 14;
   optional int64 timestampMS = 15;
   optional PeerDataOperationRequestMessage peerDataOperationRequestMessage = 16;
@@ -365,6 +367,7 @@ message WebMessageInfo {
   optional uint64 messageTimestamp = 3;
   optional int32 status = 4;
   optional string participant = 5;
+  optional bool starred = 17;
   optional string pushName = 19;
   optional int32 messageStubType = 24;
   optional uint64 ephemeralStartTimestamp = 32;
@@ -386,4 +389,157 @@ message MediaRetryNotification {
   optional string stanzaID = 1;
   optional string directPath = 2;
   optional int32 result = 3;
+}
+
+message AppStateSyncKeyShare {
+  repeated AppStateSyncKey keys = 1;
+}
+
+message AppStateSyncKeyRequest {
+  repeated AppStateSyncKeyId keyIDs = 1;
+}
+
+message AppStateSyncKeyId {
+  optional bytes keyID = 1;
+}
+
+message AppStateSyncKey {
+  optional AppStateSyncKeyId keyID = 1;
+  optional AppStateSyncKeyData keyData = 2;
+}
+
+message AppStateSyncKeyData {
+  optional bytes keyData = 1;
+  optional int64 timestamp = 3;
+}
+
+message SyncdMutation {
+  optional int32 operation = 1;
+  optional SyncdRecord record = 2;
+}
+
+message SyncdVersion {
+  optional uint64 version = 1;
+}
+
+message SyncdIndex {
+  optional bytes blob = 1;
+}
+
+message SyncdValue {
+  optional bytes blob = 1;
+}
+
+message KeyId {
+  optional bytes ID = 1;
+}
+
+message SyncdRecord {
+  optional SyncdIndex index = 1;
+  optional SyncdValue value = 2;
+  optional KeyId keyID = 3;
+}
+
+message ExternalBlobReference {
+  optional bytes mediaKey = 1;
+  optional string directPath = 2;
+  optional uint64 fileSizeBytes = 4;
+  optional bytes fileSHA256 = 5;
+  optional bytes fileEncSHA256 = 6;
+}
+
+message SyncdSnapshot {
+  optional SyncdVersion version = 1;
+  repeated SyncdRecord records = 2;
+  optional bytes mac = 3;
+  optional KeyId keyID = 4;
+}
+
+message SyncdMutations {
+  repeated SyncdMutation mutations = 1;
+}
+
+message SyncdPatch {
+  optional SyncdVersion version = 1;
+  repeated SyncdMutation mutations = 2;
+  optional ExternalBlobReference externalMutations = 3;
+  optional bytes snapshotMAC = 4;
+  optional bytes patchMAC = 5;
+  optional KeyId keyID = 6;
+}
+
+message SyncActionData {
+  optional bytes index = 1;
+  optional SyncActionValue value = 2;
+  optional int32 version = 4;
+}
+
+message SyncActionValue {
+  optional int64 timestamp = 1;
+  optional StarAction starAction = 2;
+  optional ContactAction contactAction = 3;
+  optional MuteAction muteAction = 4;
+  optional PinAction pinAction = 5;
+  optional PushNameSetting pushNameSetting = 7;
+  optional ArchiveChatAction archiveChatAction = 17;
+  optional DeleteMessageForMeAction deleteMessageForMeAction = 18;
+  optional MarkChatAsReadAction markChatAsReadAction = 20;
+  optional ClearChatAction clearChatAction = 21;
+  optional DeleteChatAction deleteChatAction = 22;
+  optional UnarchiveChatsSetting unarchiveChatsSetting = 23;
+}
+
+message ContactAction {
+  optional string fullName = 1;
+  optional string firstName = 2;
+  optional string lidJID = 3;
+  optional string pnJID = 5;
+}
+
+message MuteAction {
+  optional bool muted = 1;
+  optional int64 muteEndTimestamp = 2;
+}
+
+message PinAction {
+  optional bool pinned = 1;
+}
+
+message PushNameSetting {
+  optional string name = 1;
+}
+
+message ArchiveChatAction {
+  optional bool archived = 1;
+  optional SyncActionMessageRange messageRange = 2;
+}
+
+message MarkChatAsReadAction {
+  optional bool read = 1;
+  optional SyncActionMessageRange messageRange = 2;
+}
+
+message ClearChatAction {
+  optional SyncActionMessageRange messageRange = 1;
+}
+
+message DeleteChatAction {
+  optional SyncActionMessageRange messageRange = 1;
+}
+
+message StarAction {
+  optional bool starred = 1;
+}
+
+message UnarchiveChatsSetting {
+  optional bool unarchiveChats = 1;
+}
+
+message DeleteMessageForMeAction {
+  optional int64 messageTimestamp = 2;
+}
+
+message SyncActionMessageRange {
+  optional int64 lastMessageTimestamp = 1;
+  optional int64 lastSystemMessageTimestamp = 2;
 }

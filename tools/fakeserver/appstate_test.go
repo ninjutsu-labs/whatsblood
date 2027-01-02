@@ -1,0 +1,268 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"go.mau.fi/whatsmeow/appstate"
+	"go.mau.fi/whatsmeow/types/events"
+)
+
+const (
+	people  = string(appstate.WAPatchCriticalUnblockLow)
+	chats   = string(appstate.WAPatchRegularLow)
+	actions = string(appstate.WAPatchRegularHigh)
+)
+
+// The original reads the state that our phone writes: a snapshot, a patch, a
+// patch in a file and an entry that is taken out.
+func TestWhatsmeowReadsTheState(t *testing.T) {
+	s := startServer(t, NoFault)
+	m := link(t, s)
+	m.SetMediaHTTPClient(&http.Client{Transport: plain{&http.Transport{DialContext: (&net.Dialer{}).DialContext}}})
+	pins := make(chan bool, 10)
+	names := make(chan string, 10)
+	m.EmitAppStateEventsOnFullSync = true
+	m.AddEventHandler(func(event any) {
+		switch e := event.(type) {
+		case *events.Pin:
+			pins <- e.Action.GetPinned()
+		case *events.Contact:
+			names <- e.Action.GetFullName()
+		}
+	})
+	now := time.Now()
+	do := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	do(s.ChangeState(chats, now, false, pinEntry(minaPN, true), archiveEntry(groupJID, true)))
+	do(s.Snapshot(chats))
+	do(s.ChangeState(chats, now, false, pinEntry(minaPN, false)))
+	do(s.ChangeState(people, now, true, contactEntry(minaPN, minaLID, "Mina from work")))
+	do(s.ShareStateKeys())
+	waitFor(t, s, "the keys to arrive", func(st State) bool { return len(st.Delivered) > 0 })
+	ctx := context.Background()
+	do(m.FetchAppState(ctx, appstate.WAPatchRegularLow, true, false))
+	do(m.FetchAppState(ctx, appstate.WAPatchCriticalUnblockLow, true, false))
+	if !receive(t, "the pin", pins) || receive(t, "the end of the pin", pins) {
+		t.Error("the pins are wrong")
+	}
+	if name := receive(t, "the name", names); name != "Mina from work" {
+		t.Errorf("the name is %q", name)
+	}
+	gone := pinEntry(minaPN, false)
+	gone.Remove = true
+	do(s.ChangeState(chats, now, false, gone, markEntry(minaPN, false)))
+	do(m.FetchAppState(ctx, appstate.WAPatchRegularLow, false, false))
+	version, _, err := m.Store.AppState.GetAppStateVersion(ctx, chats)
+	if err != nil || version != 3 {
+		t.Errorf("whatsmeow is at version %d, %v", version, err)
+	}
+}
+
+// stateOf is the phone in a test. Each step that fails ends the test.
+type stateOf struct {
+	t *testing.T
+	s *Server
+	p *probe
+}
+
+func (x stateOf) do(err error) {
+	x.t.Helper()
+	if err != nil {
+		x.t.Fatal(err)
+	}
+}
+
+func (x stateOf) says(want ...string) {
+	x.t.Helper()
+	for _, line := range want {
+		if got := x.p.wait(strings.Join(strings.Fields(line)[:2], " ")); got != line {
+			x.t.Errorf("got %q, want %q", got, line)
+		}
+	}
+}
+
+// change has the phone write one patch, and the server tell the client.
+func (x stateOf) change(name string, entries ...StateEntry) {
+	x.t.Helper()
+	x.do(x.s.ChangeState(name, time.Now(), false, entries...))
+	x.do(x.s.TellState(name))
+}
+
+func stateLine(chat fmt.Stringer, pinned bool, muted string, archived, marked bool) string {
+	pin := "-"
+	if pinned {
+		pin = "pinned"
+	}
+	return fmt.Sprintf("state %s %s %s %v %v", chat, pin, muted, archived, marked)
+}
+
+func TestOurClientReadsTheState(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	x := stateOf{t, s, nil}
+	now := time.Now()
+	x.do(s.StartGroup(2))
+	x.do(s.ChangeState(people, now, false, contactEntry(minaPN, minaLID, "Old name"), contactEntry(memberLID(0), memberLID(0), "Zoe")))
+	x.do(s.Snapshot(people))
+	x.do(s.ChangeState(people, now, true, contactEntry(minaPN, minaLID, "Mina from work")))
+	x.do(s.ChangeState(chats, now, false, pinEntry(minaPN, true), archiveEntry(groupJID, true)))
+	x.p = linkProbe(t, s, file, "--read-only")
+	x.do(s.SendText("one"))
+	x.p.wait("message")
+	if s.State().StateAsked != 0 {
+		t.Error("the client asks before it has a key")
+	}
+	x.do(s.ShareStateKeys())
+	x.says("renamed "+minaLID.String()+" Mina from work", stateLine(minaLID, true, "0", false, false))
+	// What is known of a chat counts from its first message on.
+	x.do(s.SendToGroup(0, false, "hello all", false))
+	if line := x.p.wait("Event.Chats"); !strings.Contains(line, "archived: true") || !strings.Contains(line, "The Crew") {
+		t.Errorf("the new row is %s", line)
+	}
+	x.change(actions, muteEntry(minaPN, -1))
+	x.says(stateLine(minaLID, true, "always", false, false))
+	until := now.Add(8 * time.Hour).Unix()
+	x.change(actions, muteEntry(minaPN, until), muteEntry(groupJID, 0))
+	x.says(stateLine(minaLID, true, fmt.Sprint(until), false, false))
+	x.change(chats, pinEntry(minaPN, false), markEntry(minaPN, false))
+	x.says(stateLine(minaLID, false, fmt.Sprint(until), false, true))
+
+	// The archive: who wants it has a chat come back with its next message.
+	x.change(chats, unarchiveEntry(true))
+	waitFor(t, s, "the answer", func(st State) bool { return st.StateAsked == 9 })
+	x.do(s.SendToGroup(1, false, "anybody?", false))
+	x.says(stateLine(groupJID, false, "0", false, false))
+
+	// Away while the phone writes more than fits in one answer.
+	x.p.kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	for i := range 2*patchesAtOnce + 1 {
+		x.do(s.ChangeState(people, now, false, contactEntry(minaPN, minaLID, fmt.Sprintf("Mina %d", i))))
+	}
+	x.do(s.TellState(people))
+	x.p = startProbe(t, s, file, "--read-only")
+	x.says("renamed " + minaLID.String() + " Mina 2")
+	x.says("renamed " + minaLID.String() + " Mina 5")
+	x.says("renamed " + minaLID.String() + " Mina 6")
+	gone := contactEntry(minaPN, minaLID, "")
+	gone.Remove = true
+	x.change(people, gone)
+	x.says("renamed " + minaLID.String() + " +" + minaPN.User)
+
+	// Nothing is asked without news.
+	asked := s.State().StateAsked
+	x.p.kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	x.p = startProbe(t, s, file, "--read-only")
+	x.p.wait("link Link.Connected")
+
+	// Messages that go: one for us alone, all up to a time, the chat.
+	x.do(s.SendText("two"))
+	two := strings.Fields(x.p.wait("message " + minaLID.String()))[3]
+	if now := s.State().StateAsked; now != asked {
+		t.Errorf("asked %d times for nothing new", now-asked)
+	}
+	x.change(actions, forMeEntry(minaPN, two))
+	x.says("gone " + two)
+	x.change(actions, clearEntry(minaPN, now.Add(-time.Hour), true))
+	x.says(fmt.Sprintf("cleared %s %d true", minaLID, now.Add(-time.Hour).Unix()))
+	later := time.Now().Add(time.Minute)
+	x.change(actions, deleteChatEntry(groupJID, later))
+	x.says(fmt.Sprintf("cleared %s %d false", groupJID, later.Unix()), "chat gone "+groupJID.String())
+	x.p.quit()
+
+	db, err := sql.Open("sqlite", "file:"+file+"?mode=ro")
+	x.do(err)
+	defer func() { _ = db.Close() }()
+	var all string
+	x.do(db.QueryRow("SELECT group_concat(id || ' ' || name || ' ' || last || ' ' || pinned || ' ' || (muted > 1000) || ' ' || archived || ' ' || marked, '; ') FROM chat").Scan(&all))
+	if want := minaLID.String() + " +" + minaPN.User + " one 0 1 0 1"; all != want {
+		t.Errorf("the chats are %q, want %q", all, want)
+	}
+}
+
+func TestOurClientDoesNotBelieveAWrongState(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	x := stateOf{t, s, linkProbe(t, s, file, "--read-only")}
+	x.do(s.ChangeState(chats, time.Now(), false, pinEntry(minaPN, true), archiveEntry(groupJID, true)))
+	x.do(s.Snapshot(chats))
+	x.do(s.ShareStateKeys())
+	// Nobody has said yet who this number is. The first message does.
+	x.says(stateLine(minaPN, true, "0", false, false))
+	x.do(s.SendText("hello"))
+	if line := x.p.wait("Event.Chats"); !strings.Contains(line, minaLID.String()) || strings.Contains(line, "pinned: 0") {
+		t.Errorf("the new row is %s", line)
+	}
+	count := func() int { return s.State().StateAsked }
+	settled := func(what string, want int) {
+		t.Helper()
+		waitFor(t, s, what, func(st State) bool { return st.StateAsked >= want })
+		x.do(s.SendText(what))
+		x.p.wait("message")
+		if got := count(); got != want {
+			t.Errorf("%s: asked %d times, not %d", what, got, want)
+		}
+	}
+	settled("all five", 5)
+	// Each is asked once more, for the whole collection, and then it is right.
+	marked := false
+	for _, trouble := range []StateTrouble{StateChanged, StateOld} {
+		before := count()
+		s.SpoilState(trouble)
+		marked = !marked
+		x.change(chats, markEntry(minaPN, !marked))
+		x.says(stateLine(minaLID, true, "0", false, marked))
+		settled(string(trouble), before+2)
+	}
+	// Wrong twice: it is left alone until there is news.
+	before := count()
+	s.SpoilState(StateChanged, StateMissing)
+	x.change(chats, muteEntry(minaPN, -1))
+	settled("wrong twice", before+2)
+	x.change(chats, pinEntry(minaPN, false))
+	// It reads the whole collection, and more patches than fit in one answer.
+	x.says(stateLine(minaLID, true, "always", false, false), stateLine(minaLID, false, "always", false, false))
+	settled("right again", before+4)
+	// A wrong sum under a genuine patch is taken, as the original does.
+	s.SpoilState(StateSum)
+	x.change(chats, pinEntry(minaPN, true))
+	x.says(stateLine(minaLID, true, "always", false, false))
+	settled("a wrong sum", before+5)
+	// No answer: the next connection asks again. And an answer without an end.
+	s.SpoilState(StateRefused)
+	x.change(chats, pinEntry(minaPN, false))
+	settled("refused", before+6)
+	s.SpoilState(StateEndless)
+	x.p.kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	x.p = startProbe(t, s, file, "--read-only")
+	settled("endless", before+7)
+	x.change(chats, markEntry(minaPN, false))
+	x.says(stateLine(minaLID, false, "always", false, true))
+
+	// A new key that has not come yet.
+	s.NewStateKey()
+	x.change(chats, pinEntry(minaPN, true))
+	settled("no key", before+9)
+	x.change(chats, muteEntry(minaPN, 0))
+	settled("still no key", before+10)
+	if asked := s.State().KeysAsked; !slices.Equal(asked, []string{"000000000002"}) {
+		t.Errorf("the phone was asked for the keys %q", asked)
+	}
+	x.do(s.ShareStateKeys())
+	x.says(stateLine(minaLID, true, "0", false, true))
+}

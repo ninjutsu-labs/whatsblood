@@ -27,6 +27,7 @@ priv const WEEK: i64 = 7 * 24 * 3600 * 1_000_000_000
 
 /// A file that is to come.
 struct Wish {
+    /// Empty for a file that only the client itself needs: see `Live.state_over`.
     chat: str
     id: str
     /// Somebody has clicked.
@@ -95,12 +96,17 @@ fn Gets.release(move g: Gets) {
 
 // ---- What is to come
 
+/// What the client needs for itself is nothing for the window.
+priv fn Wire.tell_file(w: Wire, chat: str, id: str, state: wb_model.FileState) {
+    if !chat.is_empty() { w.tell(.FileChanged { chat: chat.clone(), id: id.clone(), path: "", state }) }
+}
+
 /// Takes what is about files. False for everything else.
 fn Files.takes(mut f: Files, c: wb_model.Command, w: Wire) -> bool {
     match c {
         .Fetch { chat, id } => {
             f.asked.push(c.clone())
-            w.tell(.FileChanged { chat: chat.clone(), id: id.clone(), path: "", state: .Loading })
+            w.tell_file(chat, id, .Loading)
             true
         },
         .Visible { .. } => { f.asked.push(c.clone()); true },
@@ -110,8 +116,8 @@ fn Files.takes(mut f: Files, c: wb_model.Command, w: Wire) -> bool {
 
 /// Nothing will come any more.
 fn Files.drop(mut f: Files, w: Wire) {
-    for c in std.mem.replace(mut f.asked, []) { if c is .Fetch { chat, id } { w.tell(.FileChanged { chat: chat.clone(), id: id.clone(), path: "", state: .Remote }) } }
-    for x in std.mem.replace(mut f.wishes, []) { if x.by_hand || x.running { w.tell(.FileChanged { chat: x.chat.clone(), id: x.id.clone(), path: "", state: .Remote }) } }
+    for c in std.mem.replace(mut f.asked, []) { if c is .Fetch { chat, id } { w.tell_file(chat, id, .Remote) } }
+    for x in std.mem.replace(mut f.wishes, []) { if x.by_hand || x.running { w.tell_file(x.chat, x.id, .Remote) } }
 }
 
 priv fn Files.find(f: Files, chat: str, id: str) -> Option<u64> { f.wishes.find_index({ x => x.chat == chat && x.id == id }) }
@@ -141,11 +147,10 @@ fn Live.sort_wishes(mut l: Live, mut f: Files, w: Wire) needs { Keep, std.sys.Cl
             .Visible { chat, ids } => {
                 // What is off the screen again does not have to come.
                 f.wishes.retain({ x => x.by_hand || x.running })
-                let friends = friends()?
                 for id in ids {
                     if f.find(chat, id) is .Some(_) { continue }
                     let place = l.place_of(chat, id)? ?? continue
-                    if comes_by_itself(place, friends) { f.wishes.push(Wish { chat: chat.clone(), id: id.clone(), by_hand: false, place }) }
+                    if comes_by_itself(place, match place.from { .Some(j) => l.contact(j)? is .Some(_), .None => true }) { f.wishes.push(Wish { chat: chat.clone(), id: id.clone(), by_hand: false, place }) }
                 }
             },
             _ => (),
@@ -158,29 +163,24 @@ priv fn Live.place_of(l: Live, chat: str, id: str) -> Option<wb_protocol.Place> 
     provide { KeepVault } { l.client.file_of(at, id)? }
 }
 
-/// The people whom the address book of the phone knows. Everybody else has given themselves their name, or has none.
-fn friends() -> Map<str, bool> needs { Keep } fails { wb_protocol.VaultError } {
-    let out: Map<str, bool> = Map.new()
-    for c in Keep.chats()? {
-        if !c.group && !c.name.is_empty() && c.name != c.id && !c.name.starts_with("~") && !c.name.starts_with("+") { let _ = out.insert(c.id.clone(), true) }
-    }
-    out
-}
-
-/// Pictures and voice notes, from us or from a friend. A stranger sends nothing to this disk by itself.
-fn comes_by_itself(p: wb_protocol.Place, friends: Map<str, bool>) -> bool {
-    let small = match p.kind { .Photo | .Sticker | .Voice => p.size <= MAX_ITSELF, _ => false }
-    small && match p.from { .Some(j) => friends.contains(j.chat()), .None => true }
+/// Pictures and voice notes, from us or from somebody in the address book. A stranger sends nothing to this disk by itself.
+fn comes_by_itself(p: wb_protocol.Place, friend: bool) -> bool {
+    match p.kind { .Photo | .Sticker | .Voice => p.size <= MAX_ITSELF, _ => false } && friend
 }
 
 // ---- Between two messages
 
 /// Takes in what the helpers have brought, and gives them more to do.
 fn Live.get_files(mut l: Live, mut f: Files, mut line: Line, w: Wire, g: Gets) -> Option<End>
-    needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     while g.done.try_recv() is .Ok(x) {
         w.note(Fact.got(x.how))
         if l.brought(mut f, mut line, w, x) is .Some(end) { return .Some(end) }
+    }
+    // Names and pins come before all pictures.
+    for p in l.client.state_files() {
+        let id = std.enc.hex_str(p.plain)
+        if f.find("", id) is .None { f.wishes.push(Wish { chat: "", id, by_hand: true, place: p.clone() }) }
     }
     for (chat, id, found) in std.mem.replace(mut l.again, []) {
         let i = f.find(chat, id) ?? continue
@@ -197,7 +197,9 @@ fn Live.get_files(mut l: Live, mut f: Files, mut line: Line, w: Wire, g: Gets) -
         let late = f.wishes[i].asked_phone > 0 && now >= f.wishes[i].asked_phone + PLEA
         // Nobody says where files are.
         let lost = !f.wishes[i].running && f.wishes[i].asked_phone == 0 && l.hosts.is_empty() && l.asked_hosts && now >= l.asked_hosts_at + HOSTS
-        if late || lost { l.give_up_on(mut f, w, i) } else { i += 1 }
+        if !late && !lost { i += 1; continue }
+        if !f.wishes[i].chat.is_empty() { l.give_up_on(mut f, w, i) }
+        else if l.state_over(mut f, mut line, w, i, .None) is .Some(end) { return .Some(end) }
     }
     if f.wishes.is_empty() && l.hosts.is_empty() && l.asked_hosts && now >= l.asked_hosts_at + HOSTS { l.asked_hosts = false }
     let next = f.next(now)
@@ -216,8 +218,8 @@ fn Live.get_files(mut l: Live, mut f: Files, mut line: Line, w: Wire, g: Gets) -
         let x = f.wishes[i].clone()
         let urls: Vec<str> = []
         for h in l.hosts { urls.push("${if l.local { "http" } else { "https" }}://$h${x.place.address()}") }
-        w.tell(.FileChanged { chat: x.chat.clone(), id: x.id.clone(), path: "", state: .Loading })
-        let _ = g.asked.try_send(Errand { chat: x.chat.clone(), id: x.id.clone(), place: x.place.clone(), urls, dir: f.dir.clone(), most: if x.by_hand { MAX_WHOLE } else { MAX_ITSELF + 64 } })
+        w.tell_file(x.chat, x.id, .Loading)
+        let _ = g.asked.try_send(Errand { chat: x.chat.clone(), id: x.id.clone(), place: x.place.clone(), urls, dir: f.dir.clone(), most: if x.chat.is_empty() { wb_protocol.MAX_STATE } else if x.by_hand { MAX_WHOLE } else { MAX_ITSELF + 64 } })
     }
     .None
 }
@@ -238,16 +240,23 @@ fn Files.next(f: Files, now: u64) -> Option<u64> {
 }
 
 priv fn Live.brought(mut l: Live, mut f: Files, mut line: Line, w: Wire, x: Fetched) -> Option<End>
-    needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let i = f.find(x.chat, x.id) ?? return .None
     f.wishes[i].running = false
+    if x.chat.is_empty() {
+        match x.how {
+            .Here(path) => return l.state_over(mut f, mut line, w, i, .Some(path.clone())),
+            .Failed(_) => if f.wishes[i].tries + 1 >= MAX_TRIES { return l.state_over(mut f, mut line, w, i, .None) },
+            .Gone | .Wrong | .TooLarge => return l.state_over(mut f, mut line, w, i, .None),
+        }
+    }
     match x.how {
         .Here(path) => l.settle(mut f, mut line, w, i, path, .Ready),
         .Wrong => l.settle(mut f, mut line, w, i, "", .Failed),
         // It waits for a click.
         .TooLarge => {
             if f.wishes[i].by_hand { l.give_up_on(mut f, w, i) } else {
-                w.tell(.FileChanged { chat: x.chat.clone(), id: x.id.clone(), path: "", state: .Remote })
+                w.tell_file(x.chat, x.id, .Remote)
                 let _ = f.wishes.remove(i) ?? return .None
             }
             .None
@@ -276,6 +285,20 @@ priv fn Live.brought(mut l: Live, mut f: Files, mut line: Line, w: Wire, x: Fetc
     }
 }
 
+/// A part of the state of the chats is here, or cannot be had now. It is for the client alone and does not stay on the disk.
+priv fn Live.state_over(mut l: Live, mut f: Files, mut line: Line, w: Wire, i: u64, path: Option<str>) -> Option<End>
+    needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    let x = f.wishes.remove(i) ?? return .None
+    let inside: Option<Vec<u8>> = .None
+    if path is .Some(there) {
+        if (try std.sys.Fs.read(there)) is .Ok(data) { inside = .Some(data) }
+        std.sys.Fs.remove(there) ?? ()
+    }
+    let step = try { provide { KeepVault } { l.client.state_file(x.place, inside)? } } catch { e => return .Some(.Disk(e)) }
+    let none: Vec<wb_model.Event> = []
+    l.perform(mut line, w, step, mut none)
+}
+
 /// This is how it stays, also after the next start.
 priv fn Live.settle(mut l: Live, mut f: Files, mut line: Line, w: Wire, i: u64, path: str, state: wb_model.FileState) -> Option<End>
     needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
@@ -287,7 +310,7 @@ priv fn Live.settle(mut l: Live, mut f: Files, mut line: Line, w: Wire, i: u64, 
 
 /// It did not work now. After the next start nobody remembers that.
 priv fn Live.give_up_on(mut l: Live, mut f: Files, w: Wire, i: u64) {
-    w.tell(.FileChanged { chat: f.wishes[i].chat.clone(), id: f.wishes[i].id.clone(), path: "", state: .Failed })
+    w.tell_file(f.wishes[i].chat, f.wishes[i].id, .Failed)
     let _ = f.wishes.remove(i) ?? return
 }
 
@@ -299,7 +322,7 @@ fn sweep(dir: str, now: i64) needs { std.sys.Fs } {
     let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
     for f in all {
         let path = std.path.join(dir, f.name)
-        if f.name.ends_with(".new") { std.sys.Fs.remove(path) ?? () }
+        if f.name.ends_with(".new") || f.name.ends_with(STATE) { std.sys.Fs.remove(path) ?? () }
         else if f.name.ends_with(".part") && (try std.sys.Fs.stat(path)) is .Ok(s) && s.modified.ns < now - WEEK { std.sys.Fs.remove(path) ?? () }
     }
 }
@@ -316,8 +339,12 @@ fn run_errands(g: Gets, w: Wire, local: bool) needs { std.sys.Fs, std.sys.Net, s
     }
 }
 
+/// The ending of a file that the client needs for itself.
+priv const STATE: str = ".state"
+
 /// Only endings that we know, and none that a system would run.
 fn ending(p: wb_protocol.Place) -> str {
+    if p.kind is .State { return STATE }
     let kind = if (try p.mime.find(";")) is .Ok(at) { p.mime[0..at] } else { p.mime }
     match kind.trim() {
         "image/jpeg" => ".jpg", "image/png" => ".png", "image/webp" => ".webp", "image/gif" => ".gif"
@@ -339,7 +366,7 @@ fn get_file(e: Errand, g: Gets, w: Wire) -> Got needs { http.Client, std.sys.Fs,
         for from in [old, 0] {
             let how: Got = .Failed(0)
             for url in e.urls {
-                how = try { fetch_part(url, part, from, e, g, w)? } catch { _ => .Failed(0) }
+                how = try { fetch_part(url, part, from, e, g, w)? } catch { std.sys.IoError { .. } | http.ClientError.Request { .. } | http.ClientError.Response { .. } | http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => .Failed(0) }
                 if !(how is .Failed(_)) { break }
             }
             if !(how is .Here(_)) { if how is .TooLarge { std.sys.Fs.remove(part)? }; return how }
@@ -388,7 +415,7 @@ priv fn fetch_part(url: str, part: str, from: u64, e: Errand, g: Gets, w: Wire) 
         let now = std.sys.Clock.now()
         if now - told >= SHOW_EVERY {
             told = now
-            w.tell(.Progress { chat: e.chat.clone(), id: e.id.clone(), done: at })
+            if !e.chat.is_empty() { w.tell(.Progress { chat: e.chat.clone(), id: e.id.clone(), done: at }) }
         }
     }
 }

@@ -37,7 +37,7 @@ WAWebProtobufsE2E.ContextInfo: stanzaID participant quotedMessage remoteJID ment
 WAWebProtobufsE2E.ReactionMessage: key text senderTimestampMS
 WAWebProtobufsE2E.DeviceSentMessage: destinationJID message
 WAWebProtobufsE2E.FutureProofMessage: message
-WAWebProtobufsE2E.ProtocolMessage: key type ephemeralExpiration ephemeralSettingTimestamp historySyncNotification editedMessage timestampMS peerDataOperationRequestMessage
+WAWebProtobufsE2E.ProtocolMessage: key type ephemeralExpiration ephemeralSettingTimestamp historySyncNotification editedMessage timestampMS peerDataOperationRequestMessage appStateSyncKeyShare appStateSyncKeyRequest
 
 # History
 WAWebProtobufsE2E.HistorySyncNotification: fileSHA256 fileLength mediaKey fileEncSHA256 directPath syncType chunkOrder originalMessageID progress oldestMsgInChunkTimestampSec initialHistBootstrapInlinePayload peerDataRequestSessionID encHandle
@@ -48,9 +48,40 @@ WAWebProtobufsHistorySync.Conversation: ID messages lastMsgTimestamp unreadCount
 WAWebProtobufsHistorySync.HistorySyncMsg: message msgOrderID
 WAWebProtobufsHistorySync.Pushname: ID pushname
 WAWebProtobufsHistorySync.PhoneNumberToLIDMapping: pnJID lidJID
-WAWebProtobufsWeb.WebMessageInfo: key message messageTimestamp status participant pushName messageStubType ephemeralStartTimestamp ephemeralDuration reactions
+WAWebProtobufsWeb.WebMessageInfo: key message messageTimestamp status participant pushName messageStubType starred ephemeralStartTimestamp ephemeralDuration reactions
 WAWebProtobufsWeb.Reaction: key text senderTimestampMS
 
 # Asking the phone to upload a file again
 WAMmsRetry.ServerErrorReceipt: stanzaID
 WAMmsRetry.MediaRetryNotification: stanzaID directPath result
+
+# The state of the chats
+WAWebProtobufsE2E.AppStateSyncKeyShare: keys
+WAWebProtobufsE2E.AppStateSyncKeyRequest: keyIDs
+WAWebProtobufsE2E.AppStateSyncKeyId: keyID
+WAWebProtobufsE2E.AppStateSyncKey: keyID keyData
+WAWebProtobufsE2E.AppStateSyncKeyData: keyData timestamp
+WAWebProtobufsServerSync.SyncdMutation: operation record
+WAWebProtobufsServerSync.SyncdVersion: version
+WAWebProtobufsServerSync.SyncdIndex: blob
+WAWebProtobufsServerSync.SyncdValue: blob
+WAWebProtobufsServerSync.KeyId: ID
+WAWebProtobufsServerSync.SyncdRecord: index value keyID
+WAWebProtobufsServerSync.ExternalBlobReference: mediaKey directPath fileSizeBytes fileSHA256 fileEncSHA256
+WAWebProtobufsServerSync.SyncdSnapshot: version records mac keyID
+WAWebProtobufsServerSync.SyncdMutations: mutations
+WAWebProtobufsServerSync.SyncdPatch: version mutations externalMutations snapshotMAC patchMAC keyID
+WAWebProtobufSyncAction.SyncActionData: index value version
+WAWebProtobufSyncAction.SyncActionValue: timestamp starAction contactAction muteAction pinAction pushNameSetting archiveChatAction markChatAsReadAction clearChatAction deleteChatAction unarchiveChatsSetting deleteMessageForMeAction
+WAWebProtobufSyncAction.ContactAction: fullName firstName lidJID pnJID
+WAWebProtobufSyncAction.MuteAction: muted muteEndTimestamp
+WAWebProtobufSyncAction.PinAction: pinned
+WAWebProtobufSyncAction.PushNameSetting: name
+WAWebProtobufSyncAction.ArchiveChatAction: archived messageRange
+WAWebProtobufSyncAction.MarkChatAsReadAction: read messageRange
+WAWebProtobufSyncAction.ClearChatAction: messageRange
+WAWebProtobufSyncAction.DeleteChatAction: messageRange
+WAWebProtobufSyncAction.StarAction: starred
+WAWebProtobufSyncAction.UnarchiveChatsSetting: unarchiveChats
+WAWebProtobufSyncAction.DeleteMessageForMeAction: messageTimestamp
+WAWebProtobufSyncAction.SyncActionMessageRange: lastMessageTimestamp lastSystemMessageTimestamp

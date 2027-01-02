@@ -513,6 +513,30 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
             m.chats[i].name = move name
             .Chats
         }
+        .ChatState { chat, pinned, muted, archived, marked } => {
+            let .Some(i) = m.chat_at(chat) else { return .Nothing }
+            m.chats[i].pinned = pinned
+            m.chats[i].muted = muted
+            m.chats[i].archived = archived
+            m.chats[i].marked = marked
+            .Chats
+        }
+        // The row of the chat comes by itself after this.
+        .Cleared { chat, until, .. } => {
+            if chat != m.current { return .Nothing }
+            let before = m.messages.len()
+            m.messages.retain({ x => x.at > until })
+            if m.messages.len() == before { return .Nothing }
+            m.known = Set.new<str>()
+            for x in m.messages { let _ = m.known.insert(x.id.clone()) }
+            .All
+        }
+        .ChatGone { chat } => {
+            m.chats.retain({ c => c.id != chat })
+            if chat != m.current { return .Chats }
+            m.open("")
+            .All
+        }
         // To be shown with the next part of the window.
         .NewKey { .. } => .Nothing
         .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } | .Progress { .. } | .Gone { .. } => .Nothing

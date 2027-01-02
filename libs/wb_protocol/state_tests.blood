@@ -1,0 +1,137 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+namespace wb_protocol
+
+// The signatures and the sums are tested against the original, in tools/fakeserver/appstate_test.go. Here is what the
+// entries mean.
+
+priv const PERSON: str = "100000000000009@lid"
+priv const NUMBER: str = "15550100009@s.whatsapp.net"
+
+priv fn entry(index: Vec<str>, action: schema.SyncActionValue) -> Entry { Entry { on: true, index: index.clone(), action: action.clone() } }
+priv fn pin(chat: str, on: bool) -> Entry {
+    entry(["pin_v1", chat.clone()], schema.SyncActionValue { timestamp: .Some(7_000), pinAction: .Some(schema.PinAction { pinned: .Some(on) }) })
+}
+priv fn called(who: str, name: str) -> Entry {
+    entry(["contact", who.clone()], schema.SyncActionValue { contactAction: .Some(schema.ContactAction { fullName: .Some(name.clone()) }) })
+}
+priv fn muted(chat: str, until: i64) -> Entry {
+    entry(["mute", chat.clone()], schema.SyncActionValue { muteAction: .Some(schema.MuteAction { muted: .Some(true), muteEndTimestamp: .Some(until) }) })
+}
+
+/// What comes of these entries, one line for each change.
+priv fn App.told(mut a: App, all: [Entry]) -> str fails { VaultError } {
+    provide { Disk(a.disk) } { a.c.tell_state(all)? }
+    let out = ""
+    for e in (a.c.events).clone() {
+        let .State(changes) = e else { continue }
+        for x in changes {
+            out.push(match x {
+                .Contact { who, name } => "${who.chat()} is '$name'; ",
+                .Chat { chat, now } => "${chat.chat()} ${now.pinned} ${now.muted} ${now.archived} ${now.unread}; ",
+                .Starred { chat, id, on } => "${chat.chat()} star $id $on; ",
+                .Gone { chat, id } => "${chat.chat()} without $id; ",
+                .Cleared { chat, until, stars } => "${chat.chat()} empty until $until $stars; ",
+                .ChatGone { chat, until } => "${chat.chat()} gone until $until; ",
+            })
+        }
+    }
+    a.keep(a.c.finish())
+    out
+}
+
+/// The client learns that the number belongs to this person.
+priv fn App.learns(mut a: App) {
+    a.c.put("lid/15550100009", .Some(std.bytes.of_str("100000000000009").clone()))
+    a.c.put("number/100000000000009", .Some(std.bytes.of_str("15550100009").clone()))
+    a.keep(a.c.finish())
+}
+
+priv fn App.knows(a: App, who: str) -> str fails { VaultError } {
+    let j = Jid.from_chat(who) ?? server_jid()
+    let (s, name) = provide { Disk(a.disk) } { (a.c.chat_state(j)?, a.c.contact_name(j)?) }
+    "${name ?? "nobody"} ${s.pinned} ${s.muted} ${s.archived} ${s.unread}"
+}
+
+test "each entry says what the phone has done" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        assert a.told([called(NUMBER, "Anna")])? == "$NUMBER is 'Anna'; "
+        assert a.told([pin(NUMBER, true), muted(NUMBER, 9_000)])? == "$NUMBER 7 9 false false; "
+        assert a.told([muted(NUMBER, -1)])? == "$NUMBER 7 $FOREVER false false; "
+        let range = schema.SyncActionMessageRange { lastMessageTimestamp: .Some(50), lastSystemMessageTimestamp: .Some(60) }
+        assert a.told([
+            entry(["star", NUMBER, "M1", "0", "0"], schema.SyncActionValue { starAction: .Some(schema.StarAction { starred: .Some(true) }) }),
+            entry(["deleteMessageForMe", NUMBER, "M2", "0", "0"], schema.SyncActionValue {}),
+            entry(["clearChat", NUMBER, "0", "0"], schema.SyncActionValue { clearChatAction: .Some(schema.ClearChatAction { messageRange: .Some(range.clone()) }) }),
+            entry(["clearChat", NUMBER, "1", "0"], schema.SyncActionValue { timestamp: .Some(8_000), clearChatAction: .Some(schema.ClearChatAction {}) }),
+            entry(["deleteChat", NUMBER, "0"], schema.SyncActionValue { deleteChatAction: .Some(schema.DeleteChatAction { messageRange: .Some(range) }) }),
+        ])? == "$NUMBER star M1 true; $NUMBER without M2; $NUMBER empty until 60 true; $NUMBER empty until 8 false; $NUMBER gone until 60; "
+    }
+}
+
+test "what is known already is no news, and steps in between are not told" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        assert a.told([called(NUMBER, "Anna"), pin(NUMBER, true)])? != ""
+        assert a.told([called(NUMBER, "Anna"), pin(NUMBER, true)])? == ""
+        assert a.told([pin(NUMBER, false), pin(NUMBER, true)])? == ""
+        assert a.told([pin(NUMBER, false), muted(NUMBER, -1), muted(NUMBER, 5_000)])? == "$NUMBER 0 5 false false; "
+    }
+}
+
+test "nonsense from outside changes nothing" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let none = schema.SyncActionValue {}
+        let odd: Vec<Entry> = [entry([], none), entry(["pin_v1"], none), entry(["pin_v1", NUMBER], none), entry(["pin_v1", "???"], none), entry(["star", NUMBER], none),
+            entry(["something new", NUMBER], none), entry(["mute", NUMBER], none), entry(["contact", NUMBER], none), called("120363000000000001@g.us", "a group"),
+            Entry { on: false, ..pin(NUMBER, true) }]
+        assert a.told(odd)? == "" && a.count("chat/") == 0 && a.count("contact/") == 0
+    }
+}
+
+test "what was said about a number counts for its person, and ends there too" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let _ = a.told([called(NUMBER, "Anna"), pin(NUMBER, true)])?
+        a.learns()
+        assert a.knows(PERSON)? == "Anna 7 0 false false" && a.knows(NUMBER)? == a.knows(PERSON)?
+        assert a.told([pin(NUMBER, false), Entry { on: false, ..called(NUMBER, "") }])? == "$PERSON is ''; $PERSON 0 0 false false; "
+        assert a.knows(PERSON)? == "nobody 0 0 false false" && a.count("chat/") == 0 && a.count("contact/") == 0
+    }
+}
+
+test "the next message brings a chat back from the archive, for who wants that" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        let away = entry(["archive", NUMBER], schema.SyncActionValue { archiveChatAction: .Some(schema.ArchiveChatAction { archived: .Some(true) }) })
+        let _ = a.told([away])?
+        let j = Jid.from_chat(NUMBER) ?? server_jid()
+        provide { Disk(a.disk) } { a.c.wake_chat(j)? }
+        assert a.told([])? == "" && a.knows(NUMBER)? == "nobody 0 0 true false"
+        let _ = a.told([entry(["setting_unarchiveChats"], schema.SyncActionValue { unarchiveChatsSetting: .Some(schema.UnarchiveChatsSetting { unarchiveChats: .Some(true) }) })])?
+        provide { Disk(a.disk) } { a.c.wake_chat(j)? }
+        assert a.told([])? == "$NUMBER 0 0 false false; "
+        provide { Disk(a.disk) } { a.c.wake_chat(j)? }
+        assert a.told([])? == ""
+    }
+}
+
+test "a question sees what the last step has changed, before it is saved" {
+    provide { std.sys.Host } {
+        let a = new_app()?
+        a.c.put("x/1", .Some([1]))
+        a.c.put("x/2", .Some([2]))
+        a.keep(a.c.finish())
+        a.c.put("x/1", .None)
+        a.c.put("x/3", .Some([3]))
+        let _ = a.c.finish()
+        provide { Disk(a.disk) } {
+            assert a.c.entry("x/1")? is .None && a.c.entry("x/3")? == .Some([3]) && a.c.names("x/")? == ["x/2", "x/3"]
+            a.c.put("x/3", .None)
+            assert a.c.names("x/")? == ["x/2"]
+        }
+    }
+}

@@ -111,7 +111,17 @@ pub struct Chat {
     pub unread: u64 = 0
     /// Who is writing right now, empty when nobody is.
     pub typing: str = ""
+    /// Since when it is pinned, in seconds since 1970. 0 when it is not. The latest is at the top.
+    pub pinned: i64 = 0
+    /// Until when it is muted. 0 when it is not, `FOREVER` without an end.
+    pub muted: i64 = 0
+    pub archived: bool = false
+    /// Marked as unread by hand, without a count.
+    pub marked: bool = false
 }
+
+/// The end of a mute that has none.
+pub const FOREVER: i64 = 9_223_372_036_854_775_807
 
 /// The id every backend uses for messages of this account.
 pub const ME: str = "me"
@@ -166,6 +176,12 @@ pub enum Event {
     Unread { chat: str, count: u64 }
     /// The chat is called like this now, and everything else about it stays.
     Renamed { chat: str, name: str }
+    /// How the chat is now, see the fields of `Chat`. Everything else about it stays.
+    ChatState { chat: str, pinned: i64, muted: i64, archived: bool, marked: bool }
+    /// All messages up to this time are gone. With `stars` those with a star stay.
+    Cleared { chat: str, until: i64, stars: bool }
+    /// The chat itself is gone. Comes after `Cleared`, and only when no message is left.
+    ChatGone { chat: str }
     /// Chat `was` and chat `chat` are the same: it goes on as `chat`, and so does the person `was`
     /// wherever they wrote or reacted. Comes before other events with the new id.
     Joined { chat: str, was: str }

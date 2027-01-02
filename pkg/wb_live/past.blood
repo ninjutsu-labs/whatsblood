@@ -313,7 +313,7 @@ priv fn Digest.tell(mut d: Digest, w: Wire, now: bool) needs { std.sys.Clock } {
 // ---- In the words of the window
 
 /// A chat as it goes into the store. What is here already counts more than what the phone knew.
-fn Live.chats_of(l: Live, all: [wb_protocol.PastChat]) -> Vec<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
+fn Live.chats_of(mut l: Live, all: [wb_protocol.PastChat]) -> Vec<wb_model.Chat> needs { Keep } fails { wb_protocol.VaultError } {
     let here: Map<str, wb_model.Chat> = Map.new()
     for c in Keep.chats()? { let _ = here.insert(c.id.clone(), c.clone()) }
     let out: Vec<wb_model.Chat> = []
@@ -326,6 +326,8 @@ fn Live.chats_of(l: Live, all: [wb_protocol.PastChat]) -> Vec<wb_model.Chat> nee
             c.unread = old.unread
             if c.name.is_empty() && old.name != id { c.name = old.name.clone() }
         }
+        if !group { if l.contact(p.chat)? is .Some(name) { c.name = name } }
+        l.describe(mut c, p.chat)?
         // Else the store would take the name of the first who wrote.
         if c.name.is_empty() { c.name = if group { l.title_of_group(p.chat)? } else if p.chat.server == wb_protocol.USER_SERVER { "+${p.chat.user}" } else { "" } }
         out.push(c)
@@ -357,7 +359,7 @@ fn Live.past_of(mut l: Live, chat: wb_protocol.Jid, m: wb_protocol.PastMessage) 
         .Delete { .. } => .Deleted,
         _ => .Unsupported,
     }
-    let name = if m.mine { "You" } else if m.name != "" { self_named(m.name) } else { l.called(from)? }
+    let name = if m.mine { "You" } else if m.name != "" { l.calls(from, m.name)? } else { l.called(from)? }
     let out = wb_model.Message {
         id: m.id.clone(), chat: chat.chat(), from: if m.mine { wb_model.ME.clone() } else { from.chat() }, name, at: m.at, body, edited: m.edited
         ticks: if !m.mine { .Incoming } else { match m.progress { .Waiting => .Waiting, .Sent => .Sent, .Delivered => .Delivered, .Read => .Read } }
@@ -371,6 +373,7 @@ fn Live.past_of(mut l: Live, chat: wb_protocol.Jid, m: wb_protocol.PastMessage) 
 
 /// The name of somebody, or else the number.
 fn Live.called(mut l: Live, who: wb_protocol.Jid) -> str needs { Keep } fails { wb_protocol.VaultError } {
+    if l.contact(who)? is .Some(name) { return name }
     if (try l.names.get(who.chat())) is .Ok(name) { return name.clone() }
     let name = match provide { KeepVault } { l.client.name_of(who)? } { .Some(own) => self_named(own), .None => who.user.clone() }
     if l.names.len() > 10_000 { l.names = Map.new() }
