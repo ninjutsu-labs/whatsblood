@@ -288,7 +288,7 @@ pub fn run_sealed(w: Wire, t: Target, dir: str)
             w.tell(.Trouble { text })
             if e is .Gone { w.tell(.Linked { link: .LoggedOut }) }
             // What was written meanwhile cannot even be saved.
-            w.drop_asks({ c => w.failed(c) })
+            w.drop_asks({ c => w.failed(c, FAILED) })
             .GaveUp
         },
     }

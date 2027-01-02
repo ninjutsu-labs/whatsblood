@@ -180,6 +180,8 @@ struct Live {
     /// Files of messages are being fetched. The history waits for them.
     getting: bool = false
     asked_hosts_at: u64 = 0
+    /// The chat whose page the window has asked for. It hears again when something there changes.
+    page: str = ""
     /// Somebody has a new key, and the window has asked about it.
     doubts: bool = false
 }
@@ -307,6 +309,7 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
     let f = Files { dir: std.path.join(dir, FILES) }
     sweep(f.dir, std.time.wall_ns())
     defer f.drop(w)
+    let page = ""
     loop {
         w.note(Fact.dial(p.tries))
         w.tell(.Linked { link: .Connecting })
@@ -314,7 +317,7 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
         let coded = false
         match open_saved(t) {
             .Ok(client) => {
-                let l = Live { client, local: t.is_local(), dir: dir.clone() }
+                let l = Live { client, local: t.is_local(), dir: dir.clone(), page: page.clone() }
                 // A question without an answer comes again after each start. If the disk fails, `talk` says so.
                 if p.tries == 0 { l.tell_new_keys(w) ?? () }
                 // Also when there is no network for a long time.
@@ -322,6 +325,7 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
                 for _ in 0..TIDY_MOST { if lost is .None { lost = l.tidy(mut f, w); if !l.untidy { break } } }
                 end = if lost is .Some(why) { why } else { provide { Wakeful(w.bell.ring) } { l.talk(w, t, mut d, loads, mut f, gets) } }
                 coded = l.coded && !l.linked
+                page = l.page.clone()
                 let held = if l.ready { std.sys.Clock.now() - l.since } else { 0 }
                 // Also when the server breaks the line because of the message.
                 let open: Option<str> = .None
@@ -372,7 +376,7 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
         }
         w.note(Fact.pause(p.pause()))
         w.write_down(dir)
-        if w.rest(p.pause(), t, mut f) is .Some(over) { return over }
+        if w.rest(p.pause(), t, mut f, mut page) is .Some(over) { return over }
     }
 }
 
@@ -391,7 +395,7 @@ priv fn start(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, std.sy
 
 /// Waits before the next try. What is written meanwhile is saved at once, and goes out after the next
 /// login. Gives something when there is no next try.
-priv fn Wire.rest(w: Wire, seconds: u64, t: Target, mut f: Files) -> Option<Over> needs { Keep, std.sys.Clock, std.sys.Random } {
+priv fn Wire.rest(w: Wire, seconds: u64, t: Target, mut f: Files, mut page: str) -> Option<Over> needs { Keep, std.sys.Clock, std.sys.Random } {
     // Not every program in the world shall come back in the same second.
     let chance: u64 = 0
     let bytes: Option<Vec<u8>> = try wb_signal.random_bytes(1)
@@ -402,7 +406,10 @@ priv fn Wire.rest(w: Wire, seconds: u64, t: Target, mut f: Files) -> Option<Over
         if now >= until { return if w.asks.is_closed() { .Some(.HungUp) } else { .None } }
         let got = w.asks.recv_timeout(until - now)
         match move got {
-            .Ok(.Do(c)) => if !f.takes(c, w) { w.keep_for_later(c, t) },
+            .Ok(.Do(c)) => {
+                if c is .AskInfo { chat } { page = chat.clone() }
+                if !f.takes(c, w) { w.keep_for_later(c, t) }
+            },
             // There is no line over which anybody could be told.
             .Ok(.Unlink) => return .Some(.Unlinked { phone_knows: false }),
             .Err(why) => if why is .Closed { return .Some(.HungUp) },
@@ -421,7 +428,7 @@ priv fn Wire.abandon(w: Wire, id: str, t: Target) needs { Keep, std.sys.Clock, s
 /// Saves what was asked for without a connection, or says that it failed. It always fails in a client that only
 /// reads: nothing may go out on the day on which it may write.
 fn Wire.keep_for_later(w: Wire, c: wb_model.Command, t: Target) needs { Keep, std.sys.Clock, std.sys.Random } {
-    if t.read_only && !is_quiet(c) { w.failed(c); return }
+    if t.read_only && !is_quiet(c) { w.failed(c, ONLY_READS); return }
     let why: End = .Broken(.NoRandom)
     match start(t) {
         .Ok(client) => {
@@ -437,12 +444,14 @@ fn Wire.keep_for_later(w: Wire, c: wb_model.Command, t: Target) needs { Keep, st
         .Err(e) => why = e,
     }
     if why is .Disk(e) { w.tell(.Trouble { text: trouble(e) }) }
-    w.failed(c)
+    w.failed(c, if why is .Disk(e) { trouble(e) } else { FAILED })
 }
 
-/// Shows a message as not sent. It could not even be saved.
-fn Wire.failed(w: Wire, c: wb_model.Command) needs { std.sys.Clock } {
-    if c is .Fetch { chat, id } { w.tell(.FileChanged { chat: chat.clone(), id: id.clone(), path: "", state: .Failed }) }
+const FAILED: str = "That did not work."
+
+/// Says no to a command. A message is shown as not sent: it could not even be saved.
+fn Wire.failed(w: Wire, c: wb_model.Command, text: str) needs { std.sys.Clock } {
+    if no_to(c, .Other, text) is .Some(no) { w.tell(no) }
     if my_message(c) is .Some(m) {
         m.ticks = .Failed
         w.tell(.Arrived { message: m })
@@ -485,16 +494,16 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
                 continue
             }
             if f.takes(c, w) { continue }
-            if t.read_only && !is_quiet(c) { w.failed(c); continue }
+            if t.read_only && !is_quiet(c) { w.failed(c, ONLY_READS); continue }
             if lost is .Some(_) { w.keep_for_later(c, t); continue }
             match l.order(c) {
                 .Ok((step, events)) => {
                     let shown = events.clone()
                     lost = l.perform(mut line, w, step, mut shown)
-                    if lost is .Some(.Disk(_)) { w.failed(c) }
+                    if lost is .Some(.Disk(why)) { w.failed(c, trouble(why)) }
                 },
                 .Err(why) => {
-                    w.failed(c)
+                    w.failed(c, trouble(why))
                     lost = .Some(.Disk(why))
                 },
             }
@@ -730,6 +739,14 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
     }
     if !l.shown && l.behind > 0 && l.done > 0 { let _ = w.news.try_send(.CatchingUp { done: std.num.min(l.done, l.behind), total: l.behind }) }
     if complete { l.caught_up(w) }
+    if !l.page.is_empty() {
+        for e in step.events {
+            if !about_chat(e, l.page) { continue }
+            let page = l.page.clone()
+            if try { l.info(page)? } catch { why => return .Some(.Disk(why)) } is .Some(info) { w.tell(.Info { info }) }
+            break
+        }
+    }
     if asks { try { l.tell_new_keys(w)? } catch { why => return .Some(.Disk(why)) } }
     end
 }

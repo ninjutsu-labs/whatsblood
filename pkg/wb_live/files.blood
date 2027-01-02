@@ -144,7 +144,7 @@ fn Live.sort_wishes(mut l: Live, mut f: Files, w: Wire) needs { Keep, std.sys.Cl
             .Fetch { chat, id } => {
                 if f.find(chat, id) is .Some(i) { f.wishes[i].by_hand = true; continue }
                 if l.place_of(chat, id)? is .Some(place) { f.wishes.push(Wish { chat: chat.clone(), id: id.clone(), by_hand: true, place }) }
-                else { w.failed(c) }
+                else { w.failed(c, FAILED) }
             },
             .Visible { chat, ids } => {
                 // What is off the screen again does not have to come.

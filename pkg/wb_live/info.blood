@@ -1,0 +1,74 @@
+/// What the window asks for and nobody has to be asked for: the page about a chat, the address book. And an honest no to
+/// what this client cannot do or may not do.
+namespace wb_live
+
+/// The answer to a command that does not happen. `.None` for those that say nothing in any case, and for a message of
+/// mine, which comes back as not sent. Without `_`, so that nobody forgets a new command.
+fn no_to(c: wb_model.Command, why: wb_model.Why, text: str) -> Option<wb_model.Event> {
+    match c {
+        .NewChat { serial, .. } | .NewGroup { serial, .. } => .Some(.Opened { serial, chat: "", why }),
+        .AddMembers { serial, .. } | .RemoveMember { serial, .. } | .SetAdmin { serial, .. } | .Rename { serial, .. } | .SetAbout { serial, .. } | .Leave { serial, .. } => .Some(.Done { serial, why }),
+        .Fetch { chat, id } => .Some(.FileChanged { chat: chat.clone(), id: id.clone(), path: "", state: .Failed }),
+        .AskPeople { serial } => .Some(.People { serial, people: [] }),
+        .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Edit { .. } | .Delete { .. } | .Star { .. } | .SendPoll { .. } | .Vote { .. } | .SetVanish { .. } | .Forward { .. } => .Some(.Trouble { text: text.clone() }),
+        // The store answers these.
+        .AskShelf { .. } | .AskStarred { .. } | .Open { .. } | .LoadOlder { .. } | .LoadNewer { .. } | .OpenAt { .. } | .Search { .. } | .SearchIn { .. } | .MarkRead { .. } => .None,
+        // Nobody waits for an answer.
+        .AskInfo { .. } | .AskReceipts { .. } | .SendText { .. } | .Here { .. } | .Typing { .. } | .Visible { .. } | .Trust { .. } => .None,
+    }
+}
+
+priv fn phone_of(j: wb_protocol.Jid) -> str { if j.server == wb_protocol.USER_SERVER { "+${j.user}" } else { "" } }
+
+/// The phone number of somebody, as people read it. Empty when nobody knows it.
+priv fn Live.phone(l: Live, who: wb_protocol.Jid) -> str needs { Keep } fails { wb_protocol.VaultError } {
+    if who.server == wb_protocol.USER_SERVER { return phone_of(who) }
+    match provide { KeepVault } { l.client.number_of(who)? } { .Some(number) => phone_of(number), .None => "" }
+}
+
+/// What is known about a chat on this computer. Nobody is asked, so it works without a network too.
+fn Live.info(mut l: Live, chat: str) -> Option<wb_model.Info> needs { Keep } fails { wb_protocol.VaultError } {
+    let j = wb_protocol.Jid.from_chat(chat) ?? return .None
+    let writes = !l.client.read_only
+    if j.server != wb_protocol.GROUP_SERVER { return .Some(wb_model.Info { chat: chat.clone(), phone: l.phone(j)?, may_write: writes }) }
+    let g = provide { KeepVault } { l.client.group(j)? } ?? return .None
+    let members: Vec<wb_model.Member> = []
+    let (inside, leads) = (false, false)
+    for m in g.members {
+        let (me, admin) = (l.client.is_me(m.jid), m.role != .Member)
+        if me { inside = true; leads = admin }
+        let name = if me { "You" } else { l.member(m)? }
+        members.push(wb_model.Member { id: if me { wb_model.ME.clone() } else { m.jid.chat() }, name, admin, me })
+    }
+    let may = writes && inside
+    .Some(wb_model.Info {
+        chat: chat.clone(), about: g.about.clone(), members
+        may_change: may && (leads || !g.only_admins_change), may_add: may && (leads || g.members_add), may_manage: may && leads, may_write: may && (leads || !g.only_admins_write)
+    })
+}
+
+/// Everybody in the address book of the phone, by name.
+fn Live.people_known(mut l: Live) -> Vec<wb_model.Person> needs { Keep } fails { wb_protocol.VaultError } {
+    let out: Vec<wb_model.Person> = []
+    for (who, name) in provide { KeepVault } { l.client.contacts()? } {
+        if l.client.is_me(who) { continue }
+        let name = neat(name)
+        let phone = l.phone(who)?
+        // Nothing that anybody could recognize.
+        if name.is_empty() && phone.is_empty() { continue }
+        out.push(wb_model.Person { id: who.chat(), name: if name.is_empty() { phone.clone() } else { name }, phone })
+    }
+    out.sort_by({ a, b => a.name.lower().cmp(b.name.lower()) })
+    out
+}
+
+/// Whether the page about this chat is no longer what the last step has left.
+fn about_chat(e: wb_protocol.Event, chat: str) -> bool {
+    match e {
+        .Groups(all) => all.find_index({ g => g.jid.chat() == chat }) is .Some(_),
+        .GroupNews { chat: j, .. } => j.chat() == chat,
+        // Names, or a number for somebody in it.
+        .State(_) | .Names(_) | .Person { .. } => true,
+        _ => false,
+    }
+}

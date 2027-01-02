@@ -149,6 +149,8 @@ layer ShelfKeep(shared: std.sync.Shared<std.sync.Mutex<Shelf>>): Keep {
     }
 }
 
+priv fn shown_why(w: wb_model.Why) -> str { "$w".replace("Why.", "") }
+
 /// All that the window has heard, in a few words each.
 fn heard(w: Wire) -> str {
     let all: Vec<News> = []
@@ -162,6 +164,9 @@ fn heard(w: Wire) -> str {
             .Event(.Trouble { .. }) => out.push("trouble, "),
             .Event(.Linked { link }) => out.push("$link, "),
             .Event(.Ticked { id, ticks, .. }) => out.push("$id $ticks, "),
+            .Event(.Info { info }) => out.push("page of ${info.chat}, "),
+            .Event(.Opened { serial, chat, why }) => out.push("$serial opened $chat ${shown_why(why)}, "),
+            .Event(.Done { serial, why }) => out.push("$serial done ${shown_why(why)}, "),
             .Event(.Unread { chat, count }) => out.push("$chat unread $count, "),
             .Same(s) => out.push("${s.number} is ${s.lid}, "),
             .CatchingUp { done, total } => out.push("$done of $total, "),

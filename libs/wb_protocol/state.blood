@@ -560,7 +560,8 @@ fn Client.drop_contacts(mut c: Client, known: [str], all: [Entry]) needs { Vault
     }
     let out: Vec<StateChange> = []
     for key in known {
-        let who = Jid.from_chat(key[8..key.len()]) ?? fail VaultError.Damaged
+        // Nobody has this address, so nobody misses the name.
+        let who = Jid.from_chat(key[8..key.len()]) ?? { c.put(key, .None); continue }
         // The name may still lie under the number.
         if !here.contains(c.canonical(who)?.chat()) { c.keep_contact(who, "", mut out)? }
     }
@@ -625,10 +626,24 @@ pub fn Client.chat_state(c: Client, chat: Jid) -> ChatState needs { Vault } fail
     ChatState { pinned: s.pinned, muted: s.muted, archived: s.archived, unread: s.unread }
 }
 
-/// What the address book of the phone calls this person, if they are in it.
+/// Everybody in the address book of the phone, and what it calls them. A name that cannot be read is empty: one of them must
+/// not hide the others.
+pub fn Client.contacts(c: Client) -> Vec<(Jid, str)> needs { Vault } fails { VaultError } {
+    let out: Vec<(Jid, str)> = []
+    let seen: Map<str, bool> = Map.new()
+    for key in c.names("contact/")? {
+        let who = c.canonical(Jid.from_chat(key[8..]) ?? continue)?
+        if seen.contains(who.chat()) { continue }
+        let _ = seen.insert(who.chat(), true)
+        out.push((who.clone(), c.contact_name(who)? ?? ""))
+    }
+    out
+}
+
+/// What the address book of the phone calls this person, if they are in it. One name that cannot be read must not stop the rest.
 pub fn Client.contact_name(c: Client, who: Jid) -> Option<str> needs { Vault } fails { VaultError } {
     let now = without_device(c.canonical(person(who))?)
     let data = c.entry(contact_key(now))?
     if data is .None { if c.number_of(now)? is .Some(number) { data = c.entry(contact_key(number))? } }
-    .Some((std.bytes.to_str(data ?? return .None) ?? fail VaultError.Damaged).clone())
+    .Some((std.bytes.to_str(data ?? return .None) ?? return .None).clone())
 }
