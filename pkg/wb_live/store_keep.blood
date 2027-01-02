@@ -90,6 +90,18 @@ pub layer StoreKeep(one: OneStore): Keep needs { std.sys.Fs } {
         let got = std.sync.Shared.with_mutex<wb_store.Store, Result<wb_store.ReachCount, bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try { s.revive()?; s.counted(chat, id)? } })
         try { got? } catch { e => fail fault(e) }
     }
+    fn owner() -> Option<str> fails { wb_protocol.VaultError } {
+        one.count(1)
+        defer one.count(-1)
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<Option<str>, bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try { s.revive()?; s.owner()? } })
+        try { got? } catch { e => fail fault(e) }
+    }
+    fn belongs_to(who: str) fails { wb_protocol.VaultError } {
+        one.count(1)
+        defer one.count(-1)
+        let got = std.sync.Shared.with_mutex<wb_store.Store, Result<(), bsqlite.Error>>(one.store, |mut s: wb_store.Store| { try { s.revive()?; s.belongs_to(who)? } })
+        try { got? } catch { e => fail fault(e) }
+    }
     fn trusts(server: i64, here: i64) -> bool fails { wb_protocol.VaultError } {
         one.count(1)
         defer one.count(-1)

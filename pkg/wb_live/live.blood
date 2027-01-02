@@ -23,6 +23,9 @@ pub service Keep {
     fn reached(chat: str, id: str) -> Vec<wb_store.Reached> fails { wb_protocol.VaultError };
     /// How many people that are, without naming them. Cheap in a big group too.
     fn counted(chat: str, id: str) -> wb_store.ReachCount fails { wb_protocol.VaultError };
+    /// The account that the chats belong to, as `belongs_to` has saved it.
+    fn owner() -> Option<str> fails { wb_protocol.VaultError };
+    fn belongs_to(who: str) fails { wb_protocol.VaultError };
     /// Whether messages may go by this time of the server, see `wb_store.Store.trusts`. Once after each login.
     fn trusts(server: i64, here: i64) -> bool fails { wb_protocol.VaultError };
     /// Takes away some of the messages whose time is over at `now`. Gives what the window has to hear, and when the next one goes.
@@ -153,6 +156,8 @@ enum End {
     Unasked
     /// The person has ended the link. True when the server knows.
     Unlinked(bool)
+    /// The link was to another account, and is taken back. True when the server knows.
+    OtherAccount(bool)
     Disk(wb_protocol.VaultError)
     Broken(LineFault)
 }
@@ -209,6 +214,8 @@ struct Live {
     asked_hosts: bool = false
     /// The server of a test, on this computer and without TLS.
     local: bool = false
+    /// This is not the account of the chats here, and `leaving` counts.
+    other: bool = false
     /// The person ends the link. Until then the server has time to confirm it.
     leaving: u64 = 0
     /// When the server has said something, the last time.
@@ -268,6 +275,8 @@ enum Over {
     GaveUp
     /// The keys are still to be deleted.
     Unlinked { phone_knows: bool }
+    /// The chats belong to another account than the new link, whose keys are still to be deleted.
+    OtherAccount { phone_knows: bool }
     /// The same as `GaveUp`, and what was saved for the link can never be read again.
     KeyLost
 }
@@ -420,6 +429,7 @@ priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads, gets: Gets) -> 
             },
             .HungUp => return .HungUp,
             .Unlinked(phone_knows) => return .Unlinked { phone_knows },
+            .OtherAccount(phone_knows) => return .OtherAccount { phone_knows },
             .LoggedOut => {
                 w.tell(.Linked { link: .LoggedOut })
                 w.tell(.Halted { why: .LoggedOut })
@@ -472,6 +482,7 @@ fn start(t: Target) -> Result<wb_protocol.Client, End> needs { Keep, std.sys.Ran
     if saved is .None && !t.agreed { return .Err(.Unasked) }
     let c = saved ?? wb_protocol.Client.new(try { wb_protocol.Device.create("Whatsblood")? } catch { _ => return .Err(.Broken(.NoRandom)) })
     c.read_only = t.read_only
+    c.owner = match try { Keep.owner()? } catch { e => return .Err(.Disk(e)) } { .Some(who) => .Some(wb_protocol.Jid.from_chat(who) ?? return .Err(.Disk(.Damaged))), .None => .None }
     .Ok(c)
 }
 
@@ -558,7 +569,8 @@ priv fn Live.talk(mut l: Live, w: Wire, t: Target, mut d: Digest, loads: Loads, 
     let end = l.serve(mut line, w, t, mut d, loads, mut f, gets)
     line.close()
     // The server confirms it in one of two ways, and a line that breaks confirms nothing.
-    if l.leaving > 0 { .Unlinked(end is .LoggedOut) } else { end }
+    // When the window closes in the middle of it, the next start does it.
+    if l.other { if end is .HungUp { .HungUp } else { .OtherAccount(end is .LoggedOut) } } else if l.leaving > 0 { .Unlinked(end is .LoggedOut) } else { end }
 }
 
 priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Digest, loads: Loads, mut f: Files, gets: Gets) -> End
@@ -775,6 +787,11 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
             .Linked => {
                 w.tell(.Codes { codes: [] })
                 l.linked = true
+            },
+            .Owner(who) => if (try Keep.belongs_to(who.chat())) is .Err(why) { return .Some(.Disk(why)) },
+            .OtherAccount => {
+                l.other = true
+                l.leaving = now + FAREWELL
             },
             .ServerTime(t) => {
                 l.time = t

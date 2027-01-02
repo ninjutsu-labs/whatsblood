@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,5 +151,74 @@ func TestOurClientUnlinksItselfAfterItHasStopped(t *testing.T) {
 	nothingLeft(t, file)
 	if n := s.State().Dials - before; n != 0 {
 		t.Errorf("%d connections after a ban", n)
+	}
+}
+
+// The chats of two accounts never come into one file: the second account goes
+// again before anything of it is saved, and the chats of the first one stay.
+func TestOurClientRefusesAnotherAccount(t *testing.T) {
+	for _, mute := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mute %v", mute), func(t *testing.T) {
+			s := startServer(t, NoFault)
+			file := filepath.Join(t.TempDir(), "keep.db")
+			p := linkProbe(t, s, file, "--read-only")
+			if err := s.SendText("before"); err != nil {
+				t.Fatal(err)
+			}
+			p.wait("message ")
+			waitFor(t, s, "the confirmation", func(State) bool { return s.Waiting() == 0 })
+			if err := s.Unlink(); err != nil {
+				t.Fatal(err)
+			}
+			p.wait("halted Halt.LoggedOut")
+			p.quit()
+
+			db, err := sql.Open("sqlite", "file:"+file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			owner := ""
+			if err = db.QueryRow("SELECT who FROM owner").Scan(&owner); err != nil || owner != deviceLID.ToNonAD().String() {
+				t.Fatalf("the chats belong to %q, %v", owner, err)
+			}
+			if _, err = db.Exec("UPDATE owner SET who = '100000000000099@lid'"); err != nil {
+				t.Fatal(err)
+			}
+			if err = db.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			p = stays(t, s, file)
+			p.wait("stopped")
+			p.say("start with a yes")
+			code := strings.TrimPrefix(p.wait("codes https"), "codes ")
+			waitFor(t, s, "the QR phase", inPhase("qr"))
+			if mute {
+				s.Mute()
+			}
+			if err = s.Scan(code); err != nil {
+				t.Fatal(err)
+			}
+			p.waitLong(fmt.Sprintf("halted Halt.OtherAccount { phone_knows: %v }", !mute), 15*time.Second)
+			p.wait("stopped")
+			if !mute {
+				// The phone does not show this computer any more.
+				wantError(t, s.SendText("nobody"), "no client is linked")
+			}
+			p.quit()
+
+			if db, err = sql.Open("sqlite", "file:"+file+"?mode=ro"); err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var messages, secrets int
+			if err = db.QueryRow("SELECT (SELECT count(*) FROM msg), (SELECT count(*) FROM secret)").Scan(&messages, &secrets); err != nil {
+				t.Fatal(err)
+			}
+			if messages != 1 || secrets != 0 {
+				t.Errorf("%d messages and %d secrets are there", messages, secrets)
+			}
+		})
 	}
 }

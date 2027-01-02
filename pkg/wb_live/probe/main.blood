@@ -38,6 +38,8 @@ layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs
     fn counted(_chat: str, _id: str) -> wb_store.ReachCount { wb_store.ReachCount {} }
     fn gone(_again: bool) -> Option<Vec<wb_store.Gone>> { .None }
     fn shows(_path: str) -> bool { false }
+    fn owner() -> Option<str> { .None }
+    fn belongs_to(_who: str) {}
     fn trusts(_server: i64, _here: i64) -> bool { true }
     fn over(_now: i64) -> (Vec<wb_model.Event>, Option<i64>) { ([], .None) }
     fn tidied(_done: [wb_store.Gone], _stuck: [wb_store.Gone]) {}

@@ -100,6 +100,7 @@ struct Shelf {
     /// How many steps were saved.
     steps: u64 = 0
     full: bool = false
+    owner: Option<str> = .None
     /// The time of the server has jumped.
     jumps: bool = false
     /// When the one message with an end goes, and the times at which somebody asked.
@@ -150,6 +151,8 @@ layer ShelfKeep(shared: std.sync.Shared<std.sync.Mutex<Shelf>>): Keep {
     }
     fn gone(_again: bool) -> Option<Vec<wb_store.Gone>> { .None }
     fn shows(_path: str) -> bool { false }
+    fn owner() -> Option<str> { std.sync.Shared.with_mutex<Shelf, Option<str>>(shared, |mut s: Shelf| { s.owner.clone() }) }
+    fn belongs_to(who: str) { std.sync.Shared.with_mutex<Shelf, ()>(shared, |mut s: Shelf| { s.owner = .Some(who.clone()) }) }
     fn trusts(_server: i64, _here: i64) -> bool { std.sync.Shared.with_mutex<Shelf, bool>(shared, |mut s: Shelf| { !s.jumps }) }
     fn over(now: i64) -> (Vec<wb_model.Event>, Option<i64>) {
         std.sync.Shared.with_mutex<Shelf, (Vec<wb_model.Event>, Option<i64>)>(shared, |mut s: Shelf| {
