@@ -65,6 +65,15 @@ func TestOurClientNamesAWrongClock(t *testing.T) {
 	}
 	p = startProbe(t, s, file)
 	p.wait("halted Halt.WrongClock { server: 0 }")
+	// It is said once, and not with every try.
+	for tries := 0; tries < 2; {
+		switch line := p.next(); {
+		case line == "link Link.Connecting":
+			tries++
+		case strings.HasPrefix(line, "halted"):
+			t.Fatalf("said again: %q", line)
+		}
+	}
 	if err := s.SetClock(30 * time.Minute); err != nil {
 		t.Fatal(err)
 	}

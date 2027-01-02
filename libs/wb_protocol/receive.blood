@@ -195,6 +195,7 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str,
         let moved = (chat.server == GROUP_SERVER || chat.server == BROADCAST_SERVER) && !s.mine && !here
         if it is .Delete { of } { if !moved { c.forget_file(chat, of, if s.mine { .None } else { .Some(from.clone()) })? } }
         if it is .File(f) { if !moved && chat.server != BROADCAST_SERVER { c.remember_file(chat, l.id, if s.mine { .None } else { .Some(from.clone()) }, f)? } }
+        if it is .Timer { .. } && !moved && chat.server != GROUP_SERVER { if !c.keep_timer(chat, l.at)? { return } }
         if it is .Poll(q) { if !moved && chat.server != BROADCAST_SERVER {
             // Around a message of our own devices the secret stands outside.
             let whole_one = q.clone()

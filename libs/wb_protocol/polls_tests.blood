@@ -8,19 +8,26 @@ priv fn poll() -> schema.PollCreationMessage {
 
 priv fn with_secret() -> Option<schema.MessageContextInfo> { .Some(schema.MessageContextInfo { messageSecret: .Some(VOTE_KEY.to_vec()) }) }
 
-priv fn asked() -> schema.Message { schema.Message { pollCreationMessage: .Some(std.Box.new(poll())), messageContextInfo: with_secret() } }
+fn asked() -> schema.Message { schema.Message { pollCreationMessage: .Some(std.Box.new(poll())), messageContextInfo: with_secret() } }
 
 priv fn seen(m: schema.Message) -> str { if meaning(m, "") is .Said(s) { "${said_line(s)} | ${beside(m).lives}" } else { "no message" } }
 
 /// A vote for `chosen`, as somebody seals it.
-priv fn ballot(id: str, author: str, voter: str, chosen: [str], at: i64) -> schema.Message {
+fn ballot(id: str, author: str, voter: str, chosen: [str], at: i64) -> schema.Message {
     let plain = (schema.PollVoteMessage { selectedOptions: [wb_signal.sha256(std.bytes.of_str(o)).to_vec() for o in chosen] }).encode()
     let out = std.bytes.Bytes.new()
     try { std.crypto.aes_gcm_seal(vote_key(VOTE_KEY, id, author, voter), [1; 12], std.bytes.of_str("$id\0$voter"), plain, mut out)? } catch { _ => () }
     schema.Message { pollUpdateMessage: .Some(schema.PollUpdateMessage { pollCreationMessageKey: key_of(id, true), vote: .Some(schema.PollEncValue { encPayload: .Some(out.view_of().to_vec()), encIV: .Some([1u8; 12].to_vec()) }), senderTimestampMS: .Some(at) }) }
 }
 
-priv fn votes_told(s: Step) -> str {
+/// The same vote, and the voter says who has asked.
+priv fn named(author: str, m: schema.Message) -> schema.Message {
+    let u = (m.pollUpdateMessage ?? schema.PollUpdateMessage {}).clone()
+    u.pollCreationMessageKey = .Some(schema.MessageKey { ID: .Some("P"), participant: .Some(author.clone()) })
+    schema.Message { pollUpdateMessage: .Some(u) }
+}
+
+fn votes_told(s: Step) -> str {
     let out = ""
     for e in s.events {
         match e { .Message { said, chat, .. } => out.push("${chat.user}: ${said_line(said)}, "), .LostVote { id } => out.push("lost $id, "), _ => () }
@@ -45,6 +52,8 @@ test "a poll is a question with its answers, whatever its name is" {
     let many = poll()
     many.options = [schema.PollCreationMessage_Option {} for _ in 0..500]
     assert meaning(schema.Message { pollCreationMessage: .Some(std.Box.new(many)) }, "") is .Said(.Poll(q)) && q.options.len() == 100
+    // Two answers with the same words are one.
+    assert places([[1], [2]], [[1], [2], [1], [3]]) == [0, 1]
     // Nobody finds a secret in a log.
     assert "${VoteSecret.new(.Some(VOTE_KEY.to_vec()))}".contains("<secret>")
 }
@@ -59,6 +68,9 @@ test "a vote counts for its poll, and for nobody who has not the secret" {
             (1u64, ballot("P", hers, hers, ["later"], 5), "100000000000002: vote P [1] 5, ")
             (2, ballot("P", hers, hers, ["later", "something else", "now"], 6), "100000000000002: vote P [0, 1] 6, ")
             (3, ballot("P", hers, hers, [], 7), "100000000000002: vote P [] 7, ")
+            // The voter may know an address of the one who asks that we do not know.
+            (11, named("15550100002@s.whatsapp.net", ballot("P", "15550100002@s.whatsapp.net", hers, ["now"], 8)), "100000000000002: vote P [0] 8, ")
+            (12, named("15550100003@s.whatsapp.net", ballot("P", "15550100002@s.whatsapp.net", hers, ["now"], 8)), "lost 12, ")
             // For another poll, by another person, and with nothing in it.
             (4, ballot("X", hers, hers, ["now"], 8), "lost 4, ")
             (5, ballot("P", hers, "100000000000009@lid", ["now"], 9), "lost 5, ")
@@ -69,7 +81,12 @@ test "a vote counts for its poll, and for nobody who has not the secret" {
             let got = votes_told(a.on(message("$i", mina(), p.record.seal(4711, padded(m))?))?)
             assert got == want
         }
-        // Somebody else cannot take the secret away with a message of the same name, and who asked can.
+        // A second poll with the same name does not change how the votes of the first one are read.
+        let other = asked()
+        other.messageContextInfo = .Some(schema.MessageContextInfo { messageSecret: .Some([8u8; 32].to_vec()) })
+        let _ = a.on(message("P", mina(), p.record.seal(4711, padded(other))?))?
+        assert votes_told(a.on(message("10", mina(), p.record.seal(4711, padded(ballot("P", hers, hers, ["now"], 9)))?))?) == "100000000000002: vote P [0] 9, "
+        // Who asked takes the secret away with the poll.
         assert a.disk.contains("poll/$hers P")
         let _ = a.on(message("D1", mina(), p.record.seal(4711, padded(ordered(schema.ProtocolMessage { key: key_of("P", true) })))?))?
         assert !a.disk.contains("poll/$hers P")

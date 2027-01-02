@@ -105,8 +105,10 @@ priv fn Client.met(mut c: Client, o: Outline) needs { Vault } fails { VaultError
     let chats: Vec<PastChat> = []
     for p in o.chats {
         if !shown(p.chat) { continue }
-        let now = PastChat { chat: c.canonical(p.chat)?, name: p.name.clone(), self_named: p.self_named, unread: p.unread, other: .None, messages: p.messages, complete: p.complete, lives: p.lives }
+        let now = PastChat { chat: c.canonical(p.chat)?, name: p.name.clone(), self_named: p.self_named, unread: p.unread, other: .None, messages: p.messages, complete: p.complete, lives: p.lives, lives_since: p.lives_since }
         if now.name == "" { if c.entry(name_key(now.chat))? is .Some(name) { now.name = (std.bytes.to_str(name) ?? "").clone(); now.self_named = true } }
+        // Somebody has changed it since then, perhaps to "for ever".
+        if c.timer_since(now.chat)? is .Some(at) { if p.lives_since <= at { now.lives = 0 } }
         chats.push(now)
     }
     if !chats.is_empty() { c.events.push(.PastChats(chats)) }

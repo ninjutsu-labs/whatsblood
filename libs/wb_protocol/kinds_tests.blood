@@ -17,7 +17,7 @@ priv fn card_line(vcard: str, name: str) -> str {
 test "a card gives the name and the numbers, however it is written" {
     assert card_line("BEGIN:VCARD\nVERSION:3.0\nN:;Ada;;;\nFN:Ada B\nTEL;type=CELL;waid=15550100007:+1 555 010 0007\nEND:VCARD", "Ada") == "cards Ada: +1 555 010 0007 |  0 0"
     // Groups of lines, small letters, a line that goes on, signs that stand for themselves, and the same number twice.
-    assert card_line("fn:Night\\, Watch\r\nitem1.TEL:+1 555 01\r\n 0 0008\r\nitem1.X-ABLabel:work\r\ntel;value=uri:tel:+15550100009\r\nTEL:+1 555 010 0008", "") == "cards Night, Watch: +1 555 010 0008, +15550100009 |  0 0"
+    assert card_line("fn:Night\\, Watch\r\nitem1.TEL:+1 555 01\r\n 0 0008\r\nitem1.X-ABLabel:work\r\ntel;value=uri:TEL:+15550100009\r\nTEL:+1 555 010 0008", "") == "cards Night, Watch: +1 555 010 0008, +15550100009 |  0 0"
     for text in ["", ":", "TEL", "TEL:", "TEL:  \nFN", ".:x", ";:x"] { assert card_line(text, "x") == "cards x:  |  0 0" }
     let many = ""
     for i in 0..50 { many.push("TEL:$i\n") }
@@ -72,6 +72,28 @@ test "keeping a message counts, and taking that back changes nothing" {
 test "when a message goes" {
     assert goes_at(1000, 60) == 1060 && goes_at(1000, 0) == 0
     assert goes_at(i64.MAX, 60) == 0 && goes_at(-5, 60) == 0 && goes_at(1 << 40, u32.MAX) > 0
+}
+
+test "how long messages live in a chat is what was said last" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let p = peer(a, true)?
+        let out = ""
+        for (id, at, seconds) in [("1", 1_800_000_000u64, 60u32), ("2", 1_800_000_009, 0), ("3", 1_800_000_005, 90)] {
+            let n = message(id, mina(), p.record.seal(4711, padded(ordered(schema.ProtocolMessage { r#type: .Some(3), ephemeralExpiration: .Some(seconds) })))?)
+            for x in mut n.attrs { if x.key == "t" { x.value = .Text("$at") } }
+            let s = a.on(n)?
+            out.push(if shown_in(s) == "" { "-" } else { shown_in(s) })
+        }
+        assert out == "100000000000002/100000000000002: timer 60, 100000000000002/100000000000002: timer 0, -"
+        // The history of the phone is older than that, and here it is not.
+        for (since, want) in [(1_700_000_000i64, 0u32), (0, 0), (1_800_000_009, 0), (1_800_000_010, 30)] {
+            let o = Outline { chats: [PastChat { chat: mina(), name: "", unread: 0, other: .None, messages: 0, complete: true, lives: 30, lives_since: since }], people: [], names: [], messages: 0 }
+            let step = provide { Disk(a.disk) } { a.c.meet(o)? }
+            assert step.events[0] is .PastChats(all) && all[0].lives == want
+            a.keep(step)
+        }
+    }
 }
 
 test "who is named by the number is the person that we know by the LID" {

@@ -341,8 +341,10 @@ pub fn Message.may_forward(m: Message) -> bool { !(m.body is .Deleted || m.body 
 priv fn Message.moves(m: Message) -> bool { if m.body is .Place { place } { place.live } else { false } }
 
 /// The same message came once more. What happened to it since then stays. It can only bring more: later
-/// ticks, the content of one that could not be read, an edit, or that it was deleted.
+/// ticks, the content of one that could not be read, an edit, or that it was deleted. Everybody in a group knows the ids of
+/// the others and can write with the same one. That is no copy, and it changes nothing.
 pub fn Message.again(mut m: Message, other: Message) -> bool {
+    if other.from != m.from { return false }
     if m.body is .Deleted { return false }
     if other.body is .Deleted { return m.change(.Deleted { chat: m.chat.clone(), id: m.id.clone() }) }
     let changed = false

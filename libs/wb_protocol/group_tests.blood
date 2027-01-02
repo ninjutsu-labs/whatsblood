@@ -59,6 +59,19 @@ fn shown_in(s: Step) -> str {
     out
 }
 
+test "a vote in a group counts only when it is sealed for the group" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let m = member(a, mina())?
+        let who = mina().chat()
+        assert votes_told(a.on(m.sends(CREW, "P", asked(), true)?)?) == "$CREW: poll When? now/later 1 to Q, "
+        assert votes_told(a.on(m.sends(CREW, "1", ballot("P", who, who, ["now"], 5), false)?)?) == "$CREW: vote P [0] 5, "
+        // The server says that this belongs to the group, and nobody else does.
+        let n = message("2", mina(), m.peer.record.seal(4711, padded(ballot("P", who, who, ["later"], 6)))?)
+        assert votes_told(a.on(in_group(CREW, "2", mina(), match n.content { .Nodes(all) => all.clone(), _ => [] }))?) == "lost 2, "
+    }
+}
+
 test "messages in a group are read, and the sender hears that they have arrived" {
     provide { std.sys.Host } {
         let a = linked_app()?

@@ -52,6 +52,8 @@ pub struct PastChat {
     pub complete: bool
     /// New messages live so many seconds in it, 0 for ever.
     pub lives: u32 = 0
+    /// Since when that is so, in seconds since 1970. 0 when the phone does not say it.
+    pub lives_since: i64 = 0
 }
 
 @derive(std.Eq, std.Show, Copy)
@@ -400,7 +402,7 @@ priv fn HistoryReader.described(mut r: HistoryReader) -> PastChat fails { Histor
     // The first is from the address book. Whoever gave the second, it was not our person.
     let self_named = name == "" && chat.server != GROUP_SERVER && (c.displayName ?? "") != ""
     if name == "" { name = (c.displayName ?? "").clone() }
-    PastChat { chat, name, self_named, unread: c.unreadCount ?? 0, other, messages: r.count, complete: c.endOfHistoryTransfer ?? false, lives: c.ephemeralExpiration ?? 0 }
+    PastChat { chat, name, self_named, unread: c.unreadCount ?? 0, other, messages: r.count, complete: c.endOfHistoryTransfer ?? false, lives: c.ephemeralExpiration ?? 0, lives_since: c.ephemeralSettingTimestamp ?? 0 }
 }
 
 /// Looks through a whole part. Call `HistoryOutline.add` with each piece of the file.

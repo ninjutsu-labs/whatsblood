@@ -500,6 +500,9 @@ test "cards, places, names in a text and the life of a message come into the win
             // The client has to forget what the votes are sealed with.
             let _ = Keep.commit([], [], [.Gone { chat: "20@lid", id: "P" }, .Gone { chat: "20@lid", id: "C" }], [])?
             assert [g.id.clone() for g in Keep.gone(true)? ?? []] == ["P"]
+            // It comes again with old messages, and its votes are wanted again.
+            let _ = Keep.commit([], [], [.Arrived { message: page[4].clone() }], [])?
+            assert (Keep.gone(true)? ?? []).is_empty()
             assert ["${c.id} ${c.vanish}" for c in Keep.chats()?] == ["20@lid 90", "30@lid 0", "7@g.us 0"]
         }
     } }

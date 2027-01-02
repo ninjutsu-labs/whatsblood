@@ -188,6 +188,13 @@ test "an old message goes when its time is over, unless somebody has kept it" {
     }
     assert out == "A 1060 1 1, B 2060 1 1, C 1070 1 1, D 0 1 1, E 1060 1 1, F 0 1 1, "
     assert past_message((schema.HistorySyncMsg { message: .Some(timer.clone()) }).encode(), 0) is .Nothing
+    // No time stops the reading, and one that is none counts for nothing.
+    let far = living("X", 60, u64.MAX, 0, 0)
+    assert past_message(far.encode(), 0) is .Message(x) && x.until == 1060 && x.at == 1000
+    let m = far.message ?? said_in(ANNA, "X", "", 1)
+    m.messageTimestamp = .Some(u64.MAX)
+    far.message = .Some(m)
+    assert past_message(far.encode(), 0) is .Message(y) && y.until == 0
 }
 
 test "every message comes out once, however the file is cut and ordered" (seed: u64) {

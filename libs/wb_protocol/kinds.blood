@@ -65,7 +65,7 @@ priv fn card(c: schema.ContactMessage) -> Card {
 
 priv fn plain_value(text: str) -> str {
     let out = text.trim().replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
-    if out.starts_with("tel:") { out["tel:".len()..out.len()].clone() } else { out.clone() }
+    if out.lower().starts_with("tel:") { out["tel:".len()..out.len()].clone() } else { out.clone() }
 }
 
 fn place_of(m: schema.Message) -> Option<Said> {
@@ -133,6 +133,23 @@ fn named_in(c: schema.ContextInfo) -> Vec<Named> {
         if who.server == USER_SERVER || who.server == LID_SERVER { out.push(Named { written: who.user.clone(), who }) }
     }
     out
+}
+
+priv fn timer_key(chat: Jid) -> str { "timer/${chat.chat()}" }
+
+/// When somebody has said how long messages live in this chat, as far as we have heard it ourselves.
+fn Client.timer_since(c: Client, chat: Jid) -> Option<i64> needs { Vault } fails { VaultError } {
+    for place in c.both_names(chat)? {
+        if c.entry(timer_key(place))? is .Some(at) { return .Some(std.text.parse_i64(std.bytes.to_str(at) ?? fail VaultError.Damaged) ?? fail VaultError.Damaged) }
+    }
+    .None
+}
+
+/// Both people in a chat may change it, and what they say may come in another order. True when this is the newest.
+fn Client.keep_timer(mut c: Client, chat: Jid, at: i64) -> bool needs { Vault } fails { VaultError } {
+    if c.timer_since(chat)? is .Some(before) { if at < before { return false } }
+    c.put(timer_key(chat), .Some(std.bytes.of_str("$at").clone()))
+    true
 }
 
 /// When a message goes that was sent `at`, or 0 when it stays. Both are somebody's word, and no time is too strange for them.

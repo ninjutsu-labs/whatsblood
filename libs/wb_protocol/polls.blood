@@ -93,7 +93,7 @@ fn Client.poll_entry(c: Client, chat: Jid, id: str) -> Option<(str, schema.Saved
 }
 
 /// Both addresses of somebody, as far as they are known. The one that we use first.
-priv fn Client.both_names(c: Client, who: Jid) -> Vec<Jid> needs { Vault } fails { VaultError } {
+fn Client.both_names(c: Client, who: Jid) -> Vec<Jid> needs { Vault } fails { VaultError } {
     let now = c.canonical(without_device(who))?
     let out: Vec<Jid> = [now.clone()]
     if now.server == LID_SERVER { if c.number_of(now)? is .Some(number) { out.push(number) } }
@@ -115,6 +115,8 @@ fn Client.vote(c: Client, chat: Jid, s: Source, u: schema.PollUpdateMessage, at:
     let (_, poll) = c.poll_entry(chat, id)? ?? return .None
     let secret = wb_signal.key32(poll.secret) ?? fail VaultError.Damaged
     let authors = if poll.mine { c.my_names() } else { c.both_names(Jid.from_chat(poll.from) ?? fail VaultError.Damaged)? }
+    // Perhaps the voter knows an address of theirs that we do not know. A wrong one opens nothing.
+    if Jid.from_chat((u.pollCreationMessageKey ?? return .None).participant ?? "") is .Some(j) { let named = without_device(person(j)); if !authors.contains(named) { authors.push(named) } }
     let voters = if s.mine { c.my_names() } else { c.both_names(s.from)? }
     for a in authors {
         for v in voters {
@@ -141,7 +143,10 @@ fn vote_key(secret: [u8; 32], id: str, author: str, voter: str) -> Vec<u8> { wb_
 /// Which answers these hashes mean. One that is none of them is left out.
 fn places(chosen: [Vec<u8>], options: [Vec<u8>]) -> Vec<u32> {
     let out: Vec<u32> = []
-    for i in 0..options.len() { if chosen.find_index({ x => x == options[i] }) is .Some(_) { out.push(i.to_u32()) } }
+    for i in 0..options.len() {
+        // Of two answers with the same words the first one counts: a vote cannot tell them apart.
+        if chosen.find_index({ x => x == options[i] }) is .Some(_) && options.find_index({ x => x == options[i] }) == .Some(i) { out.push(i.to_u32()) }
+    }
     out
 }
 
