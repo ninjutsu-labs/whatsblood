@@ -23,6 +23,10 @@ pub enum Over {
     Poll
     /// Who chose what in this poll.
     Votes { id: str }
+    /// About the open chat.
+    Info
+    /// All messages with a star.
+    Stars
     /// This address looks as if it led somewhere else. Really open it?
     Link { address: str }
     Keys
@@ -75,6 +79,7 @@ pub enum Msg {
     Step { by: i64 }
     Scroll { dy: f32 }
     ScrollChats { dy: f32 }
+    Filter { to: Filter }
     Newest
     Search { text: str }
     /// Opens the search inside this chat.
@@ -108,6 +113,7 @@ pub enum Msg {
     OpenLink { address: str }
     /// Yes to `Over.Link`.
     OpenLinkNow
+    Page { it: PageMsg }
     CopyWords { text: str }
     /// On a map, in the browser.
     ShowPlace { place: wb_model.Place }
@@ -180,6 +186,11 @@ pub struct State {
     /// The newest message is in view, so new ones pull the list along.
     pub stick: bool = true
     pub query: str = ""
+    pub filter: Filter = .All
+    /// The chat that was opened while only the unread ones are listed.
+    pub kept: str = ""
+    /// With a filter: the places of the chats that the list shows.
+    pub passing_chats: Vec<u64> = []
     pub serial: u64 = 0
     /// The search inside the open chat, while its bar is there.
     pub finding: Option<Finding> = .None
@@ -197,6 +208,9 @@ pub struct State {
     pub editing: Option<Editing> = .None
     pub passing: Passing = Passing {}
     pub habit: EmojiHabit = EmojiHabit {}
+    pub page: Page = Page {}
+    /// Of the last question for a list of the page.
+    pub page_serial: u64 = 0
     pub new_poll: NewPoll = NewPoll {}
     /// The chat it is for, and those of other chats.
     pub poll_chat: str = ""
@@ -232,6 +246,8 @@ pub struct State {
     priv typing: bool = false
     /// A message to go to as soon as it is loaded.
     pub goal: str = ""
+    /// The same message, when its photo is to be opened then.
+    pub enlarge: str = ""
     /// How many pages round a message are still on their way for the open chat.
     pub pages_due: u64 = 0
     priv sent: u64 = 0
@@ -291,8 +307,9 @@ priv fn State.rebuild_rows(mut s: State) {
     }
 }
 
-priv fn State.rebuild_chats(mut s: State) {
-    let want = s.model.chats.len()
+pub fn State.rebuild_chats(mut s: State) {
+    s.sift()
+    let want = s.listed()
     if s.chats.len() == want { return }
     let (view, offset) = (s.chats.view, s.chats.offset())
     let heights: Vec<i64> = [ui.engine.units(CHAT_ROW) for _ in 0..want]
@@ -325,8 +342,10 @@ pub fn State.seek(mut s: State) {
         // A little above it, so that one sees what it answers.
         let _ = s.rows.scroll_to(s.rows.rows.top(i) - ui.engine.units(120.0))
         s.stick = false
+        if s.enlarge == s.goal && s.over is .None && (s.model.messages[i].body is .Photo { .. } || s.is_film(s.goal)) { s.show_photo(s.goal) }
     }
     s.goal = ""
+    s.enlarge = ""
 }
 
 /// Lets go of messages far from the screen, which keeps its place.
@@ -339,7 +358,7 @@ priv fn State.trim(mut s: State, newest: bool) {
 }
 
 /// The id of a chat now, also when it was joined with another one.
-priv fn State.chat_now(s: State, id: str) -> str {
+fn State.chat_now(s: State, id: str) -> str {
     let now = s.joined.get(id) catch { NotFound {} => return id.clone() }
     now.clone()
 }
@@ -348,6 +367,7 @@ priv fn State.chat_now(s: State, id: str) -> str {
 pub fn State.take(mut s: State, move e: wb_model.Event) {
     let mine = match e { .Arrived { message } => message.from == wb_model.ME, _ => false }
     let joined = false
+    if s.over is .Info || s.over is .Stars { s.page_hears(e) }
     if e is .Arrived { message } && message.body is .Poll { .. } && message.from == wb_model.ME { s.poll_arrived(message) }
     if e is .Gone { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
     if e is .Deleted { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
@@ -445,7 +465,7 @@ priv fn State.draft_of(s: State, id: str) -> str {
     t.clone()
 }
 
-priv fn State.open(mut s: State, id: str) {
+fn State.open(mut s: State, id: str) {
     if id == s.model.current || s.model.chat_at(id) is .None { return }
     s.stop_typing()
     s.stop_edit()
@@ -461,10 +481,13 @@ priv fn State.open(mut s: State, id: str) {
     let _ = s.trays.remove(id)
     s.draft = s.draft_of(id)
     s.asks.push(.SetText { text: s.draft.clone() })
+    s.keep(id)
     s.model.open(id)
     s.rebuild_rows()
+    s.rebuild_chats()
     s.stick = true
     s.goal = ""
+    s.enlarge = ""
     s.pages_due = 0
     s.finding = .None
     s.reply = .None
@@ -590,11 +613,10 @@ pub fn State.update(mut s: State, move msg: Msg) {
     match move msg {
         .OpenChat { id } => s.open(id)
         .Step { by } => {
-            let n = s.model.chats.len().to_i64()
-            if n == 0 { return }
-            let at = match s.model.chat_at(s.model.current) { .Some(i) => i.to_i64() + by, .None => 0 }
-            if at < 0 || at >= n { return }
-            s.open(s.model.chats[at.to_u64()].id.clone())
+            let at = match s.open_row() { .Some(i) => i.to_i64() + by, .None => 0 }
+            if at < 0 { return }
+            let .Some(i) = s.chat_of_row(at.to_u64()) else { return }
+            s.open(s.model.chats[i].id.clone())
         }
         .Scroll { dy } => {
             let _ = s.rows.scroll_by(dy)
@@ -603,6 +625,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.seen()
         }
         .ScrollChats { dy } => { let _ = s.chats.scroll_by(dy) }
+        .Filter { to } => s.set_filter(to)
         .Newest => { s.newest(); s.seen() }
         .Search { text } => {
             s.query = move text
@@ -663,8 +686,9 @@ pub fn State.update(mut s: State, move msg: Msg) {
             let _ = s.rows.scroll_to(s.rows.rows.top(i))
             s.stick = false
         }
-        .Show { over } => { s.lit = .None; s.over = if s.over == over { .None } else { move over }; if s.over is .Poll { s.open_poll(); s.asks.push(.FocusPass) } }
+        .Show { over } => { s.enlarge = ""; s.lit = .None; s.over = if s.over == over { .None } else { move over }; if s.over is .Poll { s.open_poll(); s.asks.push(.FocusPass) } }
         .Back => {
+            s.enlarge = ""
             if !(s.over is .None) { s.over = .None; s.reader = Reader {} }
             else if s.picked is .Some(_) { s.picked = .None; s.chosen = "" }
             else if s.editing is .Some(_) { s.stop_edit() }
@@ -678,6 +702,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         }
         .Board { it } => s.board_update(it)
         .Poll { it } => s.poll_update(it)
+        .Page { it } => s.page_update(it)
         .React { id, emoji } => {
             let .Some(i) = s.model.message_at(id) else { return }
             let next = if my_reaction(s.model.messages[i]) == emoji { "" } else { move emoji }

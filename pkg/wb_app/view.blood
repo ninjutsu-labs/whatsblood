@@ -103,6 +103,7 @@ priv fn rail(s: State, logo: ui.ImageId, t: Theme, mut v: ui.View<Msg>) {
         if logo.is_none() { icon(mut v, "logo", .Theme, 36.0, t.accent) } else { v.image("logo", ui.Size.new(36.0, 36.0), logo) }
         v.describe_image(words.APP)
         icon_button(mut v, "chats", words.CHATS, .Chats, 40.0, t, t.accent_text, .Newest)
+        icon_button(mut v, "stars", words.STARRED, .Star, 40.0, t, t.muted, .Page { it: .Stars })
         icon_button(mut v, "theme", words.THEME, .Theme, 40.0, t, t.muted, .SetLook { look: s.look.next() })
         icon_button(mut v, "keys", words.KEYS, .Keys, 40.0, t, t.muted, .Show { over: .Keys })
         icon_button(mut v, "about", words.ABOUT, .Info, 40.0, t, t.muted, .ReadPage { page: 0 })
@@ -222,9 +223,11 @@ priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         if s.model.new_keys.find_index({ k => k.person != s.model.current }) is .Some(i) { key_question(a, s.model.new_keys[i], t, mut v) }
         v.field("search", words.SEARCH, s.query, ui.FieldSpec { h: .Fixed(38.0), style: st_search }) { move text => .Search { text } }
         if s.query.trim().is_empty() {
+            filters(s, t, mut v)
+            if s.listed() == 0 { v.text("nothing", nothing_passes(s.filter), ink(mut v, 14.0, t.muted, false)) }
             let at = s.chats.shown()
             v.list("chats", ui.Box { w: .Fill, h: .Fill }, at, |mut v| {
-                for i in at.first..at.end { if i < s.model.chats.len() { chat_row(a, s.model.chats[i], i, t, mut v) } }
+                for i in at.first..at.end { if s.chat_of_row(i) is .Some(k) { chat_row(a, s.model.chats[k], i, t, mut v) } }
             })
             wheel(mut v, true)
         } else { found(a, t, mut v) }
@@ -250,11 +253,14 @@ priv fn head(a: Scenery, c: wb_model.Chat, t: Theme, mut v: ui.View<Msg>) {
     let st_sub = ink(mut v, 13.0, t.muted, false)
     v.row("head", ui.Box { style: st, w: .Fill, h: .Fixed(63.0), gap: 12.0, align: .Center }, |mut v| {
         avatar(mut v, c.id, c.name, 40.0)
+        v.on_click(.Page { it: .Open })
         v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
             words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, a.glyphs.width - RAIL_W - SIDE_W - 150.0, 20.0, 15.5, t.text, true)
             if !c.typing.is_empty() { v.text("sub", shown(typing_line(c)), st_sub) }
             else if s.demo { v.text("sub", words.DEMO, st_sub) }
         })
+        v.on_click(.Page { it: .Open })
+        v.describe_label(words.ABOUT_CHAT)
         if s.tray.files.is_empty() { icon_button(mut v, "find", words.FIND, .Search, 40.0, t, t.muted, if s.finding is .Some(_) { .CloseFind } else { .OpenFind }) }
     })
 }
@@ -291,6 +297,8 @@ pub fn draw(a: Scenery, mut v: ui.View<Msg>) {
         if a.state.hanging { hanging(a, t, mut v) }
     })
     keys(mut v, a.state.over is .About, !a.state.tray.files.is_empty(), a.state.over is .Photo { .. })
+    // Not over something that is being answered or written.
+    if a.state.over is .None { v.key(letter('i'), ui.Mods { cmd: true }, .Page { it: .Open }) }
     if a.state.picked is .Some(_) && a.state.over is .None { v.key(.Delete, ui.Mods {}, .ActAll { what: .Delete }) }
 }
 

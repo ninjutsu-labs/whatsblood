@@ -1,0 +1,12 @@
+/// What the page about a chat collects.
+namespace wb_model
+
+/// The shelf a message lies on. Words below a photo that hold a link do not put it on a second one.
+pub fn Message.shelf(m: Message) -> Option<Shelf> {
+    match m.body {
+        .Photo { .. } | .Video { .. } => .Some(.Media)
+        .Audio { .. } | .Document { .. } => .Some(.Files)
+        .Text { text } => if text.contains("https://") || text.contains("http://") { .Some(.Links) } else { .None }
+        _ => .None
+    }
+}
