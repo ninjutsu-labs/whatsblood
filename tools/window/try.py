@@ -92,11 +92,23 @@ class Story:
             time.sleep(0.2)
         self.wrong(f"not within {seconds} s: {what}")
 
-    def window(self, *more):
+    def window(self, *more, off=0):
+        """`off`: so many seconds the clock of the computer is wrong, for the window only."""
         env = {**os.environ, "DISPLAY": self.display}
+        if off:
+            env |= {"LD_PRELOAD": str(self.shift()), "CLOCK_OFF": str(off)}
         for what in ("CONFIG", "CACHE", "DATA"):
             env[f"XDG_{what}_HOME"] = str(self.dir / what.lower())
         self.w = self.start("window", program, "--url", self.ready["ws"], "--root", self.ready["root_key"], "--app-folder", *more, env=env)
+
+    def shift(self):
+        made = self.dir / "clock.so"
+        if not made.exists():
+            subprocess.run(["cc", "-shared", "-fPIC", "-o", str(made), str(Path(__file__).with_name("clock.c")), "-ldl"], check=True)
+        return made
+
+    def file(self):
+        return next((self.dir / "data").rglob("chats.db"))
 
     def close(self):
         self.w.terminate()
@@ -248,6 +260,45 @@ def clock(s):
     s.until("there again by itself", lambda: s.state()["phase"] == "ready", 70)
     time.sleep(1)
     s.picture("connected")
+
+
+def wrong_clock(off):
+    def story(s):
+        """One message has a day left and one is over, by the true time. Whatever the clock of the computer says, the first is never lost."""
+        s.link(away=False)
+        s.must("/send", b"This one is over")
+        s.until("both are here", lambda: len(s.state()["delivered"] or []) >= 2)
+        time.sleep(1)
+        s.close()
+        db = sqlite3.connect(s.file())
+        ids = [r[0] for r in db.execute("SELECT id FROM msg ORDER BY rowid")]
+        now = int(time.time())
+        for id, until in zip(ids, (now + 86400, now - 60)):
+            db.execute("UPDATE msg SET until = ? WHERE id = ?", (until, id))
+        db.commit()
+        db.close()
+
+        def here():
+            db = sqlite3.connect(f"file:{s.file()}?mode=ro", uri=True, timeout=5)
+            try:
+                return [r[0] for r in db.execute("SELECT id FROM msg ORDER BY rowid")]
+            finally:
+                db.close()
+
+        s.window(off=off)
+        time.sleep(8)
+        s.picture("wrong")
+        s.say(f"with the clock {off} s off: {s.state()['phase']}, {len(here())} of 2 messages in the file")
+        if ids[0] not in here():
+            s.wrong("a message that had a day left is gone")
+        s.w.terminate()
+        s.w.wait(timeout=20)
+        s.window()
+        s.until("connected with the right clock", lambda: s.state()["phase"] == "ready")
+        s.until("only the one that is over goes", lambda: here() == ids[:1], 30)
+        time.sleep(1)
+        s.picture("right")
+    return story
 
 
 def missed(s):
@@ -585,7 +636,7 @@ def hours(s):
 
 
 STORIES = {
-    "nobody-asked": nobody_asked, "reads": reads, "locked": refused("402", expire="7200"), "too-old": refused("405"), "logged-out": refused("403"), "five-times": five_times, "unclear": unclear, "clock": clock, "missed": missed, "past": past, "load": load, "no-server": no_server,
+    "nobody-asked": nobody_asked, "reads": reads, "locked": refused("402", expire="7200"), "too-old": refused("405"), "logged-out": refused("403"), "five-times": five_times, "unclear": unclear, "clock": clock, "year-ahead": wrong_clock(31_536_000), "year-back": wrong_clock(-31_536_000), "hour-ahead": wrong_clock(3600), "hour-back": wrong_clock(-3600), "missed": missed, "past": past, "load": load, "no-server": no_server,
     "lost-key": lost_key, "damaged": damaged, "delete": delete, "delete-damaged": delete_damaged, "apart": apart, "second": second, "folders": folders, "kills": kills, "cuts": cuts, "hours": hours,
 }
 
