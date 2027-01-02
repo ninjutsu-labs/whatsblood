@@ -48,6 +48,7 @@ cannot change it yet) · ⬜ not yet · ❌ not planned
 | Make a group, change its name and description, leave it | ✅ | ✅ | ⬜ | 🧪 |
 | Add and remove members, make admins | ✅ | ✅ | ⬜ | 🧪 |
 | Change the picture of a group | ⬜ | ⬜ | ⬜ | ⬜ |
+| See who joined or left, and search the members | ⬜ | ⬜ | ⬜ | ⬜ |
 | Invite by link | ⬜ | ⬜ | ⬜ | ⬜ |
 
 | **Messages** | Windows | Linux | macOS | Real WhatsApp |
