@@ -569,6 +569,10 @@ test "photos in a row are one group: real clicks open, cancel and react, and key
         let b = bench()?
         let row = b.send_photos(6)
         assert b.d.a.state.group(row + 3) == (row, 6)
+        // Four have a tile, also when the screen begins in the middle of the group.
+        assert [k for (i, k, photos) in b.d.a.state.shown_photos(row, row + 6) if i == row + k && photos == 6] == [0u64, 1, 2, 3]
+        assert [k for (_, k, _) in b.d.a.state.shown_photos(row + 2, row + 6)] == [2u64, 3]
+        assert b.d.a.state.shown_photos(row + 5, row + 6).is_empty()
         let group = bubble_id(row).child("group")
         let end = b.d.scene.rect_of(bubble_id(row))
         for (r, c) in [(0u64, 0u64), (0, 1), (1, 0), (1, 1)] {

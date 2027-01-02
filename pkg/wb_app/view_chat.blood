@@ -201,11 +201,11 @@ priv fn day(s: State, i: u64, t: Theme, mut v: ui.View<Msg>) {
 priv fn message(a: Scenery, i: u64, group: bool, t: Theme, mut v: ui.View<Msg>) {
     let m = a.state.model.messages[i]
     let mine = m.from == wb_model.ME
-    let (first, photos) = a.state.group(i)
-    if first != i {
+    if a.state.joins(i) {
         v.col_ix(i, ui.Box { w: .Fill, h: .Fixed(0.0) }, |mut v| { let _ = v.vp() })
         return
     }
+    let (_, photos) = a.state.group(i)
     let near = v.hover_within(rows_id().index(i)) || a.state.over == .React { id: m.id.clone() }
     v.col_ix(i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 38.0, top: 0.0, right: 38.0, bottom: 9.0 }, gap: 3.0, align: if mine { .End } else { .Start } }, |mut v| {
         day(a.state, i, t, mut v)

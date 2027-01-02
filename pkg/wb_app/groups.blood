@@ -14,7 +14,7 @@ priv fn plain_photo(m: wb_model.Message) -> bool {
 }
 
 /// Whether the message at `i` belongs to the same group as the one before it.
-priv fn State.joins(s: State, i: u64) -> bool {
+fn State.joins(s: State, i: u64) -> bool {
     if i == 0 || i >= s.model.messages.len() { return false }
     let a = s.model.messages[i - 1]
     let b = s.model.messages[i]
@@ -29,6 +29,20 @@ pub fn State.group(s: State, i: u64) -> (u64, u64) {
     let end = i + 1
     while s.joins(end) { end += 1 }
     (first, end - first)
+}
+
+/// The messages from `from` to before `end` that have a picture or stand alone: which message, its place in the group
+/// and how many the group has. Each group is counted once, because one can have hundreds of photos.
+pub fn State.shown_photos(s: State, from: u64, end: u64) -> Vec<(u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64)> = []
+    let i = from
+    while i < end {
+        let (first, photos) = s.group(i)
+        let k = i - first
+        while k < photos && k < TILES && first + k < end { out.push((first + k, k, photos)); k += 1 }
+        i = first + photos
+    }
+    out
 }
 
 /// How high a row will probably be.

@@ -355,12 +355,13 @@ priv fn Model.gone(mut m: Model, i: u64) -> Changed {
     m.forget_quotes(i)
     let _ = m.known.remove(m.messages[i].id)
     let _ = m.messages.remove(i) catch { NotFound {} => return .Nothing }
-    if i == m.messages.len() && i > 0 {
+    // With newer messages that are not loaded, the chat's last line is one of those.
+    if i == m.messages.len() && i > 0 && !m.newer {
         // The one before is the last line of the chat now.
         if m.chat_at(m.current) is .Some(c) { m.chats[c].last_at = m.messages[i - 1].at }
         m.refresh_last(i - 1)
     }
-    if m.messages.is_empty() && m.chat_at(m.current) is .Some(c) { m.chats[c].last = ""; m.chats[c].last_ticks = .Incoming }
+    if m.messages.is_empty() && !m.newer && m.chat_at(m.current) is .Some(c) { m.chats[c].last = ""; m.chats[c].last_ticks = .Incoming }
     .Removed { index: i }
 }
 
