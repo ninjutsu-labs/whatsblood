@@ -533,7 +533,7 @@ test "an admin deletes what others wrote, and nobody else does" {
             let _ = a.on(m.sends(CREW, "1", with_picture(picture("/v/a", [1])), true)?)?
             let s = a.on(ben.sends(CREW, "2", takes_away(mina()), true)?)?
             assert s.events.any({ e => e is .Message { said: .Delete { of: "1", by: .Other(j) }, .. } && j == mina() }) == counts
-            assert s.events.any({ e => e is .NoAdmin { id: "2" } }) != counts && a.count("file/") == (if counts { 0 } else { 1 })
+            assert s.events.any({ e => e is .NoAdmin { id: "2" } }) == (!counts && !members.is_empty()) && a.count("file/") == (if counts { 0 } else { 1 })
         }
         // One of mine, from my phone, which is an admin or not, and whoever is named by the number is the same person.
         for leads in [false, true] {

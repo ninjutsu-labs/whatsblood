@@ -12,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/store"
+	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -42,7 +45,8 @@ func used(t *testing.T, pid int) string {
 
 // WB_MINUTES=180 go test -timeout 4h -run HoursOfReading -v . lets a client
 // that only reads run for so long, as the window runs it: old messages, new ones
-// from a person, a group and the own phone, and a line that breaks now and then.
+// from a person, a group and the own phone, every kind that we can read, and a
+// line that breaks now and then.
 func TestMeasureHoursOfReading(t *testing.T) {
 	minutes, err := strconv.Atoi(os.Getenv("WB_MINUTES"))
 	if err != nil {
@@ -77,6 +81,7 @@ func TestMeasureHoursOfReading(t *testing.T) {
 	begin := time.Now()
 	nextCut, nextLook := begin.Add(2*time.Minute), begin.Add(time.Minute)
 	sent, cuts := 0, 0
+	x := extras{t: t, s: s, mina: whatsmeow.NewClient(&store.Device{ID: &s.mina.pn, LID: s.mina.lid}, waLog.Noop)}
 	for time.Since(begin) < time.Duration(minutes)*time.Minute {
 		time.Sleep(time.Duration(random.IntN(400)) * time.Millisecond)
 		text := fmt.Sprintf("new %d %s", sent, strings.Repeat("word ", random.IntN(30)))
@@ -92,6 +97,9 @@ func TestMeasureHoursOfReading(t *testing.T) {
 			t.Fatal(err)
 		}
 		sent++
+		if sent%5 == 0 {
+			x.send(sent / 5)
+		}
 		if now := time.Now(); now.After(nextCut) {
 			s.lock.Lock()
 			if s.online != nil {
@@ -140,7 +148,83 @@ func TestMeasureHoursOfReading(t *testing.T) {
 	if all != sent || different != sent {
 		t.Errorf("%d new messages are there, %d different ones, and %d were sent", all, different, sent)
 	}
+	x.check(db)
 	if info, err := os.Stat(filepath.Join(keysOf(file), "log")); err == nil {
 		t.Logf("the log has %d kB", info.Size()>>10)
 	}
+}
+
+// extras are the messages of a person that are more than a text. Their words
+// do not begin with "new", so they do not count as one.
+type extras struct {
+	t    *testing.T
+	s    *Server
+	mina *whatsmeow.Client
+	// How many there are of each.
+	cards, places, polls, votes, pictures, edited, deleted, reacted int
+}
+
+func (x *extras) one(m *waE2E.Message) string {
+	x.t.Helper()
+	if err := x.s.Send(m); err != nil {
+		x.t.Fatal(err)
+	}
+	sent := x.s.State().Sent
+	return sent[len(sent)-1]
+}
+
+func (x *extras) send(n int) {
+	x.t.Helper()
+	words := &waE2E.Message{Conversation: proto.String(fmt.Sprintf("extra %d", n))}
+	switch n % 8 {
+	case 0:
+		x.one(&waE2E.Message{ContactMessage: &waE2E.ContactMessage{DisplayName: proto.String("Ben"), Vcard: proto.String("BEGIN:VCARD\nVERSION:3.0\nFN:Ben\nTEL:+15550100003\nEND:VCARD")}})
+		x.cards++
+	case 1:
+		x.one(&waE2E.Message{LocationMessage: &waE2E.LocationMessage{DegreesLatitude: proto.Float64(48.2), DegreesLongitude: proto.Float64(16.4), Name: proto.String("Cellar")}})
+		x.places++
+	case 2, 3:
+		poll := x.mina.BuildPollCreation("When?", []string{"now", "later"}, 1)
+		id := x.one(poll)
+		x.polls++
+		for _, answer := range []string{"now", "later"}[:n%8-1] {
+			x.one(vote(x.t, x.s.mina, poll, id, minaLID, true, answer))
+		}
+		x.votes++
+	case 4:
+		file, err := x.s.Upload(noise(3000, byte(n)), whatsmeow.MediaImage)
+		if err != nil {
+			x.t.Fatal(err)
+		}
+		x.one(file.Image("extra"))
+		x.pictures++
+	case 5:
+		x.one(x.mina.BuildEdit(minaLID, x.one(words), &waE2E.Message{Conversation: proto.String("extra and better")}))
+		x.edited++
+	case 6:
+		x.one(x.mina.BuildRevoke(minaLID, minaLID, x.one(words)))
+		x.deleted++
+	case 7:
+		x.one(x.mina.BuildReaction(minaLID, minaLID, x.one(words), "👍"))
+		x.reacted++
+	}
+}
+
+// check compares what was sent with what is in the store.
+func (x *extras) check(db *sql.DB) {
+	x.t.Helper()
+	for _, c := range []struct {
+		name, what string
+		want       int
+	}{
+		{"cards", "msg WHERE kind = 9", x.cards}, {"places", "msg WHERE kind = 10", x.places}, {"polls", "msg WHERE kind = 8", x.polls}, {"votes", "vote", x.votes},
+		{"pictures", "msg WHERE kind = 1", x.pictures}, {"edited", "msg WHERE text = 'extra and better'", x.edited}, {"deleted", "msg WHERE kind = 5", x.deleted},
+		{"reactions", "reaction", x.reacted},
+	} {
+		var got int
+		if err := db.QueryRow("SELECT count(*) FROM " + c.what).Scan(&got); err != nil || got != c.want {
+			x.t.Errorf("%d %s are there, and %d were sent, %v", got, c.name, c.want, err)
+		}
+	}
+	x.t.Logf("more than texts: %d cards, %d places, %d polls with %d votes, %d pictures, %d edited, %d deleted, %d reactions", x.cards, x.places, x.polls, x.votes, x.pictures, x.edited, x.deleted, x.reacted)
 }

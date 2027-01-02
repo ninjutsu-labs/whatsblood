@@ -328,7 +328,7 @@ test "the log has our own words only" {
     let secret = "15550101234 Mina hello"
     let told = ""
     let all: Vec<wb_protocol.Event> = [
-        .Codes(["code one"]), .Behind(7), .Impostor { id: secret.clone(), from: who.clone() }, .LostVote { id: secret.clone() }, .Taken { id: secret.clone() }, .NoAdmin { id: secret.clone() }, .Unproven { id: secret.clone(), from: who.clone() }, .NotSigned { device: who.clone() },
+        .Codes(["code one"]), .Behind(7), .Impostor { id: secret.clone(), from: who.clone() }, .LostVote { id: secret.clone() }, .Taken { id: secret.clone() }, .NoAdmin { id: secret.clone() }, .TakenBack { id: secret.clone() }, .Unproven { id: secret.clone(), from: who.clone() }, .NotSigned { device: who.clone() },
         .Unreadable { id: secret.clone(), chat: who.clone(), from: who.clone(), mine: false, name: secret.clone(), at: 1, why: .BadMac, more: true }, .Untrusted { id: secret.clone(), from: who.clone() },
         .Moved { number: who.clone(), lid: who.clone() }, .NotSent { id: secret.clone(), chat: who.clone(), why: .Refused(secret.clone()) }, .NotSent { id: secret.clone(), chat: who.clone(), why: .Refused("463") },
         .WrongName { id: secret.clone(), from: who.clone(), owner: secret.clone() }, .Repeated(secret.clone()), .MediaHosts([secret.clone()]), .Names([(who.clone(), secret.clone())]),
@@ -336,7 +336,7 @@ test "the log has our own words only" {
         .Message { id: secret.clone(), chat: who.clone(), from: who.clone(), mine: false, name: secret.clone(), at: 1, said: .Text { text: secret.clone(), quote: .None } },
     ]
     for e in all { if Fact.event(e) is .Some(f) { told.push("${f.line()}; ") } }
-    assert told == "1 codes; 7 waiting; an impostor; a vote that cannot be read; a message with the id of somebody else's, left out; no admin, and wanted to delete a message of somebody else; a device without a proof; a device that is not signed; unreadable, bad mac, asked again; a new identity key; a number has moved to another person; not sent, refused with ?; not sent, refused with 463; a wrong name; a message came twice; 1 hosts for files; history, 1 names; refused, ?; refused, ?; stopped, ?, for 60 s; stopped, 402, for 60 s; "
+    assert told == "1 codes; 7 waiting; an impostor; a vote that cannot be read; a message with the id of somebody else's, left out; no admin, and wanted to delete a message of somebody else; a message that was deleted before it came; a device without a proof; a device that is not signed; unreadable, bad mac, asked again; a new identity key; a number has moved to another person; not sent, refused with ?; not sent, refused with 463; a wrong name; a message came twice; 1 hosts for files; history, 1 names; refused, ?; refused, ?; stopped, ?, for 60 s; stopped, 402, for 60 s; "
     let kinds: Vec<wb_protocol.Kind> = []
     for i in 0..3 {
         let n = wb_protocol.Node { tag: if i == 2 { secret.clone() } else { "message" }, attrs: [
@@ -600,6 +600,58 @@ test "who names a message means the one of its writer, and not another with the 
             assert !l.means(.Other(number.clone()), "30@lid", "7@g.us", "A", [SamePerson { lid: "30@lid", number: number.chat() }], [])?
             // Or the one who wrote it has another number.
             assert !l.means(.Other(number.clone()), "30@lid", "7@g.us", "A", [SamePerson { lid: "20@lid", number: "999@s.whatsapp.net" }], [])?
+        }
+    } }
+}
+
+test "an order for a message that is not here is kept, and for one that is here not" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let one = OneStore.new(move wb_store.Store.memory()?)
+        defer OneStore.close(move one)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let device = wb_protocol.Device.create("Test")?
+        device.lid = .Some(who_is("10"))
+        let l = Live { client: wb_protocol.Client.new(move device) }
+        let none: Vec<wb_model.Event> = []
+        let (mina, ben, me) = (who_is("20"), who_is("30"), who_is("10"))
+        let team = wb_protocol.Jid { user: "7", server: "g.us" }
+        provide { StoreKeep(one) } {
+            assert l.save(w, step([in_team("HERE", mina, .Text { text: "hi", quote: .None })]), mut none) is .None
+            let mine: wb_protocol.Event = .Message { id: "R", chat: team.clone(), from: me.clone(), mine: true, name: "", at: 9, said: .Delete { of: "A", by: .Sender } }
+            let all: Vec<(wb_protocol.Event, str)> = [
+                (in_team("R", mina, .Delete { of: "A", by: .Sender }), "A 20@lid"), (in_team("R", ben, .Delete { of: "A", by: .Other(mina.clone()) }), "A 20@lid"), (mine, "A me")
+                (in_team("R", ben, .Delete { of: "A", by: .Other(me.clone()) }), "A me"), (in_team("R", mina, .Edit { of: "A", text: "new" }), "A 20@lid")
+                (.State([.Gone { chat: team.clone(), id: "A", by: .Other(mina.clone()) }]), "A 20@lid"), (.State([.Gone { chat: team.clone(), id: "A", by: .Sender }]), "A me"), (.State([.Gone { chat: team.clone(), id: "A", by: .Unsaid }]), "")
+                (in_team("R", mina, .React { to: "A", by: .Sender, emoji: "x" }), "")
+                // It is here, whoever wrote it.
+                (in_team("R", mina, .Edit { of: "HERE", text: "new" }), ""), (in_team("R", ben, .Delete { of: "HERE", by: .Sender }), ""), (.State([.Gone { chat: team.clone(), id: "HERE", by: .Other(mina.clone()) }]), "")
+            ]
+            for (e, want) in all {
+                assert l.save(w, step([e.clone()]), mut none) is .None
+                let keys = Keep.secret_keys("early/")?
+                keys.append_cloned(Keep.secret_keys("hidden/")?)
+                assert keys == (if want == "" { [] } else { ["${if e is .State(_) { "hidden" } else { "early" }}/7@g.us $want"] })
+                assert Keep.commit([wb_protocol.Change { key: k.clone(), value: .None } for k in keys], [], [], [])?.is_empty()
+            }
+            // With the same step comes the message itself, and then nothing waits.
+            assert l.save(w, step([in_team("B", mina, .Text { text: "hi", quote: .None }), in_team("R", mina, .Delete { of: "B", by: .Sender })]), mut none) is .None
+            assert Keep.secret_keys("early/")?.is_empty()
+            // A chat with a friend gets its row also when the first message in it is deleted already.
+            assert Keep.commit([wb_protocol.Change { key: "contact/40@lid", value: .Some(std.bytes.of_str("Anna").clone()) }], [], [], [])?.is_empty()
+            assert l.new_chat(said("N", who_is("40"), .Delete { of: "OLD", by: .Sender }), [], Map.new())? is .None
+            let early: wb_protocol.Event = .Message { id: "N", chat: who_is("40"), from: who_is("40"), mine: false, name: "", at: 9, said: .Delete { of: "N", by: .Sender }, beside: wb_protocol.Beside { deleted: true } }
+            assert l.new_chat(early, [], Map.new())? is .Some(c) && c.name == "Anna"
+            // Anybody can send an order that names itself. It is no message.
+            let itself = said("N", who_is("40"), .Delete { of: "N", by: .Sender })
+            assert l.new_chat(itself, [], Map.new())? is .None && l.event_of(itself, [], [])? is .None
+            // What the library says about a deleted or an edited one.
+            let _ = heard(w)
+            let edited: wb_protocol.Event = .Message { id: "E", chat: team.clone(), from: mina.clone(), mine: false, name: "", at: 9, said: .Text { text: "new", quote: .None }, beside: wb_protocol.Beside { edited: true } }
+            let deleted: wb_protocol.Event = .Message { id: "D", chat: team.clone(), from: mina.clone(), mine: false, name: "", at: 9, said: .Delete { of: "D", by: .Sender }, beside: wb_protocol.Beside { deleted: true } }
+            let shown = [l.event_of(deleted, [], [])?, l.event_of(edited, [], [])?]
+            assert shown[0] is .Some(.Arrived { message }) && message.body is .Deleted && message.from == "20@lid"
+            assert shown[1] is .Some(.Arrived { message }) && message.edited && message.body == .Text { text: "new" }
         }
     } }
 }

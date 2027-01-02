@@ -59,6 +59,8 @@ pub enum Event {
     Taken { id: str }
     /// Somebody who is no admin, as far as we know, wanted to delete what somebody else wrote. Nothing has happened.
     NoAdmin { id: str }
+    /// This message was deleted for us before it came. It is not told.
+    TakenBack { id: str }
     /// Both addresses belong to the same person. A chat under the number goes on under the LID.
     Person { lid: Jid, number: Jid }
     /// Somebody we know has another phone number than before. `Person` follows and names it. The chat stays, and the old number
@@ -177,6 +179,8 @@ pub struct Client {
     priv wanting: bool = true
     /// Whether an id is kept for a message that is to come again, see `await`. `.None` when somebody has to look.
     priv awaiting: Option<bool> = .None
+    /// Whether orders wait for their message, see `keep_early`. `.None` when somebody has to look.
+    early: Option<bool> = .None
     priv desk: Desk
     asking: Asking
     orders: Orders
@@ -247,9 +251,20 @@ fn Client.names(c: Client, prefix: str) -> Vec<str> needs { Vault } fails { Vaul
 /// Nothing of this step has happened.
 fn Client.undo(mut c: Client) {
     c.awaiting = .None
+    c.early = .None
     c.changes = Map.new()
     c.events = []
     c.out = []
+}
+
+/// What has changed since the step ended, and belongs to it.
+fn Client.finish_more(mut c: Client) -> Vec<Change> {
+    let out: Vec<Change> = []
+    for (key, value) in std.mem.replace(mut c.changes, Map.new()).entries() {
+        out.push(Change { key: key.clone(), value: value.clone() })
+        let _ = c.saving.insert(key.clone(), value.clone())
+    }
+    out
 }
 
 /// Ends a step and hands out all that came of it.

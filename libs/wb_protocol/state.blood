@@ -545,10 +545,12 @@ fn Client.tell_state(mut c: Client, all: [Entry]) needs { Vault } fails { VaultE
             "deleteMessageForMe" => if e.index.len() >= 3 { out.push(.Gone { chat, id: e.index[2].clone(), by: c.writer_at(chat, e.index)? }) },
             "clearChat" => {
                 let until = last_in((e.action.clearChatAction ?? continue).messageRange, at)
+                c.clear_early(chat, until)?
                 out.push(.Cleared { chat, until, stars: e.index.len() > 2 && e.index[2] == "0" })
             },
             "deleteChat" => {
                 let until = last_in((e.action.deleteChatAction ?? continue).messageRange, at)
+                c.clear_early(chat, until)?
                 out.push(.ChatGone { chat, until })
             },
             _ => (),

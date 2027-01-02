@@ -88,7 +88,19 @@ fn Client.on_message(mut c: Client, n: Node) needs { Vault, std.sys.Random } fai
 /// Says that this could not be read, and asks for it once more.
 priv fn Client.unreadable(mut c: Client, s: Source, n: Node, l: Letter, why: wb_signal.SignalError, fresh: bool) needs { Vault, std.sys.Random } fails { VaultError } {
     let more = c.ask_again(n, fresh)?
-    if more { c.await(s, l.id, l.at)? } else { c.awaits_no_more(s, l.id)? }
+    if more { c.await(s, l.id, l.at)? } else {
+        c.awaits_no_more(s, l.id)?
+        // It does not come any more, but what has become of it is known.
+        if c.fate_of(s.chat, l.id, writer(s))? is .Some(fate) {
+            c.events.push(match fate {
+                .Gone => .TakenBack { id: l.id.clone() },
+                .Deleted => .Message { id: l.id.clone(), chat: s.chat.clone(), from: without_device(s.from), mine: s.mine, name: l.name.clone(), at: l.at, said: .Delete { of: l.id.clone(), by: .Sender }, beside: Beside { deleted: true } },
+                .Edited { text, named } => .Message { id: l.id.clone(), chat: s.chat.clone(), from: without_device(s.from), mine: s.mine, name: l.name.clone(), at: l.at, said: .Text { text, quote: .None }, beside: Beside { named, edited: true } },
+            })
+            c.acknowledge(n)
+            return
+        }
+    }
     c.events.push(.Unreadable { id: l.id.clone(), chat: s.chat.clone(), from: without_device(s.from), mine: s.mine, name: l.name.clone(), at: l.at, why, more })
     c.acknowledge(n)
 }
@@ -246,15 +258,27 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str,
             _ => it.clone(),
         })
     }
-    if vote is .Some(it) {
+    if vote is .Some(said) {
+        let it = said.clone()
         // Only the server says that this was written in a group, and it could be a private message.
         let moved = (chat.server == GROUP_SERVER || chat.server == BROADCAST_SERVER) && !s.mine && !here
+        let more = beside(m)
+        for n in mut more.named { n.who = c.canonical(n.who)? }
+        if it.is_message() && !moved && chat.server != BROADCAST_SERVER {
+            match c.fate_of(chat, l.id, if s.mine { .None } else { .Some(from.clone()) })? {
+                .Some(.Gone) => { c.events.push(.TakenBack { id: l.id.clone() }); return },
+                .Some(.Deleted) => { it = .Delete { of: l.id.clone(), by: .Sender }; more = Beside { deleted: true, lives: more.lives } },
+                .Some(.Edited { text, named }) => { it = with_words(it, text); more.named = named.clone(); more.edited = true },
+                .None => (),
+            }
+        }
         if it is .Delete { of, by } { if !moved {
             let writer: Option<Jid> = if s.mine { .None } else { .Some(from.clone()) }
             if by is .Other(j) {
                 // The server does not see what is in a message, so nobody has checked this for us.
                 if !c.leads(chat, writer)? {
-                    c.events.push(.NoAdmin { id: l.id.clone() })
+                    if chat.server == GROUP_SERVER && c.group(chat)? is .None { c.keep_asked(chat, of, if c.is_me(j) { .None } else { .Some(j.clone()) }, s, l)? }
+                    else { c.events.push(.NoAdmin { id: l.id.clone() }) }
                     return
                 }
                 writer = if c.is_me(j) { .None } else { .Some(j.clone()) }
@@ -274,8 +298,6 @@ priv fn Client.read(mut c: Client, s: Source, plain: [u8], l: Letter, kind: str,
             return
         }
         let fresh = !s.mine && it.is_message()
-        let more = beside(m)
-        for n in mut more.named { n.who = c.canonical(n.who)? }
         c.events.push(.Message { id: l.id.clone(), chat: chat.clone(), from, mine: s.mine, name: l.name.clone(), at: l.at, said: if moved { .Unsupported { kind: "group" } } else { it.clone() }, beside: if moved { Beside {} } else { more } })
         if it is .Poll(_) && !moved { c.open_early(chat, l.id)? }
         if fresh { c.wake_chat(chat)? }
