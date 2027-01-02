@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# The web page with the demo in it, into build/site. About 20 s, a minute the first time. Needs wasm-ld (package lld), or its path in
-# BLOOD_WASM_LD.
+# The web page with the demo in it, into build/site. About 20 s, a minute the first time. Needs wasm-ld (package lld, 20 and 21
+# are tried), or its path in BLOOD_WASM_LD.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 site=build/site
+export BLOOD_WASM_LD="${BLOOD_WASM_LD:-$(command -v wasm-ld || command -v wasm-ld-21 || command -v wasm-ld-20 || true)}"
+[ -n "$BLOOD_WASM_LD" ] || { echo "NOT OK: no wasm-ld, fix: install lld, or say in BLOOD_WASM_LD where it is"; exit 1; }
 mkdir -p "$site/demo" "$site/screenshots"
 blood build wb_web -o "$site/demo/demo.wasm" --emit cdylib --target wasm32-unknown-unknown --opt z
 cp pkg/wb_web/window.js "$site/demo/window.js"

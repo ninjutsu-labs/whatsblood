@@ -5,7 +5,7 @@ export BLOOD_CC ?= $(WB_UI_PREFIX)/bin/wgpu-clang
 export PATH := $(HOME)/.blood/bin:$(PATH)
 APP := build/whatsblood
 
-.PHONY: help setup check lint test test-go build run-demo try-desktop
+.PHONY: help setup check lint test test-go build run-demo try-desktop web
 
 help:            ## Show this list
 	@grep -hE '^[a-z-]+: *.*##' $(MAKEFILE_LIST) | sed -E 's/: *[^#]*## /\t/' | expand -t 14
@@ -45,3 +45,7 @@ try-desktop: build | $(BLOOD_CC)  ## Notifications and dialogs with made-up serv
 
 run-demo: build  ## Start the window with made-up chats (no account, no network)
 	$(APP) --demo
+
+web:             ## The web page with the demo in it, into build/site, and a try in a real browser (needs lld, node and Chrome)
+	tools/web/build.sh
+	node tools/web/try.mjs

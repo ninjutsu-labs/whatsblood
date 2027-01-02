@@ -31,6 +31,8 @@ blood test --all-reaching
 (cd tools/fakeserver && go vet ./... && go test -race ./...)
 ```
 
+A change in `pkg/wb_web`, `tools/web` or `docs/index.html` also needs `make web`: it builds the page with the demo and tries it in a real Chrome.
+
 A change of documents, pictures or the web page alone (`README.md`, `docs/`, `assets/`, this file) needs a look at the result
 instead. Exceptions: `assets/icon.svg`, which a test compares with the app, and the numbers in `README.md` and `docs/features.md`, which
 `tools/features.py --check` counts.

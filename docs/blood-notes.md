@@ -15,9 +15,9 @@ Kind: **bug** = does something wrong, **slow**, **missing** = a wish, **unclear*
 | 1 | bug | Linux: a line with Hebrew or Arabic and Latin letters stands in the wrong order | Window | ✅ | ⬜ |
 | 2 | bug | Windows: every line is laid out from left to right, so Hebrew and Arabic are backwards | Window | ✅ | ⬜ |
 | 3 | bug | Arabic letters are not joined when the line begins with another script | Window | ⬜ | ⬜ |
-| 4 | bug | Browser: every letter counts as 7 points wide, so words are cut off | Browser | ⬜ | ⬜ |
-| 5 | bug | Browser: pictures reach the page but are never painted | Browser | ⬜ | ⬜ |
-| 6 | bug | Browser: a text field with several lines gets no HTML field, so Backspace does nothing | Browser | ⬜ | ⬜ |
+| 4 | bug | Browser: every letter counts as 7 points wide, so words are cut off | Browser | ✅ | ⬜ |
+| 5 | bug | Browser: pictures reach the page but are never painted | Browser | ✅ | ⬜ |
+| 6 | bug | Browser: a text field with several lines gets no HTML field, so Backspace does nothing | Browser | ✅ | ⬜ |
 | 7 | bug | Browser: with WebGPU the page broke off and stayed empty (seen with a software graphics card only) | Browser | ⬜ | ⬜ |
 | 8 | bug | After one failed write a database connection is finished, also when the disk has room again | Database | ⬜ | ⬜ |
 | 9 | bug | `blood check` and the tests accept a call to a function of another system, only `blood build` refuses it | Clicks and emoji | ⬜ | ⬜ |
@@ -42,12 +42,38 @@ Kind: **bug** = does something wrong, **slow**, **missing** = a wish, **unclear*
 
 Met on 2 January 2027, when our window first ran as WebAssembly in Chromium. Blood's source of 1 January has the same four.
 
-- **Widths of letters.** The host counts with a fixed width (`ui.OutlineText {}` in `Surface.step_with`), and one cannot pass a measure in. Way round: the page
-  measures the letters once, and a copy of `surface.blood` takes the numbers.
-- **Pictures** arrive as data with place and number, but the JavaScript does not paint them, and there is no way to upload one.
-- **A text field with several lines** gets no HTML field. So there is no Backspace; by the code there is also no paste, no input method, no keyboard on a phone and no
-  name for a screen reader.
-- **WebGPU** ended with "Graphics device lost" on the software graphics of headless Chromium. Not tried on a real card. We draw with Canvas 2D.
+**Our way round for all four: the demo does not use `ui.web`.** It opens the ordinary `ui.Window`, and `pkg/wb_web/window.js` is the window for it: it supplies the
+`blood_ui_*` functions that a C file supplies on Linux, and draws with Canvas 2D. The linker needs `--allow-undefined` for that, in `links` with `target: "wasm"`;
+under `common` the tests on the computer break.
+
+**Widths of letters.** `Surface.step_with` measures with `ui.OutlineText {}`, where every letter is equally wide, and one cannot pass another measure in. The page then
+draws with a real font, so words are cut off or stand apart. This test passes, and should not:
+
+```blood
+priv fn draw(a: App, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { w: .Hug, h: .Hug, align: .Start }, |mut v| {
+        v.text("narrow", "iiii", ui.StyleId.none())
+        v.text("wide", "WWWW", ui.StyleId.none())
+    })
+}
+
+test "four narrow letters are as wide as four wide ones" {
+    let page = ui.web.Surface.open<Msg>(320.0, 240.0, true)
+    let a = App {}
+    let _ = page.step_with(mut a, 1000u64, 0u32, 0u32, 0, 0, draw, on)
+    let root = ui.key("root")
+    assert page.win.rect_of(root.child("narrow")) is .Some(n) && page.win.rect_of(root.child("wide")) is .Some(w) && n.w == w.w
+}
+```
+
+**Pictures** arrive in the page as data with place and number, but nothing paints them: `host.js` only uses them to see whether a frame is a new one. There is also no
+way to hand over the pixels. Example: `v.image("photo", ui.Size.new(100.0, 100.0), id)` leaves an empty place.
+
+**A text field with several lines** gets no HTML field, `surface.blood` says so itself. Example: a page with only `v.editor("text", "", a.doc, a.pane, ui.EditorSpec {}, …)`.
+Click into it, type `ab`, press Backspace: `ab` stays. By the code there is also no paste, no input method, no keyboard on a phone and no name for a screen reader.
+
+**WebGPU** ended with "Graphics device lost" on the software graphics of headless Chromium, and the page stayed empty instead of going on with Canvas 2D. Not tried on a
+real card.
 
 ## Encryption
 

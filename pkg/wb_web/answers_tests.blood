@@ -1,0 +1,20 @@
+namespace wb_web
+
+fn said(id: str, chat: str, text: str, at: i64) -> wb_model.Message {
+    wb_model.Message { id: id.clone(), chat: chat.clone(), from: "mina", name: "Mina", at, body: .Text { text: text.clone() } }
+}
+
+test "a search finds every typed word, in any place, the newest first" {
+    let all: Vec<wb_model.Message> = [said("a", "owls", "Who brings the SNACKS?", 1), said("b", "vlad", "snacks for who", 2), said("c", "owls", "Only snacks", 3)]
+    assert answer(.Search { serial: 7, text: " who  snacks " }, all) is .Some(.Found { serial: 7, hits }) && [h.id.clone() for h in hits] == ["b", "a"]
+    assert answer(.Search { serial: 8, text: "  " }, all) is .Some(.Found { hits, .. }) && hits.is_empty()
+    assert answer(.SearchIn { serial: 9, chat: "owls", text: "snacks" }, all) is .Some(.FoundIn { ids, done: true, .. }) && ids == ["c", "a"]
+}
+
+test "stars and files come in one page" {
+    let star = said("a", "owls", "Remember this", 1)
+    star.starred = true
+    let all: Vec<wb_model.Message> = [star, said("b", "owls", "And not this", 2)]
+    assert answer(.AskStarred { serial: 1, before: "", before_chat: "" }, all) is .Some(.StarredPage { messages, more: false, .. }) && messages.len() == 1
+    assert answer(.AskStarred { serial: 1, before: "a", before_chat: "owls" }, all) is .Some(.StarredPage { messages, .. }) && messages.is_empty()
+}
