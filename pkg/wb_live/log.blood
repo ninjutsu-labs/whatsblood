@@ -1,0 +1,169 @@
+/// What happened to the connection, for finding faults: "2027-01-02T10:00:00Z heard 3 message text, enc msg".
+///
+/// Nothing private may get into it: no text, name, number, address, id or key. So a `Fact` can only be made
+/// in this file, and everything here makes it out of our own words and of counts. Errors of the network or
+/// the system are not written as they are, because they may hold a path or an address.
+namespace wb_live
+
+struct Fact { priv text: str }
+
+fn Fact.line(f: Fact) -> str { f.text.clone() }
+
+priv const LOG: str = "log"
+/// The log begins anew after so many bytes, and the one before it is kept.
+priv const MAX_LOG: u64 = 300_000
+
+/// Keeps a fact until `write_down`.
+fn Wire.note(w: Wire, move f: Fact) { let _ = w.facts.try_send(move f) }
+
+/// Writes all facts into the folder `dir`. A log that cannot be written stops nobody.
+fn Wire.write_down(w: Wire, dir: str) needs { std.sys.Fs, std.sys.Clock } {
+    let facts: Vec<Fact> = []
+    let _ = w.facts.drain(mut facts)
+    if facts.is_empty() { return }
+    let now = std.time.format_datetime_utc(std.time.utc(std.sys.Clock.wall()))
+    let out = ""
+    for f in facts { out.push("${now[0..19]}Z ${f.text}\n") }
+    try { append(std.path.join(dir, LOG), out)? } catch { _ => () }
+}
+
+priv fn append(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? && std.sys.Fs.stat(path)?.len > MAX_LOG { std.sys.Fs.rename(path, "$path-old")? }
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+}
+
+fn Fact.begin(linked: bool, t: Target) -> Fact {
+    Fact { text: "begin, ${if linked { "linked" } else { "not linked" }}${if t.read_only { ", only reads" } else { "" }}${if t.is_local() { ", test server" } else { "" }}" }
+}
+
+fn Fact.dial(tries: u64) -> Fact { Fact { text: "dial, after $tries that did not last" } }
+
+/// The nodes of one step that went in one direction, each kind with its count.
+fn Fact.nodes(heard: bool, kinds: [wb_protocol.Kind]) -> Option<Fact> {
+    if kinds.is_empty() { return .None }
+    let all: Vec<(wb_protocol.Kind, u64)> = []
+    for k in kinds {
+        let known = false
+        for i in 0..all.len() { if all[i].0 == k { all[i].1 += 1; known = true } }
+        if !known { all.push((k.clone(), 1)) }
+    }
+    let text = if heard { "heard" } else { "said" }
+    for i in 0..all.len() { text.push("${if i == 0 { "" } else { ";" }} ${all[i].1} ${all[i].0}") }
+    .Some(Fact { text })
+}
+
+fn Fact.pause(seconds: u64) -> Fact { Fact { text: "pause of $seconds s" } }
+fn Fact.key_changed() -> Fact { Fact { text: "the key for the keys was changed" } }
+
+fn Fact.part(p: wb_protocol.HistoryPart) -> Fact {
+    Fact { text: "history part, kind ${p.kind}, chunk ${p.chunk}, ${if p.contents().is_empty() { "a file" } else { "in the message" }}, ${p.done} messages done before" }
+}
+
+/// `status` is what the server for files has answered, or 0.
+fn Fact.file(l: Loaded) -> Fact {
+    Fact { text: match l { .Whole => "file fetched", .Gone => "file is gone", .Failed(status) => "file not fetched, status $status" } }
+}
+fn Fact.file_checked(good: bool) -> Fact { Fact { text: if good { "file is right" } else { "file is damaged" } } }
+
+fn Fact.end(e: End) -> Fact {
+    Fact {
+        text: "end, ${match e {
+            .Again => "the server wants us to come again",
+            .HungUp => "the window has closed",
+            .LoggedOut => "logged out",
+            .Replaced => "replaced by another connection",
+            .Outdated => "our version is too old",
+            .Stopped => "refused for good",
+            .Unlinked(known) => "unlinked by the person, ${if known { "confirmed" } else { "not confirmed" }}",
+            .Disk(.Unreadable) => "the database gave an error",
+            .Disk(.Damaged) => "a saved entry is damaged",
+            .Broken(why) => line_word(why),
+        }}",
+    }
+}
+
+fn Fact.safe(e: SafeFault) -> Fact {
+    Fact { text: match e { .Gone => "the key for the keys is gone", .Disk => "the folder of the keys gave an error", .NoCipher => "no cipher", .Busy => "open already" } }
+}
+
+/// What the protocol has found out. None for what is no news here, or is in the log already.
+fn Fact.event(e: wb_protocol.Event) -> Option<Fact> {
+    let text = match e {
+        .Codes(all) => "${all.len()} codes",
+        .Linked => "linked",
+        .Ready => "logged in",
+        .Behind(n) => "$n waiting",
+        .CaughtUp => "caught up",
+        .Unreadable { why, more, .. } => "unreadable, ${signal_word(why)}, ${if more { "asked again" } else { "given up" }}",
+        .Moved { .. } => "a number has moved to another person",
+        .Impostor { .. } => "an impostor",
+        .Unproven { .. } => "a device without a proof",
+        .NotSigned { .. } => "a device that is not signed",
+        .Untrusted { .. } => "a new identity key",
+        .NotSent { why, .. } => "not sent, ${match why {
+            .ReadOnly => "only reads",
+            .Nobody => "no device",
+            .NoKeys => "no keys",
+            .Refused(code) => "refused with ${short_number(code)}",
+            .NoAnswer => "no answer",
+            .Group => "group",
+            .LoggedOut => "logged out",
+        }}",
+        .WrongName { .. } => "a wrong name",
+        .Repeated(_) => "a message came twice",
+        .MediaHosts(all) => "${all.len()} hosts for files",
+        .PastChats(all) => "history, ${all.len()} chats",
+        .Names(all) => "history, ${all.len()} names",
+        .PartSaved { progress } => "history part saved, $progress percent",
+        .PartBroken { lost } => "history part broken, ${if lost { "given up" } else { "asked again" }}",
+        .Refused(why) => "refused, ${short_number(why)}",
+        .Stopped { reason, seconds } => "stopped, ${short_number(reason)}, for $seconds s",
+        .Reconnect | .LoggedOut | .Replaced | .Outdated | .Message { .. } | .Person { .. } | .Sent { .. } | .History | .Past { .. } => return .None,
+    }
+    .Some(Fact { text })
+}
+
+/// A code of the server, or "?" when it is anything else.
+priv fn short_number(s: str) -> str {
+    if s.len() == 0 || s.len() > 4 { return "?" }
+    for b in std.bytes.of_str(s) { if b < '0' || b > '9' { return "?" } }
+    s.clone()
+}
+
+priv fn signal_word(e: wb_signal.SignalError) -> str {
+    match e {
+        .Malformed => "malformed",
+        .Version => "version",
+        .BadMac => "bad mac",
+        .Repeated => "repeated",
+        .TooFarAhead => "too far ahead",
+        .NoSession => "no session",
+        .BadSignature => "bad signature",
+        .NewIdentity => "new identity",
+        .WeakKey => "weak key",
+        .NoRandom => "no random",
+    }
+}
+
+priv fn line_word(e: LineFault) -> str {
+    match e {
+        .Socket(.Protocol(.BadUpgrade { status, .. })) => "no websocket, status $status",
+        .Socket(.Protocol(_)) => "a websocket error",
+        .Socket(.Transport(.NoAddress { .. })) => "no address for the server",
+        .Socket(.Transport(.Timeout {})) => "the network timed out",
+        .Socket(.Transport(.Network { .. })) => "a network error",
+        .Socket(.Transport(.Tls { .. })) => "a TLS error",
+        .Socket(.Transport(_)) => "no connection",
+        .Untrusted(.BadHandshake) => "bad handshake",
+        .Untrusted(.BadCertificate) => "bad certificate",
+        .Untrusted(.BadFrame) => "bad frame",
+        .Untrusted(.TooLarge) => "too large",
+        .Untrusted(.NoRandom) | .NoRandom => "no random",
+        .BadNode => "a node that cannot be read",
+        .Closed => "closed by the server",
+        .Slow => "the server does not answer",
+        .NotLinked => "no address",
+    }
+}

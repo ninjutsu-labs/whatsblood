@@ -202,3 +202,49 @@ test "what cannot be saved is shown as failed, and nothing else is" {
         }
     }
 }
+
+test "the log has our own words only" {
+    let who = wb_protocol.Jid.from_chat("15550101234@s.whatsapp.net") ?? return
+    let secret = "15550101234 Mina hello"
+    let told = ""
+    let all: Vec<wb_protocol.Event> = [
+        .Codes(["code one"]), .Behind(7), .Impostor { id: secret.clone(), from: who.clone() }, .Unproven { id: secret.clone(), from: who.clone() }, .NotSigned { device: who.clone() },
+        .Unreadable { id: secret.clone(), chat: who.clone(), from: who.clone(), mine: false, name: secret.clone(), at: 1, why: .BadMac, more: true }, .Untrusted { id: secret.clone(), from: who.clone() },
+        .Moved { number: who.clone(), lid: who.clone() }, .NotSent { id: secret.clone(), chat: who.clone(), why: .Refused(secret.clone()) }, .NotSent { id: secret.clone(), chat: who.clone(), why: .Refused("463") },
+        .WrongName { id: secret.clone(), from: who.clone(), owner: secret.clone() }, .Repeated(secret.clone()), .MediaHosts([secret.clone()]), .Names([(who.clone(), secret.clone())]),
+        .Refused(secret.clone()), .Refused("15550101234"), .Stopped { reason: secret.clone(), seconds: 60 }, .Stopped { reason: "402", seconds: 60 },
+        .Message { id: secret.clone(), chat: who.clone(), from: who.clone(), mine: false, name: secret.clone(), at: 1, said: .Text { text: secret.clone(), quote: .None } },
+    ]
+    for e in all { if Fact.event(e) is .Some(f) { told.push("${f.line()}; ") } }
+    assert told == "1 codes; 7 waiting; an impostor; a device without a proof; a device that is not signed; unreadable, bad mac, asked again; a new identity key; a number has moved to another person; not sent, refused with ?; not sent, refused with 463; a wrong name; a message came twice; 1 hosts for files; history, 1 names; refused, ?; refused, ?; stopped, ?, for 60 s; stopped, 402, for 60 s; "
+    let kinds: Vec<wb_protocol.Kind> = []
+    for i in 0..3 {
+        let n = wb_protocol.Node { tag: if i == 2 { secret.clone() } else { "message" }, attrs: [
+            wb_protocol.Attr { key: "type", value: .Text(if i == 2 { secret.clone() } else { "text" }) },
+            wb_protocol.Attr { key: "notify", value: .Text(secret.clone()) },
+        ] }
+        kinds.push(n.kind())
+    }
+    let line = (Fact.nodes(true, kinds) ?? return).line()
+    assert line == "heard 2 message text; 1 ? ?"
+}
+
+test "the log is not longer than it has to be" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let w = Wire.new()
+        defer Wire.release(move w)
+        std.sys.Fs.make_dir_all("/d")?
+        for _ in 0..30 {
+            for i in 0..1000 { w.note(Fact.dial(i)) }
+            w.write_down("/d")
+        }
+        let new = std.sys.Fs.read("/d/log")?.len()
+        let old = std.sys.Fs.read("/d/log-old")?.len()
+        assert new > 0 && new < 400_000 && old > 300_000 && old < 400_000
+        let text = std.bytes.to_str(std.sys.Fs.read("/d/log")?) ?? ""
+        assert text.ends_with("Z dial, after 999 that did not last\n") && text.split("\n").len() % 1000 == 1
+        // Without a folder there is no log, and no harm.
+        w.note(Fact.dial(1))
+        w.write_down("/nowhere")
+    } }
+}

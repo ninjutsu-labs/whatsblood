@@ -59,11 +59,13 @@ enum Ask {
 pub struct Wire {
     priv asks: std.sync.Channel<Ask>
     pub news: std.sync.Channel<News>
+    /// For the log.
+    facts: std.sync.Channel<Fact>
     priv bell: Bell
 }
 
 pub fn Wire.new() -> Wire {
-    Wire { asks: std.sync.Channel.unbounded<Ask>(), news: std.sync.Channel.unbounded<News>(), bell: Bell.new() }
+    Wire { asks: std.sync.Channel.unbounded<Ask>(), news: std.sync.Channel.unbounded<News>(), facts: std.sync.Channel.unbounded<Fact>(), bell: Bell.new() }
 }
 
 pub fn Wire.ask(w: Wire, move c: wb_model.Command) {
@@ -94,7 +96,8 @@ pub fn Wire.hang_up(w: Wire) {
 }
 
 pub fn Wire.release(move w: Wire) {
-    let Wire { asks, news, bell } = move w
+    let Wire { asks, news, facts, bell } = move w
+    facts.release()
     asks.release()
     news.release()
     bell.release()
@@ -149,6 +152,8 @@ struct Live {
     local: bool = false
     /// The person ends the link. Until then the server has time to confirm it.
     leaving: u64 = 0
+    /// Where the log is.
+    dir: str = ""
     /// Names that were looked up, by address.
     names: Map<str, str> = Map.new()
 }
@@ -241,15 +246,15 @@ priv fn trouble(e: wb_protocol.VaultError) -> str {
     }
 }
 
-/// `path` is for a file that is there only for a while.
-fn Wire.work(w: Wire, t: Target, path: str) -> Over
+/// `dir` is for the log, and for a file that is there only for a while.
+fn Wire.work(w: Wire, t: Target, dir: str) -> Over
     needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
     let loads = Loads.new()
     defer Loads.release(move loads)
     let over: Over = .HungUp
     scope {
         let helper = fork { fetch_all(loads, w.bell, t.is_local()) }
-        over = w.connect(t, path, loads)
+        over = w.connect(t, dir, loads)
         loads.asked.close()
         std.tasks.Task.cancel(move helper)
     }
@@ -259,17 +264,18 @@ fn Wire.work(w: Wire, t: Target, path: str) -> Over
 }
 
 /// Connects again and again.
-priv fn Wire.connect(w: Wire, t: Target, path: str, loads: Loads) -> Over
+priv fn Wire.connect(w: Wire, t: Target, dir: str, loads: Loads) -> Over
     needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let p = Patience {}
-    let d = Digest.new(path)
+    let d = Digest.new(std.path.join(dir, PART))
     loop {
+        w.note(Fact.dial(p.tries))
         w.tell(.Linked { link: .Connecting })
         let end: End = .Broken(.NoRandom)
         let coded = false
         match start(t) {
             .Ok(client) => {
-                let l = Live { client, local: t.is_local() }
+                let l = Live { client, local: t.is_local(), dir: dir.clone() }
                 end = provide { Wakeful(w.bell.ring) } { l.talk(w, t, mut d, loads) }
                 coded = l.coded && !l.linked
                 let held = if l.ready { std.sys.Clock.now() - l.since } else { 0 }
@@ -283,6 +289,8 @@ priv fn Wire.connect(w: Wire, t: Target, path: str, loads: Loads) -> Over
                 p.count(0, false, .None)
             },
         }
+        w.note(Fact.end(end))
+        w.write_down(dir)
         match end {
             .Again => {
                 p.tries = 0
@@ -318,6 +326,8 @@ priv fn Wire.connect(w: Wire, t: Target, path: str, loads: Loads) -> Over
             w.tell(.Trouble { text: "WhatsApp has ended the connection ${p.refused} times in a row. Whatsblood does not try again by itself." })
             return .GaveUp
         }
+        w.note(Fact.pause(p.pause()))
+        w.write_down(dir)
         if w.rest(p.pause(), t) is .Some(over) { return over }
     }
 }
@@ -413,6 +423,7 @@ priv fn Live.talk(mut l: Live, w: Wire, t: Target, mut d: Digest, loads: Loads) 
 priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Digest, loads: Loads) -> End
     needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     loop {
+        w.write_down(l.dir)
         // First the bell, then the commands: what comes in between rings again.
         w.bell.heard()
         let asked: Vec<Ask> = []
@@ -461,13 +472,16 @@ priv fn Live.serve(mut l: Live, mut line: Line, w: Wire, t: Target, mut d: Diges
         let broken: Option<End> = .None
         let next: Option<wb_protocol.Node> = .Some(node)
         let taken: u64 = 0
+        let kinds: Vec<wb_protocol.Kind> = []
         while next is .Some(n) {
             if n.text("offline") is .Some(_) { l.done += 1 }
             try { provide { KeepVault } { l.client.take(n)? } } catch { e => return .Disk(e) }
             taken += 1
+            kinds.push(n.kind())
             next = .None
             if taken < STEP { next = try { line.at_hand()? } catch { e => { broken = .Some(.Broken(e)); .None } } }
         }
+        if Fact.nodes(true, kinds) is .Some(f) { w.note(f) }
         let more: Vec<wb_model.Event> = []
         if l.perform(mut line, w, l.client.finish(), mut more) is .Some(end) { return end }
         if broken is .Some(end) { return end }
@@ -518,6 +532,7 @@ fn Live.perform(mut l: Live, mut line: Line, w: Wire, step: wb_protocol.Step, mu
     needs { Keep, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let end = l.save(w, step, mut events)
     if end is .Some(.Disk(_)) { return end }
+    if Fact.nodes(false, [n.kind() for n in step.nodes]) is .Some(f) { w.note(f) }
     for n in step.nodes { if (try line.send(n)) is .Err(why) { return if end is .None { .Some(.Broken(why)) } else { end } } }
     end
 }
@@ -531,6 +546,7 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
     // First of all who is who: an earlier message of this step may still name the number.
     for e in step.events { if e is .Person { lid, number } { same.push(SamePerson { lid: lid.chat(), number: number.chat() }) } }
     for e in step.events {
+        if Fact.event(e) is .Some(f) { w.note(f) }
         match e {
             .Codes(all) => {
                 l.coded = true

@@ -16,8 +16,8 @@ enum Loaded {
     Whole
     /// The server does not have it any more, or does not give it to us.
     Gone
-    /// No network, or no room on the disk. It may work later.
-    Failed
+    /// No network, no room on the disk, or the server said this number. It may work later.
+    Failed(u16)
 }
 
 /// Between the client and its helper.
@@ -49,9 +49,9 @@ fn fetch_all(l: Loads, bell: Bell, local: bool) needs { std.sys.Fs, std.sys.Net,
     provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: local, allow_private_ips: local }) } {
         loop {
             let next = l.asked.recv() catch { std.sync.ChannelClosed => return }
-            let result: Loaded = .Failed
+            let result: Loaded = .Failed(0)
             for url in next.urls {
-                result = try { fetch(url, next.path, l.asked)? } catch { std.sys.IoError { .. } | http.ClientError.Request { .. } | http.ClientError.Response { .. } | http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => .Failed }
+                result = try { fetch(url, next.path, l.asked)? } catch { std.sys.IoError { .. } | http.ClientError.Request { .. } | http.ClientError.Response { .. } | http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => .Failed(0) }
                 if result is .Whole || result is .Gone { break }
             }
             let _ = l.done.try_send(result)
@@ -65,7 +65,7 @@ priv fn fetch(url: str, path: str, asked: std.sync.Channel<Load>) -> Loaded need
     let (status, _, body) = http.Client.open(ask.with_timeout(http.ClientTimeout { total_ms: 0 }).with_max_response_bytes(MAX_FILE))?.into_parts()
     defer http.Client.close_body_quiet(move body)
     if status == 403 || status == 404 || status == 410 { return .Gone }
-    if status != 200 { return .Failed }
+    if status != 200 { return .Failed(status) }
     let fd = std.sys.Fs.open(path, .Truncate)?
     defer std.sys.Fs.close(move fd) ?? ()
     loop {
@@ -73,7 +73,7 @@ priv fn fetch(url: str, path: str, asked: std.sync.Channel<Load>) -> Loaded need
         // Whether all of it arrived shows when it is checked.
         std.sys.Fs.write_all(fd, piece.data)?
         if piece.done { return .Whole }
-        if asked.is_closed() { return .Failed }
+        if asked.is_closed() { return .Failed(0) }
     }
 }
 
@@ -200,6 +200,7 @@ priv fn Live.digest_piece(mut l: Live, mut d: Digest, mut line: Line, w: Wire, l
         d.at = 0
         // Perhaps the file is here from before a crash.
         d.stage = if !p.contents().is_empty() { .Looking(p.outline()) } else if std.sys.Fs.exists(d.path)? { .Checking { check: p.check(), fresh: false } } else { .Wanted }
+        w.note(Fact.part(p))
         d.part = .Some(p)
     }
     let p = (d.part ?? return .None).clone()
@@ -217,26 +218,28 @@ priv fn Live.digest_piece(mut l: Live, mut d: Digest, mut line: Line, w: Wire, l
             d.stage = .Fetching
             let _ = loads.asked.try_send(Load { urls, path: d.path.clone() })
         },
-        .Fetching => match loads.done.try_recv() {
+        .Fetching => { let got = loads.done.try_recv(); if got is .Ok(l) { w.note(Fact.file(l)) }; match got {
             .Ok(.Whole) => {
                 d.at = 0
                 d.stage = .Checking { check: p.check(), fresh: true }
             },
             .Ok(.Gone) => return l.give_back(mut d, mut line, w),
-            .Ok(.Failed) => {
+            .Ok(.Failed(_)) => {
                 d.fetch_later(w)
                 // Perhaps other servers are better.
                 l.hosts = []
                 l.asked_hosts = false
             },
             .Err(_) => d.stage = .Fetching,
-        },
+        } },
         .Checking { check, fresh } => {
             let (data, last) = d.piece(p)?
             check.add(data)
             if !last { d.stage = .Checking { check: move check, fresh }; return .None }
             d.at = 0
-            if check.good() { d.failed = 0; d.stage = .Looking(p.outline()) } else if fresh { return l.give_back(mut d, mut line, w) } else { d.stage = .Wanted }
+            let good = check.good()
+            w.note(Fact.file_checked(good))
+            if good { d.failed = 0; d.stage = .Looking(p.outline()) } else if fresh { return l.give_back(mut d, mut line, w) } else { d.stage = .Wanted }
         },
         .Looking(look) => {
             let (data, last) = d.piece(p)?

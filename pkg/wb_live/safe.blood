@@ -31,7 +31,7 @@ pub enum SafeFault {
 /// Names the key file that counts, and proves that it is the right one. This entry is not a secret.
 const WHICH: str = "safe"
 /// A part of the history while it is read, as it came from the server. The key for it is a secret.
-priv const PART: str = "part"
+const PART: str = "part"
 priv const PROOF: str = "whatsblood"
 /// The age in seconds at which a key is changed.
 const DAY: i64 = 86_400
@@ -207,6 +207,7 @@ pub fn run_sealed(w: Wire, t: Target, dir: str)
     needs { Keep, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
     let over = try { w.work_sealed(t, dir)? } catch {
         e => {
+            w.note(Fact.safe(e))
             let text = match e {
                 .Gone => "The key for the link with your phone is missing or broken. Your messages are still here, but this device has to be linked again.",
                 .Disk => "The chats cannot be saved or read. Is the disk full?",
@@ -220,6 +221,7 @@ pub fn run_sealed(w: Wire, t: Target, dir: str)
             .GaveUp
         },
     }
+    w.write_down(dir)
     if over is .Unlinked { phone_knows } { let _ = w.news.try_send(.Unlinked { phone_knows }) }
     if !(over is .HungUp) { let _ = w.news.try_send(.Stopped) }
 }
@@ -231,8 +233,9 @@ priv fn Wire.work_sealed(w: Wire, t: Target, dir: str) -> Over
     let fd = std.sys.Fs.open(std.path.join(dir, "lock"), .ReadWriteCreate) catch { _ => fail SafeFault.Disk }
     defer std.sys.Fs.close(move fd) ?? ()
     try { std.sys.Fs.lock(fd, .ExclusiveNonBlocking)? } catch { e => fail if e.kind == .WouldBlock { SafeFault.Busy } else { SafeFault.Disk } }
+    w.note(Fact.begin(!(names() ?? []).is_empty(), t))
     let k = SafeKey.open(dir, std.time.wall_ns() / 1_000_000_000)?
-    let over = provide { SealedKeep(k) } { w.work(t, std.path.join(dir, PART)) }
+    let over = provide { SealedKeep(k) } { w.work(t, dir) }
     if over is .Unlinked { .. } { start_over(dir)?; return over }
     // When the link has ended, nothing may be left that opens the old pages. If this fails, `open` does it.
     if (names() ?? ["?"]).is_empty() { start_over(dir) ?? () }

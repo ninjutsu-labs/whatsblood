@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -81,8 +82,38 @@ func startProbe(t *testing.T, s *Server, file string, more ...string) *probe {
 		}
 		close(p.lines)
 	}()
-	t.Cleanup(p.kill)
+	t.Cleanup(func() {
+		p.kill()
+		checkLog(t, file)
+	})
 	return p
+}
+
+// A time, and then words, small numbers and little else. What belongs to a
+// person has capital letters, long numbers or other signs.
+var (
+	logLine = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ([a-zA-Z0-9 ,;:?._-]+)$`)
+	private = regexp.MustCompile(`\d{6}|[A-Z]`)
+	allowed = strings.NewReplacer("TLS", "")
+)
+
+// checkLog reads the log of a client after each test: nothing private is in it.
+func checkLog(t *testing.T, file string) {
+	for _, name := range []string{"log", "log-old"} {
+		data, err := os.ReadFile(filepath.Join(keysOf(file), name))
+		if err != nil {
+			continue
+		}
+		for line := range strings.Lines(string(data)) {
+			m := logLine.FindStringSubmatch(strings.TrimSuffix(line, "\n"))
+			if m == nil || private.MatchString(allowed.Replace(m[1])) {
+				t.Errorf("in the log: %q", line)
+			}
+		}
+		if testing.Verbose() {
+			t.Logf("the log:\n%s", data)
+		}
+	}
 }
 
 // kill ends the client as a crash would.
