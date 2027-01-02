@@ -4,6 +4,9 @@ pub struct Store {
     priv db: bsqlite.Database
     /// The program ended without closing the file last time.
     pub unsure: bool = false
+    /// The time by the clock of this computer, in seconds. Messages whose time is over by then are not given out. They stay in the file,
+    /// because this clock may be wrong: see `over`. With 0 nothing is kept back.
+    pub now: i64 = 0
     /// Empty for a store in memory.
     priv path: str = ""
     /// The file says that somebody writes to it.
@@ -322,7 +325,9 @@ priv fn follow(mut db: bsqlite.Database, m: wb_model.Message) needs { std.sys.Fs
 /// All chats, the newest first.
 pub fn Store.chats(mut s: Store) -> Vec<wb_model.Chat> needs { std.sys.Fs } fails { bsqlite.Error } {
     let rows = s.db.query_params("SELECT $CHAT FROM chat ORDER BY last_at DESC", [])?
-    [chat_from(rows, r) for r in 0..rows.len()]
+    let all = [chat_from(rows, r) for r in 0..rows.len()]
+    s.without_over(mut all)?
+    all
 }
 
 const CHAT: str = "id, name, many, last, last_at, last_ticks, unread, pinned, muted, archived, marked, vanish"
@@ -477,7 +482,7 @@ pub fn Store.page(mut s: Store, chat: str, before: str, limit: u64) -> (Vec<wb_m
 }
 
 priv fn Store.below(mut s: Store, chat: str, edge: i64, limit: u64) -> (Vec<wb_model.Message>, bool) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let shown = not_cleared(mut s.db)?
+    let shown = s.shown()?
     for days in SPANS {
         let from = if edge == std.i64.MAX { s.newest_at(chat)? } else { edge }
         let low = if days == 0 { std.i64.MIN } else { from - days * DAY }
@@ -498,7 +503,7 @@ priv fn Store.newest_at(mut s: Store, chat: str) -> i64 needs { std.sys.Fs } fai
 
 /// The same towards now: the messages after row `edge`, oldest first, and whether newer ones exist.
 priv fn Store.above(mut s: Store, chat: str, edge: i64, limit: u64) -> (Vec<wb_model.Message>, bool) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let shown = not_cleared(mut s.db)?
+    let shown = s.shown()?
     for days in SPANS {
         let high = if days == 0 || edge > std.i64.MAX - days * DAY { std.i64.MAX } else { edge + days * DAY }
         let rows = s.db.query_params("SELECT * FROM msg m WHERE chat = ? AND n > ? AND n < ?$shown ORDER BY n LIMIT ?", [t(chat), .Int(edge), .Int(high), n(limit + 1)])?
@@ -626,6 +631,6 @@ pub fn Store.search_month(mut s: Store, chat: str, typed: str, below: i64, limit
     let q = question(typed, m, number)
     if q.is_empty() { return ([], .None) }
     let rows = s.db.query_params(
-        "SELECT m.chat, m.id, m.name, m.text, m.at, m.kind FROM words JOIN msg m ON m.n = words.rowid WHERE words MATCH ?${not_cleared(mut s.db)?} ORDER BY words.rowid DESC LIMIT ?", [t(q), n(limit)])?
+        "SELECT m.chat, m.id, m.name, m.text, m.at, m.kind FROM words JOIN msg m ON m.n = words.rowid WHERE words MATCH ?${s.shown()?} ORDER BY words.rowid DESC LIMIT ?", [t(q), n(limit)])?
     ([wb_model.Hit { chat: word(rows, r, 0), chat_name: "", id: word(rows, r, 1), name: word(rows, r, 2), text: hit_text(int(rows, r, 5), word(rows, r, 3)), at: int(rows, r, 4) } for r in 0..rows.len()], .Some(m))
 }

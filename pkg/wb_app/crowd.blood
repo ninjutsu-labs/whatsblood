@@ -277,6 +277,7 @@ priv fn State.crowd_failed(mut s: State, why: wb_model.Why, here: bool) {
 
 /// Instead of the message field.
 pub fn State.closed_words(s: State) -> str {
+    if s.reads { return words.ONLY_READS }
     if s.room is .Some(i) && !i.members.is_empty() && i.members.find_index({ m => m.me }) is .None { words.NOT_IN_GROUP } else { words.ONLY_ADMINS }
 }
 

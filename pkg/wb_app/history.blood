@@ -10,6 +10,12 @@ pub enum Job {
     Tell { event: wb_model.Event }
     /// Which files wait to be sent, in any chat.
     Needed
+    /// The list of chats once more, because the client has saved old ones, or the time of messages is over. `now` is in seconds.
+    List { now: i64 }
+    /// The link has ended and everything is to be deleted, so the store is closed.
+    Over
+    /// The person wants everything deleted, and the chats could never be read, so there is no client. Only an account does it.
+    Forget
     /// What the full check of the file found.
     Health { health: wb_store.Health, now: i64 }
 }
@@ -19,6 +25,10 @@ pub struct Answer {
     /// The job is done. A search that goes on sends what it has with `false`.
     pub last: bool = true
     pub needed: Needed = .NotAsked
+    /// The link has ended, and everything here was deleted, or not all of it.
+    pub deleted: Option<bool> = .None
+    /// The file with the chats is damaged, and nobody can read it.
+    pub broken: bool = false
 }
 
 /// The files that have to stay because their messages wait to be sent.
@@ -46,6 +56,11 @@ pub struct Line {
     mic_news: std.sync.Channel<(u64, MicNews)>
     signs: std.sync.Channel<wb_desktop.Note>
     clicks: std.sync.Channel<bool>
+    /// A word when the chats could be read. Before that no client may start: over a file that is damaged somebody would link anew.
+    listed: std.sync.Channel<bool>
+    /// The client, and what it says. In the demo nobody is at the other end.
+    wire: wb_live.Wire
+    told: std.sync.Channel<wb_live.News>
 }
 
 pub fn Line.new() -> Line {
@@ -54,12 +69,14 @@ pub fn Line.new() -> Line {
         glances: std.sync.Channel.new<Glance>(0), sights: std.sync.Channel.new<Sight>(0)
         films: std.sync.Channel.new<FilmAsk>(0), film_news: std.sync.Channel.new<(u64, FilmNews)>(0), film_shots: std.sync.Channel.new<FilmShot>(SHOTS)
         mics: std.sync.Channel.new<(u64, MicAsk, str)>(0), mic_news: std.sync.Channel.new<(u64, MicNews)>(0)
-        signs: std.sync.Channel.new<wb_desktop.Note>(0), clicks: std.sync.Channel.new<bool>(0) }
+        signs: std.sync.Channel.new<wb_desktop.Note>(0), clicks: std.sync.Channel.new<bool>(0), listed: std.sync.Channel.new<bool>(0), wire: wb_live.Wire.new(), told: std.sync.Channel.new<wb_live.News>(0) }
 }
 
 /// Ends the threads after the job they are at.
 pub fn Line.hang_up(l: Line) {
     std.sync.Channel.close(l.asks)
+    std.sync.Channel.close(l.listed)
+    l.wire.hang_up()
     std.sync.Channel.close(l.doubts)
     std.sync.Channel.close(l.errands)
     std.sync.Channel.close(l.signs)
@@ -69,7 +86,10 @@ pub fn Line.hang_up(l: Line) {
 }
 
 pub fn Line.release(move l: Line) {
-    let Line { asks, answers, doubts, errands, brought, glances, sights, films, film_news, film_shots, mics, mic_news, signs, clicks } = move l
+    let Line { asks, answers, doubts, errands, brought, glances, sights, films, film_news, film_shots, mics, mic_news, signs, clicks, listed, wire, told } = move l
+    wire.release()
+    std.sync.Channel.release(move told)
+    std.sync.Channel.release(move listed)
     std.sync.Channel.release(move signs)
     std.sync.Channel.release(move clicks)
     std.sync.Channel.release(move asks)
@@ -86,7 +106,7 @@ pub fn Line.release(move l: Line) {
     std.sync.Channel.release(move mic_news)
 }
 
-priv fn Line.say(l: Line, move events: Vec<wb_model.Event>, last: bool) { let _ = l.answers.try_send(Answer { events: move events, last }) }
+fn Line.say(l: Line, move events: Vec<wb_model.Event>, last: bool) { let _ = l.answers.try_send(Answer { events: move events, last }) }
 
 priv fn Hunt.most(h: Hunt) -> u64 { if h.chat.is_empty() { HITS } else { FIND_MOST } }
 
@@ -125,6 +145,10 @@ struct Keeper {
     gave_way: u64 = 0
     /// The window has the list of chats.
     listed: bool = false
+    /// Nobody may use the store any more.
+    over: bool = false
+    /// The person wants everything deleted, and there is no client that could tell the phone.
+    forget: bool = false
 }
 
 priv const HITS: u64 = 50
@@ -132,15 +156,17 @@ priv const HITS: u64 = 50
 priv const STEP: u64 = 50
 /// How long to wait after a save that failed.
 priv const AGAIN_NS: u64 = 1_000_000_000
+/// So long the client gets the store when there is more to do here.
+priv const GIVE_WAY_NS: u64 = 1_000_000
 /// Nobody asked for anything for so long: then the file can be read through on Windows.
 pub const CALM_NS: u64 = 30_000_000_000
 /// After so many times the check goes through to its end. Otherwise a busy day would never see one.
 priv const WAYS_GIVEN: u64 = 3
 
 /// A disk that reads only as long as nobody waits for the store.
-priv layer Patient(l: Line, firm: bool): std.sys.Fs needs { std.sys.Fs } {
+priv layer Patient(l: Line, one: wb_live.OneStore, firm: bool): std.sys.Fs needs { std.sys.Fs } {
     fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
-        if l.asks.is_closed() || (!firm && l.asks.len() > 0) { fail std.sys.IoError { kind: .WouldBlock, path: "" } }
+        if l.asks.is_closed() || (!firm && (l.asks.len() > 0 || one.wanted())) { fail std.sys.IoError { kind: .WouldBlock, path: "" } }
         std.sys.Fs.read_at(fd, at, len, mut into)?
     }
     ..
@@ -150,50 +176,79 @@ priv layer Patient(l: Line, firm: bool): std.sys.Fs needs { std.sys.Fs } {
 /// `files` is the folder of the files, and `now` is in seconds. On Windows only one connection can have the file, so there this thread
 /// reads it through, after `calm_ns` without a question. With 0 `keep_health` does it.
 pub fn keep_history(path: str, l: Line, now: i64, files: str = "", calm_ns: u64 = 0) needs { std.sys.Fs } {
+    let (opened, keeper) = open_history(path, l, now, files, calm_ns)
+    let k = move keeper
+    match move opened {
+        .Some(s) => {
+            let one = wb_live.OneStore.new(move s)
+            k.work(one, l, calm_ns)
+            wb_live.OneStore.close(move one)
+        }
+        // Only an account can be deleted.
+        .None => while answer_without(l) {}
+    }
+}
+
+/// Opens the store and gives the window its chats. Without a store the window knows why.
+fn open_history(path: str, l: Line, now: i64, files: str, calm_ns: u64) -> (Option<wb_store.Store>, Keeper) needs { std.sys.Fs } {
     let opened = try { if path.is_empty() { wb_store.Store.memory()? } else { wb_store.Store.open(path)? } }
     let trouble: bsqlite.Error = match move opened {
         .Ok(s) => {
             let s = move s
             let k = Keeper { listed: path.is_empty(), at_once: path.is_empty() }
             if !k.listed {
+                s.now = now
                 // An empty list would look as if all chats were gone.
                 let chats = try s.chats()
                 match move chats {
-                    .Ok(list) => { k.listed = true; l.say([.Chats { chats: move list }], true) }
-                    .Err(e) => { k.stuck = true; l.say([.Trouble { text: words.cannot_open(bsqlite.error_text(e)) }], true) }
+                    .Ok(list) => { k.listed = true; let _ = l.listed.try_send(true); l.say([.Chats { chats: move list }], true) }
+                    .Err(e) => {
+                        if wb_store.is_damage(e) {
+                            // Without the list of chats nothing of it can be used.
+                            s.close()
+                            say_closed(l, e)
+                            return (.None, move k)
+                        }
+                        k.stuck = true
+                        l.say([.Trouble { text: words.cannot_open(bsqlite.error_text(e)) }], true)
+                    }
                 }
                 if !((try s.needs_check(now)) is .Ok(x) && !x) { if calm_ns > 0 { k.doubt = .Some(now) } else { let _ = l.doubts.try_send(now) } }
             }
             clear_recordings(mut s, files, now * 1000)
-            k.work(mut s, l, calm_ns)
-            s.close()
-            return
+            return (.Some(move s), move k)
         }
         .Err(e) => e
     }
-    l.say([.Trouble { text: if trouble is .Unsupported { words.NEWER } else { words.cannot_open(bsqlite.error_text(trouble)) } }], true)
+    say_closed(l, trouble)
     if !path.is_empty() && !wb_store.is_damage(trouble) && !(trouble is .Unsupported) {
         // A full disk, for example. It is tried again until it works.
         let later = try wb_store.Store.waiting(path)
         match move later {
-            .Ok(s) => {
-                let s = move s
-                let k = Keeper { stuck: true }
-                k.work(mut s, l, calm_ns)
-                s.close()
-                return
-            }
+            .Ok(s) => return (.Some(move s), Keeper { stuck: true })
             .Err(_) => {}
         }
     }
-    // Every question still gets its answer, so that the window never waits for one.
+    (.None, Keeper {})
+}
+
+/// The window hears why there are no chats, and whether that is for good.
+priv fn say_closed(l: Line, e: bsqlite.Error) {
+    let text = if e is .Unsupported { words.NEWER } else { words.cannot_open(bsqlite.error_text(e)) }
+    let _ = l.answers.try_send(Answer { events: [.Trouble { text }], broken: wb_store.is_damage(e) })
+}
+
+/// Every question still gets its answer, so that the window never waits for one. It ends with the window, or gives `true` when everything
+/// is to be deleted.
+fn answer_without(l: Line) -> bool {
     loop {
-        match l.asks.recv() catch { std.sync.ChannelClosed => return } {
+        match l.asks.recv() catch { std.sync.ChannelClosed => return false } {
+            .Forget => return true
             .Ask { command, now } => l.say(no_answer(command, now), true)
             .Save { quiet, .. } => if !quiet { l.say([], true) }
-            .Tell { .. } => l.say([], true)
+            .Tell { .. } | .List { .. } => l.say([], true)
             .Needed => { let _ = l.answers.try_send(Answer { events: [], needed: .Unknown }) }
-            .Health { .. } => {}
+            .Over | .Health { .. } => {}
         }
     }
 }
@@ -230,6 +285,10 @@ priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job
         // Only the demo does this, whose store lies in memory: what fails there is not worth a word.
         // A message that still waits to be saved goes first, or it would come back after it was deleted.
         .Tell { event } => { while !k.saves.is_empty() && (try k.save(mut s, l)) is .Ok(_) {}; let _ = try s.commit([], [move event]); l.say([], true) }
+        .Over => k.over = true
+        // The client has never started, or the window would have asked it.
+        .Forget => { k.forget = true; k.over = true }
+        .List { now } => { s.now = now; match try s.chats() { .Ok(list) => l.say([.Chats { chats: list }], true), .Err(_) => l.say([], true) } }
         .Needed => {
             while !k.saves.is_empty() && (try k.save(mut s, l)) is .Ok(_) {}
             let names: Option<Vec<str>> = if k.saves.is_empty() { try s.names_waiting() } else { .None }
@@ -247,51 +306,65 @@ priv fn Keeper.take(mut k: Keeper, mut s: wb_store.Store, l: Line, move job: Job
     }
 }
 
-/// Questions go first, in their order; then the search; then saving.
-priv fn Keeper.work(mut k: Keeper, mut s: wb_store.Store, l: Line, calm_ns: u64) needs { std.sys.Fs } {
+/// Questions go first, in their order; then the search; then saving. The store is taken for one step at a time, and never while this
+/// waits: the client needs it too.
+fn Keeper.work(mut k: Keeper, one: wb_live.OneStore, l: Line, calm_ns: u64) needs { std.sys.Fs } {
     loop {
         let closed = false
-        if k.stuck && k.asks.is_empty() && k.hunt is .None {
+        let jobs: Vec<Job> = []
+        let idle = k.asks.is_empty() && k.hunt is .None
+        if k.stuck && idle {
             let next = l.asks.recv_timeout(AGAIN_NS)
-            match move next {
-                .Ok(job) => k.take(mut s, l, move job)
-                .Err(e) => closed = e is .Closed
-            }
-        } else if k.asks.is_empty() && k.hunt is .None && k.saves.is_empty() && !k.hurt && k.doubt is .Some(since) {
+            match move next { .Ok(job) => jobs.push(move job), .Err(e) => closed = e is .Closed }
+        } else if idle && k.saves.is_empty() && !k.hurt && k.doubt is .Some(since) {
             let next = l.asks.recv_timeout(calm_ns)
             match move next {
-                .Ok(job) => k.take(mut s, l, move job)
-                .Err(e) => if e is .Closed { return } else { k.look(mut s, l, since) }
+                .Ok(job) => jobs.push(move job)
+                .Err(e) => {
+                    if e is .Closed { return }
+                    std.sync.Shared.with_mutex<wb_store.Store, ()>(one.store, |mut s: wb_store.Store| { k.look(mut s, one, l, since) })
+                }
             }
-        } else if k.asks.is_empty() && k.hunt is .None && k.saves.is_empty() {
-            k.take(mut s, l, move l.asks.recv() catch { std.sync.ChannelClosed => return })
+        } else if idle && k.saves.is_empty() {
+            jobs.push(move l.asks.recv() catch { std.sync.ChannelClosed => return })
+        } else if one.wanted() {
+            // There is more to do here, but the client waits. It gets its turn first.
+            if l.asks.recv_timeout(GIVE_WAY_NS) is .Ok(job) { jobs.push(move job) }
         }
-        while l.asks.try_recv() is .Ok(job) { k.take(mut s, l, move job) }
-        if k.hurt {
-            // Nothing is written to a damaged file, and the person knows it. So nothing waits for it either.
-            k.saves = []
-            k.settle(l)
-        }
-        let saving = k.asks.is_empty() && k.hunt is .None
-        let done = try {
-            k.reach(mut s, l)?
-            if !k.asks.is_empty() { k.ask(mut s, l)? }
-            else if k.hunt is .Some(_) { k.search(mut s, l)? }
-            else if !k.saves.is_empty() || k.owed > 0 { k.save(mut s, l)? }
-        }
-        match done {
-            .Ok(_) => k.went_well(l, saving)
-            .Err(e) => k.went_wrong(l, e, saving)
-        }
+        while l.asks.try_recv() is .Ok(job) { jobs.push(move job) }
+        std.sync.Shared.with_mutex<wb_store.Store, ()>(one.store, |mut s: wb_store.Store| { k.step(mut s, l, move jobs) })
         // The window is gone and the last try did not work either.
-        if closed && k.stuck { return }
+        if k.over || (closed && k.stuck) { return }
+    }
+}
+
+/// One short step with the store.
+priv fn Keeper.step(mut k: Keeper, mut s: wb_store.Store, l: Line, move jobs: Vec<Job>) needs { std.sys.Fs } {
+    for job in move jobs { k.take(mut s, l, move job) }
+    // Everything is deleted next. A word that the chats can be read would let the client start now.
+    if k.over { return }
+    if k.hurt {
+        // Nothing is written to a damaged file, and the person knows it. So nothing waits for it either.
+        k.saves = []
+        k.settle(l)
+    }
+    let saving = k.asks.is_empty() && k.hunt is .None
+    let done = try {
+        k.reach(mut s, l)?
+        if !k.asks.is_empty() { k.ask(mut s, l)? }
+        else if k.hunt is .Some(_) { k.search(mut s, l)? }
+        else if !k.saves.is_empty() || k.owed > 0 { k.save(mut s, l)? }
+    }
+    match done {
+        .Ok(_) => k.went_well(l, saving)
+        .Err(e) => k.went_wrong(l, e, saving)
     }
 }
 
 /// Reads the whole file through. It gives way to whoever asks, and tries again when it is calm.
-fn Keeper.look(mut k: Keeper, mut s: wb_store.Store, l: Line, since: i64) needs { std.sys.Fs } {
+fn Keeper.look(mut k: Keeper, mut s: wb_store.Store, one: wb_live.OneStore, l: Line, since: i64) needs { std.sys.Fs } {
     let firm = k.gave_way >= WAYS_GIVEN
-    let health = provide { Patient(l, firm) } { s.check_here() }
+    let health = provide { Patient(l, one, firm) } { s.check_here() }
     if health is .Unknown { .. } && !firm { k.gave_way += 1; return }
     k.doubt = .None
     k.take(mut s, l, .Health { health, now: since })
@@ -308,7 +381,7 @@ priv fn Keeper.settle(mut k: Keeper, l: Line) {
 priv fn Keeper.reach(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } fails { bsqlite.Error } {
     let there = try {
         s.revive()?
-        if !k.listed { l.say([.Chats { chats: s.chats()? }], false) }
+        if !k.listed { l.say([.Chats { chats: s.chats()? }], false); let _ = l.listed.try_send(true) }
     }
     if there is .Err(e) {
         for (command, now) in std.mem.replace(mut k.asks, []) {
@@ -361,6 +434,7 @@ priv fn written(command: wb_model.Command, now: i64, ticks: wb_model.Ticks) -> w
 
 priv fn Keeper.ask(mut k: Keeper, mut s: wb_store.Store, l: Line) needs { std.sys.Fs } fails { bsqlite.Error } {
     let (command, now) = k.asks.remove(0) catch { NotFound {} => return }
+    s.now = now
     let hunt: Option<Hunt> = match command {
         .Search { serial, text } => .Some(Hunt { serial, text: text.clone(), below: std.i64.MAX, hits: [] })
         .SearchIn { serial, chat, text } => .Some(Hunt { serial, chat: chat.clone(), text: text.clone(), below: std.i64.MAX, hits: [] })

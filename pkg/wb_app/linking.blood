@@ -13,8 +13,10 @@ pub enum LinkPage {
     Code
     /// All codes are too old by now.
     Old
-    /// Everything here is deleted. If the phone does not know, only the person can tell it.
-    Gone { phone_knows: bool }
+    /// The link is being ended. The phone gets a few seconds to hear it.
+    Leaving
+    /// Everything here is deleted, or not `all` of it. If the phone does not know, only the person can tell it.
+    Gone { phone_knows: bool, all: bool }
 }
 
 /// What still comes from the phone. The chats can be used meanwhile.
@@ -41,6 +43,13 @@ pub enum LinkMsg {
     /// Asks whether to take this computer off.
     AskUnlink
     Unlink
+    /// Connects again, with the link that is there.
+    Retry
+    /// Nothing is deleted, and the other account stays away.
+    KeepThis
+    ShowLog
+    /// Closes the window. Nothing is left that it could show.
+    Quit
 }
 
 pub struct Linking {
@@ -50,6 +59,16 @@ pub struct Linking {
     /// When the codes came.
     pub since: i64 = 0
     pub coming: Coming = .Nothing
+    /// Why there is no connection, when waiting does not help. Or the clock is wrong, and there may be one.
+    pub halt: Option<wb_model.Halt> = .None
+    /// When `halt` came.
+    pub halt_at: i64 = 0
+    /// The client has ended, and only a click starts it again.
+    pub stopped: bool = false
+    /// Somebody clicked before the client had ended. It starts as soon as it has.
+    priv wants: Option<bool> = .None
+    /// The phone was told that the link has ended.
+    pub phone_knows: bool = false
     /// The demo pretends since then that chats come. 0 when it does not.
     priv plays_since: i64 = 0
 }
@@ -81,7 +100,7 @@ fn State.link_hears(mut s: State, codes: bool) {
     if !s.linking.agreed && !s.model.codes.is_empty() {
         // Nobody asked for them. They are not shown, and there will be others.
         s.model.codes = []
-        s.linking.page = .Before
+        if s.model.chats.is_empty() { s.linking.page = .Before }
         return
     }
     if s.linking.page is .Code && s.model.codes.is_empty() { s.drip() }
@@ -112,8 +131,68 @@ pub fn State.link_due(s: State) -> Option<i64> {
     .Some(s.linking.since + FIRST_MS + k.to_i64() * LATER_MS)
 }
 
-/// The demo's own page can be left. With a real account there is nothing behind it.
-pub fn State.link_closes(s: State) -> bool { s.demo }
+/// The demo's own page can be left. With a real account only when there are chats behind it, and nothing is going on.
+pub fn State.link_closes(s: State) -> bool { s.demo || (!s.model.chats.is_empty() && (s.linking.page is .Before || s.linking.page is .Old)) }
+
+/// The client says something. Its events are those of the demo too.
+pub fn State.hear(mut s: State, move n: wb_live.News) {
+    match move n {
+        .Event(e) => s.take(move e)
+        .Same(p) => s.take(.Joined { chat: p.lid.clone(), was: p.number.clone() })
+        .Stopped => s.link_stops()
+        .CatchingUp { done, total } => s.linking.coming = if done < total { .Missed { done, total } } else { .Nothing }
+        .Past { percent } => {
+            s.linking.coming = if percent < 100 { .Past { percent } } else { .Nothing }
+            s.asks.push(.ReadAgain)
+            // The open chat may go on above by now.
+            if s.model.messages.is_empty() && !s.model.current.is_empty() { s.out.push(.Open { chat: s.model.current.clone() }) } else { s.model.more = true }
+        }
+        .Unlinked { phone_knows } => s.linking.phone_knows = phone_knows
+        // Who has chats here reads them, and links again when they want to.
+        .ToLink => { if s.model.chats.is_empty() { s.linking.page = .Before } else if s.linking.halt is .None { s.halts(.LoggedOut) } }
+    }
+}
+
+priv fn State.link_stops(mut s: State) {
+    s.linking.stopped = true
+    s.linking.coming = .Nothing
+    if std.mem.replace(mut s.linking.wants, .None) is .Some(agreed) { s.start_client(agreed); return }
+    // Without a reason the time of the codes was over.
+    if s.linking.page is .Code || s.linking.page is .Waiting { s.linking.page = .Old; s.model.codes = [] }
+}
+
+/// There is no connection, and the person has to know why. The chats stay.
+fn State.halts(mut s: State, why: wb_model.Halt) {
+    s.linking.halt = .Some(why)
+    s.linking.halt_at = s.now_ms
+    if why is .WrongClock { .. } { return }
+    s.linking.agreed = false
+    // A yes from before this was for another moment.
+    s.linking.wants = .None
+    s.linking.coming = .Nothing
+    s.model.codes = []
+    if !(s.linking.page is .Leaving || s.linking.page is .Gone { .. }) { s.linking.page = .None }
+}
+
+/// The client runs until it says that it has stopped, so a click may come too early.
+priv fn State.start_client(mut s: State, agreed: bool) {
+    if !s.linking.stopped { s.linking.wants = .Some(agreed); return }
+    s.linking.stopped = false
+    s.linking.halt = .None
+    s.asks.push(.Start { agreed })
+}
+
+/// So long a connection may be away before the window says so. Most come back at once.
+pub const CUT_MS: i64 = 3000
+
+/// There is no connection for a while now, and the client goes on trying.
+pub fn State.is_cut(s: State) -> bool { s.lost_at != 0 && !s.is_halted() && (s.now_ms < s.lost_at || s.now_ms >= s.lost_at + CUT_MS) }
+
+/// When the window has to say so, if it has not yet.
+pub fn State.cut_due(s: State) -> Option<i64> { if s.lost_at == 0 || s.is_halted() || s.is_cut() { .None } else { .Some(s.lost_at + CUT_MS) } }
+
+/// The client is not at it, so "trying again" would not be true.
+pub fn State.is_halted(s: State) -> bool { s.linking.halt is .Some(why) && !(why is .WrongClock { .. }) }
 
 pub fn State.link_update(mut s: State, m: LinkMsg) {
     match m {
@@ -131,28 +210,39 @@ pub fn State.link_update(mut s: State, m: LinkMsg) {
         }
         .Close => { if s.link_closes() { s.linking.page = .None; s.linking.agreed = false; s.model.codes = []; s.asks.push(.FocusText) } }
         .Again => if s.linking.agreed { s.more_codes() } else { s.linking.page = .Before }
-        .AskUnlink => if s.demo || s.can_unlink { s.over = .Unlink }
+        .AskUnlink => if s.demo || s.can_unlink || s.file_broken { s.over = .Unlink }
         .Unlink => {
             if !(s.over is .Unlink) { return }
             s.over = .None
             // Nothing is deleted in the demo. It shows how it would end.
-            if s.demo { s.unlinked(true) } else {
+            if s.demo { s.unlinked(true, true) } else {
                 // They lie in the folder that is deleted.
                 s.stickers = []
                 s.asks.push(.SaveStickers { text: "" })
-                s.asks.push(.Unlink)
+                s.linking.page = .Leaving
+                s.asks.push(if s.file_broken || !s.listed { .Forget } else { .Unlink })
             }
         }
+        .Retry => s.start_client(false)
+        .KeepThis => { if s.linking.halt is .Some(.OtherAccount { .. }) { s.halts(.LoggedOut) } }
+        .ShowLog => s.asks.push(.ShowLog)
+        .Quit => { if s.linking.page is .Gone { .. } { s.quits = true } }
     }
 }
 
-/// The client has gone, and everything of it here.
-pub fn State.unlinked(mut s: State, phone_knows: bool) { s.linking = Linking { page: .Gone { phone_knows } } }
+/// The client has gone, and everything of it here, or not `all`.
+pub fn State.unlinked(mut s: State, phone_knows: bool, all: bool) {
+    // It was the phone that has logged this computer out.
+    let told = phone_knows || s.linking.halt is .Some(.LoggedOut)
+    s.lost_at = 0
+    s.model.trouble = ""
+    s.linking = Linking { page: .Gone { phone_knows: told, all } }
+}
 
 priv fn State.more_codes(mut s: State) {
     if s.demo { s.made_up_codes(); return }
     s.linking.page = .Waiting
-    s.asks.push(.LinkAgain)
+    s.start_client(true)
 }
 
 priv fn State.made_up_codes(mut s: State) {
@@ -201,6 +291,12 @@ pub fn link_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
             let st_warn = fill(mut v, t.warn, 8.0, ui.Insets.xy(12.0, 6.0))
             v.row("notice", ui.Box { style: st_warn, w: .Hug, h: .Hug }, |mut v| { v.text("text", s.notice, ink(mut v, 13.0, t.on_warn, false)) })
         }
+        // Without the chats beside it nothing else would say it.
+        let said = [s.model.trouble.clone(), if s.is_cut() { words.NO_LINK.clone() } else { "" }]
+        for k in 0..said.len {
+            let text = said[k]
+            if !text.is_empty() { v.row_ix(k, ui.Box { style: fill(mut v, t.warn, 8.0, ui.Insets.xy(12.0, 6.0)), w: .Hug, h: .Hug }, |mut v| { v.text("text", text, ink(mut v, 13.0, t.on_warn, false)) }) }
+        }
         v.row("name", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }, |mut v| {
             if !a.logo.is_none() { v.image("logo", ui.Size.new(46.0, 46.0), a.logo) }
             v.text("app", words.APP, ink(mut v, 24.0, t.text, true))
@@ -209,12 +305,13 @@ pub fn link_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         v.row("card", ui.Box { style: st, w: .Hug, h: .Hug, gap: 34.0, align: .Center }, |mut v| {
             match s.linking.page {
                 .None => {}
-                .Gone { phone_knows } => {
+                .Leaving => v.text("leaving", words.LEAVING, ink(mut v, 15.0, t.text, false))
+                .Gone { phone_knows, all } => {
                     v.col("gone", ui.Box { w: .Fixed(430.0), h: .Hug, gap: 12.0 }, |mut v| {
-                        v.text("title", words.UNLINKED, ink(mut v, 19.0, t.text, true))
-                        v.text("more", if phone_knows { words.UNLINKED_MORE } else { words.UNLINKED_ALONE }, ink(mut v, 15.0, t.text, false))
+                        v.text("title", if all { words.UNLINKED } else { words.NOT_ALL }, ink(mut v, 19.0, t.text, true))
+                        v.text("more", words.unlinked(phone_knows, all), ink(mut v, 15.0, t.text, false))
                         v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 0.0 } }, |mut v| {
-                            if s.demo { word_button(mut v, "close", words.BACK_TO_DEMO, true, t, .Link { it: .Close }) } else { word_button(mut v, "again", words.LINK_AGAIN, true, t, .Link { it: .Again }) }
+                            if s.demo { word_button(mut v, "close", words.BACK_TO_DEMO, true, t, .Link { it: .Close }) } else { word_button(mut v, "quit", words.CLOSE, true, t, .Link { it: .Quit }) }
                         })
                     })
                 }
@@ -228,8 +325,11 @@ pub fn link_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                                 v.text_box("more", more, .Fill, .Hug, ink(mut v, 14.5, t.text, false))
                             })
                         }
+                        if !s.seen_by_others.is_empty() {
+                            v.col("shared", ui.Box { style: fill(mut v, t.warn, 10.0, ui.Insets.xy(12.0, 10.0)), w: .Fill, h: .Hug }, |mut v| { v.text_box("text", words.seen_by_others(s.seen_by_others), .Fill, .Hug, ink(mut v, 14.0, t.on_warn, false)) })
+                        }
                         v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }, |mut v| {
-                            if s.demo { word_button(mut v, "close", words.NOT_NOW, false, t, .Link { it: .Close }) }
+                            if s.link_closes() { word_button(mut v, "close", words.NOT_NOW, false, t, .Link { it: .Close }) }
                             word_button(mut v, "agree", words.BEFORE_YES, true, t, .Link { it: .Agree })
                         })
                     })
@@ -253,6 +353,7 @@ pub fn link_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
                             v.col("old", ui.Box { style: st_old, w: .Fixed(292.0), h: .Fixed(292.0), gap: 14.0, align: .Center, justify: .Center }, |mut v| {
                                 v.text("t", words.CODE_OLD, ink(mut v, 15.0, t.text, false))
                                 word_button(mut v, "again", words.CODE_NEW, true, t, .Link { it: .Again })
+                                if !s.demo && s.link_closes() { word_button(mut v, "close", words.NOT_NOW, false, t, .Link { it: .Close }) }
                             })
                         } else if s.linking.page is .Waiting {
                             v.col("old", ui.Box { style: fill(mut v, t.hover, 12.0, ui.Insets.all(20.0)), w: .Fixed(292.0), h: .Fixed(292.0), align: .Center, justify: .Center }, |mut v| { v.text("t", words.CODE_COMES, ink(mut v, 15.0, t.text, false)) })
@@ -273,6 +374,32 @@ pub fn link_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
         })
         v.text("unofficial", words.NO_CHAT_MORE, ink(mut v, 13.0, t.muted, false))
     })
+}
+
+/// Above the chats: why there is no connection, and what helps.
+pub fn halt_card(s: State, t: Theme, mut v: ui.View<Msg>) {
+    let .Some(why) = s.linking.halt else { return }
+    let st = fill(mut v, t.hover, 10.0, ui.Insets.all(12.0))
+    v.col("halt", ui.Box { style: st, w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
+        v.text_box("title", words.halt_title(why), .Fill, .Hug, ink(mut v, 14.5, t.accent_text, true))
+        v.text_box("more", words.halt_more(why, s.now_ms / 1000, s.linking.halt_at / 1000, s.zone), .Fill, .Hug, ink(mut v, 13.5, t.text, false))
+        let (log, once_more) = (!(why is .WrongClock { .. } | .LoggedOut | .Replaced | .OtherAccount { .. }), s.may_retry())
+        if why is .LoggedOut || why is .KeyLost { word_button(mut v, "link", words.LINK_ANEW, true, t, .Link { it: .Again }) }
+        if once_more { word_button(mut v, "retry", if why is .Replaced { words.USE_HERE } else { words.TRY_AGAIN }, true, t, .Link { it: .Retry }) }
+        if why is .Outdated { word_button(mut v, "site", words.GET_NEWEST, true, t, .Website) }
+        if why is .OtherAccount { .. } { word_button(mut v, "keep", words.CANCEL, true, t, .Link { it: .KeepThis }) }
+        if why is .LoggedOut || why is .OtherAccount { .. } { word_button(mut v, "delete", words.DELETE_HERE, false, t, .Link { it: .AskUnlink }) }
+        if log { word_button(mut v, "log", words.SHOW_LOG, false, t, .Link { it: .ShowLog }) }
+    })
+}
+
+/// Whether trying again with the same link makes sense. While the account is locked it does not.
+fn State.may_retry(s: State) -> bool {
+    match s.linking.halt {
+        .Some(.Replaced) | .Some(.Refused) => true
+        .Some(.Banned { seconds }) => seconds > 0 && s.now_ms >= s.linking.halt_at + seconds.to_i64() * 1000
+        _ => false
+    }
 }
 
 /// A quiet line above the chats while something still comes from the phone.

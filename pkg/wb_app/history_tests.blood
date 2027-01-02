@@ -399,18 +399,20 @@ test "the check gives way to whoever asks, and the question gets its answer" {
         filled(path)?
         let l = Line.new()
         defer Line.release(move l)
-        let s = wb_store.Store.open(path)?
-        defer s.close()
+        let one = wb_live.OneStore.new(wb_store.Store.open(path)?)
+        defer wb_live.OneStore.close(move one)
         let k = Keeper { doubt: .Some(7) }
         ask(l, .Open { chat: "a" })
         for turn in 1..4u64 {
-            k.look(mut s, l, 7)
-            assert k.gave_way == turn && k.doubt is .Some(_)
-            s.revive()?
-            assert s.chats()?.len() == 1
+            let chats = std.sync.Shared.with_mutex<wb_store.Store, Option<u64>>(one.store, |mut s: wb_store.Store| {
+                k.look(mut s, one, l, 7)
+                let there = try { s.revive()?; s.chats()?.len() }
+                there.ok()
+            })
+            assert k.gave_way == turn && k.doubt is .Some(_) && chats == .Some(1)
         }
         // Three times is enough. Now it goes through to the end.
-        k.look(mut s, l, 7)
-        assert k.doubt is .None && !k.hurt && !s.needs_check(8)?
+        let again = std.sync.Shared.with_mutex<wb_store.Store, Option<bool>>(one.store, |mut s: wb_store.Store| { k.look(mut s, one, l, 7); (try s.needs_check(8)).ok() })
+        assert k.doubt is .None && !k.hurt && again == .Some(false)
     }
 }

@@ -121,6 +121,9 @@ pub fn window_called(title: str) -> u64 needs { Win } {
     find(title)
 }
 
+/// Lets a window that waits take a look. May be called from any thread. The message is one that the window library knows.
+pub fn wake_window(window: u64) needs { Win } { if std.os.target() is .Windows && window != 0 { let _ = Win.post(window, 0x8001, 0, 0) } }
+
 fn find(title: str) -> u64 needs { Win } { find_of(title, Win.process()) }
 
 /// Brings the window with this title that belongs to another program to the front. Windows allows it to a program that a person has just

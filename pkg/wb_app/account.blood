@@ -1,0 +1,148 @@
+/// The real account in the window: the thread that has the store, with the client beside it. The demo uses nothing of this.
+namespace wb_app
+
+/// Whether this version can link a phone. Off on main: then `--account` only says so, and the client is not in the program at all.
+pub const CAN_LINK: bool = false
+
+/// What has the chats while the window is open. The demo has the one without a network, and an account the one with the client, so
+/// that no way leads from the demo to a server.
+pub shareable service Backend {
+    /// Blocks until the window hangs up.
+    fn keep(path: str, l: Line, now: i64, files: str, calm_ns: u64);
+}
+
+pub layer NoClient: Backend needs { std.sys.Fs } {
+    fn keep(path: str, l: Line, now: i64, files: str, calm_ns: u64) {
+        keep_history(path, l, now, files, calm_ns)
+        l.wire.news.close()
+    }
+}
+
+pub layer WithClient(t: wb_live.Target): Backend needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
+    fn keep(path: str, l: Line, now: i64, files: str, calm_ns: u64) {
+        keep_account(path, l, now, files, calm_ns, t, keys_folder(path))
+        l.wire.news.close()
+    }
+}
+
+/// The keys lie beside the chats that they belong to.
+pub fn keys_folder(store: str) -> str { "${store}-keys" }
+
+/// Like `keep_history`, with the client over the same store. The client starts when the chats can be read, and with a file that is
+/// damaged or from a newer version it never does. `t.agreed` has to be false: only a click may say yes, and it is good for one start.
+///
+/// When the person has ended the link, everything goes: the store is closed, then the files are deleted, and the window hears
+/// whether that worked.
+fn keep_account(path: str, l: Line, now: i64, files: str, calm_ns: u64, t: wb_live.Target, keys: str)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
+    let (opened, keeper) = open_history(path, l, now, files, calm_ns)
+    let k = move keeper
+    match move opened {
+        // There is no client to tell the phone, and the window says so.
+        .None => { if answer_without(l) { delete_here(path, l, keys) } }
+        .Some(s) => {
+            let one = wb_live.OneStore.new(move s)
+            let over = scope {
+                let client = fork {
+                    let ended = (try l.listed.recv()) is .Ok(_) && wb_live.run_account(l.wire, one, t, keys)
+                    if ended { let _ = l.asks.try_send(.Over) }
+                    ended
+                }
+                k.work(one, l, calm_ns)
+                // The client may still wait for the word that the chats can be read.
+                if k.forget { std.sync.Channel.close(l.listed) }
+                // When the link has ended this comes too late to matter, and otherwise the window is gone.
+                l.wire.hang_up()
+                std.tasks.Task.join(move client) is .Ok(ended) && ended
+            }
+            wb_live.OneStore.close(move one)
+            if !over && !k.forget { return }
+            delete_here(path, l, keys)
+        }
+    }
+}
+
+priv fn delete_here(path: str, l: Line, keys: str) needs { std.sys.Fs } {
+    loop {
+        let gone = try wb_live.delete_all(path, keys)
+        let _ = l.answers.try_send(Answer { events: [], deleted: .Some(gone is .Ok(_)) })
+        if !answer_without(l) { return }
+    }
+}
+
+/// Hands on what the client says, and wakes the window up. Many news at once ring once.
+pub fn hand_on_news(l: Line, bell: Option<std.os.Fd>) needs { std.sys.Net, wb_windows.Win } {
+    let window: u64 = 0
+    loop {
+        let first = l.wire.news.recv() catch { std.sync.ChannelClosed => return }
+        let _ = l.told.try_send(move first)
+        while l.wire.news.try_recv() is .Ok(n) { let _ = l.told.try_send(move n) }
+        if bell is .Some(b) { let _ = try std.sys.Net.send(b, [1u8][..]) }
+        if std.os.target() is .Windows {
+            if window == 0 { window = wb_windows.window_called(words.APP) }
+            wb_windows.wake_window(window)
+        }
+    }
+}
+
+/// What the window wants from the client.
+pub enum Wish {
+    Ask(wb_model.Command)
+    Start { agreed: bool }
+    Unlink
+}
+
+@derive(Copy, Eq, Show)
+enum Way {
+    /// It is in the file.
+    Store
+    /// The client has to do it.
+    Client
+    /// The client only reads, and this would write.
+    Nobody
+}
+
+/// Who answers this when there is an account.
+fn way_of(c: wb_model.Command, reads: bool) -> Way {
+    match c {
+        .Open { .. } | .LoadOlder { .. } | .LoadNewer { .. } | .OpenAt { .. } | .Search { .. } | .SearchIn { .. } | .AskShelf { .. } | .AskStarred { .. } => .Store
+        .Visible { .. } | .Fetch { .. } | .Trust { .. } | .AskInfo { .. } | .AskPeople { .. } | .AskReceipts { .. } => .Client
+        _ => if reads { .Nobody } else { .Client }
+    }
+}
+
+/// The window has asked for `c`, and there is an account.
+fn Desk.pass(mut d: Desk, c: wb_model.Command) {
+    match way_of(c, d.a.state.reads) {
+        .Store => d.jobs.push(.Ask { command: c.clone(), now: d.a.state.now_ms / 1000 })
+        .Client => d.wishes.push(.Ask(c.clone()))
+        // No button offers it. The client would say no too.
+        .Nobody => {}
+    }
+}
+
+/// So many news are taken in between two pictures. What comes from the phone at first are thousands.
+priv const NEWS_AT_ONCE: u64 = 200
+/// And so long it may take.
+priv const NEWS_NS: u64 = 4_000_000
+
+/// Talks with the client. Never waits.
+pub fn Desk.exchange_news(mut d: Desk, l: Line) {
+    for w in std.mem.replace(mut d.wishes, []) {
+        match w {
+            .Ask(c) => l.wire.ask(c.clone())
+            .Start { agreed } => l.wire.start(agreed)
+            .Unlink => l.wire.unlink()
+        }
+    }
+    let begin = std.perf.now_ns()
+    let taken: u64 = 0
+    while taken < NEWS_AT_ONCE && std.perf.now_ns() - begin < NEWS_NS && l.told.try_recv() is .Ok(n) {
+        // What was asked for without a connection got no answer.
+        if n is .Event(.Linked { link }) && link is .Connected { d.on_screen = OnScreen {} }
+        d.a.state.hear(move n)
+        taken += 1
+    }
+    d.more_news = l.told.len() > 0
+    if taken > 0 { d.scene.invalidate() }
+}

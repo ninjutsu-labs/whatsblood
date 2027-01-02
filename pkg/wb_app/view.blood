@@ -252,13 +252,19 @@ priv fn side(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
     v.col("side", ui.Box { style: st, w: .Fixed(SIDE_W), h: .Fill, gap: 12.0 }, |mut v| {
         v.row("title", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| {
             v.text_box("app", words.APP, .Fill, .Fixed(28.0), st_title)
-            icon_button(mut v, "new", words.NEW_CHAT, .Plus, 32.0, t, t.text, .Crowd { it: .Start { step: .Chat } })
+            if !s.reads { icon_button(mut v, "new", words.NEW_CHAT, .Plus, 32.0, t, t.text, .Crowd { it: .Start { step: .Chat } }) }
         })
         if !s.model.trouble.is_empty() {
             let st_warn = fill(mut v, t.warn, 10.0, ui.Insets.xy(12.0, 10.0))
             let st_text = ink(mut v, 13.0, t.on_warn, false)
             v.col("trouble", ui.Box { style: st_warn, w: .Fill, h: .Hug }, |mut v| { v.text("text", s.model.trouble, st_text) })
+            if s.file_broken { word_button(mut v, "forget", words.DELETE_HERE, false, t, .Link { it: .AskUnlink }) }
         }
+        if s.is_cut() {
+            let st_cut = fill(mut v, t.warn, 10.0, ui.Insets.xy(12.0, 8.0))
+            v.row("cut", ui.Box { style: st_cut, w: .Fill, h: .Hug }, |mut v| { v.text("text", words.NO_LINK, ink(mut v, 13.0, t.on_warn, false)) })
+        }
+        halt_card(s, t, mut v)
         // One question at a time. The one about the open chat stands there.
         if s.model.new_keys.find_index({ k => k.person != s.model.current }) is .Some(i) { key_question(a, s.model.new_keys[i], t, mut v) }
         v.field("search", words.SEARCH, s.query, ui.FieldSpec { h: .Fixed(38.0), style: st_search }) { move text => .Search { text } }
@@ -308,7 +314,7 @@ priv fn head(a: Scenery, c: wb_model.Chat, t: Theme, mut v: ui.View<Msg>) {
         v.on_click(.Page { it: .Open })
         v.describe_label(words.ABOUT_CHAT)
         if s.tray.files.is_empty() { icon_button(mut v, "find", words.FIND, .Search, 40.0, t, t.muted, if s.finding is .Some(_) { .CloseFind } else { .OpenFind }) }
-        icon_button(mut v, "menu", words.CHAT_MENU, .Dots, 40.0, t, t.muted, .ChatMenu { id: c.id.clone(), head: true })
+        if !s.reads { icon_button(mut v, "menu", words.CHAT_MENU, .Dots, 40.0, t, t.muted, .ChatMenu { id: c.id.clone(), head: true }) }
     })
 }
 

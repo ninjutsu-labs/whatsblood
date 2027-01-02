@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -140,6 +141,39 @@ func TestWebPagesAreRefused(t *testing.T) {
 		}
 		if err == nil {
 			_ = ws.CloseNow()
+		}
+	}
+}
+
+// What a script may ask for has limits, and a wrong number says so.
+func TestControlTakesOrdersWithinLimits(t *testing.T) {
+	s := startServer(t, NoFault)
+	control := httptest.NewServer(controlHandler(s))
+	t.Cleanup(control.Close)
+	linkProbe(t, s, filepath.Join(t.TempDir(), "keep"))
+	waitFor(t, s, "the ready phase", inPhase("ready"))
+	for _, order := range []struct {
+		path, body string
+		want       int
+	}{
+		{"/refuse-login", "405", http.StatusConflict},
+		{"/refuse-login", "[]", http.StatusOK},
+		{"/clock", "soon", http.StatusConflict},
+		{"/clock", "9999999999999", http.StatusConflict},
+		{"/clock", "-9999999999999", http.StatusConflict},
+		{"/clock", "60", http.StatusOK},
+		{"/past", `{"count": 0, "chats": 1, "parts": 1}`, http.StatusConflict},
+		{"/past", `{"count": 500001, "chats": 1, "parts": 1}`, http.StatusConflict},
+		{"/past", `{"count": 10, "chats": 5001, "parts": 1}`, http.StatusConflict},
+		{"/past", `{"count": 10, "chats": 2, "parts": 101}`, http.StatusConflict},
+		{"/past", `{"count": 10, "chats": 2, "parts": 1}`, http.StatusOK},
+		{"/pile-up", `{"count": 0, "chats": 1}`, http.StatusConflict},
+		// The client is there, so nothing can wait for it.
+		{"/pile-up", `{"count": 3, "chats": 1}`, http.StatusConflict},
+		{"/restart", "", http.StatusOK},
+	} {
+		if code, text := post(t, control.URL+order.path, []byte(order.body)); code != order.want {
+			t.Errorf("%s with %q gives %d %q", order.path, order.body, code, text)
 		}
 	}
 }

@@ -19,6 +19,9 @@ Package {
         Dep { name: "wb_qr" }
         Dep { name: "wb_store", caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "wb_demo" }
+        Dep { name: "wb_live", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]
     windows: Windows { icon: "icon.ico", product: "Whatsblood", description: "Whatsblood" }
     ffi: Ffi {

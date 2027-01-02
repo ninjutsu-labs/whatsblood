@@ -94,14 +94,61 @@ pub const UNLINK_DEMO: str = "In the demo nothing is deleted."
 pub const UNLINK_GO: str = "Unlink and delete"
 pub const UNLINKED: str = "This computer is unlinked"
 pub const UNLINKED_MORE: str = "All chats, files and keys of Whatsblood on this computer are deleted."
-pub const UNLINKED_ALONE: str = "All chats, files and keys of Whatsblood on this computer are deleted. Your phone could not be told. Please open Linked devices in WhatsApp on your phone and remove this computer there too."
+priv const TELL_PHONE: str = "Your phone could not be told. Please open Linked devices in WhatsApp on your phone and remove this computer there too."
+pub const NOT_ALL: str = "Not everything could be deleted"
+priv const NOT_ALL_MORE: str = "The link with your phone has ended, but some files of Whatsblood are still on this computer. Please close Whatsblood and delete its folder."
+pub const LEAVING: str = "Unlinking this computer…"
+/// What is left after the link has ended, and what the person has to do.
+pub fn unlinked(phone_knows: bool, all: bool) -> str { "${if all { UNLINKED_MORE } else { NOT_ALL_MORE }}${if phone_knows { "" } else { " ${TELL_PHONE}" }}" }
+
+/// A day and a time, whenever it was.
+fn moment(at: i64, zone: i64) -> str { "${wb_model.date(at, zone)}, ${wb_model.clock(at, zone)}" }
+
+pub const LINK_ANEW: str = "Link again"
+pub const TRY_AGAIN: str = "Try again"
+pub const USE_HERE: str = "Use it here"
+pub const GET_NEWEST: str = "Get the newest version"
+pub const DELETE_HERE: str = "Delete everything here"
+pub const SHOW_LOG: str = "Show the log"
+pub const ONLY_READS: str = "This version only reads. Please answer on your phone."
+pub const ONLY_DEMO: str = "This version is only a demo. It cannot be linked to a phone yet."
+priv const STILL_HERE: str = "Your chats are still on this computer."
+
+pub fn halt_title(why: wb_model.Halt) -> str {
+    match why {
+        .LoggedOut => "This computer was logged out"
+        .Banned { .. } => "WhatsApp has locked this account"
+        .Outdated => "This version is too old"
+        .Replaced => "Whatsblood is open somewhere else"
+        .Refused => "WhatsApp does not let us in"
+        .KeyLost => "The key for your link is lost"
+        .OtherAccount { .. } => "This is another account"
+        .WrongClock { .. } => "The clock of this computer seems to be wrong"
+    }
+}
+
+/// `now` and `since`, when it was said, in seconds.
+pub fn halt_more(why: wb_model.Halt, now: i64, since: i64, zone: i64) -> str {
+    match why {
+        .LoggedOut => STILL_HERE
+        .Banned { seconds } => {
+            let until = since + seconds.to_i64()
+            let wait = if seconds == 0 { "WhatsApp does not say for how long." } else if now >= until { "The time of the lock is over." } else { "It is locked until ${moment(until, zone)}." }
+            "${wait} Open WhatsApp on your phone to see why. ${STILL_HERE}"
+        }
+        .Outdated => "WhatsApp only accepts a newer Whatsblood. Please update. ${STILL_HERE}"
+        .Replaced => "Another program uses this link now, so this one has stopped."
+        .Refused => "WhatsApp refuses the connection, so Whatsblood has stopped trying."
+        .KeyLost => "Please link your phone again. ${STILL_HERE}"
+        .OtherAccount { phone_knows } => "The chats on this computer belong to the one before. Delete them first, or link the one before.${if phone_knows { "" } else { " ${TELL_PHONE}" }}"
+        .WrongClock { server } => "It says ${moment(now, zone)}.${if server > 0 { " WhatsApp says ${moment(server, zone)}." } else { "" }} Please correct it."
+    }
+}
 pub const BACK_TO_DEMO: str = "Back to the demo"
 pub const LINK_AGAIN: str = "Link a phone"
 pub fn past_comes(percent: u32) -> str { "Older chats are coming: ${percent} %" }
 pub fn missed_comes(done: u64, total: u64) -> str { "Getting new messages: ${done} of ${total}" }
 pub const NO_LINK: str = "No connection. Trying again…"
-pub const REPLACED: str = "Whatsblood is open somewhere else with the same account."
-pub const LOGGED_OUT: str = "This computer was logged out from your phone."
 pub const WHO_READ: str = "Message info"
 pub const READ_BY: str = "Read by"
 pub const GOT_BY: str = "Delivered to"
@@ -331,7 +378,6 @@ pub const SHOW_IN_FOLDER: str = "Show in folder"
 pub const SAVED: str = "Saved."
 pub const NOT_SAVED: str = "The file could not be saved there."
 pub const CANCEL: str = "Cancel"
-pub const TRY_AGAIN: str = "Try again"
 pub const NOT_SENT: str = "Not sent"
 pub fn sent_of(sent: u64, all: u64) -> str { "${sent} of ${all} sent" }
 pub fn through(done: str, all: str) -> str { "${done} of ${all}" }
@@ -355,11 +401,6 @@ pub fn cannot_use(why: str) -> str { "The message file on this computer could no
 pub const NEWER: str = "This version cannot read the message file on this computer. A newer Whatsblood has probably written it, so please get the newest one. Nothing was changed."
 pub fn cannot_open(why: str) -> str { "The message file on this computer cannot be opened (${why}). Your phone still has your messages." }
 
-/// Why nothing can be sent now.
-pub fn of_link(link: wb_model.Link) -> str {
-    match link { .LoggedOut => LOGGED_OUT, .Replaced => REPLACED, _ => NO_LINK }
-}
-
 pub const OK: str = "OK"
 pub const OPEN_ALREADY: str = "Whatsblood is open already, with the same chats. Please use that window."
 pub fn no_folder(path: str) -> str { "Cannot write to the folder ${path}; files will not open." }
@@ -368,6 +409,9 @@ pub const NO_LOCK: str = "This disk cannot tell whether another window has the s
 priv const OTHER_DISK: str = "To keep your chats on another disk, put all of them there: start Whatsblood with --store and the name of a file on that disk."
 pub fn folder_link(path: str) -> str { "Whatsblood did not start, because the folder for your files is a link to another place: ${path}\n\nPlease remove the link. ${OTHER_DISK}" }
 pub fn folder_foreign(path: str) -> str { "Whatsblood did not start, because the folder for your files belongs to another user of this computer: ${path}\n\n${OTHER_DISK}" }
+pub fn no_account_folder(path: str) -> str { "Whatsblood did not start, because the folder for your chats cannot be made: ${path}\n\nIs the disk full, or is something else there with this name?" }
+pub fn account_foreign(path: str) -> str { "Whatsblood did not start, because the folder for your chats belongs to another user of this computer, or others may change what is in it: ${path}\n\nPlease use another folder, one that is yours alone: start Whatsblood with --store and the name of a file in it." }
+pub fn seen_by_others(path: str) -> str { "Other users of this computer can read this folder, and with it your chats: ${path}" }
 pub fn others_can_read(path: str) -> str { "Other users of this computer may be able to read ${path}: its rights could not be changed." }
 
 pub fn to_whom(files: u64, name: str) -> str { "${files} ${if files == 1 { "file" } else { "files" }} for ${name}" }
