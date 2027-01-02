@@ -352,6 +352,7 @@ priv fn Demo.send_files(mut d: Demo, chat: str, files: [wb_model.Outgoing], repl
         let f = files[i]
         let file = wb_model.File {
             name: f.name.clone(), mime: mime_of(f.name), path: f.path.clone(), bytes: f.bytes, width: f.width, height: f.height, state: .Loading
+            form: f.form, seconds: f.seconds, wave: f.wave.clone()
         }
         d.emit(.Arrived { message: wb_model.Message {
             id: f.id.clone(), chat: chat.clone(), from: wb_model.ME.clone(), name: "You", at: now_ms / 1000

@@ -51,6 +51,7 @@ pub fn main() -> u8 {
             let errands = fork { run_errands(line, session) }
             let looks = fork { run_glances(line) }
             let films = fork { run_films(line) }
+            let mics = fork { run_mic(line) }
             let signs = fork { run_signs(session, cache, line, bell, ear) }
             let busy = fork { if args.contains("--grow") { keep_busy(line, now) } }
             let code = run(args, line, heard, ear)
@@ -64,6 +65,7 @@ pub fn main() -> u8 {
             let _ = std.tasks.Task.join(move health)
             let _ = std.tasks.Task.join(move looks)
             let _ = std.tasks.Task.join(move films)
+            let _ = std.tasks.Task.join(move mics)
             let _ = std.tasks.Task.join(move busy)
             code
         }
@@ -161,6 +163,8 @@ priv fn run(args: Vec<str>, line: Line, heard: Option<std.os.Fd>, ear: Option<wb
     d.a.logo = logo(mut sh)
     d.a.glyphs.on = std.os.target() is .Windows
     d.a.state.plays = std.os.target() is .Windows
+    // Over a picture for the readme it does not matter that nobody listens.
+    d.a.state.can_record = std.os.target() is .Windows || !shot.is_empty()
     let start: Option<i64> = try std.num.parse_i64(option(args, "--pace"))
     if start is .Some(at) { d.pace(mut sh, line, at); return 0 }
     if shot.is_empty() { d.target = wb_windows.Target.new(wb_windows.window_called(words.APP)) }
@@ -193,6 +197,7 @@ priv fn Desk.rest(d: Desk) -> u64 {
     if d.looking > 0 { return 8 }
     // The next picture of a film, or the first one after the start or a jump.
     if d.a.state.film is .Some(f) && !f.broken && (f.going || !f.ready) { return 10 }
+    if !d.a.state.recorder().is_empty() || !d.a.state.making.is_empty() { return 40 }
     if d.away > 0 { return 60 }
     let now = d.a.state.now_ms
     let wake = now - now % 60_000 + 60_000
@@ -273,6 +278,12 @@ priv fn Desk.picture(mut d: Desk, mut sh: ui.Window, line: Line, over: str, path
         "emoji" => {
             for e in ["🦇", "🧄", "🩸", "🏰", "🌙"] { d.a.state.habit.used(e) }
             d.a.state.update(.Show { over: .Emoji })
+        }
+        "record" | "recorded" => {
+            d.a.state.update(.Voice { it: .Start })
+            d.a.state.heard(7_400, [(20 + (k * 37 + k * k * 11) % 75).to_u8() for k in 0..74u64])
+            if over == "recorded" { d.a.state.end_recording(); d.a.state.recording_made("voice.wav", 700_000, 7_400) }
+            d.a.state.asks = []
         }
         "call" => d.a.state.asks.push(.Insert { text: "Who wakes @" })
         "proof" => d.a.state.asks.push(.Insert { text: "Come at *midnight*, _quietly_ 🦇 שלום עולם" })

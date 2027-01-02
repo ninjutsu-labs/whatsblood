@@ -127,6 +127,7 @@ priv fn Desk.beside(mut d: Desk, near: Vec<str>, beside: Vec<str>, want: str, ro
 
 /// Where the file of this message lies, if it is here. A file that broke is shown as broken.
 fn Desk.path_of(d: Desk, id: str) -> Option<str> {
+    if id == RECORDING { return if d.a.state.recorded() is .Some(r) && !r.path.is_empty() { .Some(r.path.clone()) } else { .None } }
     let m = if d.a.state.model.message_at(id) is .Some(i) { d.a.state.model.messages[i].clone() } else { d.a.state.page.messages[d.a.state.page.messages.find_index({ x => x.id == id })?].clone() }
     let f = wb_model.file_of(m.body)?
     if has_file(m) || f.state is .Failed { .Some(f.path.clone()) } else { .None }

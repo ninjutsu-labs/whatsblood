@@ -83,6 +83,9 @@ pub enum Ask {
     AtLogin { wish: Option<bool> }
     /// Looks how much room everything takes, and with `sweep` removes the files before.
     Weigh { sweep: bool }
+    Mic { ask: MicAsk }
+    /// A file that we made and nobody needs.
+    DropFile { path: str }
     /// The next letters go into the message field.
     FocusText
     /// Replace the whole text of the composer.
@@ -136,6 +139,7 @@ pub enum Msg {
     Poll { it: PollMsg }
     Crowd { it: CrowdMsg }
     Prefs { it: PrefsMsg }
+    Voice { it: VoiceMsg }
     Link { it: LinkMsg }
     /// The choice above the message field after an "@", see `State.calling`. Without a row the lit one is taken.
     CallBy { by: i64 }
@@ -211,6 +215,14 @@ pub struct State {
     /// There is a client that can end the link. Before that nothing offers it.
     pub can_unlink: bool = false
     pub storage: Storage = Storage {}
+    /// Here one can record.
+    pub can_record: bool = false
+    /// By chat. At most one is going.
+    pub recordings: Map<str, Recording> = Map.new<str, Recording>()
+    /// The chat whose file is being made.
+    pub making: str = ""
+    /// Counts the recordings, so that news of an older one is known as such.
+    pub mic: u64 = 0
     pub prefs_tab: PrefsTab = .General
     /// The time in milliseconds since 1970, and the local zone in seconds. The loop sets both.
     pub now_ms: i64 = 0
@@ -863,6 +875,8 @@ pub fn State.update(mut s: State, move msg: Msg) {
             else if !s.chosen.is_empty() { s.chosen = "" }
             else if s.tray.files.len() > 1 { s.over = .Discard }
             else if !s.tray.files.is_empty() { s.throw_away() }
+            // What was said is not thrown away by this key.
+            else if s.recorded() is .Some(r) && r.going { s.voice_update(.Stop) }
             else if s.reply is .Some(_) { s.reply = .None }
             else if s.finding is .Some(_) { s.finding = .None }
             else if s.page_open { s.page_open = false }
@@ -872,6 +886,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .Board { it } => s.board_update(it)
         .Poll { it } => s.poll_update(it)
         .Crowd { it } => s.crowd_update(it)
+        .Voice { it } => s.voice_update(it)
         .Prefs { it } => s.prefs_update(it)
         .Link { it } => s.link_update(it)
         .CallBy { by } => s.call_by(by)

@@ -21,7 +21,7 @@ pub struct Storage {
 
 /// A file that came here whole. What the client still works on has other endings, and is its own. A pasted picture may be all there is
 /// of a message that waits to be sent, in any chat.
-pub fn is_whole(name: str) -> bool { !name.starts_with("pasted-") && !name.ends_with(".part") && !name.ends_with(".new") && !name.ends_with(".state") }
+pub fn is_whole(name: str) -> bool { !name.starts_with("pasted-") && !name.starts_with(RECORDED) && !name.ends_with(".part") && !name.ends_with(".new") && !name.ends_with(".state") }
 
 /// How much room there is. What cannot be read counts nothing.
 pub fn weigh(store: str, files: str) -> Room needs { std.sys.Fs } {
@@ -65,6 +65,7 @@ pub fn State.needed_files(s: State) -> Vec<str> {
     let out: Vec<str> = []
     for f in s.tray.files { out.push(f.path.clone()) }
     for (_, tray) in s.trays.entries() { for f in tray.files { out.push(f.path.clone()) } }
+    for (_, r) in s.recordings.entries() { if !r.path.is_empty() { out.push(r.path.clone()) } }
     for m in s.model.messages { if m.unsent() && wb_model.file_of(m.body) is .Some(f) { out.push(f.path.clone()) } }
     out
 }

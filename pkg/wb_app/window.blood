@@ -26,6 +26,8 @@ pub struct Desk {
     /// Files to look at, and how many of these looks are not back yet.
     pub glances: Vec<Glance> = []
     pub film_asks: Vec<FilmAsk> = []
+    /// For the thread that listens: which recording, what to do, and where its file goes.
+    pub mic_asks: Vec<(u64, MicAsk, str)> = []
     /// The code whose picture is on the graphics card.
     priv code_shown: Option<wb_model.Code> = .None
     /// The messages whose files were here when somebody looked.
@@ -68,6 +70,7 @@ priv fn find_id() -> ui.Id { ui.key("window").child("parts").child("main").child
 fn front_id() -> ui.Id { ui.key("window").child("front") }
 priv fn pass_id() -> ui.Id { front_id().child("over").child("panel").child("search") }
 priv fn viewer_id() -> ui.Id { front_id().child("photo").child("viewer") }
+priv fn record_id() -> ui.Id { ui.key("window").child("parts").child("main").child("compose").child("record") }
 priv fn editor_id() -> ui.Id {
     ui.key("window").child("parts").child("main").child("compose").child("bar").child("write").child("text")
 }
@@ -189,10 +192,12 @@ priv fn Desk.keep_focus(mut d: Desk) {
         if at != find_id() { d.scene.input_with(mut d.a, .Focus { id: find_id() }, draw, on) }
         return
     }
-    if at == editor_id() { d.to_text = false; return }
+    // A recording stands where the message field is.
+    let field = if d.a.state.recorded() is .Some(_) { record_id() } else { editor_id() }
+    if at == field { d.to_text = false; return }
     if !d.to_text && (at == search_id() || at == find_id() || (!at.is_none() && d.scene.focus_visible())) { return }
     d.to_text = false
-    d.scene.input_with(mut d.a, .Focus { id: editor_id() }, draw, on)
+    d.scene.input_with(mut d.a, .Focus { id: field }, draw, on)
 }
 
 /// Where the bubble is that a reaction is being chosen for, or whose menu is open. Both are drawn beside it.
@@ -451,6 +456,8 @@ pub fn Desk.serve(mut d: Desk) needs { std.sys.Fs } {
                 }
             }
             .Film { ask } => d.film_asks.push(ask.clone())
+            .Mic { ask } => d.mic_asks.push((d.a.state.mic, ask, std.path.join(d.files, "${RECORDED}${d.a.state.now_ms}-${d.a.state.mic}${RECORD_END}")))
+            .DropFile { path } => d.errands.push(.Drop { path: path.clone() })
             .FocusSearch => {}
             .FocusText => { d.to_text = true; d.to_find = false }
             .FocusPass => d.to_pass = true
@@ -493,6 +500,7 @@ pub fn Desk.turn(mut d: Desk, mut sh: ui.Window, l: Line) -> ui.engine.FrameKind
     d.errands_(sh, l)
     d.exchange_looks(mut sh, l)
     d.show_film(mut sh, l)
+    d.show_mic(l)
     d.show_code(mut sh)
     d.talk()
     d.exchange(l)
