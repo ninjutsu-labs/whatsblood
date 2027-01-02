@@ -22,8 +22,10 @@ priv fn option(args: Vec<str>, name: str) -> str {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, WinStart, std.Unsafe, wb_windows.Win, ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.sys.FsSys, WinStart, std.Unsafe, wb_windows.Win, ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {
         let args = std.os.args()
+        // Everything beside the store is named after it, and messages remember these names. So it has one spelling.
+        for i in 1..args.len() { if args[i - 1] == "--store" { args[i] = whole_path(args[i]) } }
         if args.contains("--version") {
             let _ = join_console()
             let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${words.APP} ${VERSION}\n").view_of())

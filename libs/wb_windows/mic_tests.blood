@@ -1,6 +1,8 @@
 namespace wb_windows
 
-test "without a microphone it says so, and with one it opens, listens and closes" {
+/// On a computer without a microphone, like the one that runs our tests, this proves only the first half. That sound comes has to be
+/// heard by a person.
+test "without a microphone it says so, and with one it opens and closes" {
     if !(std.os.target() is .Windows) { return }
     provide { Win, std.Unsafe, std.sys.Host } {
         match (try open_mic()) {

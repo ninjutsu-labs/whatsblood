@@ -253,9 +253,7 @@ test "Windows hears what we wrote" {
         assert read is .Some(v) && v.length_ms == 1000
         if !(std.os.target() is .Windows) { return }
         let .Some(v) = read else { return }
-        // Some editions of Windows have nothing that plays sound.
-        let opened = try wb_windows.open_opus(move v)
-        let .Ok(o) = move opened else { return }
+        let o = wb_windows.open_opus(move v)?
         defer o.close()
         let (got, off): (Vec<u8>, f64) = ([], 0.0)
         while o.read()? is .Some((_, piece)) { got.append_move(piece.clone()) }

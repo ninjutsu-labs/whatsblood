@@ -47,20 +47,28 @@ priv fn whole_files(folder: str) -> Vec<(str, u64)> needs { std.sys.Fs } {
 }
 
 /// A recording that was never sent is over when the window closes, and nobody could find its file again. So it goes at the next start.
-/// One that a message shows stays. What is newer than an hour may belong to a second window.
+/// One that a message shows stays. Its name alone decides, because a path can be written in many ways. Whenever it is not sure, the file
+/// stays. What is newer than an hour may belong to a second window.
 pub fn clear_recordings(mut s: wb_store.Store, folder: str, now_ms: i64) needs { std.sys.Fs } {
     if folder.is_empty() { return }
     let .Ok(all) = (try std.sys.Fs.list(folder)) else { return }
+    let old: Vec<str> = []
     for f in all {
-        if !f.name.starts_with(RECORDED) { continue }
         let parts = f.name.split("-")
-        if parts.len() < 2 { continue }
+        if !f.name.starts_with(RECORDED) || parts.len() < 2 { continue }
         let stamp: Option<i64> = try std.text.parse_i64(parts[1])
-        let .Some(at) = stamp else { continue }
-        if at > now_ms - 3_600_000 { continue }
-        let path = std.path.join(folder, f.name)
-        if (try s.shows(path)) is .Ok(x) && !x { drop_file(path) }
+        if stamp is .Some(at) && at <= now_ms - 3_600_000 { old.push(f.name.clone()) }
     }
+    if old.is_empty() { return }
+    let .Ok(paths) = (try s.paths_with(RECORDED)) else { return }
+    let shown: Vec<str> = [last_part(p) for p in paths]
+    for name in old { if !shown.contains(name.lower()) { drop_file(std.path.join(folder, name)) } }
+}
+
+/// The name of a file, whichever system wrote its path.
+priv fn last_part(path: str) -> str {
+    let parts = path.replace("\\", "/").split("/")
+    parts[parts.len() - 1].lower()
 }
 
 priv fn name_alone(path: str) -> str { (std.path.file_name(path) ?? path.clone()).lower() }
