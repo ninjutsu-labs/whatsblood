@@ -676,6 +676,7 @@ pub fn State.seen(mut s: State) {
 fn State.stop_typing(mut s: State) {
     if !s.typing { return }
     s.typing = false
+    if s.blocked_here() { return }
     s.out.push(.Typing { chat: s.model.current.clone(), on: false })
 }
 
