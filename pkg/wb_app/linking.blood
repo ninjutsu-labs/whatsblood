@@ -106,7 +106,8 @@ fn State.link_hears(mut s: State, codes: bool) {
         return
     }
     if s.linking.page is .Code && s.model.codes.is_empty() { s.drip() }
-    s.linking.since = s.now_ms
+    // While codes are shown WhatsApp may ask for a new secret in them. They take the place of the old ones, and the time goes on.
+    if !(s.linking.page is .Code) { s.linking.since = s.now_ms }
     s.linking.page = if s.model.codes.is_empty() { .None } else { .Code }
     // Linked. Whoever links again reads it again.
     if s.model.codes.is_empty() { s.linking.agreed = false }

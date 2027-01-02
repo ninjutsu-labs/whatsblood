@@ -422,3 +422,23 @@ test "a client that goes on after it has halted takes the card away, but not the
     s.take(.Linked { link: .Connecting })
     assert s.linking.halt is .Some(.WrongClock { .. })
 }
+
+test "codes with a new secret take the place of the old ones, and no minute begins anew" {
+    let s = State.new(.Blood, false)
+    s.now_ms = 1_000_000
+    s.linking.agreed = true
+    s.linking.page = .Waiting
+    s.take(.Codes { codes: [wb_model.Code { text: "one" }, wb_model.Code { text: "two" }, wb_model.Code { text: "three" }] })
+    let began = s.linking.since
+    s.now_ms += FIRST_MS + 1000
+    assert s.code_now() is .Some(c) && c.text == "two"
+    s.take(.Codes { codes: [wb_model.Code { text: "new one" }, wb_model.Code { text: "new two" }, wb_model.Code { text: "new three" }] })
+    assert s.linking.since == began && s.linking.page is .Code
+    assert s.code_now() is .Some(c) && c.text == "new two"
+    // When all are over and the person asks again, the time does begin.
+    s.now_ms += 10 * LATER_MS
+    let _ = s.link_turn()
+    assert s.linking.page is .Old
+    s.take(.Codes { codes: [wb_model.Code { text: "later" }] })
+    assert s.linking.since == s.now_ms
+}
