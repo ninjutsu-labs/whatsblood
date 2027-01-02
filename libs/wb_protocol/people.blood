@@ -138,6 +138,10 @@ fn Client.source(c: Client, n: Node) -> Source needs { Vault } fails { VaultErro
     if b.moved is .None {
         if writer.server == USER_SERVER && b.jid.server == LID_SERVER { alias = .Some(writer) }
         else if empty_to_none(n.address(number)) is .Some(a) { if a.server == USER_SERVER { alias = .Some(Jid { user: a.user.clone(), server: USER_SERVER, device: writer.device }) } }
+        // The server need not say the number, and what lies there counts all the same: above all the key of the account.
+        else if b.jid.server == LID_SERVER && !mine && c.entry("number/${b.jid.user}")? is .Some(data) {
+            alias = .Some(Jid { user: (std.bytes.to_str(data) ?? fail VaultError.Damaged).clone(), server: USER_SERVER, device: writer.device })
+        }
     }
     Source { chat, from: b.jid.clone(), mine, alias, learned, moved }
 }
