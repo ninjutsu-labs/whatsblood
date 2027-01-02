@@ -42,7 +42,8 @@ test "Windows decodes a voice note, all of it and from the middle" {
             }
             // 48 values of two bytes in a millisecond.
             assert bytes == (length * 96).to_u64() && (length == 0 || first == to)
-            assert loud > bytes / 4
+            // After the end there is nothing to hear.
+            assert length == 0 || loud > bytes / 4
         }
     }
 }
