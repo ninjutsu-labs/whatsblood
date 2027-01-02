@@ -1,0 +1,42 @@
+namespace wb_live
+
+priv fn picture(id: str, path: str) -> wb_model.Message {
+    wb_model.Message { id: id.clone(), chat: "1@lid", from: "1@lid", name: "", at: 5, body: .Photo { file: wb_model.File { name: "a.jpg", mime: "image/jpeg", bytes: 1, path: path.clone(), state: .Ready }, caption: "" } }
+}
+
+test "a file that another message shows stays, however our folder was spelled when it came" {
+    let place = wb_protocol.Place.made_up(.Photo, "image/jpeg", 7)
+    let name = "${std.enc.hex_str(place.plain)}.jpg"
+    for was in ["/h/files/", "/old/files/", "h/files/", "/h/./files/", "/h//files/", "/H/Files/", "C:\\h\\files\\", "C:/h/files\\"] {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/h/files")?
+            std.sys.Fs.write("/h/files/$name", [1])?
+            let shared = std.sync.Shared.new_mutex<wb_store.Store>(move wb_store.Store.memory()?)
+            defer std.sync.Shared.release_mutex_with<wb_store.Store>(move shared) { move s => s.close() }
+            provide { StoreKeep(shared) } {
+                let f = Files { dir: "/h/files" }
+                let _ = Keep.commit([], [], [.Arrived { message: picture("A", "$was$name") }, .Arrived { message: picture("B", "$was$name") }], [])?
+                for (id, stays) in [("A", true), ("B", false)] {
+                    let _ = Keep.commit([], [], [.Gone { chat: "1@lid", id: id.clone() }], [])?
+                    for g in Keep.gone(true)? ?? [] { assert f.let_go(g, .Some(place.clone()))? }
+                    assert std.sys.Fs.exists("/h/files/$name")? == stays
+                }
+            }
+        }
+    }
+}
+
+test "our folder has one spelling, and unlinking leaves nothing of it" {
+    provide { std.sys.MemFs } {
+        for dir in ["/h/keys", "/h/app.db-files", "/h/other"] {
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.Fs.write(std.path.join(dir, "x"), [1])?
+        }
+        for name in ["app.db", "app.db-wal", "mine.txt"] { std.sys.Fs.write(std.path.join("/h", name), [1])? }
+        for dir in ["/h/keys", "/h/./keys", "/h//keys/", "/h/other/../keys"] { assert plain_folder(dir) == "/h/keys" }
+        delete_all("/h/app.db", "/h/keys")?
+        let left = [f.name.clone() for f in std.sys.Fs.list("/h")?]
+        left.sort()
+        assert left == ["mine.txt", "other"]
+    }
+}

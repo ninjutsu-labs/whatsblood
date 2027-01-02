@@ -311,12 +311,14 @@ priv fn by_hand(path: str, sql: str) -> i64 needs { std.sys.Fs } fails { bsqlite
 test "a file without a number gets one and keeps its messages, and a file of a newer program is left alone" {
     provide { std.sys.MemFs } {
         // As the first program made it, which had no numbers and no secrets.
-        assert by_hand("/v.db", "${STEP_1}; DROP TABLE secret; INSERT INTO chat(id, name) VALUES ('a', 'A'); INSERT INTO msg VALUES (10240, 'a', '1', 'x', 'X', 10, 0, 'old', 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)")? == 0
+        assert by_hand("/v.db", "${STEP_1}; DROP TABLE secret; INSERT INTO chat(id, name) VALUES ('a', 'A'); INSERT INTO msg VALUES (10240, 'a', '1', 'x', 'X', 10, 0, 'old', 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL), (10241, 'a', '2', 'x', 'X', 10, 1, '', 0, 0, 'a', 'image/jpeg', 1, 'C:\\f/long name.jpg', 1, 1, 0, 2, NULL, NULL, NULL, NULL)")? == 0
         let again = Store.open("/v.db")?
         let page = try again.page("a", "", 50)
+        let found = try { [again.shows("/g/long name.jpg")?, again.shows("/g/name.jpg")?] }
         again.close()
         let (back, _) = page?
-        assert back.len() == 1 && back[0].id == "1" && by_hand("/v.db", "")? == STEPS.len.to_i64()
+        assert found? == [true, false]
+        assert back.len() == 2 && back[0].id == "1" && by_hand("/v.db", "")? == STEPS.len.to_i64()
 
         assert by_hand("/v.db", "PRAGMA user_version=99")? == 99
         let before = std.sys.Fs.read("/v.db")?

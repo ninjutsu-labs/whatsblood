@@ -323,7 +323,7 @@ priv fn Wire.work_sealed(w: Wire, t: Target, dir: str) -> Over
 pub fn delete_all(store: str, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     // The keys first: then nobody can go on with this link, whatever happens next. The store last: what
     // lies beside it belongs to it, and must not meet a new one.
-    for path in [dir.clone(), "$store-wal", "$store-shm", "$store-journal", store.clone()] {
+    for path in [dir.clone(), "$store-files", "$store-wal", "$store-shm", "$store-journal", store.clone()] {
         if std.sys.Fs.exists(path)? { std.sys.Fs.remove_tree(path)? }
     }
 }

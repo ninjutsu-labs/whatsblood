@@ -58,9 +58,17 @@ pub fn Store.gone(mut s: Store, again: bool) -> Option<Vec<Gone>> needs { std.sy
     .Some(out)
 }
 
-/// Whether a message shows the file at this path. The same picture in two chats is one file.
+/// Whether a message shows a file with the name of this one, in whatever folder. The same picture in two chats is one file, and
+/// its name says what is in it. When in doubt it is the same file, and stays.
 pub fn Store.shows(mut s: Store, path: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
-    !s.db.query_params("SELECT 1 FROM msg INDEXED BY msg_path WHERE path = ? AND path > '' LIMIT 1", [t(path)])?.is_empty()
+    !s.db.query_params("SELECT 1 FROM msg INDEXED BY msg_stored WHERE stored = ? AND stored > '' LIMIT 1", [t(name_in(path))])?.is_empty()
+}
+
+fn name_in(path: str) -> str {
+    let at: u64 = 0
+    let all = std.bytes.of_str(path)
+    for i in 0..all.len() { if all[i] == '/' || all[i] == '\\' { at = i + 1 } }
+    path[at..]
 }
 
 /// The files of `done` are deleted, and those of `stuck` could not be: nothing else waits for them. Goes on with what is being
