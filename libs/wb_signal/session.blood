@@ -20,9 +20,9 @@ priv const MAX_OLD: u64 = 40
 priv const MAX_TRIED: u64 = 5
 
 /// A chain gives each message its own key and forgets how it got there.
-priv struct Chain {
-    priv key: [u8; 32]
-    priv index: u32
+struct Chain {
+    key: [u8; 32]
+    index: u32
 }
 
 priv struct Skipped {
@@ -30,11 +30,15 @@ priv struct Skipped {
     priv seed: [u8; 32]
 }
 
-priv struct Receiving {
-    priv ratchet: [u8; 32]
-    priv chain: Chain
+/// A chain of somebody else. Groups use it too, see `group.blood`.
+struct Receiving {
+    /// The sender's public key that this chain belongs to.
+    ratchet: [u8; 32]
+    chain: Chain
     priv skipped: Vec<Skipped>
 }
+
+fn Receiving.new(ratchet: [u8; 32], move chain: Chain) -> Receiving { Receiving { ratchet, chain, skipped: [] } }
 
 /// What the other side needs to start the session, sent along until it answers.
 @derive(Copy)
@@ -118,7 +122,7 @@ priv fn x3dh(secrets: [[u8; 32]]) -> ([u8; 32], [u8; 32]) {
 }
 
 /// Takes the seed of the next message key and moves the chain on.
-priv fn Chain.next(mut c: Chain) -> [u8; 32] {
+fn Chain.next(mut c: Chain) -> [u8; 32] {
     let one: [u8; 1] = [1]
     let two: [u8; 1] = [2]
     let seed = hmac_sha256(c.key, one)
@@ -222,7 +226,7 @@ priv fn Session.turn(mut s: Session, theirs: [u8; 32]) needs { std.sys.Random } 
 }
 
 /// The seed for message number `counter`, keeping those of the messages it jumps over.
-priv fn Receiving.seed(mut r: Receiving, counter: u32) -> [u8; 32] fails { SignalError } {
+fn Receiving.seed(mut r: Receiving, counter: u32) -> [u8; 32] fails { SignalError } {
     if counter < r.chain.index {
         for i in 0..r.skipped.len() {
             if r.skipped[i].index == counter {
@@ -395,20 +399,22 @@ pub fn Record.save(r: Record) -> Vec<u8> {
             },
         }
         out.push(s.receiving.len().to_u8())
-        for c in s.receiving {
-            out.push_bytes(c.ratchet)
-            c.chain.save(mut out)
-            out.push_u32_le(c.skipped.len().to_u32())
-            for k in c.skipped {
-                out.push_u32_le(k.index)
-                out.push_bytes(k.seed)
-            }
-        }
+        for c in s.receiving { c.save(mut out) }
     }
     out
 }
 
-priv fn Chain.save(c: Chain, mut out: Vec<u8>) {
+fn Receiving.save(c: Receiving, mut out: Vec<u8>) {
+    out.push_bytes(c.ratchet)
+    c.chain.save(mut out)
+    out.push_u32_le(c.skipped.len().to_u32())
+    for k in c.skipped {
+        out.push_u32_le(k.index)
+        out.push_bytes(k.seed)
+    }
+}
+
+fn Chain.save(c: Chain, mut out: Vec<u8>) {
     out.push_bytes(c.key)
     out.push_u32_le(c.index)
 }
@@ -437,27 +443,29 @@ pub fn Record.load(data: [u8]) -> Record fails { SignalError } {
         let receiving: Vec<Receiving> = []
         let chains = saved_byte(mut from)?.to_u64()
         if chains > MAX_CHAINS { fail SignalError.Malformed }
-        for _c in 0..chains {
-            let shown = saved_key(mut from)?
-            let chain = saved_chain(mut from)?
-            let skipped: Vec<Skipped> = []
-            let missing = saved_number(mut from)?
-            if missing > MAX_SKIP { fail SignalError.Malformed }
-            for _k in 0..missing { skipped.push(Skipped { index: saved_number(mut from)?, seed: saved_key(mut from)? }) }
-            receiving.push(Receiving { ratchet: shown, chain, skipped })
-        }
+        for _c in 0..chains { receiving.push(saved_receiving(mut from)?) }
         sessions.push(Session { ours, theirs, base, root, ratchet, sending, previous, receiving, pending })
     }
     if !from.is_empty() { fail SignalError.Malformed }
     Record { sessions }
 }
 
-priv fn saved_byte(mut r: std.bytes.Reader) -> u8 fails { SignalError } { r.u8() ?? fail SignalError.Malformed }
+fn saved_receiving(mut from: std.bytes.Reader) -> Receiving fails { SignalError } {
+    let ratchet = saved_key(mut from)?
+    let chain = saved_chain(mut from)?
+    let skipped: Vec<Skipped> = []
+    let missing = saved_number(mut from)?
+    if missing > MAX_SKIP { fail SignalError.Malformed }
+    for _k in 0..missing { skipped.push(Skipped { index: saved_number(mut from)?, seed: saved_key(mut from)? }) }
+    Receiving { ratchet, chain, skipped }
+}
 
-priv fn saved_number(mut r: std.bytes.Reader) -> u32 fails { SignalError } { r.u32_le() ?? fail SignalError.Malformed }
+fn saved_byte(mut r: std.bytes.Reader) -> u8 fails { SignalError } { r.u8() ?? fail SignalError.Malformed }
 
-priv fn saved_key(mut r: std.bytes.Reader) -> [u8; 32] fails { SignalError } {
+fn saved_number(mut r: std.bytes.Reader) -> u32 fails { SignalError } { r.u32_le() ?? fail SignalError.Malformed }
+
+fn saved_key(mut r: std.bytes.Reader) -> [u8; 32] fails { SignalError } {
     key32(r.take(32) ?? fail SignalError.Malformed) ?? fail SignalError.Malformed
 }
 
-priv fn saved_chain(mut r: std.bytes.Reader) -> Chain fails { SignalError } { Chain { key: saved_key(mut r)?, index: saved_number(mut r)? } }
+fn saved_chain(mut r: std.bytes.Reader) -> Chain fails { SignalError } { Chain { key: saved_key(mut r)?, index: saved_number(mut r)? } }

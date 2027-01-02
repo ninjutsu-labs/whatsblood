@@ -1,0 +1,207 @@
+/// Messages to a group ("sender keys"). Each device of a member has a key of its own for the group and gives it to
+/// the other devices once, inside of a one-to-one session. After that it encrypts each message once, for all.
+///
+/// A key is a chain as in `session.blood`, and a pair for signing: everybody in the group knows the chain, so
+/// only the signature tells who wrote. There is no healing as in a session of two: whoever gets hold of a chain
+/// reads on until the sender makes a new one, which has to happen whenever somebody leaves.
+///
+/// Written from what these messages have to look like for others, and read from the original library in
+/// `vectors_tests.blood`. Nothing here touches disk or network, and a record only changes when an
+/// operation succeeds.
+namespace wb_signal
+
+/// So many keys of one device stay usable, for late messages.
+priv const MAX_KEYS: u64 = 5
+priv const SIGNATURE_SIZE: u64 = 64
+
+/// Our own key for one group.
+pub struct GroupSender {
+    priv id: u32
+    priv chain: Chain
+    priv signing: KeyPair
+}
+
+/// The keys of one device of somebody else, for one group.
+pub struct GroupRecord {
+    /// The newest is last. `ratchet` is the public key for the signatures.
+    priv keys: Vec<Given>
+}
+
+priv struct Given {
+    priv id: u32
+    priv line: Receiving
+}
+
+priv struct GroupKeys {
+    priv cipher: [u8; 32]
+    priv iv: [u8; 16]
+}
+
+priv fn GroupKeys.from_seed(seed: [u8; 32]) -> GroupKeys {
+    let zero: [u8; 32] = [0; 32]
+    let all = hkdf_sha256(seed, zero, std.bytes.of_str("WhisperGroup"), 48)
+    let k = GroupKeys { cipher: [0; 32], iv: [0; 16] }
+    for i in 0..16 { k.iv[i] = all[i] }
+    for i in 0..32 { k.cipher[i] = all[16 + i] }
+    std.mem.volatile_zero(mut all)
+    k
+}
+
+priv fn GroupKeys.wipe(mut k: GroupKeys) {
+    std.mem.volatile_zero(mut k.cipher)
+    std.mem.volatile_zero(mut k.iv)
+}
+
+/// Both messages have the same numbers in front: which key, and how far its chain is.
+priv struct Parts {
+    id: u32
+    index: u32
+    /// The encrypted text, or the key of the chain.
+    third: Vec<u8>
+    signing: Option<[u8; 32]>
+}
+
+priv fn Parts.read(body: [u8]) -> Parts fails { SignalError } {
+    let id: Option<u32> = .None
+    let index: Option<u32> = .None
+    let third: Vec<u8> = []
+    let signing: Option<[u8; 32]> = .None
+    try {
+        let r = proto.Reader.new(body, proto.Options {})?
+        while r.next(body)? is .Some(f) {
+            match f.number() {
+                1 => id = .Some(r.uint32(body, f)?),
+                2 => index = .Some(r.uint32(body, f)?),
+                3 => third = r.bytes(body, f)?,
+                4 => signing = .Some(read_key(r.bytes_view(body, f)?)?),
+                _ => (),
+            }
+        }
+    } catch {
+        proto.Error { .. } => fail SignalError.Malformed,
+        e => fail e,
+    }
+    if third.is_empty() { fail SignalError.Malformed }
+    Parts { id: id ?? fail SignalError.Malformed, index: index ?? fail SignalError.Malformed, third, signing }
+}
+
+priv fn start_message(id: u32, index: u32, third: [u8]) -> proto.Writer {
+    let w = proto.Writer.new()
+    w.present_uint32(1, id)
+    w.present_uint32(2, index)
+    w.present_bytes(3, third)
+    w
+}
+
+pub fn GroupSender.new() -> GroupSender needs { std.sys.Random } fails { SignalError } {
+    let random = try { random_bytes(36)? } catch { _ => fail SignalError.NoRandom }
+    let signing = try { KeyPair.generate()? } catch { _ => fail SignalError.NoRandom }
+    // 31 bits, as the others do.
+    let id = (random[32].to_u32() | random[33].to_u32() << 8 | random[34].to_u32() << 16 | random[35].to_u32() << 24) & 0x7fff_ffff
+    let key = key32(random[0..32]) ?? fail SignalError.NoRandom
+    std.mem.volatile_zero(mut random)
+    GroupSender { id, chain: Chain { key, index: 0 }, signing }
+}
+
+/// What the other devices need to read from here on. It is secret: send it through a session of two only.
+pub fn GroupSender.invitation(s: GroupSender) -> Vec<u8> {
+    let w = start_message(s.id, s.chain.index, s.chain.key)
+    w.present_bytes(4, public_key_bytes(s.signing.public))
+    let out: Vec<u8> = [VERSION]
+    out.push_bytes(w.finish())
+    out
+}
+
+pub fn GroupSender.seal(mut s: GroupSender, plain: [u8]) -> Vec<u8> needs { std.sys.Random } fails { SignalError } {
+    let chain = s.chain.clone()
+    let index = chain.index
+    let keys = GroupKeys.from_seed(chain.next())
+    defer keys.wipe()
+    let out: Vec<u8> = [VERSION]
+    out.push_bytes(start_message(s.id, index, aes_cbc_encrypt(keys.cipher, keys.iv, plain)).finish())
+    let signature = try { s.signing.sign(out)? } catch { _ => fail SignalError.NoRandom }
+    out.push_bytes(signature)
+    s.chain = chain
+    out
+}
+
+pub fn GroupRecord.new() -> GroupRecord { GroupRecord { keys: [] } }
+
+/// Takes in what `invitation` has made. The caller knows from which device it came, and keeps one record for each.
+pub fn GroupRecord.learn(mut r: GroupRecord, data: [u8]) fails { SignalError } {
+    check_version(data)?
+    let m = Parts.read(data[1..])?
+    let signing = m.signing ?? fail SignalError.Malformed
+    let key = key32(m.third) ?? fail SignalError.Malformed
+    for i in 0..r.keys.len() {
+        let old = r.keys[i].clone()
+        if old.id != m.id { continue }
+        // Many senders tell their key again with every message. Then ours is as good, and it has the skipped ones.
+        if old.line.ratchet == signing && m.index <= old.line.chain.index.saturating_add(MAX_SKIP) { return }
+        let _ = r.keys.remove(i) ?? fail SignalError.Malformed
+        break
+    }
+    r.keys.push(Given { id: m.id, line: Receiving.new(signing, Chain { key, index: m.index }) })
+    if r.keys.len() > MAX_KEYS { r.keys.drop_front(1) }
+}
+
+/// Opens a message of this device. Fails `NoSession` when it has not told us that key.
+pub fn GroupRecord.open(mut r: GroupRecord, data: [u8]) -> Vec<u8> fails { SignalError } {
+    check_version(data)?
+    if data.len() < 1 + SIGNATURE_SIZE { fail SignalError.Malformed }
+    let body = data[0..data.len() - SIGNATURE_SIZE]
+    let m = Parts.read(body[1..])?
+    for i in 0..r.keys.len() {
+        if r.keys[i].id != m.id { continue }
+        // First of all: everybody in the group could have written the rest.
+        if !xeddsa_verify(r.keys[i].line.ratchet, body, data[body.len()..]) { fail SignalError.BadSignature }
+        let line = r.keys[i].line.clone()
+        let keys = GroupKeys.from_seed(line.seed(m.index)?)
+        defer keys.wipe()
+        let plain = try { aes_cbc_decrypt(keys.cipher, keys.iv, m.third)? } catch { _ => fail SignalError.Malformed }
+        r.keys[i].line = line
+        return plain
+    }
+    fail SignalError.NoSession
+}
+
+/// The first byte of what is saved. A change of the formats below needs a new number.
+priv const SAVED_GROUP: u8 = 1
+
+/// To be kept secret: whoever has them can read on, and with a `GroupSender` also write.
+pub fn GroupRecord.save(r: GroupRecord) -> Vec<u8> {
+    let out: Vec<u8> = [SAVED_GROUP, r.keys.len().to_u8()]
+    for k in r.keys {
+        out.push_u32_le(k.id)
+        k.line.save(mut out)
+    }
+    out
+}
+
+pub fn GroupRecord.load(data: [u8]) -> GroupRecord fails { SignalError } {
+    let from = std.bytes.Reader.new(data)
+    if saved_byte(mut from)? != SAVED_GROUP { fail SignalError.Version }
+    let count = saved_byte(mut from)?.to_u64()
+    if count > MAX_KEYS { fail SignalError.Malformed }
+    let keys: Vec<Given> = []
+    for _ in 0..count { keys.push(Given { id: saved_number(mut from)?, line: saved_receiving(mut from)? }) }
+    if !from.is_empty() { fail SignalError.Malformed }
+    GroupRecord { keys }
+}
+
+pub fn GroupSender.save(s: GroupSender) -> Vec<u8> {
+    let out: Vec<u8> = [SAVED_GROUP]
+    out.push_u32_le(s.id)
+    s.chain.save(mut out)
+    out.push_bytes(s.signing.private)
+    out.push_bytes(s.signing.public)
+    out
+}
+
+pub fn GroupSender.load(data: [u8]) -> GroupSender fails { SignalError } {
+    let from = std.bytes.Reader.new(data)
+    if saved_byte(mut from)? != SAVED_GROUP { fail SignalError.Version }
+    let s = GroupSender { id: saved_number(mut from)?, chain: saved_chain(mut from)?, signing: KeyPair { private: saved_key(mut from)?, public: saved_key(mut from)? } }
+    if !from.is_empty() { fail SignalError.Malformed }
+    s
+}

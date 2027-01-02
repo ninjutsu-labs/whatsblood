@@ -208,3 +208,12 @@ test "a cancelled message is gone from the file, the search, the answers and the
         assert s.page("a", "", 9)?.0.is_empty() && s.chats()?[0].last.is_empty()
     }
 }
+
+test "a chat that gets another name keeps everything else" {
+    provide { std.sys.MemFs } {
+        let s = Store.memory()?
+        defer s.close()
+        let _ = s.commit([], [.Chats { chats: [wb_model.Chat { id: "g", name: "Old", group: true, unread: 2, last: "hi", last_at: 7 }] }, .Renamed { chat: "g", name: "New" }, .Renamed { chat: "x", name: "No" }])?
+        assert s.chats()? == [wb_model.Chat { id: "g", name: "New", group: true, unread: 2, last: "hi", last_at: 7 }]
+    }
+}

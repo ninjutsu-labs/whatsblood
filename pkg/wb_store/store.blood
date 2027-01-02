@@ -135,13 +135,13 @@ priv fn t(s: str) -> bsqlite.OwnedVal { bsqlite.OwnedVal.text(s) }
 priv fn n(v: u64) -> bsqlite.OwnedVal { .Int(v.to_i64()) }
 
 priv fn kind_of(body: wb_model.Body) -> u64 {
-    match body { .Text { .. } => 0, .Photo { .. } => 1, .Video { .. } => 2, .Audio { .. } => 3, .Document { .. } => 4, .Deleted => 5, .Unsupported => 6 }
+    match body { .Text { .. } => 0, .Photo { .. } => 1, .Video { .. } => 2, .Audio { .. } => 3, .Document { .. } => 4, .Deleted => 5, .Unsupported => 6, .Notice { .. } => 7 }
 }
 
 /// What the search looks through: the text, or the words below a file and the file's name.
 priv fn text_of(body: wb_model.Body) -> str {
     match body {
-        .Text { text } => text.clone()
+        .Text { text } | .Notice { text } => text.clone()
         .Photo { caption, .. } | .Video { caption, .. } | .Document { caption, .. } => caption.clone()
         .Audio { .. } | .Deleted | .Unsupported => ""
     }
@@ -287,6 +287,7 @@ priv fn body_from(rows: bsqlite.RowSet, r: u64) -> wb_model.Body {
         3 => .Audio { file }
         4 => .Document { file, caption: text }
         5 => .Deleted
+        7 => .Notice { text }
         _ => .Unsupported
     }
 }
@@ -395,7 +396,7 @@ pub fn Store.answer(mut s: Store, c: wb_model.Command) -> Option<wb_model.Event>
             s.set_unread(chat, 0)?
             .Some(.Unread { chat: chat.clone(), count: 0 })
         }
-        .SendText { .. } | .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Typing { .. } | .Fetch { .. } => .None
+        .SendText { .. } | .SendFiles { .. } | .Cancel { .. } | .Retry { .. } | .React { .. } | .Typing { .. } | .Fetch { .. } | .Trust { .. } => .None
     }
 }
 

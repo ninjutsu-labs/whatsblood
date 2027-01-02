@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"go.mau.fi/libsignal/ecc"
+	"go.mau.fi/libsignal/groups"
 	"go.mau.fi/libsignal/keys/identity"
 	"go.mau.fi/libsignal/keys/prekey"
 	"go.mau.fi/libsignal/protocol"
@@ -55,7 +56,10 @@ func writeSignalVectors(ctx context.Context, w io.Writer) error {
 		fmt.Fprintf(w, "    [\"%x\", \"%x\", \"%x\", \"%x\"],\n", private, public, message, signature)
 	}
 	fmt.Fprintln(w, "]")
-	return writeSessionVector(ctx, w)
+	if err := writeSessionVector(ctx, w); err != nil {
+		return err
+	}
+	return writeGroupVector(ctx, w)
 }
 
 // writeSessionVector has libsignal write to a device with known keys: the first
@@ -89,5 +93,30 @@ func writeSessionVector(ctx context.Context, w io.Writer) error {
 		fmt.Fprintf(w, "    \"%x\",\n", message)
 	}
 	_, err := fmt.Fprintln(w, "]")
+	return err
+}
+
+// writeGroupVector has libsignal write to a group: what the others need to read
+// it, and the first four messages.
+func writeGroupVector(ctx context.Context, w io.Writer) error {
+	sender := newContact(minaLID, minaPN, "Mina", keys.NewKeyPair())
+	name := protocol.NewSenderKeyName("group", protocol.NewSignalAddress("mina", 0))
+	builder := groups.NewGroupSessionBuilder(sender.store, signalSerializer)
+	invitation, err := builder.Create(ctx, name)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(w, "\n/// what the others need to read, and four messages of libsignal to a group")
+	fmt.Fprintln(w, "priv const GROUP_VECTOR: [str; 5] = [")
+	fmt.Fprintf(w, "    \"%x\",\n", invitation.Serialize())
+	cipher := groups.NewGroupCipher(builder, name, sender.store)
+	for _, text := range []string{"one", "two", "three", "four"} {
+		message, err := cipher.Encrypt(ctx, []byte(text))
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "    \"%x\",\n", message.(*protocol.SenderKeyMessage).SignedSerialize())
+	}
+	_, err = fmt.Fprintln(w, "]")
 	return err
 }

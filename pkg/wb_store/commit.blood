@@ -73,9 +73,10 @@ priv fn take(mut db: bsqlite.Database, e: wb_model.Event) -> Option<wb_model.Eve
         // Only for the eye, and comes many times a second.
         .Progress { .. } => {}
         .Unread { chat, count } => { let _ = db.exec_params("UPDATE chat SET unread = ? WHERE id = ?", [n(count), t(chat)])? }
+        .Renamed { chat, name } => { let _ = db.exec_params("UPDATE chat SET name = ? WHERE id = ?", [t(name), t(chat)])? }
         .Chats { chats } => { for c in chats { put_chat(mut db, c)? } }
         .Joined { chat, was } => join(mut db, chat, was)?
-        .Around { .. } | .Later { .. } | .Typing { .. } | .Linked { .. } | .Codes { .. } | .Trouble { .. } | .Found { .. } | .FoundIn { .. } => {}
+        .Around { .. } | .Later { .. } | .Typing { .. } | .Linked { .. } | .Codes { .. } | .Trouble { .. } | .NewKey { .. } | .Found { .. } | .FoundIn { .. } => {}
     }
     .Some(e.clone())
 }

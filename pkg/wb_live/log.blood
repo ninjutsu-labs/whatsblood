@@ -118,6 +118,8 @@ fn Fact.event(e: wb_protocol.Event) -> Option<Fact> {
         .MediaHosts(all) => "${all.len()} hosts for files",
         .PastChats(all) => "history, ${all.len()} chats",
         .Names(all) => "history, ${all.len()} names",
+        .Groups(all) => "${all.len()} groups",
+        .GroupNews { .. } => "a notice of a group",
         .PartSaved { progress } => "history part saved, $progress percent",
         .PartBroken { lost } => "history part broken, ${if lost { "given up" } else { "asked again" }}",
         .Refused(why) => "refused, ${short_number(why)}",
@@ -152,6 +154,7 @@ priv fn signal_word(e: wb_signal.SignalError) -> str {
 priv fn line_word(e: LineFault) -> str {
     match e {
         .Socket(.Protocol(.BadUpgrade { status, .. })) => "no websocket, status $status",
+        .Socket(.Protocol(.TooLarge { .. })) => "a websocket message that is too large",
         .Socket(.Protocol(_)) => "a websocket error",
         .Socket(.Transport(.NoAddress { .. })) => "no address for the server",
         .Socket(.Transport(.Timeout {})) => "the network timed out",

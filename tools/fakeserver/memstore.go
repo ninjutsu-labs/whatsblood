@@ -12,7 +12,7 @@ import (
 	"go.mau.fi/whatsmeow/util/keys"
 )
 
-var errNotSupported = errors.New("the fake phone has no groups")
+var errNotSupported = errors.New("the fake phone does not do this")
 
 // memStore is a libsignal store in memory: an identity, sessions and prekeys.
 type memStore struct {
@@ -20,6 +20,7 @@ type memStore struct {
 	registration uint32
 	known        map[string]*identity.Key
 	sessions     map[string]*record.Session
+	groups       map[string]*groupRecord.SenderKey
 	signed       *keys.PreKey
 	once         map[uint32]*keys.PreKey
 	lastOnce     uint32
@@ -27,7 +28,7 @@ type memStore struct {
 
 func newMemStore(own *identity.KeyPair, signed *keys.PreKey, registration uint32) *memStore {
 	return &memStore{own: own, registration: registration, signed: signed, once: map[uint32]*keys.PreKey{},
-		known: map[string]*identity.Key{}, sessions: map[string]*record.Session{}}
+		known: map[string]*identity.Key{}, sessions: map[string]*record.Session{}, groups: map[string]*groupRecord.SenderKey{}}
 }
 
 func (s *memStore) GetIdentityKeyPair() *identity.KeyPair { return s.own }
@@ -120,9 +121,10 @@ func (s *memStore) ContainsSignedPreKey(_ context.Context, id uint32) (bool, err
 }
 func (s *memStore) RemoveSignedPreKey(context.Context, uint32) error { return errNotSupported }
 
-func (s *memStore) StoreSenderKey(context.Context, *protocol.SenderKeyName, *groupRecord.SenderKey) error {
-	return errNotSupported
+func (s *memStore) StoreSenderKey(_ context.Context, name *protocol.SenderKeyName, k *groupRecord.SenderKey) error {
+	s.groups[name.GroupID()+" "+name.Sender().String()] = k
+	return nil
 }
-func (s *memStore) LoadSenderKey(context.Context, *protocol.SenderKeyName) (*groupRecord.SenderKey, error) {
-	return nil, errNotSupported
+func (s *memStore) LoadSenderKey(_ context.Context, name *protocol.SenderKeyName) (*groupRecord.SenderKey, error) {
+	return s.groups[name.GroupID()+" "+name.Sender().String()], nil
 }

@@ -82,7 +82,7 @@ pub fn file_of(body: Body) -> Option<view File> from { body } {
         .Video { file, .. } => .Some(file)
         .Audio { file } => .Some(file)
         .Document { file, .. } => .Some(file)
-        .Text { .. } | .Deleted | .Unsupported => .None
+        .Text { .. } | .Deleted | .Unsupported | .Notice { .. } => .None
     }
 }
 
@@ -126,7 +126,7 @@ priv fn Model.sort_chats(mut m: Model) {
 /// The preview line of `msg`, with the writer's name in front when it is a group.
 pub fn chat_line(msg: Message, group: bool) -> str {
     let line = preview(msg.body)
-    if group && msg.from != ME && !(msg.body is .Deleted) { "${one_line(msg.name)}: ${line}" } else { line }
+    if group && msg.from != ME && !(msg.body is .Deleted || msg.body is .Notice { .. }) { "${one_line(msg.name)}: ${line}" } else { line }
 }
 
 /// Makes the list row follow the newest loaded message after that message changed.
@@ -163,7 +163,7 @@ priv fn Model.arrived(mut m: Model, move msg: Message) -> Changed {
     let .Some(c) = m.chat_at(msg.chat) else { return .Nothing }
     if !mine {
         m.chats[c].typing = ""
-        if !(here && m.focused) { m.chats[c].unread += 1 }
+        if !(here && m.focused) && !(msg.body is .Notice { .. }) { m.chats[c].unread += 1 }
     }
     if msg.at >= m.chats[c].last_at {
         m.chats[c].last = chat_line(msg, m.chats[c].group)
@@ -316,7 +316,7 @@ priv fn words_of(body: Body) -> Option<str> {
     match body {
         .Text { text } => .Some(text.clone())
         .Photo { caption, .. } | .Video { caption, .. } | .Document { caption, .. } => .Some(caption.clone())
-        .Audio { .. } | .Unsupported | .Deleted => .None
+        .Audio { .. } | .Unsupported | .Deleted | .Notice { .. } => .None
     }
 }
 
@@ -329,6 +329,7 @@ priv fn with_text(move body: Body, text: str) -> Body {
         .Audio { file } => .Audio { file }
         .Text { .. } | .Unsupported => .Text { text: text.clone() }
         .Deleted => .Deleted
+        .Notice { text: said } => .Notice { text: said }
     }
 }
 
@@ -383,6 +384,7 @@ priv fn with_done(move body: Body, done: u64) -> Body {
         .Text { text } => .Text { text }
         .Deleted => .Deleted
         .Unsupported => .Unsupported
+        .Notice { text } => .Notice { text }
     }
 }
 
@@ -396,6 +398,7 @@ pub fn with_file(move body: Body, path: str, state: FileState) -> Body {
         .Text { text } => .Text { text }
         .Deleted => .Deleted
         .Unsupported => .Unsupported
+        .Notice { text } => .Notice { text }
     }
 }
 
@@ -508,6 +511,13 @@ pub fn Model.apply(mut m: Model, move e: Event) -> Changed {
         }
         // The window keeps these itself.
         .FoundIn { .. } => .Nothing
+        .Renamed { chat, name } => {
+            let .Some(i) = m.chat_at(chat) else { return .Nothing }
+            m.chats[i].name = move name
+            .Chats
+        }
+        // To be shown with the next part of the window.
+        .NewKey { .. } => .Nothing
         .Ticked { .. } | .Reacted { .. } | .FileChanged { .. } | .Edited { .. } | .Deleted { .. } | .Progress { .. } | .Gone { .. } => .Nothing
     }
 }

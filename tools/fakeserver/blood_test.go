@@ -408,7 +408,7 @@ func TestOurClientOnlyReads(t *testing.T) {
 	p.wait("message")
 	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
 	got := slices.Sorted(slices.Values(s.State().Kinds))
-	want := []string{"ack encrypt", "iq get encrypt", "iq set encrypt", "iq set passive", "iq set w:m", "receipt hist_sync", "receipt inactive",
+	want := []string{"ack encrypt", "iq get encrypt", "iq get w:g2", "iq set encrypt", "iq set passive", "iq set w:m", "receipt hist_sync", "receipt inactive",
 		"receipt peer_msg", "receipt sender", "receipt server-error"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the client has said %q", got)
@@ -491,6 +491,48 @@ func TestOurClientChangesItsKeyWhileItRuns(t *testing.T) {
 		waitFor(t, s, "the client to be gone", inPhase("closed"))
 		p = startProbe(t, s, file)
 		p.wait("link Link.Connected")
+	}
+}
+
+// Mina has a new phone. What she writes waits for a yes, over a new start too,
+// and then it comes. The client may do this also when it only reads.
+func TestOurClientReadsANewPhoneAfterAYes(t *testing.T) {
+	s := startServer(t, NoFault)
+	file := filepath.Join(t.TempDir(), "keep.db")
+	p := linkProbe(t, s, file, "--read-only")
+	say := func(text string) {
+		t.Helper()
+		if err := s.SendText(text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	say("from my old phone")
+	p.wait("message")
+	if err := s.NewMinaPhone(); err != nil {
+		t.Fatal(err)
+	}
+	who := minaLID.String()
+	say("one")
+	p.wait("new key " + who + " ~Mina 1")
+	say("two")
+	p.wait("new key " + who + " ~Mina 2")
+	waitFor(t, s, "all to be confirmed", func(State) bool { return s.Waiting() == 0 })
+	p.kill()
+	waitFor(t, s, "the client to be gone", inPhase("closed"))
+	p = startProbe(t, s, file, "--read-only")
+	p.wait("new key " + who + " ~Mina 2")
+	p.wait("link Link.Connected")
+	p.say("trust 300000000000009@lid") // nobody has asked about this one
+	p.say("trust " + who)
+	p.wait("new key " + who + " ~Mina 0")
+	for _, text := range []string{"one", "two"} {
+		if line := p.wait("message"); !strings.HasSuffix(line, text) {
+			t.Errorf("%q, want %q", line, text)
+		}
+	}
+	say("three")
+	if line := p.wait("message"); !strings.HasSuffix(line, "three") {
+		t.Errorf("%q", line)
 	}
 }
 
@@ -606,9 +648,14 @@ func TestOurClientWritesToAllDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.say("send " + minaLID.String() + " THREE is it you?")
-	p.wait("trouble " + minaLID.User + " has a new security key")
+	p.wait("new key " + minaLID.String() + " " + minaLID.User + " 1")
 	if got := s.State().Received; len(got) != 2 {
 		t.Errorf("the new phone has read %q", got)
+	}
+	p.say("trust " + minaLID.String())
+	p.wait("ticked THREE Ticks.Sent")
+	if got := s.State().Received; len(got) != 3 || got[2] != "is it you?" {
+		t.Errorf("after the yes the new phone has read %q", got)
 	}
 }
 
