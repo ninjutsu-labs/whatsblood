@@ -1,0 +1,199 @@
+/// What can be done with a whole chat: pin, mute, archive, mark as unread, clear and delete. A right click on its row opens the menu,
+/// and the button at the top of the open chat.
+namespace wb_app
+
+@derive(Copy, Eq, Show)
+pub enum ChatStep {
+    Menu
+    /// For how long?
+    Mute
+    /// Really take all messages away?
+    Clear
+    Drop
+}
+
+@derive(Copy, Eq, Show)
+pub enum ChatAct {
+    Pin { on: bool }
+    /// For so many seconds. 0: no longer, -1: without an end.
+    Mute { seconds: i64 }
+    Archive { on: bool }
+    Mark { on: bool }
+    Clear { stars: bool }
+    Drop
+    /// Opens the next question.
+    Ask { step: ChatStep }
+}
+
+/// What the menu offers for this chat, in its order.
+pub fn State.chat_acts(s: State, id: str) -> Vec<ChatAct> {
+    let .Some(i) = s.model.chat_at(id) else { return [] }
+    let c = s.model.chats[i]
+    let out: Vec<ChatAct> = []
+    if !c.archived { out.push(.Pin { on: c.pinned == 0 }) }
+    out.push(if c.is_muted(s.now_ms / 1000) { .Mute { seconds: 0 } } else { .Ask { step: .Mute } })
+    out.push(.Mark { on: c.unread == 0 && !c.marked })
+    out.push(.Archive { on: !c.archived })
+    out.push(.Ask { step: .Clear })
+    if s.may_drop(c) { out.push(.Ask { step: .Drop }) }
+    out
+}
+
+/// A group is left first. Whether I am still in it is only known of the open one.
+priv fn State.may_drop(s: State, c: wb_model.Chat) -> bool {
+    if !c.group { return true }
+    if c.id != s.model.current { return false }
+    if s.room is .Some(r) { !r.members.is_empty() && r.members.find_index({ m => m.me }) is .None } else { false }
+}
+
+/// Nothing changes here before the client says so.
+pub fn State.chat_do(mut s: State, id: str, what: ChatAct) {
+    let .Some(i) = s.model.chat_at(id) else { s.over = .None; return }
+    if what is .Ask { step } { s.lit = .None; s.over = .Chat { id: id.clone(), step }; return }
+    s.over = .None
+    let chat = id.clone()
+    if what is .Pin { on } && on && pinned_among(s.model.chats) >= wb_model.PINS_MOST { s.say(words.PINS_FULL); return }
+    if what is .Mark { on } && !on && s.model.chats[i].unread > 0 {
+        s.out.push(.MarkRead { chat: chat.clone() })
+        if !s.model.chats[i].marked { return }
+    }
+    s.crowd_serial += 1
+    let serial = s.crowd_serial
+    s.doing.push(serial)
+    s.out.push(match what {
+        .Pin { on } => .Pin { serial, chat, on }
+        .Mute { seconds } => .Mute { serial, chat, until: if seconds < 0 { wb_model.FOREVER } else if seconds == 0 { 0 } else { s.now_ms / 1000 + seconds } }
+        .Archive { on } => .Archive { serial, chat, on }
+        .Mark { on } => .Mark { serial, chat, on }
+        .Clear { stars } => .ClearChat { serial, chat, stars }
+        .Drop | .Ask { .. } => .DropChat { serial, chat }
+    })
+}
+
+priv fn pinned_among(all: Vec<wb_model.Chat>) -> u64 {
+    let n: u64 = 0
+    for c in all { if c.pinned != 0 { n += 1 } }
+    n
+}
+
+/// Somebody looks at the chat, so it is not unread any more.
+pub fn State.unmark(mut s: State, id: str) {
+    if s.model.chat_at(id) is .Some(i) && s.model.chats[i].marked {
+        let over = s.over.clone()
+        s.chat_do(id, .Mark { on: false })
+        s.over = over
+    }
+}
+
+/// The client says what became of it. Only a no is worth a word, the rest is seen.
+fn State.chat_done(mut s: State, serial: u64, why: wb_model.Why) {
+    let .Some(k) = s.doing.find_index({ x => x == serial }) else { return }
+    let _ = try s.doing.remove(k)
+    if why != .Nothing { s.say(words.why_not(why)) }
+}
+
+/// Up and down in the menu, by key, and Enter on what is lit.
+pub fn State.light_chat(mut s: State, by: i64) {
+    let .Chat { id, .. } = s.over else { return }
+    let all = s.chat_acts(id)
+    let n = all.len().to_i64()
+    if n == 0 { return }
+    if by == 0 {
+        let id = id.clone()
+        if s.lit is .Some(k) && k < all.len() { s.chat_do(id, all[k]) }
+        return
+    }
+    let at = match s.lit { .Some(k) => k.to_i64() + by, .None => if by > 0 { 0 } else { n - 1 } }
+    s.lit = .Some(((at + n) % n).to_u64())
+}
+
+priv fn face_of_act(what: ChatAct) -> (Icon, str) {
+    match what {
+        .Pin { on } => (.Pin, if on { words.PIN } else { words.UNPIN })
+        .Mute { .. } => (.Bell, words.UNMUTE)
+        .Mark { on } => (.Chats, if on { words.MARK_UNREAD } else { words.MARK_READ })
+        .Archive { on } => (.Archive, if on { words.ARCHIVE } else { words.UNARCHIVE })
+        .Ask { step } => match step { .Mute | .Menu => (.Muted, words.MUTE), .Clear => (.Close, words.CLEAR_CHAT), .Drop => (.Trash, words.DROP_CHAT) }
+        .Clear { .. } => (.Close, words.CLEAR_CHAT)
+        .Drop => (.Trash, words.DROP_CHAT)
+    }
+}
+
+priv const ACT_H: f32 = 36.0
+priv const ACTS_W: f32 = 240.0
+
+pub fn chat_panel(a: Scenery, id: str, step: ChatStep, t: Theme, mut v: ui.View<Msg>) {
+    match step {
+        .Menu => chat_menu(a, id, t, mut v)
+        .Mute => question(mut v, t, words.MUTE_HOW_LONG, if a.state.model.chat_at(id) is .Some(i) && a.state.model.chats[i].group { words.MUTE_GROUP_MORE } else { words.MUTE_MORE }) { mut v =>
+            for (key, label, seconds) in [("day", words.MUTE_HOURS, 8i64 * 3600), ("week", words.MUTE_WEEK, 7i64 * 86_400), ("ever", words.MUTE_ALWAYS, -1i64)] {
+                word_button(mut v, key, label, true, t, .ChatDo { id: id.clone(), what: .Mute { seconds } })
+            }
+        }
+        .Clear => question(mut v, t, words.CLEAR_ASK, words.CLEAR_MORE) { mut v =>
+            word_button(mut v, "all", words.CLEAR_ALL, true, t, .ChatDo { id: id.clone(), what: .Clear { stars: false } })
+            word_button(mut v, "stars", words.CLEAR_BUT_STARS, true, t, .ChatDo { id: id.clone(), what: .Clear { stars: true } })
+        }
+        .Drop => question(mut v, t, words.DROP_ASK, words.DROP_MORE) { mut v =>
+            word_button(mut v, "drop", words.DROP_CHAT, true, t, .ChatDo { id: id.clone(), what: .Drop })
+        }
+    }
+}
+
+priv fn question(mut v: ui.View<Msg>, t: Theme, ask: str, more: str, answers: |mut ui.View<Msg>| -> ()) {
+    middle_panel(mut v, t, 360.0) { mut v =>
+        v.text("ask", ask, ink(mut v, 16.0, t.text, true))
+        v.text("more", more, ink(mut v, 14.0, t.muted, false))
+        v.col("answers", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .End, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+            answers(mut v)
+            word_button(mut v, "keep", words.CANCEL, false, t, .Back)
+        })
+    }
+}
+
+priv fn chat_menu(a: Scenery, id: str, t: Theme, mut v: ui.View<Msg>) {
+    let all = a.state.chat_acts(id)
+    let st = v.style(ui.Style { bg: .Some(t.side), radius: 14.0, border_w: 1.0, border: .Some(t.line), pad: ui.Insets.all(5.0) })
+    let h = all.len().to_f32() * ACT_H + 10.0
+    let (x, y) = beside(a.spot, ui.Size.new(ACTS_W, h), v.vp())
+    v.rect("away", ui.Box { w: .Fill, h: .Fill })
+    v.on_click(.Back)
+    v.key(.Up, ui.Mods {}, .LightChat { by: -1 })
+    v.key(.Down, ui.Mods {}, .LightChat { by: 1 })
+    if a.state.lit is .Some(_) { v.key(.Enter, ui.Mods {}, .LightChat { by: 0 }) }
+    v.col("over", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }, |mut v| {
+        v.col("panel", ui.Box { style: st, w: .Fixed(ACTS_W), h: .Fixed(h) }, |mut v| {
+            for k in 0..all.len() {
+                let (which, label) = face_of_act(all[k])
+                let hard = all[k] == .Ask { step: .Drop }
+                let st_item = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(12.0, 0.0), hover_bg: .Some(t.hover), bg: if a.state.lit == .Some(k) { .Some(t.hover) } else { .None } })
+                v.row_ix(k, ui.Box { style: st_item, w: .Fill, h: .Fixed(ACT_H), gap: 12.0, align: .Center }, |mut v| {
+                    icon(mut v, "i", which, 19.0, if hard { t.accent_text } else { t.muted })
+                    v.text("t", label, ink(mut v, 14.5, if hard { t.accent_text } else { t.text }, false))
+                })
+                v.on_click(.ChatDo { id: id.clone(), what: all[k] })
+                v.describe_label(label)
+            }
+        })
+    })
+}
+
+/// The way into the archive, above the chats, when there is one.
+pub fn archive_row(s: State, t: Theme, mut v: ui.View<Msg>) {
+    if s.filter == .Archive {
+        v.row("archive", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            icon_button(mut v, "back", words.BACK, .Left, 32.0, t, t.text, .Filter { to: .All })
+            v.text_box("t", words.ARCHIVED, .Fill, .Fixed(22.0), ink(mut v, 16.0, t.text, true))
+        })
+        return
+    }
+    if s.archived == 0 || s.filter != .All { return }
+    let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(22.0, 0.0), hover_bg: .Some(t.hover) })
+    v.row("archive", ui.Box { style: st, w: .Fill, h: .Fixed(40.0), gap: 24.0, align: .Center }, |mut v| {
+        icon(mut v, "i", .Archive, 20.0, t.muted)
+        v.text_box("t", words.ARCHIVED, .Fill, .Fixed(20.0), ink(mut v, 14.5, t.text, false))
+        v.text("n", "${s.archived}", ink(mut v, 13.0, t.muted, false))
+    })
+    v.on_click(.Filter { to: .Archive })
+    v.describe_label(words.ARCHIVED)
+}

@@ -27,6 +27,8 @@ pub enum Over {
     Readers { id: str }
     /// New chats and groups, see `State.crowd`.
     Crowd
+    /// What can be done with this chat.
+    Chat { id: str, step: ChatStep }
     Prefs
     /// All messages with a star.
     Stars
@@ -116,6 +118,10 @@ pub enum Msg {
     /// Closes the top-most thing.
     Back
     React { id: str, emoji: str }
+    /// What can be done with this chat, asked in the list or at the head of the chat.
+    ChatMenu { id: str, head: bool }
+    ChatDo { id: str, what: ChatAct }
+    LightChat { by: i64 }
     /// Yes to the new security key of this person.
     Trust { person: str }
     Board { it: BoardMsg }
@@ -206,6 +212,12 @@ pub struct State {
     pub kept: str = ""
     /// With a filter: the places of the chats that the list shows.
     pub passing_chats: Vec<u64> = []
+    /// So many chats lie in the archive.
+    pub archived: u64 = 0
+    /// What was asked of the client about a chat and has no answer yet.
+    pub doing: Vec<u64> = []
+    /// The menu of a chat was opened at the top of it, and not in the list.
+    pub menu_at_head: bool = false
     pub serial: u64 = 0
     /// The search inside the open chat, while its bar is there.
     pub finding: Option<Finding> = .None
@@ -413,6 +425,7 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
     if e is .Receipts { reach } { s.hear_reach(reach) }
     s.crowd_hears(e)
     s.chat_goes(e)
+    if e is .Done { serial, why } { s.chat_done(serial, why) }
     if e is .Seen { chat, online, at } && s.prefs.online { s.seen = .Some((s.chat_now(chat), online, at)) }
     if e is .Info { info } && s.chat_now(info.chat) == s.model.current {
         s.room = .Some(info.clone())
@@ -544,6 +557,7 @@ fn State.open(mut s: State, id: str) {
     s.draft = s.draft_of(id)
     s.asks.push(.SetText { text: s.draft.clone() })
     s.keep(id)
+    s.unmark(id)
     s.model.open(id)
     s.rebuild_rows()
     s.rebuild_chats()
@@ -713,7 +727,10 @@ pub fn State.next_photo(s: State, id: str, by: i64) -> Option<str> {
 
 pub fn State.update(mut s: State, move msg: Msg) {
     match move msg {
-        .OpenChat { id } => s.open(id)
+        .OpenChat { id } => { if id == s.model.current { s.unmark(id) }; s.open(id) }
+        .ChatMenu { id, head } => { s.menu_at_head = head; s.chat_do(id, .Ask { step: .Menu }) }
+        .ChatDo { id, what } => s.chat_do(id, what)
+        .LightChat { by } => s.light_chat(by)
         .Step { by } => {
             let at = match s.open_row() { .Some(i) => i.to_i64() + by, .None => 0 }
             if at < 0 { return }
