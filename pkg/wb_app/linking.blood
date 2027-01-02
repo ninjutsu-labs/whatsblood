@@ -263,7 +263,7 @@ pub fn State.link_update(mut s: State, m: LinkMsg) {
             if s.demo { s.unlinked(true, true) } else {
                 // They lie in the folder that is deleted.
                 s.stickers = []
-                s.export_stop("")
+                s.export_quits("")
                 s.asks.push(.SaveStickers { text: "" })
                 s.linking.page = .Leaving
                 s.asks.push(if s.file_broken || !s.listed { .Forget } else { .Unlink })

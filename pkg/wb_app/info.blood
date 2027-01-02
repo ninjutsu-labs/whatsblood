@@ -88,7 +88,7 @@ pub fn State.page_update(mut s: State, m: PageMsg) {
             if s.model.current == chat { s.go_and(id, large) }
         }
         .Vanish { seconds } => {
-            if s.page.chat.is_empty() || !s.page_may_change() { return }
+            if s.page.chat.is_empty() || !s.page_may_change() || s.not_to(s.page.chat.clone()) { return }
             s.out.push(.SetVanish { chat: s.page.chat.clone(), seconds })
         }
     }

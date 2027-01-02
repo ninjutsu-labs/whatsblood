@@ -561,6 +561,8 @@ pub fn State.take(mut s: State, move e: wb_model.Event) {
         if s.polls.remove(was) is .Some(p) && !s.polls.contains(chat) { let _ = s.polls.insert(chat.clone(), p.clone()) }
         s.stop_edit()
         s.picked = .None
+        // A question about it is now about the other one, which has everything.
+        if s.over is .Chat { id, step } && id == was { s.over = .Chat { id: chat.clone(), step } }
         // The open chat keeps its place on the screen under either name.
         let here = s.model.current == chat || s.model.current == was
         let to = if here { s.model.current.clone() } else { chat.clone() }
@@ -894,7 +896,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .ChatMenu { id, head } => { s.menu_at_head = head; s.chat_do(id, .Ask { step: .Menu }) }
         .ChatDo { id, what } => s.chat_do(id, what)
         .Unblock { person } => s.unblock(person)
-        .ExportStop => s.export_stop("")
+        .ExportStop => s.export_quits("")
         .ExportShow => if s.export is .Some(e) && e.step is .Done { s.asks.push(.ShowFile { path: e.place.at.clone(), foreign: false }); s.export = .None }
         .Step { by } => {
             let at = match s.open_row() { .Some(i) => i.to_i64() + by, .None => 0 }
@@ -952,7 +954,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             s.chosen = ""
             s.keep_named()
             let on = !s.draft.trim().is_empty()
-            if on != s.typing && !s.model.current.is_empty() {
+            if on != s.typing && !s.model.current.is_empty() && !s.blocked_here() {
                 s.typing = on
                 s.out.push(.Typing { chat: s.model.current.clone(), on })
             }
@@ -1006,7 +1008,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         .CallTake { row } => s.call_take(row)
         .Page { it } => s.page_update(it)
         .React { id, emoji } => {
-            if s.blocked_here() { s.over = .None; s.say(s.closed_words()); return }
+            if s.not_to(s.model.current.clone()) { s.over = .None; return }
             let .Some(i) = s.model.message_at(id) else { return }
             let next = if my_reaction(s.model.messages[i]) == emoji { "" } else { move emoji }
             s.out.push(.React { chat: s.model.current.clone(), id: move id, emoji: move next })
@@ -1051,7 +1053,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
             let (first, count) = s.group(i)
             for k in first..first + count { if s.model.messages[k].unsent() { s.out.push(.Cancel { chat: s.model.current.clone(), id: s.model.messages[k].id.clone() }) } }
         }
-        .Retry { id } => s.out.push(.Retry { chat: s.model.current.clone(), id })
+        .Retry { id } => if !s.not_to(s.model.current.clone()) { s.out.push(.Retry { chat: s.model.current.clone(), id }) }
         .Attach => { if s.over is .Add { s.over = .None }; if !s.model.current.is_empty() { s.asks.push(.PickFiles) } }
         .Paste => { if !s.model.current.is_empty() { s.asks.push(.PasteFiles) } }
         .Chosen { paths } => { if !s.model.current.is_empty() && !paths.is_empty() { s.stop_edit(); s.picked = .None }; s.add_files(move paths) }
