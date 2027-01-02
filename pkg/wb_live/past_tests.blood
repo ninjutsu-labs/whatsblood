@@ -108,6 +108,11 @@ test "a part that cannot be read is left alone until somebody can be asked for a
             assert online.digests(d)
             let .Ok(.Some(step)) = online.digest_step(mut d, w, loads) else { assert false; return }
             assert step.events.any({ e => e is .PartBroken { lost: true } })
+            // A file that is not here yet is not asked for.
+            let far = (wb_protocol.schema.SavedHistory { kind: 0, chunk: 1, progress: 50, path: "/v/far", hash: none.clone(), key: none.clone() }).encode()
+            let _ = Keep.commit([wb_protocol.Change { key: "history/P", value: .Some(far) }], [], [], [])?
+            let (e, m) = (Digest.new("/nowhere/part"), Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?), alone: true })
+            assert m.digest_step(mut e, w, loads) is .Ok(.None) && !m.digest_alone(mut e, w, loads)
         }
     }
 }
