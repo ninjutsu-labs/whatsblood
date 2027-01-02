@@ -1,0 +1,68 @@
+namespace wb_live
+
+test "a phone number is understood as people write it, and only with its country" {
+    for (text, want) in [
+        ("+1 (555) 010-0001", "15550100001"), ("0015550100001", "15550100001"), ("+1.555/010.0001", "15550100001"), (" +1\u{A0}555\u{202F}0100001 ", "15550100001")
+        ("5550100001", ""), ("0555 0100001", ""), ("+0555 0100001", ""), ("", ""), ("+", ""), ("+12345", ""), ("+1234567890123456", ""), ("+1 555 CALL ME", ""), ("1+5550100001", ""), ("++15550100001", "")
+    ] { assert (digits_in(text) ?? "") == want }
+}
+
+priv fn answer_to(serial: u64) -> wb_protocol.Step { step([.Ordered { serial, chat: .None, why: .None, refused: [] }]) }
+
+/// Gives a command and saves what it brings, as the client does. Gives what the window hears, and how many nodes go out.
+priv fn Live.does(mut l: Live, w: Wire, c: wb_model.Command) -> (str, u64) needs { Keep, std.sys.Clock, std.sys.Random } fails { wb_protocol.VaultError } {
+    let (out, told) = l.order(c)?
+    let shown = told.clone()
+    if l.save(w, out, mut shown) is .Some(.Disk(_)) { l.not_saved(w, c) }
+    (heard(w), out.nodes.len())
+}
+
+priv fn rename(serial: u64, chat: str) -> wb_model.Command { .Rename { serial, chat: chat.clone(), name: "x" } }
+
+test "every order gets one answer, also when there is none, when it is late and when the disk fails" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        provide { ShelfKeep(shared) } {
+            let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+            let none: Vec<wb_model.Event> = []
+            // Before the login nothing can be sent.
+            assert l.does(w, rename(1, "7@g.us"))? == ("1 done Offline, ", 0)
+            l.ready = true
+            assert l.does(w, rename(2, "20@lid"))? == ("2 done NotThere, ", 0) && l.orders.is_empty()
+            assert l.does(w, rename(3, "7@g.us"))? == ("", 1)
+            let sent = std.sys.Clock.now()
+            l.orders_late(w, 0)
+            assert heard(w) == ""
+            l.orders_late(w, sent)
+            l.orders_late(w, sent)
+            assert heard(w) == "3 done Other, "
+            assert l.save(w, answer_to(3), mut none) is .None && heard(w) == ""
+            // The answer comes.
+            assert l.does(w, rename(4, "7@g.us"))? == ("", 1)
+            assert l.save(w, answer_to(4), mut none) is .None && heard(w) == "4 done Nothing, "
+            l.orders_late(w, std.u64.MAX)
+            assert heard(w) == ""
+            // A description asks first. Once it is given up, the late answer sends nothing.
+            let (out, _) = l.order(.SetAbout { serial: 8, chat: "7@g.us", about: "x" })?
+            l.orders_late(w, std.u64.MAX)
+            assert heard(w) == "8 done Other, "
+            let group = wb_protocol.Node { tag: "group", attrs: [wb_protocol.attr("id", "7"), wb_protocol.attr("subject", "x")] }
+            let late = wb_protocol.Node { tag: "iq", attrs: [wb_protocol.attr("id", out.nodes[0].text("id") ?? ""), wb_protocol.attr("type", "result")], content: .Nodes([group]) }
+            let after = provide { KeepVault } { l.client.on_node(late)? }
+            assert after.nodes.is_empty() && after.events.is_empty()
+            // The answer comes and cannot be saved. Nor can a no.
+            assert l.does(w, rename(5, "7@g.us"))? == ("", 1)
+            std.sync.Shared.with_mutex<Shelf, ()>(shared, |mut s: Shelf| { s.full = true })
+            assert l.save(w, answer_to(5), mut none) is .Some(.Disk(_)) && heard(w) == ""
+            assert l.does(w, rename(6, "20@lid"))? == ("", 0)
+            // Somebody else's command hears it at once.
+            assert l.does(w, .Pin { serial: 7, chat: "7@g.us", on: true })? == ("7 done Other, ", 0)
+            l.orders_late(w, std.u64.MAX)
+            l.orders_late(w, std.u64.MAX)
+            assert heard(w) == "5 done Other, 6 done Other, "
+        }
+    }
+}

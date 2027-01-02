@@ -1,0 +1,121 @@
+/// What a person wants from the server now: a new chat, a new group, or a change of a group. It is never kept for later,
+/// and every one of them gets its answer, also when the line breaks.
+namespace wb_live
+
+/// The window waits for the answer to this. It never uses a `serial` twice.
+struct OpenOrder {
+    command: wb_model.Command
+    serial: u64
+    at: u64
+}
+
+/// The number of a command that the server has to do. `.None` for all others.
+fn serial_of(c: wb_model.Command) -> Option<u64> {
+    match c {
+        .NewChat { serial, .. } | .NewGroup { serial, .. } | .AddMembers { serial, .. } | .RemoveMember { serial, .. } | .SetAdmin { serial, .. }
+        | .Rename { serial, .. } | .SetAbout { serial, .. } | .Leave { serial, .. } => .Some(serial),
+        _ => .None,
+    }
+}
+
+/// The digits of a phone number with its country, as people write it: "+43 660 123", "0043/660-123". A number without
+/// its country could be anybody's.
+fn digits_in(phone: str) -> Option<str> {
+    let out = ""
+    let plus = false
+    for c in phone.chars() {
+        if c == '+' && out.is_empty() && !plus { plus = true }
+        else if c >= '0' && c <= '9' { out.push_char(c) }
+        else if !(c == ' ' || c == '-' || c == '/' || c == '(' || c == ')' || c == '.' || c == '\u{A0}' || c == '\u{202F}') { return .None }
+    }
+    if !plus {
+        if !out.starts_with("00") { return .None }
+        out = out[2..out.len()].clone()
+    }
+    if out.len() < 7 || out.len() > 15 || out.starts_with("0") { .None } else { .Some(out) }
+}
+
+priv fn jids(all: [str]) -> Vec<wb_protocol.Jid> { [wb_protocol.Jid.from_chat(p) ?? continue for p in all] }
+
+priv fn group_in(chat: str) -> Option<wb_protocol.Jid> {
+    let j = wb_protocol.Jid.from_chat(chat) ?? return .None
+    if j.server == wb_protocol.GROUP_SERVER { .Some(j) } else { .None }
+}
+
+/// `.None` when there is nobody or no group that it could be about.
+priv fn order_in(c: wb_model.Command) -> Option<wb_protocol.Order> {
+    .Some(match c {
+        .NewChat { phone, .. } => .Find { number: digits_in(phone) ?? return .None },
+        .NewGroup { name, people, .. } => .Make { name: name.clone(), people: jids(people) },
+        .AddMembers { chat, people, .. } => .Add { group: group_in(chat) ?? return .None, people: jids(people) },
+        .RemoveMember { chat, person, .. } => .Remove { group: group_in(chat) ?? return .None, who: wb_protocol.Jid.from_chat(person) ?? return .None },
+        .SetAdmin { chat, person, on, .. } => .Lead { group: group_in(chat) ?? return .None, who: wb_protocol.Jid.from_chat(person) ?? return .None, on },
+        .Rename { chat, name, .. } => .Name { group: group_in(chat) ?? return .None, name: name.clone() },
+        .SetAbout { chat, about, .. } => .Describe { group: group_in(chat) ?? return .None, about: about.clone() },
+        .Leave { chat, .. } => .Leave { group: group_in(chat) ?? return .None },
+        _ => return .None,
+    })
+}
+
+/// Sends such a command, or says at once that it cannot be.
+fn Live.give_order(mut l: Live, c: wb_model.Command, serial: u64) -> (wb_protocol.Step, Vec<wb_model.Event>) needs { Keep, std.sys.Clock, std.sys.Random } fails { wb_protocol.VaultError } {
+    let nothing = wb_protocol.Step { changes: [], events: [], nodes: [] }
+    // It stays open until its answer is saved, also when the answer is a no right away.
+    let open = OpenOrder { command: c.clone(), serial, at: std.sys.Clock.now() }
+    let what: Option<wb_protocol.Order> = if l.ready { order_in(c) } else { .None }
+    if what is .Some(it) {
+        let step = provide { KeepVault } { l.client.order(serial, it)? }
+        l.orders.push(open)
+        return (step, [])
+    }
+    l.orders.push(open)
+    (nothing, told_no(c, if l.ready { .NotThere } else { .Offline }))
+}
+
+/// These answers are saved, and the window hears them now.
+fn Live.orders_done(mut l: Live, events: [wb_model.Event]) {
+    for e in events {
+        let it = match e { .Opened { serial, .. } | .Done { serial, .. } => serial, _ => continue }
+        l.orders.retain({ o => o.serial != it })
+    }
+}
+
+/// What this command has brought could not be saved. An open order hears that when the connection ends, which is now.
+fn Live.not_saved(l: Live, w: Wire, c: wb_model.Command) needs { std.sys.Clock } {
+    if serial_of(c) is .Some(it) { if l.orders.find_index({ o => o.serial == it }) is .Some(_) { return } }
+    w.failed(c, .Other)
+}
+
+fn told_no(c: wb_model.Command, why: wb_model.Why) -> Vec<wb_model.Event> { match no_to(c, why) { .Some(e) => [e], .None => [] } }
+
+priv fn why_not(h: wb_protocol.Hindrance) -> wb_model.Why {
+    match h { .NotThere => .NotThere, .Private => .Private, .Full => .Full, .NotAllowed => .NotAllowed, .Other => .Other }
+}
+
+/// What the window hears about an order. Nothing when it has been told before that there is no answer.
+fn Live.order_told(mut l: Live, serial: u64, chat: Option<wb_protocol.Jid>, why: Option<wb_protocol.Hindrance>, refused: [(wb_protocol.Jid, wb_protocol.Hindrance)], same: [SamePerson], titles: Map<str, str>) -> Vec<wb_model.Event> needs { Keep } fails { wb_protocol.VaultError } {
+    let out: Vec<wb_model.Event> = []
+    // The chat is there in any case.
+    if chat is .Some(j) { if l.row_for(j, same, titles, true)? is .Some(row) { out.push(.Chats { chats: [row] }) } }
+    let at = l.orders.find_index({ o => o.serial == serial }) ?? return out
+    let command = l.orders[at].command.clone()
+    let people: Vec<wb_model.Refusal> = [wb_model.Refusal { person: name_now(r.0, same), why: why_not(r.1) } for r in refused]
+    let answer: wb_model.Why = match why { .Some(h) => why_not(h), .None => .Nothing }
+    if command is .NewChat { .. } || command is .NewGroup { .. } {
+        out.push(.Opened { serial, chat: match chat { .Some(j) => name_now(j, same), .None => "" }, why: answer })
+        if !people.is_empty() { out.push(.Refused { serial, people }) }
+    } else {
+        if !people.is_empty() { out.push(.Refused { serial, people }) }
+        out.push(.Done { serial, why: answer })
+    }
+    out
+}
+
+/// Says that there is no answer to what was asked before `since`. It may have worked all the same.
+fn Live.orders_late(mut l: Live, w: Wire, since: u64) {
+    for o in std.mem.replace(mut l.orders, []) {
+        if o.at > since { l.orders.push(o.clone()); continue }
+        l.client.drop_order(o.serial)
+        for e in told_no(o.command, .Other) { w.tell(e.clone()) }
+    }
+}
