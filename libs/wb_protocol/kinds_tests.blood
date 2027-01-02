@@ -90,6 +90,8 @@ test "who reacts or keeps says whose message they mean" {
         let ben = member(a, jid("100000000000003", "lid", 0))?
         let s = a.on(ben.sends(CREW, "1", schema.Message { reactionMessage: .Some(schema.ReactionMessage { key: .Some(key_by(false, mina_number().chat())), text: .Some("x") }) }, true)?)?
         assert s.events.any({ e => e is .Message { said: .React { by: .Other(j), .. }, .. } && j == mina() })
+        let kept = a.on(ben.sends(CREW, "2", schema.Message { keepInChatMessage: .Some(schema.KeepInChatMessage { key: .Some(key_by(false, mina_number().chat())), keepType: .Some(1) }) }, false)?)?
+        assert kept.events.any({ e => e is .Message { said: .Keep { by: .Other(j), .. }, .. } && j == mina() })
     }
 }
 

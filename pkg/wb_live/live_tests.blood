@@ -586,6 +586,12 @@ test "who names a message means the one of its writer, and not another with the 
                 let stars: Vec<wb_protocol.StateChange> = [.Starred { chat: team.clone(), id: id.clone(), by: by.clone(), on: true } for id in ["A", "M"]]
                 assert l.state_events(gone, [], [])?.len() == many && l.state_events(stars, [], [])?.len() == many
             }
+            // What was written in the chat with the number is deleted in the step in which the chat gets its other name.
+            let (lid, before) = (who_is("50"), wb_protocol.Jid { user: "500", server: "s.whatsapp.net" })
+            assert l.save(w, step([said("X", before, text), said("Y", before, text)]), mut none) is .None
+            let _ = heard(w)
+            assert l.save(w, step([.Person { lid: lid.clone(), number: before.clone() }, said("Z", lid, .Delete { of: "X" }), .Message { id: "Q", chat: lid.clone(), from: ben.clone(), mine: false, name: "", at: 1, said: .Delete { of: "Y" } }]), mut none) is .None
+            assert heard(w).contains("50@lid X deleted, ") && Keep.author("50@lid", "Y")? == .Some("50@lid")
             // Known in this step only: the number is the person.
             assert l.means(.Other(number.clone()), "30@lid", "7@g.us", "A", [SamePerson { lid: "20@lid", number: number.chat() }], [])?
             assert !l.means(.Other(number.clone()), "30@lid", "7@g.us", "A", [SamePerson { lid: "30@lid", number: number.chat() }], [])?

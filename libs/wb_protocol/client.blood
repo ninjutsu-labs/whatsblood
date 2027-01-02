@@ -172,8 +172,8 @@ pub struct Client {
     priv spare: Option<u32>
     /// Something may be on the list of `ask_wanted`.
     priv wanting: bool = true
-    /// Perhaps an id is kept for a message that is to come again, see `await`.
-    priv awaiting: bool = true
+    /// Whether an id is kept for a message that is to come again, see `await`. `.None` when somebody has to look.
+    priv awaiting: Option<bool> = .None
     priv desk: Desk
     asking: Asking
     orders: Orders
@@ -243,7 +243,7 @@ fn Client.names(c: Client, prefix: str) -> Vec<str> needs { Vault } fails { Vaul
 
 /// Nothing of this step has happened.
 fn Client.undo(mut c: Client) {
-    c.awaiting = true
+    c.awaiting = .None
     c.changes = Map.new()
     c.events = []
     c.out = []

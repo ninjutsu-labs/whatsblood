@@ -75,9 +75,10 @@ test "a vote in a group counts only when it is sealed for the group" {
 test "a poll with the name of somebody else's takes no votes from it" {
     provide { std.sys.Host } {
         let a = linked_app()?
-        let (m, ben) = (member(a, mina())?, member(a, jid("100000000000003", "lid", 0))?)
+        let (m, ben) = (member(a, mina())?, member(a, jid("100000000000000", "lid", 0))?)
         let who = mina().chat()
         let false_one = schema.Message { messageContextInfo: .Some(schema.MessageContextInfo { messageSecret: .Some([9u8; 32].to_vec()) }), ..asked() }
+        // Theirs is found first.
         let _ = a.on(ben.sends(CREW, "P", false_one, true)?)?
         let _ = a.on(m.sends(CREW, "P", asked(), true)?)?
         assert a.count("poll/") == 2
@@ -194,6 +195,13 @@ test "somebody who may be the same person under the number is not kept out" {
         let (by_number, by_lid) = (member(a, jid("15550100007", "s.whatsapp.net", 0))?, member(a, jid("100000000000007", "lid", 0))?)
         let _ = a.on(by_number.writes(CREW, "1", "hello", false)?)?
         assert shown_in(a.on(by_lid.writes(CREW, "1", "hello", true)?)?) == "$CREW/100000000000007: hello, "
+        // So it is when the number is known to be another person's.
+        let _ = a.on(by_number.writes(CREW, "4", "hello", false)?)?
+        a.c.put("lid/15550100007", .Some(std.bytes.of_str("100000000000008").clone()))
+        a.keep(a.c.finish())
+        assert shown_in(a.on(by_lid.writes(CREW, "4", "no", true)?)?) == ""
+        a.c.put("lid/15550100007", .None)
+        a.keep(a.c.finish())
         // Once their number is known, it is somebody else.
         let _ = a.on(by_number.writes(CREW, "2", "hello", false)?)?
         provide { Disk(a.disk) } { a.c.pair_up("15550100008", "100000000000007")? }
@@ -283,13 +291,17 @@ test "a member with a new phone waits for a yes, and then the messages come" {
         new.at = mina()
         assert outcome(mut a, new.writes(CREW, "5", "me again", true)?)? == "untrusted | ack"
         assert a.waits()? == [(mina(), 3)]
+        // Until then nobody else can write with their ids.
+        let ben = member(a, jid("100000000000008", "lid", 0))?
+        assert a.count("awaited/") == 3 && shown_in(a.on(ben.writes(CREW, "3", "no", true)?)?) == ""
         assert a.trusts(mina())? == "| receipt:retry 2 receipt:retry 3 receipt:retry 5"
         // The line breaks before anybody has heard this. So the client asks once more after the next login.
         a.restart()?
         let asked = asked_again(a.logs_in(50)?.1)
         asked.sort()
         assert asked == ["2", "3", "5"]
-        assert a.waits()?.is_empty() && a.count("held/") == 0 && a.count("group/") == 0
+        // The one key that is left is not theirs.
+        assert a.waits()?.is_empty() && a.count("held/") == 0 && a.count("group/") == 1 && a.count("group/${jid(CREW, "g.us", 0).user}/100000000000008") == 1
         for id in ["2", "5"] { assert shown_in(a.on(new.writes(CREW, id, "my new phone", true)?)?) == "$CREW/100000000000002: my new phone, " }
         // Somebody else uses the same number for a message of their own.
         let other = member(a, jid("100000000000009", "lid", 0))?
@@ -302,7 +314,7 @@ test "a member with a new phone waits for a yes, and then the messages come" {
                 assert asked_again(last).is_empty() && last.events[1] is .Unreadable { id: "3", more: false, .. }
             }
         }
-        assert a.count("wanted/") == 0
+        assert a.count("wanted/") == 0 && a.count("awaited/") == 0
     }
 }
 
