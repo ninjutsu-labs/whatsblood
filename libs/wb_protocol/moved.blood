@@ -1,0 +1,68 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+/// Somebody has a new phone number. The LID stays, and with it the chat. The old number may belong to somebody else tomorrow,
+/// so nothing of ours may lie under it any more: no key, no name, and no message that still waits to go out.
+namespace wb_protocol
+
+/// From now on this phone number and this LID are one person. A LID has one number, and no two numbers lead to one chat.
+fn Client.pair_up(mut c: Client, number: str, lid: str) needs { Vault } fails { VaultError } {
+    let (now, who) = (Jid { user: number.clone(), server: USER_SERVER }, Jid { user: lid.clone(), server: LID_SERVER })
+    if c.number_of(who)? is .Some(old) {
+        if old != now {
+            c.leave_number(old, who)?
+            c.events.push(.NewNumber { who: who.clone() })
+        }
+    }
+    c.put("lid/$number", .Some(std.bytes.of_str(lid).clone()))
+    c.put("number/$lid", .Some(std.bytes.of_str(number).clone()))
+    c.events.push(.Person { lid: who, number: now })
+}
+
+/// The name of an entry once the person in it is called by the LID. `.None` when it is about somebody else.
+priv fn renamed_entry(key: str, old: Jid, who: Jid) -> Option<str> {
+    // Before the name stands the kind, and for the key of a group also the group.
+    let parts = key.split("/")
+    let at: u64 = if parts[0] == "group" { 2 } else { 1 }
+    if parts.len() <= at { return .None }
+    let start: u64 = 0
+    for i in 0..at { start += parts[i].len() + 1 }
+    let rest = key[start..]
+    if !rest.starts_with(old.user) { return .None }
+    let server = "@${old.server}"
+    let from = rest.find(server) ?? return .None
+    // Between the number and the server there is nothing, or a device.
+    let device = rest[old.user.len()..from]
+    if !device.is_empty() && !device.starts_with(":") { return .None }
+    // Behind it there is nothing, or the id of a message.
+    let end = rest[from + server.len()..]
+    if !end.is_empty() && !end.starts_with(" ") { return .None }
+    .Some("${key[0..start]}${who.user}$device@${who.server}$end")
+}
+
+/// Gives everything that lies under the old number to the person. What they have under the LID already is newer.
+priv fn Client.leave_number(mut c: Client, old: Jid, who: Jid) needs { Vault } fails { VaultError } {
+    c.put("lid/${old.user}", .None)
+    for key in c.names("")? {
+        let now = renamed_entry(key, old, who) ?? continue
+        // That was only a guess about the number.
+        if !key.starts_with("twin/") {
+            let data = c.entry(key)?
+            if c.entry(now)? is .None { c.put(now, data) }
+            // Messages that wait, and both lists count.
+            else if key.starts_with("held/") || key.starts_with("wanted/") {
+                let all = c.held(key)?
+                for n in c.held(now)? { if all.find_index({ h => h.text("id") == n.text("id") }) is .None { all.push(n.clone()) } }
+                c.put(now, .Some((Node { tag: "held", content: .Nodes(all) }).encode()))
+            }
+        }
+        c.put(key, .None)
+    }
+    // The key of a device says whose it is, also one that has no session any more.
+    for key in c.names("owner/")? {
+        let name: Option<str> = try std.text.from_utf8(c.entry(key)? ?? continue)
+        if renamed_entry("owner/${name ?? ""}", old, who) is .Some(now) { c.put(key, .Some(std.bytes.of_str(now[6..]).clone())) }
+    }
+    c.redirect(old, who)?
+}

@@ -138,7 +138,7 @@ test "a number leads to the chat of its person, and never to somebody else's" {
         ]
         for (known, attrs, kind, want) in all {
             let a = orderly(false)?
-            if known is .Some(lid) { a.c.pair_up(number.user, lid.user); a.keep(a.c.finish()) }
+            if known is .Some(lid) { provide { Disk(a.disk) } { a.c.pair_up(number.user, lid.user)? }; a.keep(a.c.finish()) }
             let n = a.orders(3, .Find { number: number.user.clone() })?.nodes[0].clone()
             assert n.text("xmlns") == .Some("usync") && n.text("type") == .Some("get")
             assert a.hears(reply(n, "result", about_number(attrs, kind)))?.starts_with(if want.is_empty() { "3 - Hindrance.NotThere; " } else { "3 $want ok; " })
@@ -150,7 +150,7 @@ test "a number joins nobody who has another one, and the server may write it in 
     provide { std.sys.Host } {
         let (number, other, same) = (Jid { user: "15550100005", server: USER_SERVER }, Jid { user: "15550100006", server: USER_SERVER }, Jid { user: "155550100005", server: USER_SERVER })
         let a = orderly(false)?
-        a.c.pair_up(other.user, lid_of(6).user)
+        provide { Disk(a.disk) } { a.c.pair_up(other.user, lid_of(6).user)? }
         a.keep(a.c.finish())
         let n = a.orders(3, .Find { number: number.user.clone() })?.nodes[0].clone()
         assert a.hears(reply(n, "result", about_number([address("jid", lid_of(6)), address("pn_jid", number)], "in")))?.starts_with("3 ${number.chat()} ok; ")

@@ -48,6 +48,9 @@ pub enum Event {
     Unreadable { id: str, chat: Jid, from: Jid, mine: bool, name: str, at: i64, why: wb_signal.SignalError, more: bool }
     /// Both addresses belong to the same person. A chat under the number goes on under the LID.
     Person { lid: Jid, number: Jid }
+    /// Somebody we know has another phone number than before. `Person` follows and names it. The chat stays, and the old number
+    /// leads to nobody any more.
+    NewNumber { who: Jid }
     /// The server now gives this phone number to another person than before. We do not follow: their
     /// messages come under `lid` alone, and the chat of the number stays with whom it was.
     Moved { number: Jid, lid: Jid }

@@ -108,8 +108,8 @@ priv fn commit(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fai
         times.sort()
         std.sys.Stdio.eprintln("${what}: usually ${ms(times[times.len() / 2])}, slowest ${ms(times[times.len() - 1])}")
     }
-    // The first two only get a new address, then one chat goes into another one.
-    for (chat, was) in [("new-7", "bulk-7"), ("new-0", "bulk-0"), ("bulk-8", "bulk-9")] {
+    // The first two only get a new address, then one chat goes into another one. The last is somebody with a new number.
+    for (chat, was) in [("new-7", "bulk-7"), ("new-0", "bulk-0"), ("bulk-8", "bulk-9"), ("new-7", "number-7")] {
         let a = std.time.wall_ns()
         s.commit([], [.Joined { chat: chat.clone(), was: was.clone() }])?
         std.sys.Stdio.eprintln("${was} goes on as ${chat}: ${ms(std.time.wall_ns() - a)}")

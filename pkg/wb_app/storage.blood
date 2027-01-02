@@ -60,15 +60,8 @@ pub fn clear_recordings(mut s: wb_store.Store, folder: str, now_ms: i64) needs {
         if stamp is .Some(at) && at <= now_ms - 3_600_000 { old.push(f.name.clone()) }
     }
     if old.is_empty() { return }
-    let .Ok(paths) = (try s.paths_with(RECORDED)) else { return }
-    let shown: Vec<str> = [last_part(p) for p in paths]
+    let .Ok(shown) = (try s.names_with(RECORDED)) else { return }
     for name in old { if !shown.contains(name.lower()) { drop_file(std.path.join(folder, name)) } }
-}
-
-/// The name of a file, whichever system wrote its path.
-priv fn last_part(path: str) -> str {
-    let parts = path.replace("\\", "/").split("/")
-    parts[parts.len() - 1].lower()
 }
 
 priv fn name_alone(path: str) -> str { (std.path.file_name(path) ?? path.clone()).lower() }

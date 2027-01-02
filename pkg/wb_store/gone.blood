@@ -58,14 +58,22 @@ pub fn Store.gone(mut s: Store, again: bool) -> Option<Vec<Gone>> needs { std.sy
     .Some(out)
 }
 
-/// Whether a message shows the file at this path. The same picture in two chats is one file.
+/// Whether a message shows a file with the name of this one, in whatever folder. The same picture in two chats is one file, and
+/// its name says what is in it. When in doubt it is the same file, and stays.
 pub fn Store.shows(mut s: Store, path: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
-    !s.db.query_params("SELECT 1 FROM msg INDEXED BY msg_path WHERE path = ? AND path > '' LIMIT 1", [t(path)])?.is_empty()
+    !s.db.query_params("SELECT 1 FROM msg INDEXED BY msg_stored WHERE stored = ? AND stored > '' LIMIT 1", [t(name_in(path))])?.is_empty()
 }
 
-/// The paths of all files in messages that have `part` in them, as they were written down. Capital letters make no difference.
-pub fn Store.paths_with(mut s: Store, part: str) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rows = s.db.query_params("SELECT path FROM msg INDEXED BY msg_path WHERE path > '' AND instr(lower(path), ?) > 0", [t(part.lower())])?
+fn name_in(path: str) -> str {
+    let at: u64 = 0
+    let all = std.bytes.of_str(path)
+    for i in 0..all.len() { if all[i] == '/' || all[i] == '\\' { at = i + 1 } }
+    path[at..]
+}
+
+/// The names of all files in messages that begin with `start`, in small letters. Capital letters make no difference.
+pub fn Store.names_with(mut s: Store, start: str) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT lower(stored) FROM msg INDEXED BY msg_stored WHERE stored > '' AND instr(lower(stored), ?) = 1", [t(start.lower())])?
     [word(rows, r, 0) for r in 0..rows.len()]
 }
 

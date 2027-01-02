@@ -171,6 +171,12 @@ later that they have read it. The numbers are the work of the processor for all 
 has read it. The open page rests after each update for twenty times as long as the update took. Before that, a receipt that came alone
 cost 10 ms.
 
+## Somebody with a new phone number
+
+The chat stays, and every message in the file is looked at once, so that nothing in it names the old number any more. 1.9 s with
+2 million messages, on a busy computer. It happens once for each new number, and only the database waits for it
+(`build/bench commit COPY`, the last line).
+
 ## The check of the file
 
 Opening reads only what is needed (0.4 to 15 ms). Blood's normal opening reads the whole file, 0.5 to 3 s. So the full check runs

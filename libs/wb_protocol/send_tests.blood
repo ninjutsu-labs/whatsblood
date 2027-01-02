@@ -25,6 +25,8 @@ struct World {
     error: bool = false
     deaf: bool = false
     hash: str = ""
+    /// The number that was Mina's belongs to somebody else.
+    moved: bool = false
 }
 
 priv fn gadget(name: str, at: Jid, keys: wb_signal.KeyPair, account: Option<wb_signal.KeyPair>) -> Gadget needs { std.sys.Random } fails { wb_signal.CryptoError } {
@@ -101,13 +103,13 @@ priv fn World.devices(mut w: World, n: Node) -> Node {
         let list: Vec<Node> = []
         let number = who.server == USER_SERVER
         for g in w.gadgets {
-            if g.at.user == who.user || (number && who.user == mina_number().user && g.at.user == mina().user) { list.push(Node { tag: "device", attrs: [attr("id", "${g.at.device}")] }) }
+            if g.at.user == who.user || (!w.moved && number && who.user == mina_number().user && g.at.user == mina().user) { list.push(Node { tag: "device", attrs: [attr("id", "${g.at.device}")] }) }
         }
         // And the one that is asking.
         if who.user == my_phone().user { list.push(Node { tag: "device", attrs: [attr("id", "5")] }) }
         if list.is_empty() { continue }
         let parts: Vec<Node> = [Node { tag: "devices", content: .Nodes([Node { tag: "device-list", content: .Nodes(list) }]) }]
-        if number { parts.push(Node { tag: "lid", attrs: [address("val", mina())] }) }
+        if number && !w.moved { parts.push(Node { tag: "lid", attrs: [address("val", mina())] }) }
         users.push(Node { tag: "user", attrs: [address("jid", who)], content: .Nodes(parts) })
     }
     answer_to(n, Node { tag: "usync", content: .Nodes([Node { tag: "list", content: .Nodes(users) }]) })
@@ -140,6 +142,7 @@ priv fn World.serve(mut w: World, mut a: App, first: Step) -> str needs { std.sy
                 .Untrusted { id, .. } => heard.push("untrusted $id "),
                 .NotSigned { device } => heard.push("not signed ${device.device} "),
                 .Person { .. } => heard.push("person "),
+                .NewNumber { .. } => heard.push("new number "),
                 .Ready => (),
                 _ => heard.push("? "),
             }
@@ -225,6 +228,38 @@ test "a text goes to all devices of both, and the questions are asked once" {
         // The same id is the same message.
         assert a.sends(mut w, mina(), "B", "again")? == "" && w.took() == ""
         assert a.count("outbox/") == 0 && a.count("sent/") == 2
+    }
+}
+
+test "a message to an old number asks who has it now, and one that waits still goes to the person it was for" {
+    provide { std.sys.Host } {
+        let a = ready_app()?
+        let w = world(a)?
+        // Written to the number when nobody knew more, and never confirmed.
+        w.answers = false
+        assert a.sends(mut w, mina_number(), "A", "for Mina")? == "person"
+        let _ = w.took()
+        a.keep(change_mina(mut a)?)
+        // The number belongs to Ben now, who has no LID here.
+        let ben = gadget("ben", mina_number(), wb_signal.KeyPair.generate()?, .None)?
+        w.gadgets.push(ben)
+        w.moved = true
+        w.answers = true
+        assert a.comes_back(mut w)? == "sent A to 100000000000002"
+        assert w.took() == "mina: for Mina, laptop: for Mina, me: (100000000000002) for Mina"
+        let asked = w.questions
+        assert a.sends(mut w, mina_number(), "B", "hello Ben")? == "sent B to 15550100002"
+        assert w.took() == "ben: hello Ben, me: (15550100002) hello Ben" && w.questions > asked
+        // One that the laptop could not read: Mina gets it once more, and Ben does not.
+        let again = a.on(wants_again(mina_number(), "A", 1, []))?
+        assert again.nodes.find_index({ n => n.tag == "message" }) is .None
+    }
+}
+
+priv fn change_mina(mut a: App) -> Step needs { std.sys.Random } fails { VaultError } {
+    provide { Disk(a.disk) } {
+        a.c.pair_up("15550100077", mina().user)?
+        a.c.finish()
     }
 }
 
