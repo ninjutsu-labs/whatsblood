@@ -50,8 +50,9 @@ the "Cousins" chat. Way round: `pkg/wb_app/arabic.blood` chooses the shape of ev
 **A line that is too long is cut at its right end,** which is the beginning of a Hebrew or Arabic one. Way round: `fitting` in
 `bidi.blood` cuts such a line before it is drawn.
 
-**`Fs.write` cannot write a data stream of a file on Windows** (`x.docx:Zone.Identifier`), because it writes another file and renames it.
-Way round: `Fs.open` with `.Truncate`, then `Fs.write_all`.
+**A data stream of a file on Windows** (`x.docx:Zone.Identifier`) needs two things. The path has to begin with `\\?\`, otherwise Blood
+refuses the second `:` on purpose. And it takes `Fs.open` with `.Truncate` and `Fs.write_all`, because `Fs.write` writes another
+file and renames it.
 
 - **Dropping files** on the window does nothing on Linux; the window library refuses them. On Windows we register our own
   drop target (`libs/wb_windows/drop.blood`).

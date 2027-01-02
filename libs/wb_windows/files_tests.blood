@@ -137,6 +137,14 @@ test "Windows gives files and pictures from the clipboard" {
     }
 }
 
+test "the mark hangs on exactly this file" {
+    assert mark_name("C:/Users/x/a.docx") == .Some("\\\\?\\C:\\Users\\x\\a.docx:Zone.Identifier")
+    assert mark_name("\\\\server\\share\\a.docx") == .Some("\\\\?\\UNC\\server\\share\\a.docx:Zone.Identifier")
+    assert mark_name("\\\\?\\C:\\a.docx") == .Some("\\\\?\\C:\\a.docx:Zone.Identifier")
+    // Where a path that is not whole leads, nobody knows.
+    for odd in ["", "a.docx", "C:a.docx", "\\a.docx", "../a.docx"] { assert mark_name(odd) is .None }
+}
+
 test "a file that somebody sent is marked as from the internet, and keeps its content" {
     provide { std.sys.Host } {
         let path = std.path.join(std.sys.temp_dir(), "wb marked שלום.docx")
@@ -145,7 +153,8 @@ test "a file that somebody sent is marked as from the internet, and keeps its co
         assert std.sys.Fs.read(path)? == std.bytes.of_str("words")
         if !(std.os.target() is .Windows) { return }
         assert mark_foreign(path)
-        assert std.sys.Fs.read("${own(path)}:Zone.Identifier")? == std.bytes.of_str("[ZoneTransfer]\r\nZoneId=3\r\n")
+        let .Some(name) = mark_name(path) else { assert false; return }
+        assert std.sys.Fs.read(name)? == std.bytes.of_str("[ZoneTransfer]\r\nZoneId=3\r\n")
         assert !mark_foreign(std.path.join(std.sys.temp_dir(), "no such folder/x.docx"))
     }
 }
