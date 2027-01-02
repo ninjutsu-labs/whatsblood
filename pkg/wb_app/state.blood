@@ -23,6 +23,10 @@ pub enum Over {
     Poll
     /// Who chose what in this poll.
     Votes { id: str }
+    /// About the open chat.
+    Info
+    /// All messages with a star.
+    Stars
     /// This address looks as if it led somewhere else. Really open it?
     Link { address: str }
     Keys
@@ -108,6 +112,7 @@ pub enum Msg {
     OpenLink { address: str }
     /// Yes to `Over.Link`.
     OpenLinkNow
+    Page { it: PageMsg }
     CopyWords { text: str }
     /// On a map, in the browser.
     ShowPlace { place: wb_model.Place }
@@ -197,6 +202,7 @@ pub struct State {
     pub editing: Option<Editing> = .None
     pub passing: Passing = Passing {}
     pub habit: EmojiHabit = EmojiHabit {}
+    pub page: Page = Page {}
     pub new_poll: NewPoll = NewPoll {}
     /// The chat it is for, and those of other chats.
     pub poll_chat: str = ""
@@ -339,7 +345,7 @@ priv fn State.trim(mut s: State, newest: bool) {
 }
 
 /// The id of a chat now, also when it was joined with another one.
-priv fn State.chat_now(s: State, id: str) -> str {
+fn State.chat_now(s: State, id: str) -> str {
     let now = s.joined.get(id) catch { NotFound {} => return id.clone() }
     now.clone()
 }
@@ -348,6 +354,7 @@ priv fn State.chat_now(s: State, id: str) -> str {
 pub fn State.take(mut s: State, move e: wb_model.Event) {
     let mine = match e { .Arrived { message } => message.from == wb_model.ME, _ => false }
     let joined = false
+    if s.over is .Info || s.over is .Stars { s.page_hears(e) }
     if e is .Arrived { message } && message.body is .Poll { .. } && message.from == wb_model.ME { s.poll_arrived(message) }
     if e is .Gone { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
     if e is .Deleted { chat, id } && chat == s.model.current { s.let_go_message(id.clone()) }
@@ -445,7 +452,7 @@ priv fn State.draft_of(s: State, id: str) -> str {
     t.clone()
 }
 
-priv fn State.open(mut s: State, id: str) {
+fn State.open(mut s: State, id: str) {
     if id == s.model.current || s.model.chat_at(id) is .None { return }
     s.stop_typing()
     s.stop_edit()
@@ -678,6 +685,7 @@ pub fn State.update(mut s: State, move msg: Msg) {
         }
         .Board { it } => s.board_update(it)
         .Poll { it } => s.poll_update(it)
+        .Page { it } => s.page_update(it)
         .React { id, emoji } => {
             let .Some(i) = s.model.message_at(id) else { return }
             let next = if my_reaction(s.model.messages[i]) == emoji { "" } else { move emoji }

@@ -66,6 +66,23 @@ pub fn delete_question(n: u64) -> str { if n == 1 { "Delete this message?" } els
 pub fn chosen(n: u64) -> str { "${n} selected" }
 pub fn of_most(n: u64, most: u64) -> str { if n == 0 { "" } else { "${n} of ${most}" } }
 pub const NO_WINDOW: str = "No window could be opened. Whatsblood needs a desktop and a graphics driver."
+pub const ABOUT_CHAT: str = "About this chat"
+pub const STARRED: str = "Messages with a star"
+pub const MEDIA: str = "Media"
+pub const FILES: str = "Files"
+pub const LINKS: str = "Links"
+pub const PEOPLE: str = "People"
+pub const ADMIN: str = "Admin"
+pub const NOTHING_HERE: str = "Nothing here yet"
+pub const SHOW_MORE: str = "Show more"
+pub fn people(n: u64) -> str { if n == 1 { "1 person" } else { "${n} people" } }
+pub fn life(seconds: u32) -> str {
+    for (size, one, many) in [(86_400u32, "day", "days"), (3_600, "hour", "hours"), (60, "minute", "minutes")] {
+        if seconds >= size { let n = seconds / size; return "${n} ${if n == 1 { one } else { many }}" }
+    }
+    if seconds == 0 { "Never" } else { "${seconds} seconds" }
+}
+pub fn lives(seconds: u32) -> str { if seconds == 0 { "New messages go by themselves: never" } else { "New messages go by themselves after ${life(seconds)}" } }
 pub const PLACE: str = "Place"
 pub fn was_here(clock: str) -> str { "Was here at ${clock}, shared live" }
 pub const NO_PLACE: str = "There is no such place"

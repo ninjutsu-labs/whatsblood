@@ -1,0 +1,225 @@
+/// The page about a chat, and the list of messages with a star.
+namespace wb_app
+
+/// What the page shows now. The messages with a star use it too, with an empty `chat`.
+@derive(Eq, Show)
+pub struct Page {
+    pub chat: str = ""
+    /// `.None` until the answer is there.
+    pub info: Option<wb_model.Info> = .None
+    pub tab: Tab = .Media
+    pub messages: Vec<wb_model.Message> = []
+    pub more: bool = false
+    /// A question is on its way.
+    pub due: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Tab { Media, Files, Links, People }
+
+@derive(Eq, Show)
+pub enum PageMsg {
+    /// The page about the open chat.
+    Open
+    Stars
+    Turn { tab: Tab }
+    More
+    /// Go to this message of the list.
+    Go { at: u64 }
+    Vanish { seconds: u32 }
+}
+
+/// What WhatsApp offers, in seconds.
+pub const LIVES: [u32; 4] = [0, 86_400, 604_800, 7_776_000]
+priv const PAGE_W: f32 = 480.0
+/// So many people of a group are drawn.
+priv const PEOPLE_MOST: u64 = 300
+
+priv fn shelf_of(tab: Tab) -> Option<wb_model.Shelf> { match tab { .Media => .Some(.Media), .Files => .Some(.Files), .Links => .Some(.Links), .People => .None } }
+
+/// Asks for the next piece of the list.
+priv fn State.ask_page(mut s: State) {
+    let (chat, id) = if s.page.messages.is_empty() { ("", "") } else { let m = s.page.messages[s.page.messages.len() - 1]; (m.chat.clone(), m.id.clone()) }
+    if s.page.chat.is_empty() { s.page.due = true; s.out.push(.AskStarred { before_chat: chat, before: id }); return }
+    if shelf_of(s.page.tab) is .Some(shelf) { s.page.due = true; s.out.push(.AskShelf { chat: s.page.chat.clone(), shelf, before: id }) }
+}
+
+pub fn State.page_update(mut s: State, m: PageMsg) {
+    match m {
+        .Open => {
+            if s.model.current.is_empty() { return }
+            s.page = Page { chat: s.model.current.clone() }
+            s.over = .Info
+            s.out.push(.AskInfo { chat: s.model.current.clone() })
+            s.ask_page()
+        }
+        .Stars => {
+            s.page = Page {}
+            s.over = .Stars
+            s.ask_page()
+        }
+        .Turn { tab } => {
+            if s.page.tab == tab { return }
+            s.page.tab = tab
+            s.page.messages = []
+            s.page.more = false
+            s.page.due = false
+            s.ask_page()
+        }
+        .More => if s.page.more && !s.page.due { s.ask_page() }
+        .Go { at } => {
+            if at >= s.page.messages.len() { return }
+            let (chat, id) = (s.chat_now(s.page.messages[at].chat), s.page.messages[at].id.clone())
+            s.over = .None
+            s.open(chat)
+            if s.model.current == chat { s.go_to(id) }
+        }
+        .Vanish { seconds } => {
+            if s.page.chat.is_empty() || !s.page_may_change() { return }
+            s.out.push(.SetVanish { chat: s.page.chat.clone(), seconds })
+        }
+    }
+}
+
+/// Only when the answer is there, so nothing is offered that is refused afterwards.
+priv fn State.page_may_change(s: State) -> bool { if s.page.info is .Some(i) { i.may_change } else { false } }
+
+/// Takes in what belongs to the page. Answers to a question that nobody waits for any more are left out.
+pub fn State.page_hears(mut s: State, e: wb_model.Event) {
+    match e {
+        .Info { info } => if info.chat == s.page.chat { s.page.info = .Some(info.clone()) }
+        .ShelfPage { chat, shelf, messages, more } => {
+            if s.page.due && chat == s.page.chat && shelf_of(s.page.tab) == .Some(shelf) { s.page_takes(messages, more) }
+        }
+        .StarredPage { messages, more } => if s.page.due && s.page.chat.is_empty() { s.page_takes(messages, more) }
+        .Gone { chat, id } | .Deleted { chat, id } => s.page.messages.retain({ m => m.id != id || m.chat != chat })
+        .Starred { chat, id, on } => if !on && s.page.chat.is_empty() { s.page.messages.retain({ m => m.id != id || m.chat != chat }) }
+        .Joined { chat, was } => {
+            if s.page.chat == was && !was.is_empty() { s.page.chat = chat.clone() }
+            for m in mut s.page.messages { if m.chat == was { m.chat = chat.clone() } }
+        }
+        _ => {}
+    }
+}
+
+priv fn State.page_takes(mut s: State, messages: Vec<wb_model.Message>, more: bool) {
+    s.page.due = false
+    s.page.more = more
+    for m in messages { s.page.messages.push(m.clone()) }
+}
+
+/// The first address in a text.
+pub fn first_link(text: str) -> str {
+    for word in wb_model.one_line(text).split(" ") { if word.contains("https://") || word.contains("http://") { return word.clone() } }
+    wb_model.one_line(text)
+}
+
+/// The two lines of an entry.
+pub fn State.entry(s: State, m: wb_model.Message) -> (str, str) {
+    let title = match m.body {
+        .Text { text } => if s.page.chat.is_empty() { wb_model.one_line(text) } else { first_link(text) }
+        .Document { file, .. } | .Audio { file } => wb_model.safe_name(file.name)
+        // The icon beside it says what it is.
+        .Photo { file, caption } | .Video { file, caption } => if caption.is_empty() { wb_model.safe_name(file.name) } else { wb_model.one_line(caption) }
+        _ => wb_model.preview(m.body)
+    }
+    let who = if m.from == wb_model.ME { words.YOU.clone() } else { wb_model.one_line(m.name) }
+    let place = if s.page.chat.is_empty() && s.model.chat_at(m.chat) is .Some(i) { " · ${wb_model.one_line(s.model.chats[i].name)}" } else { "" }
+    (title, "${who}${place} · ${wb_model.list_time(m.at, s.now_ms / 1000, s.zone)}")
+}
+
+/// Everybody of a group: me first, then admins, then by name.
+pub fn in_order(move members: Vec<wb_model.Member>) -> Vec<wb_model.Member> {
+    let out = move members
+    out.sort_by({ a, b => (!a.me, !a.admin, a.name.lower()).cmp((!b.me, !b.admin, b.name.lower())) })
+    out
+}
+
+priv fn kind_icon(body: wb_model.Body) -> Icon {
+    match body { .Photo { .. } => .Photo, .Video { .. } => .Play, .Audio { .. } => .Sound, .Document { .. } => .File, .Poll { .. } => .Poll, .Place { .. } => .Place, .Text { .. } => .Link, _ => .Star }
+}
+
+priv fn entries(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let st_none = ink(mut v, 14.0, t.muted, false)
+    if s.page.messages.is_empty() { v.text("none", if s.page.due { words.LOADING } else { words.NOTHING_HERE }, st_none) }
+    for i in 0..s.page.messages.len() {
+        let m = s.page.messages[i]
+        let (title, about) = s.entry(m)
+        let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(t.hover) })
+        v.row_ix(i, ui.Box { style: st, w: .Fill, h: .Fixed(52.0), gap: 12.0, align: .Center }, |mut v| {
+            icon(mut v, "i", if s.page.chat.is_empty() && m.body is .Text { .. } { Icon.Star } else { kind_icon(m.body) }, 20.0, t.accent_text)
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+                words_line(a, mut v, "title", title, .Fill, PAGE_W - 90.0, 20.0, 14.5, t.text, false)
+                words_line(a, mut v, "about", about, .Fill, PAGE_W - 90.0, 18.0, 12.5, t.muted, false)
+            })
+        })
+        v.on_click(.Page { it: .Go { at: i } })
+        v.describe_label("${title}, ${about}")
+    }
+    if s.page.more { word_button(mut v, "more", words.SHOW_MORE, false, t, .Page { it: .More }) }
+}
+
+priv fn people(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let .Some(info) = a.state.page.info else { v.text("none", words.LOADING, ink(mut v, 14.0, t.muted, false)); return }
+    let all = in_order(info.members.clone())
+    for i in 0..std.num.min<u64>(all.len(), PEOPLE_MOST) {
+        let p = all[i]
+        v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(46.0), gap: 12.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| {
+            avatar(mut v, p.id, p.name, 34.0)
+            words_line(a, mut v, "name", if p.me { words.YOU.clone() } else { wb_model.one_line(p.name) }, .Fill, PAGE_W - 180.0, 20.0, 14.5, t.text, false)
+            if p.admin { v.text("admin", words.ADMIN, ink(mut v, 12.5, t.accent_text, false)) }
+        })
+    }
+    if all.len() > PEOPLE_MOST { v.text("more", words.and_more(all.len() - PEOPLE_MOST), ink(mut v, 13.0, t.muted, false)) }
+}
+
+/// A row of words of which one is chosen.
+priv fn choice(mut v: ui.View<Msg>, key: str, label: str, on: bool, open: bool, t: Theme, move msg: Msg) {
+    let st = v.style(ui.Style { bg: if on { Option<ui.Color>.Some(t.hover) } else { .None }, hover_bg: if open { Option<ui.Color>.Some(t.hover) } else { .None }, radius: 15.0, pad: ui.Insets.xy(13.0, 0.0) })
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed(30.0), align: .Center }, |mut v| { v.text("t", label, ink(mut v, 13.5, if on { t.accent_text } else if open { t.text } else { t.muted }, on)) })
+    if open { v.on_click(move msg) }
+}
+
+priv fn info_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let s = a.state
+    let .Some(i) = s.model.chat_at(s.page.chat) else { return }
+    let c = s.model.chats[i]
+    let st_quiet = ink(mut v, 13.0, t.muted, false)
+    let free = s.page_may_change()
+    let high = std.num.clamp<f32>(v.vp().h - 420.0, 120.0, 380.0)
+    middle_panel(mut v, t, PAGE_W) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 14.0, align: .Center }, |mut v| {
+            avatar(mut v, c.id, c.name, 64.0)
+            v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }, |mut v| {
+                words_line(a, mut v, "name", wb_model.one_line(c.name), .Fill, PAGE_W - 110.0, 25.0, 18.0, t.text, true)
+                if s.page.info is .Some(info) {
+                    if c.group { v.text("n", words.people(info.members.len()), st_quiet) } else if !info.phone.is_empty() { v.text("n", wb_model.one_line(info.phone), st_quiet) }
+                }
+            })
+        })
+        if s.page.info is .Some(info) && !info.about.is_empty() { poll_words(a, mut v, "about", cut_signs(info.about, SIGNS_MOST), PAGE_W - 30.0, 14.0, t.text) }
+        v.text("vanish", words.lives(c.vanish), st_quiet)
+        v.row("lives", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
+            for k in 0..LIVES.len { choice(mut v, "l${k}", words.life(LIVES[k]), c.vanish == LIVES[k], free, t, .Page { it: .Vanish { seconds: LIVES[k] } }) }
+        })
+        line(mut v, "rule", t, false)
+        v.row("tabs", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
+            for (k, tab, label) in [(0u64, Tab.Media, words.MEDIA), (1, Tab.Files, words.FILES), (2, Tab.Links, words.LINKS), (3, Tab.People, words.PEOPLE)] {
+                if tab == .People && !c.group { continue }
+                choice(mut v, "t${k}", label, s.page.tab == tab, true, t, .Page { it: .Turn { tab } })
+            }
+        })
+        v.scroll("list", ui.Box { w: .Fill, h: .Fixed(high) }, |mut v| { if s.page.tab == .People { people(a, t, mut v) } else { entries(a, t, mut v) } })
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, justify: .End }, |mut v| { word_button(mut v, "keep", words.CLOSE, false, t, .Back) })
+    }
+}
+
+priv fn stars_page(a: Scenery, t: Theme, mut v: ui.View<Msg>) {
+    let high = std.num.clamp<f32>(v.vp().h - 220.0, 160.0, 520.0)
+    middle_panel(mut v, t, PAGE_W) { mut v =>
+        v.text("title", words.STARRED, ink(mut v, 16.0, t.text, true))
+        v.scroll("list", ui.Box { w: .Fill, h: .Fixed(high) }, |mut v| { entries(a, t, mut v) })
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, justify: .End }, |mut v| { word_button(mut v, "keep", words.CLOSE, false, t, .Back) })
+    }
+}

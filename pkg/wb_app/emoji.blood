@@ -334,6 +334,14 @@ pub fn Scenery.emoji_missing(a: Scenery) -> Vec<Glyph> {
     g.need(proof_of(s.draft, g.on), 15.0, mut out)
     match s.over {
         .Emoji | .EmojiFor { .. } => for e in s.board_needs() { g.need(e, SIGN, mut out) }
+        .Info | .Stars => {
+            if s.page.info is .Some(info) {
+                g.need(cut_signs(info.about, SIGNS_MOST), 14.0, mut out)
+                if s.page.tab == .People { for p in info.members { g.need(wb_model.one_line(p.name), 14.5, mut out) } }
+            }
+            if s.model.chat_at(s.page.chat) is .Some(i) { g.need(wb_model.one_line(s.model.chats[i].name), 18.0, mut out) }
+            for m in s.page.messages { let (title, about) = s.entry(m); g.need(title, 14.5, mut out); g.need(about, 12.5, mut out) }
+        }
         .Votes { id } => if s.known(id) is .Some(m) && m.body is .Poll { poll } {
             g.need(cut_signs(poll.question, SIGNS_MOST), 16.0, mut out)
             for k in 0..std.num.min<u64>(poll.options.len(), OPTIONS_MOST) {
