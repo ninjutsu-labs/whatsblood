@@ -252,6 +252,7 @@ pub layer SealedKeep(ring: std.sync.Shared<std.sync.Mutex<KeyRing>>): Keep needs
         all
     }
     fn author(chat: str, id: str) -> Option<str> fails { wb_protocol.VaultError } { Keep.author(chat, id)? }
+    fn unread_after(chat: str, ids: [str]) -> Option<u64> fails { wb_protocol.VaultError } { Keep.unread_after(chat, ids)? }
     fn chats() -> Vec<wb_model.Chat> fails { wb_protocol.VaultError } { Keep.chats()? }
     fn commit(secrets: [wb_protocol.Change], same: [SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let all: Vec<wb_protocol.Change> = []

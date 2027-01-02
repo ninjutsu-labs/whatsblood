@@ -118,6 +118,13 @@ layer ShelfKeep(shared: std.sync.Shared<std.sync.Mutex<Shelf>>): Keep {
             .None
         })
     }
+    fn unread_after(chat: str, ids: [str]) -> Option<u64> {
+        std.sync.Shared.with_mutex<Shelf, Option<u64>>(shared, |mut s: Shelf| {
+            let all: Vec<wb_model.Message> = []
+            for e in s.events { if e is .Arrived { message } { if message.chat == chat { all.push(message.clone()) } } }
+            others_after(all, ids)
+        })
+    }
     fn chats() -> Vec<wb_model.Chat> {
         std.sync.Shared.with_mutex<Shelf, Vec<wb_model.Chat>>(shared, |mut s: Shelf| {
             let out: Vec<wb_model.Chat> = []
@@ -149,6 +156,8 @@ fn heard(w: Wire) -> str {
             .Event(.Deleted { chat, id }) => out.push("$chat $id deleted, "),
             .Event(.Trouble { .. }) => out.push("trouble, "),
             .Event(.Linked { link }) => out.push("$link, "),
+            .Event(.Ticked { id, ticks, .. }) => out.push("$id $ticks, "),
+            .Event(.Unread { chat, count }) => out.push("$chat unread $count, "),
             .Same(s) => out.push("${s.number} is ${s.lid}, "),
             .CatchingUp { done, total } => out.push("$done of $total, "),
             .Unlinked { phone_knows } => out.push("unlinked $phone_knows, "),
@@ -197,7 +206,7 @@ test "what cannot be saved is shown as failed, and nothing else is" {
                 w.keep_for_later(.SendText { chat: "1@lid", id: "A", text: "x", reply: .None }, Target { url: "ws://127.0.0.1:1", root: [0; 32], read_only: false })
             }
             let told = heard(w)
-            assert told == (if full { "trouble, 1@lid A Ticks.Failed, " } else { "1@lid A Ticks.Waiting, ?, " })
+            assert told == (if full { "trouble, 1@lid A Ticks.Failed, " } else { "1@lid A Ticks.Waiting, A Ticks.Failed, " })
             assert std.sync.Shared.with_mutex<Shelf, u64>(shared, |mut s: Shelf| { s.steps }) == (if full { 0 } else { 1 })
         }
     }
@@ -260,4 +269,32 @@ test "the log is not longer than it has to be" {
         w.note(Fact.dial(1))
         w.write_down("/nowhere")
     } }
+}
+
+test "a tick counts only for my own message, and reading on the phone leaves what came later unread" {
+    provide { std.sys.Host } {
+        let shared = std.sync.Shared.new_mutex<Shelf>(Shelf {})
+        defer std.sync.Shared.release_mutex<Shelf>(move shared)
+        let w = Wire.new()
+        defer Wire.release(move w)
+        let lid = wb_protocol.Jid { user: "1", server: "lid" }
+        let l = Live { client: wb_protocol.Client.new(wb_protocol.Device.create("Test")?) }
+        let text: wb_protocol.Said = .Text { text: "x", quote: .None }
+        let mine: wb_protocol.Event = .Message { id: "MINE", chat: lid.clone(), from: lid.clone(), mine: true, name: "", at: 1, said: text.clone() }
+        let receipt: wb_protocol.Event = .Receipt { chat: lid.clone(), who: lid.clone(), ids: ["MINE", "THEIRS", "NOWHERE"], how: .Read, at: 1 }
+        let none: Vec<wb_model.Event> = []
+        provide { ShelfKeep(shared) } {
+            // All in one step, and once more when it is saved already.
+            assert l.save(w, step([said("THEIRS", lid, text), mine, receipt.clone()]), mut none) is .None
+            assert heard(w) == "1@lid THEIRS Ticks.Incoming, 1@lid MINE Ticks.Sent, MINE Ticks.Read, "
+            assert l.save(w, step([receipt]), mut none) is .None && heard(w) == "MINE Ticks.Read, "
+            // Read up to B, while D comes in the same moment.
+            assert l.save(w, step([said("A", lid, text), said("B", lid, text), said("C", lid, text)]), mut none) is .None
+            let _ = heard(w)
+            assert l.save(w, step([said("D", lid, text), .ReadHere { chat: lid.clone(), ids: ["A", "B"] }]), mut none) is .None
+            assert heard(w) == "1@lid D Ticks.Incoming, 1@lid unread 2, "
+            assert l.save(w, step([said("E", lid, text), .ReadHere { chat: lid.clone(), ids: ["E"] }, .ReadHere { chat: lid, ids: ["NOWHERE"] }]), mut none) is .None
+            assert heard(w) == "1@lid E Ticks.Incoming, 1@lid unread 0, "
+        }
+    }
 }

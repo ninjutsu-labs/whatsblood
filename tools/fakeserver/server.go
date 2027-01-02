@@ -870,3 +870,31 @@ func (s *Server) sendWith(from *contact, message *waE2E.Message, more waBinary.A
 	}
 	return nil
 }
+
+// SendReceipt has Mina tell that our messages have arrived (kind "") or were
+// read. With ofMine the person has read Mina's messages on the phone.
+func (s *Server) SendReceipt(kind string, ofMine bool, ids ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), stepTimeout)
+	defer cancel()
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.online == nil || s.state.Phase != "ready" {
+		return fmt.Errorf("no client is ready (phase %s)", s.state.Phase)
+	}
+	attrs := waBinary.Attrs{"from": minaLID, "id": ids[0], "t": time.Now().Unix()}
+	if ofMine {
+		attrs["from"], attrs["recipient"] = s.me.lid, minaLID
+	}
+	if kind != "" {
+		attrs["type"] = kind
+	}
+	var items []waBinary.Node
+	for _, id := range ids[1:] {
+		items = append(items, waBinary.Node{Tag: "item", Attrs: waBinary.Attrs{"id": id}})
+	}
+	node := waBinary.Node{Tag: "receipt", Attrs: attrs}
+	if len(items) > 0 {
+		node.Content = []waBinary.Node{{Tag: "list", Content: items}}
+	}
+	return s.online.WriteNode(ctx, node)
+}

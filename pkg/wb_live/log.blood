@@ -122,7 +122,7 @@ fn Fact.event(e: wb_protocol.Event) -> Option<Fact> {
         .PartBroken { lost } => "history part broken, ${if lost { "given up" } else { "asked again" }}",
         .Refused(why) => "refused, ${short_number(why)}",
         .Stopped { reason, seconds } => "stopped, ${short_number(reason)}, for $seconds s",
-        .Reconnect | .LoggedOut | .Replaced | .Outdated | .Message { .. } | .Person { .. } | .Sent { .. } | .History | .Past { .. } => return .None,
+        .Reconnect | .LoggedOut | .Replaced | .Outdated | .Message { .. } | .Person { .. } | .Sent { .. } | .Receipt { .. } | .ReadHere { .. } | .History | .Past { .. } => return .None,
     }
     .Some(Fact { text })
 }

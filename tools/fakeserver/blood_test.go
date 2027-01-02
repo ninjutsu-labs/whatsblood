@@ -494,6 +494,38 @@ func TestOurClientChangesItsKeyWhileItRuns(t *testing.T) {
 	}
 }
 
+// Ticks, and what was read on the phone, with the real store.
+func TestOurClientHearsReceipts(t *testing.T) {
+	s := startServer(t, NoFault)
+	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep.db"))
+	for i := range 3 {
+		p.say(fmt.Sprintf("send %s M%d text", minaLID, i))
+		p.wait(fmt.Sprintf("ticked M%d Ticks.Sent", i))
+	}
+	tell := func(kind string, mine bool, ids ...string) {
+		if err := s.SendReceipt(kind, mine, ids...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tell("", false, "M0")
+	p.wait("ticked M0 Ticks.Delivered")
+	tell("read", false, "M0", "M1", "M2")
+	for i := range 3 {
+		p.wait(fmt.Sprintf("ticked M%d Ticks.Read", i))
+	}
+	for range 3 {
+		if err := s.SendText("hello"); err != nil {
+			t.Fatal(err)
+		}
+		p.wait("message")
+	}
+	sent := s.State().Sent
+	tell("read-self", true, sent[len(sent)-2])
+	p.wait("unread " + minaLID.String() + " 1")
+	tell("read", true, sent[len(sent)-1])
+	p.wait("unread " + minaLID.String() + " 0")
+}
+
 func TestOurClientUploadsNewKeys(t *testing.T) {
 	s := startServer(t, NoFault)
 	p := linkProbe(t, s, filepath.Join(t.TempDir(), "keep"))

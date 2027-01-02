@@ -110,8 +110,10 @@ Files: `send.blood`; fake server: several devices for each contact, device lists
 
 Files: `receipt.blood`.
 
-- [ ] Incoming: delivered and read, one or many ids in one node. A tick never goes back.
-- [ ] Outgoing: read, grouped by sender. Read on my phone clears the count here.
+- [x] Incoming: delivered and read, one or many ids in one node. A tick never goes back, and only messages that are really mine get one.
+- [x] Read on my phone: the count here is what came after that.
+- [ ] Outgoing: read, grouped by sender.
+- [ ] In groups: when everybody has it, or has read it.
 - [ ] The app can switch read receipts off, and then none goes out.
 
 ### 5b. Catching up after a pause

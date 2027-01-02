@@ -32,6 +32,7 @@ layer FileKeep(shared: std.sync.Shared<std.sync.Mutex<Box>>): wb_live.Keep needs
             .None
         })
     }
+    fn unread_after(chat: str, ids: [str]) -> Option<u64> { .None }
     fn chats() -> Vec<wb_model.Chat> { [] }
     fn commit(secrets: [wb_protocol.Change], same: [wb_live.SamePerson], events: [wb_model.Event]) -> Vec<wb_model.Event> fails { wb_protocol.VaultError } {
         let (path, text) = std.sync.Shared.with_mutex<Box, (str, str)>(shared, |mut box: Box| {
@@ -110,6 +111,7 @@ priv fn event_line(e: wb_model.Event) -> str {
         .Trouble { text } => "trouble $text",
         .Codes { codes } => "codes ${if codes.len() > 0 { codes[0].text.clone() } else { "" }}",
         .Ticked { id, ticks, .. } => "ticked $id $ticks",
+        .Unread { chat, count } => "unread $chat $count",
         .Edited { id, text, .. } => "edited $id $text",
         .Deleted { id, .. } => "deleted $id",
         .Reacted { id, from, emoji, .. } => "reacted $id $from $emoji",

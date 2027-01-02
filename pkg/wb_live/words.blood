@@ -53,7 +53,7 @@ fn Live.event_of(l: Live, e: wb_protocol.Event, same: [SamePerson], before: [wb_
     }
 }
 
-priv fn wrote(who: str, chat: str, id: str, same: [SamePerson], before: [wb_model.Event]) -> bool needs { Keep } fails { wb_protocol.VaultError } {
+fn wrote(who: str, chat: str, id: str, same: [SamePerson], before: [wb_model.Event]) -> bool needs { Keep } fails { wb_protocol.VaultError } {
     for e in before { if e is .Arrived { message } { if message.chat == chat && message.id == id { return message.from == who } } }
     if Keep.author(chat, id)? is .Some(author) { return author == who }
     for s in same {
@@ -61,6 +61,37 @@ priv fn wrote(who: str, chat: str, id: str, same: [SamePerson], before: [wb_mode
         if Keep.author(s.number, id)? is .Some(author) { return author == (if who == s.lid { s.number.clone() } else { who.clone() }) }
     }
     false
+}
+
+/// How many messages are still unread when these were read, with what this step brings. `.None` when nobody knows.
+fn unread_after(chat: str, ids: [str], same: [SamePerson], before: [wb_model.Event]) -> Option<u64> needs { Keep } fails { wb_protocol.VaultError } {
+    let fresh: u64 = 0
+    for i in 0..before.len() {
+        if before[before.len() - 1 - i] is .Arrived { message } {
+            if message.chat != chat { continue }
+            if among(ids, message.id) { return .Some(fresh) }
+            if message.ticks == .Incoming { fresh += 1 }
+        }
+    }
+    if Keep.unread_after(chat, ids)? is .Some(n) { return .Some(n + fresh) }
+    for s in same { if s.lid == chat { if Keep.unread_after(s.number, ids)? is .Some(n) { return .Some(n + fresh) } } }
+    .None
+}
+
+priv fn among(ids: [str], id: str) -> bool {
+    for i in ids { if i == id { return true } }
+    false
+}
+
+/// In `all`, oldest first: how many messages of others come after the newest of `ids`.
+pub fn others_after(all: [wb_model.Message], ids: [str]) -> Option<u64> {
+    let count: u64 = 0
+    for i in 0..all.len() {
+        let m = all[all.len() - 1 - i]
+        if among(ids, m.id) { return .Some(count) }
+        if m.ticks == .Incoming { count += 1 }
+    }
+    .None
 }
 
 /// The quoted message with the address of its writer, as WhatsApp wants it.
@@ -71,7 +102,7 @@ priv fn Live.reply_to(l: Live, chat: str, q: wb_model.Quote) -> wb_protocol.Quot
 }
 
 /// The name of a chat or a person after this step, which may have brought the LID.
-priv fn name_now(chat: wb_protocol.Jid, same: [SamePerson]) -> str {
+fn name_now(chat: wb_protocol.Jid, same: [SamePerson]) -> str {
     for s in same { if s.number == chat.chat() { return s.lid.clone() } }
     chat.chat()
 }

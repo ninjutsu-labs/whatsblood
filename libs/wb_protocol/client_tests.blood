@@ -1073,3 +1073,47 @@ test "a step finds names that it has just made, and none that it has deleted" {
         assert all == ["new", "old"].map({ n => "session/$n" })
     }
 }
+
+fn receipt(from: Jid, kind: str, more: Vec<Attr>, ids: [str]) -> Node {
+    let n = Node { tag: "receipt", attrs: [attr("id", ids[0]), address("from", from), attr("t", "1800000000")] }
+    if kind != "" { n.attrs.push(attr("type", kind)) }
+    n.attrs.append_cloned(more)
+    if ids.len() > 1 { n.content = .Nodes([Node { tag: "list", content: .Nodes([Node { tag: "item", attrs: [attr("id", id)] } for id in ids[1..]]) }]) }
+    n
+}
+
+fn told(s: Step) -> str {
+    let out = ""
+    for e in s.events {
+        match e {
+            .Receipt { chat, who, ids, how, at } => out.push("${chat.user} ${who.user} $ids $how $at"),
+            .ReadHere { chat, ids } => out.push("here ${chat.user} $ids"),
+            _ => out.push("?"),
+        }
+    }
+    // Each is confirmed, so that it does not come again.
+    assert s.nodes.len() == 1 && s.nodes[0].tag == "ack"
+    out
+}
+
+test "receipts say how far a message has come, and what was read on the phone" {
+    provide { std.sys.Host } {
+        let a = linked_app()?
+        let phone = jid("100000000000002", "lid", 0)
+        assert told(a.on(receipt(mina(), "", [], ["A"]))?) == "100000000000002 100000000000002 [A] Reached.Delivered 1800000000"
+        assert told(a.on(receipt(phone, "read", [], ["A", "B", "C"]))?) == "100000000000002 100000000000002 [A, B, C] Reached.Read 1800000000"
+        assert told(a.on(receipt(mina(), "played", [], ["A"]))?).contains("Reached.Played")
+        // Nobody is at that device, it is one of ours, or it is something new.
+        for kind in ["inactive", "sender", "read-self", "played-self", "something"] { assert told(a.on(receipt(mina(), kind, [], ["A"]))?) == "" }
+        // In a group each member tells it.
+        let group = jid("120363000000000001", "g.us", 0)
+        assert told(a.on(receipt(group, "read", [address("participant", mina())], ["A"]))?) == "120363000000000001 100000000000002 [A] Reached.Read 1800000000"
+        assert told(a.on(receipt(group, "read", [], ["A"]))?) == ""
+        // We have read it ourselves, on the phone.
+        let me = (a.c.device.lid ?? return).clone()
+        for kind in ["read", "read-self"] { assert told(a.on(receipt(me, kind, [address("recipient", mina())], ["X", "Y"]))?) == "here 100000000000002 [X, Y]" }
+        assert told(a.on(receipt(group, "read-self", [address("participant", me)], ["X"]))?) == "here 120363000000000001 [X]"
+        assert told(a.on(receipt(me, "", [address("recipient", mina())], ["X"]))?) == ""
+        assert told(a.on(receipt(jid("status", "broadcast", 0), "read", [address("participant", mina())], ["X"]))?) == ""
+    }
+}

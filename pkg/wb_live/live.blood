@@ -8,6 +8,8 @@ pub service Keep {
     fn secret_keys(prefix: str) -> Vec<str> fails { wb_protocol.VaultError };
     /// Who wrote this message, in the words of `wb_model.Message.from`. `.None` when it is not there.
     fn author(chat: str, id: str) -> Option<str> fails { wb_protocol.VaultError };
+    /// How many messages of others came after the newest of `ids`. `.None` when none of them is among the last 200.
+    fn unread_after(chat: str, ids: [str]) -> Option<u64> fails { wb_protocol.VaultError };
     /// All chats, in any order.
     fn chats() -> Vec<wb_model.Chat> fails { wb_protocol.VaultError };
     /// Saves all of it in one transaction, and returns when it is safe on the disk. First the chats of
@@ -618,6 +620,20 @@ fn Live.save(mut l: Live, w: Wire, step: wb_protocol.Step, mut events: Vec<wb_mo
                 let old: Vec<wb_model.Message> = []
                 for m in messages { old.push(try { l.past_of(chat, m)? } catch { why => return .Some(.Disk(why)) }) }
                 events.push(.History { chat: chat.chat(), messages: old, more: true })
+            },
+            .Receipt { chat, ids, how, .. } => {
+                // In a group everybody has to have it, and we do not know yet who is in it.
+                if chat.server == wb_protocol.GROUP_SERVER { continue }
+                let place = name_now(chat, same)
+                for id in ids {
+                    // Or somebody could turn their own message into one of ours.
+                    if !(try { wrote(wb_model.ME, place, id, same, events)? } catch { why => return .Some(.Disk(why)) }) { continue }
+                    events.push(.Ticked { chat: place.clone(), id: id.clone(), ticks: if how == .Delivered { .Delivered } else { .Read } })
+                }
+            },
+            .ReadHere { chat, ids } => {
+                let left = try { unread_after(name_now(chat, same), ids, same, events)? } catch { why => return .Some(.Disk(why)) }
+                if left is .Some(count) { events.push(.Unread { chat: name_now(chat, same), count }) }
             },
             _ => {
                 let shown = try { l.event_of(e, same, events)? } catch { why => return .Some(.Disk(why)) }
